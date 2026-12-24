@@ -1554,5 +1554,84 @@
       ],
       "generatedAt": "2026-12-10T10:01:01.000Z"
     }
+  },
+  "harnessAuthVectors": {
+    "cursorCatalogEntry": {
+      "harnessId": "cursor",
+      "displayName": "Grok Build",
+      "enabled": true,
+      "status": "ready",
+      "version": "1.7.0",
+      "authSource": "oauth",
+      "account": {
+        "email": "dev@example.com",
+        "authType": "oauth"
+      },
+      "models": [
+        {
+          "id": "grok-code",
+          "name": "Grok Code",
+          "isDefault": true,
+          "supportedThinkingLevels": [
+            { "value": "low", "label": "Low" },
+            { "value": "high", "label": "High" }
+          ],
+          "defaultThinkingLevel": "high"
+        }
+      ],
+      "capabilities": {
+        "resumeSession": true,
+        "loadSession": true,
+        "listSessions": false,
+        "cancelTurn": true,
+        "steerTurn": true,
+        "requestPermission": false,
+        "thinkingStream": true,
+        "planStream": true,
+        "diffStream": false,
+        "imageInput": true,
+        "embeddedContext": true,
+        "rewindCheckpoint": false,
+        "availableModes": ["auto", "full-access"],
+        "supportedRuntimeModes": ["auto", "full-access"],
+        "canSwitchRuntimeMode": false,
+        "requiresCliPath": false
+      },
+      "probedAt": "2026-12-24T12:00:00.000Z",
+      "fromCache": false
+    },
+    "authStartParams": {
+      "harnessId": "cursor"
+    },
+    "authStartResult": {
+      "loginId": "login-golden-1",
+      "status": "pending",
+      "authorizationUrl": "https://cursor.com/loginDeepControl?challenge=golden"
+    },
+    "authPollParams": {
+      "harnessId": "cursor",
+      "loginId": "login-golden-1"
+    },
+    "authPollResult": {
+      "loginId": "login-golden-1",
+      "status": "completed",
+      "account": {
+        "email": "dev@example.com",
+        "authType": "oauth"
+      }
+    },
+    "authCancelParams": {
+      "harnessId": "cursor",
+      "loginId": "login-golden-1"
+    },
+    "authCancelResult": {
+      "cancelled": true
+    },
+    "authLogoutParams": {
+      "harnessId": "cursor"
+    },
+    "authLogoutResult": {
+      "loggedOut": true
+    }
   }
 }

@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.340",
+    "@cursor/sdk": "1.7.0",
     "@koto/protocol": "workspace:*",
     "@koto/transport": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.2",

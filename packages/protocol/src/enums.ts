@@ -96,6 +96,6 @@ export const MACHINE_SUBSCRIBE_MODES = ["up_to_date", "incremental"] as const;
 export const machineSubscribeModeSchema = z.enum(MACHINE_SUBSCRIBE_MODES);
 export type MachineSubscribeMode = z.infer<typeof machineSubscribeModeSchema>;
 
-export const HARNESS_IDS = ["antigravity", "codex", "claude", "acp"] as const;
+export const HARNESS_IDS = ["antigravity", "codex", "claude", "cursor", "acp"] as const;
 export const harnessIdSchema = z.enum(HARNESS_IDS);
 export type HarnessId = z.infer<typeof harnessIdSchema>;

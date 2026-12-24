@@ -34,6 +34,10 @@ describe("MachineProxyRouter method gating and session.handoff target resolution
     expect(isProxiableMachineRpcMethod("project.file.read")).toBe(true);
     expect(isProxiableMachineRpcMethod("harness.usage.read")).toBe(true);
     expect(isProxiableMachineRpcMethod("harness.skills.list")).toBe(true);
+    expect(isProxiableMachineRpcMethod("harness.auth.start")).toBe(true);
+    expect(isProxiableMachineRpcMethod("harness.auth.poll")).toBe(true);
+    expect(isProxiableMachineRpcMethod("harness.auth.cancel")).toBe(true);
+    expect(isProxiableMachineRpcMethod("harness.auth.logout")).toBe(true);
     expect(isProxiableMachineRpcMethod("project.files.search")).toBe(true);
     expect(isProxiableMachineRpcMethod("project.image.thumbnail")).toBe(true);
     expect(isProxiableMachineRpcMethod("session.handoff")).toBe(true);

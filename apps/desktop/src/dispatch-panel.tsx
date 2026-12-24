@@ -19,6 +19,7 @@ const tools = {
   codex: "Codex",
   claude: "Claude",
   antigravity: "Antigravity",
+  cursor: "Grok Build",
   acp: "ACP",
 } satisfies Record<Harness, string>;
 const labels = {

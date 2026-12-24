@@ -93,6 +93,7 @@ public enum KotoHarnessSettingsPresentation: Sendable {
         case .antigravity: return "agy acp"
         case .codex: return "codex app-server"
         case .claude: return "Agent SDK"
+        case .cursor: return "Cursor SDK"
         case .acp: return "通用 ACP CLI"
         case .unknown(let raw): return raw
         }
@@ -103,6 +104,7 @@ public enum KotoHarnessSettingsPresentation: Sendable {
         case .antigravity: return "antigravity"
         case .codex: return "codex"
         case .claude: return "claude"
+        case .cursor: return "cursor"
         case .acp: return "acp"
         case .unknown(let raw): return raw
         }
@@ -171,6 +173,8 @@ public enum KotoHarnessSettingsPresentation: Sendable {
             return "claude login"
         case (.claude, _):
             return "npm install -g @anthropic-ai/claude-code"
+        case (.cursor, _):
+            return ""
         case (.acp, _):
             return "opencode acp"
         case (.unknown(let raw), _):

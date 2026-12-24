@@ -2,7 +2,13 @@ import type { LocalSnapshot } from "@koto/client-core";
 import type { Device } from "./access.ts";
 import { type SessionItem, sessionKey } from "./session-search.ts";
 
-const toolNames = { codex: "Codex", claude: "Claude", antigravity: "Antigravity", acp: "ACP" };
+const toolNames = {
+  codex: "Codex",
+  claude: "Claude",
+  antigravity: "Antigravity",
+  cursor: "Grok Build",
+  acp: "ACP",
+};
 export type SessionLocation = {
   machineId: string;
   machine: string;

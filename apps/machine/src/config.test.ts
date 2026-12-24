@@ -130,7 +130,7 @@ describe("machine directories, config isolation, and disk guard", () => {
     const reloaded = loadOrCreateMachineConfig(paths.configPath);
     expect(reloaded.harnesses.codex).toEqual(updated.harnesses.codex);
     expect(reloaded.harnesses.acp).toEqual(updated.harnesses.acp);
-    expect(toMachineConfigView(reloaded).harnesses).toHaveLength(4);
+    expect(toMachineConfigView(reloaded).harnesses).toHaveLength(5);
 
     // Empty strings / empty args clear overrides cleanly
     const cleared = applyRpcConfigPatch(paths.configPath, reloaded, {

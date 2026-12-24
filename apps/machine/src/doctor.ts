@@ -117,6 +117,7 @@ function checkDirectoriesAndPermissions(paths: MachinePaths): MachineDoctorCheck
     ["configJson", paths.configPath],
     ["machineId", paths.machineIdPath],
     ["hubCredentials", paths.hubCredentialsPath],
+    ["cursorAuth", paths.cursorAuthPath],
   ];
 
   for (const [label, filePath] of secretFiles) {
@@ -443,7 +444,8 @@ function checkHarnesses(paths: MachinePaths): MachineDoctorCheckResult {
         status: "warn",
         summary: `No enabled Harness is currently ready (${enabledCount} enabled in catalog)`,
         details,
-        remediation: "Install/authenticate at least one Harness CLI (agy, codex, or claude)",
+        remediation:
+          "Install/authenticate at least one Harness (agy, codex, claude, or Grok Build)",
       };
     }
 

@@ -168,7 +168,7 @@ describe("Harness catalog probing, cache degradation, config RPC guardrails, and
     );
     expect(
       harnessCatalogUpdatedPayloadSchema.parse(catalogEvent.payload).catalog.harnesses.length,
-    ).toBe(4);
+    ).toBe(5);
 
     // Graceful degradation: transient failure preserves cached models while surfacing error status
     failAgyProbe = true;
@@ -214,7 +214,7 @@ describe("Harness catalog probing, cache degradation, config RPC guardrails, and
     ).toContain("gpt-6-luna");
 
     const got = harnessCatalogGetResultSchema.parse(await mux2.request("harness.catalog.get", {}));
-    expect(got.catalog.harnesses).toHaveLength(4);
+    expect(got.catalog.harnesses).toHaveLength(5);
   });
 
   it("enforces ADR-0005 security guardrails on machine.config.update while persisting harness config and blocking disabled harnesses", async () => {

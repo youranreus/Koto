@@ -3,6 +3,7 @@ import type {
   ContextCompactionStatus,
   ContextCompactionTrigger,
   HarnessAccountInfo,
+  HarnessAuthSource,
   HarnessCapabilities,
   HarnessId,
   HarnessModelInfo,
@@ -114,6 +115,7 @@ export interface HarnessProbeResult {
   readonly installHint?: string;
   readonly resolvedCliPath?: string;
   readonly version?: string;
+  readonly authSource?: HarnessAuthSource;
   readonly account?: HarnessAccountInfo;
   readonly detectedHomeDir?: string;
   readonly models: readonly HarnessModelInfo[];

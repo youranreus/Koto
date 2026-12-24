@@ -56,6 +56,11 @@ const HARNESS_RUNTIME_META: Readonly<Record<HarnessId, HarnessRuntimeMeta>> = {
     argsPlaceholder: "例如 --no-server",
     argsDescription: "启动会话时传给 agy acp 的额外 CLI 参数",
   },
+  cursor: {
+    cliPlaceholder: "",
+    argsPlaceholder: "",
+    argsDescription: "Grok Build 使用内置 SDK，无需配置 CLI 参数",
+  },
   acp: {
     cliPlaceholder: "例如 /usr/local/bin/cursor-agent",
     argsPlaceholder: "例如 acp",

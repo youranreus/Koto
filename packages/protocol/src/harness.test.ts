@@ -1,8 +1,24 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   buildProtocolJsonSchema,
   codingSessionSchema,
+  HARNESS_AUTH_SOURCES,
+  HARNESS_AUTH_STATUSES,
+  HARNESS_IDS,
   HARNESS_PROBE_STATUSES,
+  harnessAuthCancelParamsSchema,
+  harnessAuthCancelResultSchema,
+  harnessAuthLogoutParamsSchema,
+  harnessAuthLogoutResultSchema,
+  harnessAuthPollParamsSchema,
+  harnessAuthPollResultSchema,
+  harnessAuthSourceSchema,
+  harnessAuthStartParamsSchema,
+  harnessAuthStartResultSchema,
+  harnessAuthStatusSchema,
   harnessCatalogEntrySchema,
   harnessCatalogGetParamsSchema,
   harnessCatalogGetResultSchema,
@@ -12,6 +28,7 @@ import {
   harnessCatalogUpdatedPayloadSchema,
   harnessConfigPatchSchema,
   harnessConfigRecordSchema,
+  harnessIdSchema,
   harnessModelInfoSchema,
   harnessProbeStatusSchema,
   harnessSkillEntrySchema,
@@ -439,6 +456,163 @@ describe("@koto/protocol Harness catalog, local config, and session model/thinki
       "HarnessSkillEntry",
       "HarnessSkillsListParams",
       "HarnessSkillsListResult",
+    ]) {
+      expect(defs[defName], defName).toBeDefined();
+    }
+  });
+
+  it("validates cursor harnessId, capability runtime mode constraints, authSource, and harness.auth.* RPC schemas", () => {
+    expect(HARNESS_IDS).toContain("cursor");
+    expect(harnessIdSchema.parse("cursor")).toBe("cursor");
+    expect(HARNESS_AUTH_SOURCES).toEqual(["api_key", "oauth", "cli"]);
+    expect(harnessAuthSourceSchema.parse("api_key")).toBe("api_key");
+    expect(harnessAuthSourceSchema.parse("oauth")).toBe("oauth");
+    expect(HARNESS_AUTH_STATUSES).toEqual(["pending", "completed", "failed", "cancelled"]);
+    expect(harnessAuthStatusSchema.parse("pending")).toBe("pending");
+
+    const entry = harnessCatalogEntrySchema.parse({
+      harnessId: "cursor",
+      displayName: "Grok Build",
+      enabled: true,
+      status: "ready",
+      version: "1.7.0",
+      authSource: "oauth",
+      account: {
+        email: "dev@example.com",
+        authType: "oauth",
+      },
+      models: [
+        {
+          id: "grok-code",
+          name: "Grok Code",
+          isDefault: true,
+          supportedThinkingLevels: [
+            { value: "low", label: "Low" },
+            { value: "high", label: "High" },
+          ],
+          defaultThinkingLevel: "high",
+        },
+      ],
+      capabilities: {
+        resumeSession: true,
+        loadSession: true,
+        listSessions: false,
+        cancelTurn: true,
+        steerTurn: true,
+        requestPermission: false,
+        thinkingStream: true,
+        planStream: true,
+        diffStream: false,
+        imageInput: true,
+        embeddedContext: true,
+        rewindCheckpoint: false,
+        availableModes: ["auto", "full-access"],
+        supportedRuntimeModes: ["auto", "full-access"],
+        canSwitchRuntimeMode: false,
+        requiresCliPath: false,
+      },
+    });
+    expect(entry.authSource).toBe("oauth");
+    expect(entry.capabilities.supportedRuntimeModes).toEqual(["auto", "full-access"]);
+    expect(entry.capabilities.canSwitchRuntimeMode).toBe(false);
+    expect(entry.capabilities.requiresCliPath).toBe(false);
+
+    expect(harnessAuthStartParamsSchema.parse({ harnessId: "cursor" })).toEqual({
+      harnessId: "cursor",
+    });
+    expect(
+      harnessAuthStartResultSchema.parse({
+        loginId: "login-1",
+        status: "pending",
+        authorizationUrl: "https://cursor.com/loginDeepControl?challenge=abc",
+      }),
+    ).toMatchObject({
+      loginId: "login-1",
+      status: "pending",
+    });
+    expect(harnessAuthPollParamsSchema.parse({ harnessId: "cursor", loginId: "login-1" })).toEqual({
+      harnessId: "cursor",
+      loginId: "login-1",
+    });
+    expect(
+      harnessAuthPollResultSchema.parse({
+        loginId: "login-1",
+        status: "completed",
+        account: { email: "dev@example.com", authType: "oauth" },
+      }),
+    ).toMatchObject({
+      status: "completed",
+    });
+    expect(
+      harnessAuthCancelParamsSchema.parse({ harnessId: "cursor", loginId: "login-1" }),
+    ).toEqual({
+      harnessId: "cursor",
+      loginId: "login-1",
+    });
+    expect(harnessAuthCancelResultSchema.parse({ cancelled: true })).toEqual({ cancelled: true });
+    expect(harnessAuthLogoutParamsSchema.parse({ harnessId: "cursor" })).toEqual({
+      harnessId: "cursor",
+    });
+    expect(harnessAuthLogoutResultSchema.parse({ loggedOut: true })).toEqual({ loggedOut: true });
+
+    const fixturesPath = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      "../fixtures/golden-vectors.json",
+    );
+    const vectors = JSON.parse(readFileSync(fixturesPath, "utf8")) as {
+      harnessAuthVectors: {
+        cursorCatalogEntry: unknown;
+        authStartParams: unknown;
+        authStartResult: unknown;
+        authPollParams: unknown;
+        authPollResult: unknown;
+        authCancelParams: unknown;
+        authCancelResult: unknown;
+        authLogoutParams: unknown;
+        authLogoutResult: unknown;
+      };
+    };
+    expect(harnessCatalogEntrySchema.parse(vectors.harnessAuthVectors.cursorCatalogEntry)).toEqual(
+      vectors.harnessAuthVectors.cursorCatalogEntry,
+    );
+    expect(harnessAuthStartParamsSchema.parse(vectors.harnessAuthVectors.authStartParams)).toEqual(
+      vectors.harnessAuthVectors.authStartParams,
+    );
+    expect(harnessAuthStartResultSchema.parse(vectors.harnessAuthVectors.authStartResult)).toEqual(
+      vectors.harnessAuthVectors.authStartResult,
+    );
+    expect(harnessAuthPollParamsSchema.parse(vectors.harnessAuthVectors.authPollParams)).toEqual(
+      vectors.harnessAuthVectors.authPollParams,
+    );
+    expect(harnessAuthPollResultSchema.parse(vectors.harnessAuthVectors.authPollResult)).toEqual(
+      vectors.harnessAuthVectors.authPollResult,
+    );
+    expect(
+      harnessAuthCancelParamsSchema.parse(vectors.harnessAuthVectors.authCancelParams),
+    ).toEqual(vectors.harnessAuthVectors.authCancelParams);
+    expect(
+      harnessAuthCancelResultSchema.parse(vectors.harnessAuthVectors.authCancelResult),
+    ).toEqual(vectors.harnessAuthVectors.authCancelResult);
+    expect(
+      harnessAuthLogoutParamsSchema.parse(vectors.harnessAuthVectors.authLogoutParams),
+    ).toEqual(vectors.harnessAuthVectors.authLogoutParams);
+    expect(
+      harnessAuthLogoutResultSchema.parse(vectors.harnessAuthVectors.authLogoutResult),
+    ).toEqual(vectors.harnessAuthVectors.authLogoutResult);
+
+    const schema = buildProtocolJsonSchema();
+    const defs = schema.$defs as Record<string, unknown>;
+    for (const defName of [
+      "HarnessAuthSource",
+      "HarnessAuthStatus",
+      "HarnessAuthStartParams",
+      "HarnessAuthStartResult",
+      "HarnessAuthPollParams",
+      "HarnessAuthPollResult",
+      "HarnessAuthCancelParams",
+      "HarnessAuthCancelResult",
+      "HarnessAuthLogoutParams",
+      "HarnessAuthLogoutResult",
     ]) {
       expect(defs[defName], defName).toBeDefined();
     }

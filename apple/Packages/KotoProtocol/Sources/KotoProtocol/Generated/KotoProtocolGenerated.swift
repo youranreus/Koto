@@ -1220,10 +1220,88 @@ public enum KotoHandoffTranscriptRole: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoHarnessAuthSource: Codable, Sendable, Equatable {
+    case apiKey
+    case oauth
+    case cli
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "api_key":
+            self = .apiKey
+        case "oauth":
+            self = .oauth
+        case "cli":
+            self = .cli
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .apiKey:
+            try container.encode("api_key")
+        case .oauth:
+            try container.encode("oauth")
+        case .cli:
+            try container.encode("cli")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoHarnessAuthStatus: Codable, Sendable, Equatable {
+    case pending
+    case completed
+    case failed
+    case cancelled
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "pending":
+            self = .pending
+        case "completed":
+            self = .completed
+        case "failed":
+            self = .failed
+        case "cancelled":
+            self = .cancelled
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .pending:
+            try container.encode("pending")
+        case .completed:
+            try container.encode("completed")
+        case .failed:
+            try container.encode("failed")
+        case .cancelled:
+            try container.encode("cancelled")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoHarnessId: Codable, Sendable, Equatable {
     case antigravity
     case codex
     case claude
+    case cursor
     case acp
     case unknown(String)
 
@@ -1237,6 +1315,8 @@ public enum KotoHarnessId: Codable, Sendable, Equatable {
             self = .codex
         case "claude":
             self = .claude
+        case "cursor":
+            self = .cursor
         case "acp":
             self = .acp
         default:
@@ -1253,6 +1333,8 @@ public enum KotoHarnessId: Codable, Sendable, Equatable {
             try container.encode("codex")
         case .claude:
             try container.encode("claude")
+        case .cursor:
+            try container.encode("cursor")
         case .acp:
             try container.encode("acp")
         case .unknown(let rawValue):
@@ -4868,6 +4950,113 @@ public struct KotoHarnessAccountInfo: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoHarnessAuthCancelParams: Codable, Sendable, Equatable {
+    public let harnessId: KotoHarnessId
+    public let loginId: String?
+
+    public init(
+        harnessId: KotoHarnessId,
+        loginId: String? = nil
+    ) {
+        self.harnessId = harnessId
+        self.loginId = loginId
+    }
+}
+
+public struct KotoHarnessAuthCancelResult: Codable, Sendable, Equatable {
+    public let cancelled: Bool
+
+    public init(
+        cancelled: Bool
+    ) {
+        self.cancelled = cancelled
+    }
+}
+
+public struct KotoHarnessAuthLogoutParams: Codable, Sendable, Equatable {
+    public let harnessId: KotoHarnessId
+
+    public init(
+        harnessId: KotoHarnessId
+    ) {
+        self.harnessId = harnessId
+    }
+}
+
+public struct KotoHarnessAuthLogoutResult: Codable, Sendable, Equatable {
+    public let loggedOut: Bool
+
+    public init(
+        loggedOut: Bool
+    ) {
+        self.loggedOut = loggedOut
+    }
+}
+
+public struct KotoHarnessAuthPollParams: Codable, Sendable, Equatable {
+    public let harnessId: KotoHarnessId
+    public let loginId: String
+
+    public init(
+        harnessId: KotoHarnessId,
+        loginId: String
+    ) {
+        self.harnessId = harnessId
+        self.loginId = loginId
+    }
+}
+
+public struct KotoHarnessAuthPollResult: Codable, Sendable, Equatable {
+    public let loginId: String
+    public let status: KotoHarnessAuthStatus
+    public let authorizationUrl: String?
+    public let account: KotoHarnessAccountInfo?
+    public let error: String?
+
+    public init(
+        loginId: String,
+        status: KotoHarnessAuthStatus,
+        authorizationUrl: String? = nil,
+        account: KotoHarnessAccountInfo? = nil,
+        error: String? = nil
+    ) {
+        self.loginId = loginId
+        self.status = status
+        self.authorizationUrl = authorizationUrl
+        self.account = account
+        self.error = error
+    }
+}
+
+public struct KotoHarnessAuthStartParams: Codable, Sendable, Equatable {
+    public let harnessId: KotoHarnessId
+
+    public init(
+        harnessId: KotoHarnessId
+    ) {
+        self.harnessId = harnessId
+    }
+}
+
+public struct KotoHarnessAuthStartResult: Codable, Sendable, Equatable {
+    public let loginId: String
+    public let status: KotoHarnessAuthStatus
+    public let authorizationUrl: String?
+    public let error: String?
+
+    public init(
+        loginId: String,
+        status: KotoHarnessAuthStatus,
+        authorizationUrl: String? = nil,
+        error: String? = nil
+    ) {
+        self.loginId = loginId
+        self.status = status
+        self.authorizationUrl = authorizationUrl
+        self.error = error
+    }
+}
+
 public struct KotoHarnessCapabilities: Codable, Sendable, Equatable {
     public let resumeSession: Bool
     public let loadSession: Bool
@@ -4882,6 +5071,9 @@ public struct KotoHarnessCapabilities: Codable, Sendable, Equatable {
     public let embeddedContext: Bool
     public let rewindCheckpoint: Bool
     public let availableModes: [String]?
+    public let supportedRuntimeModes: [KotoRuntimeMode]?
+    public let canSwitchRuntimeMode: Bool?
+    public let requiresCliPath: Bool?
     public let slashCommands: [String]?
     public let systemPromptAppend: Bool?
 
@@ -4899,6 +5091,9 @@ public struct KotoHarnessCapabilities: Codable, Sendable, Equatable {
         embeddedContext: Bool,
         rewindCheckpoint: Bool,
         availableModes: [String]? = nil,
+        supportedRuntimeModes: [KotoRuntimeMode]? = nil,
+        canSwitchRuntimeMode: Bool? = nil,
+        requiresCliPath: Bool? = nil,
         slashCommands: [String]? = nil,
         systemPromptAppend: Bool? = nil
     ) {
@@ -4915,6 +5110,9 @@ public struct KotoHarnessCapabilities: Codable, Sendable, Equatable {
         self.embeddedContext = embeddedContext
         self.rewindCheckpoint = rewindCheckpoint
         self.availableModes = availableModes
+        self.supportedRuntimeModes = supportedRuntimeModes
+        self.canSwitchRuntimeMode = canSwitchRuntimeMode
+        self.requiresCliPath = requiresCliPath
         self.slashCommands = slashCommands
         self.systemPromptAppend = systemPromptAppend
     }
@@ -4934,6 +5132,7 @@ public struct KotoHarnessCatalogEntry: Codable, Sendable, Equatable {
     public let homeDir: String?
     public let detectedHomeDir: String?
     public let version: String?
+    public let authSource: KotoHarnessAuthSource?
     public let account: KotoHarnessAccountInfo?
     public let defaultModel: String?
     public let defaultThinkingLevel: String?
@@ -4960,6 +5159,7 @@ public struct KotoHarnessCatalogEntry: Codable, Sendable, Equatable {
         homeDir: String? = nil,
         detectedHomeDir: String? = nil,
         version: String? = nil,
+        authSource: KotoHarnessAuthSource? = nil,
         account: KotoHarnessAccountInfo? = nil,
         defaultModel: String? = nil,
         defaultThinkingLevel: String? = nil,
@@ -4985,6 +5185,7 @@ public struct KotoHarnessCatalogEntry: Codable, Sendable, Equatable {
         self.homeDir = homeDir
         self.detectedHomeDir = detectedHomeDir
         self.version = version
+        self.authSource = authSource
         self.account = account
         self.defaultModel = defaultModel
         self.defaultThinkingLevel = defaultThinkingLevel

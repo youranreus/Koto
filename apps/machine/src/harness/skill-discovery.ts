@@ -432,6 +432,8 @@ export class HarnessSkillDiscoveryService {
         return this.discoverAcpSkills(cwd);
       case "codex":
         return this.discoverCodexSkills(cwd);
+      case "cursor":
+        return [];
     }
   }
 

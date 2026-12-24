@@ -126,6 +126,53 @@ export {
   deriveCodexPolicy,
 } from "./harness/codex-adapter.ts";
 export {
+  CURSOR_SUPPORTED_RUNTIME_MODES,
+  CursorHarnessAdapter,
+  type CursorHarnessAdapterOptions,
+  createDefaultCursorCapabilities,
+} from "./harness/cursor-adapter.ts";
+export {
+  CursorAuthError,
+  CursorAuthManager,
+  type CursorAuthManagerOptions,
+  type CursorLoginFn,
+  DEFAULT_CURSOR_API_KEY_NAME,
+  DEFAULT_CURSOR_AUTH_TIMEOUT_MS,
+  DEFAULT_CURSOR_AUTH_URL_WAIT_MS,
+} from "./harness/cursor-auth.ts";
+export {
+  CURSOR_CATALOG_TIMEOUT_MS,
+  CURSOR_MODEL_CACHE_TTL_MS,
+  CursorCatalogClient,
+  type CursorCatalogClientOptions,
+  CursorCatalogError,
+  type CursorCatalogProbeOutcome,
+  type CursorCatalogSnapshot,
+  DEFAULT_CURSOR_BACKEND_URL,
+  getBundledCursorSdkVersion,
+  normalizeCursorBackendUrl,
+  type ProbeCursorCatalogOptions,
+  probeCursorCatalog,
+} from "./harness/cursor-catalog.ts";
+export {
+  CursorFileCredentialStore,
+  type CursorFileCredentialStoreOptions,
+  hasCursorApiKeyOverride,
+  isCursorCredentialExpired,
+  parseCursorCredentials,
+  type ResolveCursorCredentialOptions,
+  type ResolvedCursorCredential,
+  resolveCursorApiKeyOverride,
+  resolveCursorCredential,
+} from "./harness/cursor-credentials.ts";
+export {
+  buildCursorHarnessModels,
+  cursorParameterPriority,
+  findCursorSdkModel,
+  resolveCursorContextWindowTokens,
+  resolveCursorModelSelection,
+} from "./harness/cursor-model.ts";
+export {
   type CodexSkillsLister,
   DEFAULT_CLAUDE_MANAGED_SKILL_DIRS,
   DEFAULT_SKILL_CACHE_TTL_MS,

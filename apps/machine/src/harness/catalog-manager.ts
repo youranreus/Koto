@@ -23,6 +23,7 @@ const HARNESS_DISPLAY_NAMES: Readonly<Record<HarnessId, string>> = {
   antigravity: "Antigravity",
   codex: "Codex",
   claude: "Claude Code",
+  cursor: "Grok Build",
   acp: "Custom ACP",
 };
 
@@ -547,6 +548,11 @@ export class HarnessCatalogManager {
         : previous?.version !== undefined && canRetainCachedModels
           ? { version: previous.version }
           : {}),
+      ...(result.authSource !== undefined
+        ? { authSource: result.authSource }
+        : previous?.authSource !== undefined && canRetainCachedModels
+          ? { authSource: previous.authSource }
+          : {}),
       ...(result.account !== undefined
         ? { account: result.account }
         : previous?.account !== undefined && canRetainCachedModels
@@ -612,6 +618,9 @@ export class HarnessCatalogManager {
     }
     if (entry.version !== undefined) {
       next.version = entry.version;
+    }
+    if (entry.authSource !== undefined) {
+      next.authSource = entry.authSource;
     }
     if (entry.account !== undefined) {
       next.account = entry.account;

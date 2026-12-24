@@ -8,6 +8,14 @@ import {
   type EventFrame,
   ephemeralFrameSchema,
   type HarnessId,
+  harnessAuthCancelParamsSchema,
+  harnessAuthCancelResultSchema,
+  harnessAuthLogoutParamsSchema,
+  harnessAuthLogoutResultSchema,
+  harnessAuthPollParamsSchema,
+  harnessAuthPollResultSchema,
+  harnessAuthStartParamsSchema,
+  harnessAuthStartResultSchema,
   harnessCatalogGetParamsSchema,
   harnessCatalogGetResultSchema,
   harnessCatalogRefreshParamsSchema,
@@ -166,6 +174,11 @@ import {
 } from "./harness/claude-adapter.ts";
 import { CodexHarnessAdapter, type CodexHarnessAdapterOptions } from "./harness/codex-adapter.ts";
 import {
+  CursorHarnessAdapter,
+  type CursorHarnessAdapterOptions,
+} from "./harness/cursor-adapter.ts";
+import { CursorAuthError } from "./harness/cursor-auth.ts";
+import {
   type HarnessSkillDiscoveryOptions,
   HarnessSkillDiscoveryService,
 } from "./harness/skill-discovery.ts";
@@ -206,6 +219,7 @@ export const MACHINE_DAEMON_CAPABILITIES = [
   "acp",
   "codex",
   "claude",
+  "cursor",
   "harness-catalog",
   "handoff",
   "runtime-requests",
@@ -238,6 +252,7 @@ export interface MachineDaemonOptions {
   readonly acpOptions?: Omit<AcpHarnessAdapterOptions, "getEnv">;
   readonly codexOptions?: Omit<CodexHarnessAdapterOptions, "getEnv">;
   readonly claudeOptions?: Omit<ClaudeHarnessAdapterOptions, "getEnv">;
+  readonly cursorOptions?: Omit<CursorHarnessAdapterOptions, "getEnv" | "authPath">;
   readonly harnessAdapters?: ReadonlyMap<HarnessId, HarnessAdapter>;
   readonly autoProbeHarnessesOnStart?: boolean;
   readonly harnessProbeTimeoutMs?: number;
@@ -320,6 +335,7 @@ export class MachineDaemon {
   private worktrees: WorktreeManager | null = null;
   private gitDiff: GitDiffManager | null = null;
   private harnessCatalog: HarnessCatalogManager | null = null;
+  private harnessAdapters: Map<HarnessId, HarnessAdapter> | null = null;
   private skillDiscovery: HarnessSkillDiscoveryService | null = null;
   private sessions: SessionManager | null = null;
   private ptyManager: PtyManager | null = null;
@@ -1017,6 +1033,28 @@ export class MachineDaemon {
           }),
         );
       }
+      if (!adapters.has("cursor")) {
+        adapters.set(
+          "cursor",
+          new CursorHarnessAdapter({
+            ...this.options.cursorOptions,
+            authPath: this.paths.cursorAuthPath,
+            getEnv: () => this.getChildProcessEnv(),
+            ...(this.options.cursorOptions?.onAuthChanged === undefined
+              ? {
+                  onAuthChanged: async () => {
+                    await this.harnessCatalog?.refreshCatalog(["cursor"]);
+                  },
+                }
+              : {}),
+            ...(this.options.cursorOptions?.diskSpaceCheck === undefined &&
+            diskSpaceCheck !== undefined
+              ? { diskSpaceCheck }
+              : {}),
+          }),
+        );
+      }
+      this.harnessAdapters = adapters;
 
       const codexAdapter = adapters.get("codex");
       this.skillDiscovery = new HarnessSkillDiscoveryService({
@@ -1486,6 +1524,7 @@ export class MachineDaemon {
       this.harnessCatalog.stop();
       this.harnessCatalog = null;
     }
+    this.harnessAdapters = null;
 
     if (this.server !== null) {
       const server = this.server;
@@ -2122,6 +2161,106 @@ export class MachineDaemon {
             );
           }
           return (await this.skillDiscovery.listSkills(parsed.data)) as unknown as JsonObject;
+        }
+
+        case "harness.auth.start": {
+          const parsed = harnessAuthStartParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          const adapter = this.harnessAdapters?.get(parsed.data.harnessId);
+          if (!(adapter instanceof CursorHarnessAdapter)) {
+            throw new KotoTransportError(
+              createKotoError(
+                "invalid_request",
+                `Harness "${parsed.data.harnessId}" does not support browser OAuth login`,
+                false,
+              ),
+            );
+          }
+          try {
+            const result = await adapter.startAuth();
+            return harnessAuthStartResultSchema.parse(result) as unknown as JsonObject;
+          } catch (err) {
+            if (err instanceof CursorAuthError) {
+              throw new KotoTransportError(createKotoError(err.code, err.message, false));
+            }
+            throw err;
+          }
+        }
+
+        case "harness.auth.poll": {
+          const parsed = harnessAuthPollParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          const adapter = this.harnessAdapters?.get(parsed.data.harnessId);
+          if (!(adapter instanceof CursorHarnessAdapter)) {
+            throw new KotoTransportError(
+              createKotoError(
+                "invalid_request",
+                `Harness "${parsed.data.harnessId}" does not support browser OAuth login`,
+                false,
+              ),
+            );
+          }
+          return harnessAuthPollResultSchema.parse(
+            adapter.pollAuth(parsed.data.loginId),
+          ) as unknown as JsonObject;
+        }
+
+        case "harness.auth.cancel": {
+          const parsed = harnessAuthCancelParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          const adapter = this.harnessAdapters?.get(parsed.data.harnessId);
+          if (!(adapter instanceof CursorHarnessAdapter)) {
+            throw new KotoTransportError(
+              createKotoError(
+                "invalid_request",
+                `Harness "${parsed.data.harnessId}" does not support browser OAuth login`,
+                false,
+              ),
+            );
+          }
+          return harnessAuthCancelResultSchema.parse(
+            adapter.cancelAuth(parsed.data.loginId),
+          ) as unknown as JsonObject;
+        }
+
+        case "harness.auth.logout": {
+          const parsed = harnessAuthLogoutParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          const adapter = this.harnessAdapters?.get(parsed.data.harnessId);
+          if (!(adapter instanceof CursorHarnessAdapter)) {
+            throw new KotoTransportError(
+              createKotoError(
+                "invalid_request",
+                `Harness "${parsed.data.harnessId}" does not support browser OAuth logout`,
+                false,
+              ),
+            );
+          }
+          try {
+            const result = await adapter.logoutAuth();
+            return harnessAuthLogoutResultSchema.parse(result) as unknown as JsonObject;
+          } catch (err) {
+            if (err instanceof CursorAuthError) {
+              throw new KotoTransportError(createKotoError(err.code, err.message, false));
+            }
+            throw err;
+          }
         }
 
         case "machine.directory.snapshot": {

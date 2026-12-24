@@ -67,6 +67,18 @@ private struct GoldenVectorsFile: Decodable {
         let clearedPayload: KotoJSONValue
     }
 
+    struct HarnessAuthVectors: Decodable {
+        let cursorCatalogEntry: KotoJSONValue
+        let authStartParams: KotoJSONValue
+        let authStartResult: KotoJSONValue
+        let authPollParams: KotoJSONValue
+        let authPollResult: KotoJSONValue
+        let authCancelParams: KotoJSONValue
+        let authCancelResult: KotoJSONValue
+        let authLogoutParams: KotoJSONValue
+        let authLogoutResult: KotoJSONValue
+    }
+
     let frames: [FrameVector]
     let errors: [ErrorVector]
     let unknownEnumVectors: [UnknownEnumVector]
@@ -77,6 +89,7 @@ private struct GoldenVectorsFile: Decodable {
     let sessionRichEvents: SessionRichEventsVectors
     let dispatchVectors: DispatchVectors
     let panicVectors: PanicVectors
+    let harnessAuthVectors: HarnessAuthVectors
 }
 
 private func findFixtureURL(startingAt filePath: String) throws -> URL {
@@ -1325,4 +1338,75 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
         #expect(reply == .status(status))
         #expect(try JSONEncoder().encode(reply) == data)
     }
+}
+
+@Test func cursorHarnessAndHarnessAuthGoldenVectorsRoundTripLosslessly() throws {
+    let vectors = try loadGoldenVectors()
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+
+    #expect(try decoder.decode(KotoHarnessId.self, from: Data(#""cursor""#.utf8)) == .cursor)
+    #expect(try decoder.decode(KotoHarnessAuthSource.self, from: Data(#""api_key""#.utf8)) == .apiKey)
+    #expect(try decoder.decode(KotoHarnessAuthSource.self, from: Data(#""future""#.utf8)) == .unknown("future"))
+    #expect(try decoder.decode(KotoHarnessAuthStatus.self, from: Data(#""pending""#.utf8)) == .pending)
+    #expect(try decoder.decode(KotoHarnessAuthStatus.self, from: Data(#""future""#.utf8)) == .unknown("future"))
+
+    let entry = try decoder.decode(
+        KotoHarnessCatalogEntry.self,
+        from: try encoder.encode(vectors.harnessAuthVectors.cursorCatalogEntry)
+    )
+    #expect(try reencodeAsJSONValue(entry) == vectors.harnessAuthVectors.cursorCatalogEntry)
+    #expect(entry.harnessId == .cursor)
+    #expect(entry.authSource == .oauth)
+    #expect(entry.capabilities.supportedRuntimeModes == [.auto, .fullAccess])
+    #expect(entry.capabilities.canSwitchRuntimeMode == false)
+    #expect(entry.capabilities.requiresCliPath == false)
+
+    let startParams = try decoder.decode(
+        KotoHarnessAuthStartParams.self,
+        from: try encoder.encode(vectors.harnessAuthVectors.authStartParams)
+    )
+    #expect(try reencodeAsJSONValue(startParams) == vectors.harnessAuthVectors.authStartParams)
+
+    let startResult = try decoder.decode(
+        KotoHarnessAuthStartResult.self,
+        from: try encoder.encode(vectors.harnessAuthVectors.authStartResult)
+    )
+    #expect(try reencodeAsJSONValue(startResult) == vectors.harnessAuthVectors.authStartResult)
+
+    let pollParams = try decoder.decode(
+        KotoHarnessAuthPollParams.self,
+        from: try encoder.encode(vectors.harnessAuthVectors.authPollParams)
+    )
+    #expect(try reencodeAsJSONValue(pollParams) == vectors.harnessAuthVectors.authPollParams)
+
+    let pollResult = try decoder.decode(
+        KotoHarnessAuthPollResult.self,
+        from: try encoder.encode(vectors.harnessAuthVectors.authPollResult)
+    )
+    #expect(try reencodeAsJSONValue(pollResult) == vectors.harnessAuthVectors.authPollResult)
+
+    let cancelParams = try decoder.decode(
+        KotoHarnessAuthCancelParams.self,
+        from: try encoder.encode(vectors.harnessAuthVectors.authCancelParams)
+    )
+    #expect(try reencodeAsJSONValue(cancelParams) == vectors.harnessAuthVectors.authCancelParams)
+
+    let cancelResult = try decoder.decode(
+        KotoHarnessAuthCancelResult.self,
+        from: try encoder.encode(vectors.harnessAuthVectors.authCancelResult)
+    )
+    #expect(try reencodeAsJSONValue(cancelResult) == vectors.harnessAuthVectors.authCancelResult)
+
+    let logoutParams = try decoder.decode(
+        KotoHarnessAuthLogoutParams.self,
+        from: try encoder.encode(vectors.harnessAuthVectors.authLogoutParams)
+    )
+    #expect(try reencodeAsJSONValue(logoutParams) == vectors.harnessAuthVectors.authLogoutParams)
+
+    let logoutResult = try decoder.decode(
+        KotoHarnessAuthLogoutResult.self,
+        from: try encoder.encode(vectors.harnessAuthVectors.authLogoutResult)
+    )
+    #expect(try reencodeAsJSONValue(logoutResult) == vectors.harnessAuthVectors.authLogoutResult)
 }

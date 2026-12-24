@@ -2021,6 +2021,165 @@
       },
       "type": "object"
     },
+    "HarnessAuthCancelParams": {
+      "$id": "#/$defs/HarnessAuthCancelParams",
+      "additionalProperties": false,
+      "properties": {
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "loginId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "harnessId"
+      ],
+      "type": "object"
+    },
+    "HarnessAuthCancelResult": {
+      "$id": "#/$defs/HarnessAuthCancelResult",
+      "additionalProperties": false,
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "type": "object"
+    },
+    "HarnessAuthLogoutParams": {
+      "$id": "#/$defs/HarnessAuthLogoutParams",
+      "additionalProperties": false,
+      "properties": {
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        }
+      },
+      "required": [
+        "harnessId"
+      ],
+      "type": "object"
+    },
+    "HarnessAuthLogoutResult": {
+      "$id": "#/$defs/HarnessAuthLogoutResult",
+      "additionalProperties": false,
+      "properties": {
+        "loggedOut": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "loggedOut"
+      ],
+      "type": "object"
+    },
+    "HarnessAuthPollParams": {
+      "$id": "#/$defs/HarnessAuthPollParams",
+      "additionalProperties": false,
+      "properties": {
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "loginId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "harnessId",
+        "loginId"
+      ],
+      "type": "object"
+    },
+    "HarnessAuthPollResult": {
+      "$id": "#/$defs/HarnessAuthPollResult",
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "$ref": "#/$defs/HarnessAccountInfo"
+        },
+        "authorizationUrl": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "loginId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/HarnessAuthStatus"
+        }
+      },
+      "required": [
+        "loginId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "HarnessAuthSource": {
+      "$id": "#/$defs/HarnessAuthSource",
+      "enum": [
+        "api_key",
+        "oauth",
+        "cli"
+      ],
+      "type": "string"
+    },
+    "HarnessAuthStartParams": {
+      "$id": "#/$defs/HarnessAuthStartParams",
+      "additionalProperties": false,
+      "properties": {
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        }
+      },
+      "required": [
+        "harnessId"
+      ],
+      "type": "object"
+    },
+    "HarnessAuthStartResult": {
+      "$id": "#/$defs/HarnessAuthStartResult",
+      "additionalProperties": false,
+      "properties": {
+        "authorizationUrl": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "loginId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/HarnessAuthStatus"
+        }
+      },
+      "required": [
+        "loginId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "HarnessAuthStatus": {
+      "$id": "#/$defs/HarnessAuthStatus",
+      "enum": [
+        "pending",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "type": "string"
+    },
     "HarnessCapabilities": {
       "$id": "#/$defs/HarnessCapabilities",
       "additionalProperties": false,
@@ -2031,6 +2190,9 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "canSwitchRuntimeMode": {
+          "type": "boolean"
         },
         "cancelTurn": {
           "type": "boolean"
@@ -2056,6 +2218,9 @@
         "requestPermission": {
           "type": "boolean"
         },
+        "requiresCliPath": {
+          "type": "boolean"
+        },
         "resumeSession": {
           "type": "boolean"
         },
@@ -2071,6 +2236,12 @@
         },
         "steerTurn": {
           "type": "boolean"
+        },
+        "supportedRuntimeModes": {
+          "items": {
+            "$ref": "#/$defs/RuntimeMode"
+          },
+          "type": "array"
         },
         "systemPromptAppend": {
           "type": "boolean"
@@ -2101,6 +2272,9 @@
       "properties": {
         "account": {
           "$ref": "#/$defs/HarnessAccountInfo"
+        },
+        "authSource": {
+          "$ref": "#/$defs/HarnessAuthSource"
         },
         "capabilities": {
           "$ref": "#/$defs/HarnessCapabilities"
@@ -2472,6 +2646,7 @@
         "antigravity",
         "codex",
         "claude",
+        "cursor",
         "acp"
       ],
       "type": "string"

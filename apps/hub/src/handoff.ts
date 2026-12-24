@@ -55,6 +55,8 @@ function harnessDisplayName(harnessId: HarnessId): string {
       return "Codex";
     case "claude":
       return "Claude Code";
+    case "cursor":
+      return "Grok Build";
     case "acp":
       return "ACP";
   }

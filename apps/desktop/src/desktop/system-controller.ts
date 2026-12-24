@@ -46,6 +46,7 @@ export const HARNESS_TERMINAL_ACTIONS: Record<
       shortLabel: "登录",
     },
   ],
+  cursor: [],
   acp: [
     {
       intent: { kind: "terminal", harness: "acp", action: "start" },

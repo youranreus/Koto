@@ -260,6 +260,7 @@ const terminalActions: Record<HarnessId, Extract<SystemIntent, { kind: "terminal
     { kind: "terminal", harness: "antigravity", action: "check" },
     { kind: "terminal", harness: "antigravity", action: "login" },
   ],
+  cursor: [],
   acp: [{ kind: "terminal", harness: "acp", action: "start" }],
 };
 const actionNames = { install: "安装", login: "登录", check: "检查版本", start: "启动" };
@@ -321,7 +322,13 @@ function ToolForm({
   const levels = model?.levels ?? [];
   const label =
     tool?.name ??
-    { codex: "Codex", claude: "Claude", antigravity: "Antigravity", acp: "ACP" }[harnessId];
+    {
+      codex: "Codex",
+      claude: "Claude",
+      antigravity: "Antigravity",
+      cursor: "Grok Build",
+      acp: "ACP",
+    }[harnessId];
   return (
     <fieldset disabled={pending} onChange={() => report(undefined)}>
       <section>

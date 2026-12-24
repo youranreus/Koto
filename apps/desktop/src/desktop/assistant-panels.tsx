@@ -32,6 +32,7 @@ const DISPATCH_TOOLS: Record<HandoffHarness, string> = {
   codex: "Codex",
   claude: "Claude",
   antigravity: "Antigravity",
+  cursor: "Grok Build",
   acp: "ACP",
 };
 

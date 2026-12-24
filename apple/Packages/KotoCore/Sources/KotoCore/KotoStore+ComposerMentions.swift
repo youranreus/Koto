@@ -22,6 +22,8 @@ internal struct HarnessSkillCacheKey: Hashable, Sendable {
             return "codex"
         case .claude:
             return "claude"
+        case .cursor:
+            return "cursor"
         case .acp:
             return "acp"
         case .unknown(let raw):

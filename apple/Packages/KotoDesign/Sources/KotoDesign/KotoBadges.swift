@@ -55,6 +55,12 @@ public struct KotoHarnessDescriptor: Sendable, Equatable {
                 brandAssetName: "harness-claude",
                 usesTemplateRendering: false
             )
+        case .cursor:
+            return KotoHarnessDescriptor(
+                icon: .cpu,
+                displayName: "Grok Build",
+                tintHex: 0x111827
+            )
         case .acp:
             return KotoHarnessDescriptor(
                 icon: .cpu,

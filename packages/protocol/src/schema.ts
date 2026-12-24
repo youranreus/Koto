@@ -101,6 +101,16 @@ import {
 } from "./frames.ts";
 import {
   harnessAccountInfoSchema,
+  harnessAuthCancelParamsSchema,
+  harnessAuthCancelResultSchema,
+  harnessAuthLogoutParamsSchema,
+  harnessAuthLogoutResultSchema,
+  harnessAuthPollParamsSchema,
+  harnessAuthPollResultSchema,
+  harnessAuthSourceSchema,
+  harnessAuthStartParamsSchema,
+  harnessAuthStartResultSchema,
+  harnessAuthStatusSchema,
   harnessCapabilitiesSchema,
   harnessCatalogEntrySchema,
   harnessCatalogGetParamsSchema,
@@ -551,6 +561,16 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(interactionModeSchema, { id: "InteractionMode" });
   registry.add(harnessIdSchema, { id: "HarnessId" });
   registry.add(harnessProbeStatusSchema, { id: "HarnessProbeStatus" });
+  registry.add(harnessAuthSourceSchema, { id: "HarnessAuthSource" });
+  registry.add(harnessAuthStatusSchema, { id: "HarnessAuthStatus" });
+  registry.add(harnessAuthStartParamsSchema, { id: "HarnessAuthStartParams" });
+  registry.add(harnessAuthStartResultSchema, { id: "HarnessAuthStartResult" });
+  registry.add(harnessAuthPollParamsSchema, { id: "HarnessAuthPollParams" });
+  registry.add(harnessAuthPollResultSchema, { id: "HarnessAuthPollResult" });
+  registry.add(harnessAuthCancelParamsSchema, { id: "HarnessAuthCancelParams" });
+  registry.add(harnessAuthCancelResultSchema, { id: "HarnessAuthCancelResult" });
+  registry.add(harnessAuthLogoutParamsSchema, { id: "HarnessAuthLogoutParams" });
+  registry.add(harnessAuthLogoutResultSchema, { id: "HarnessAuthLogoutResult" });
   registry.add(harnessThinkingOptionSchema, { id: "HarnessThinkingOption" });
   registry.add(harnessModelInfoSchema, { id: "HarnessModelInfo" });
   registry.add(harnessAccountInfoSchema, { id: "HarnessAccountInfo" });

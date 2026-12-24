@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HARNESS_IDS, type HarnessId, harnessIdSchema } from "./enums.ts";
+import { HARNESS_IDS, type HarnessId, harnessIdSchema, runtimeModeSchema } from "./enums.ts";
 
 export { HARNESS_IDS, type HarnessId, harnessIdSchema };
 
@@ -16,6 +16,14 @@ export const HARNESS_PROBE_STATUSES = [
 export const harnessProbeStatusSchema = z.enum(HARNESS_PROBE_STATUSES);
 export type HarnessProbeStatus = z.infer<typeof harnessProbeStatusSchema>;
 
+export const HARNESS_AUTH_SOURCES = ["api_key", "oauth", "cli"] as const;
+export const harnessAuthSourceSchema = z.enum(HARNESS_AUTH_SOURCES);
+export type HarnessAuthSource = z.infer<typeof harnessAuthSourceSchema>;
+
+export const HARNESS_AUTH_STATUSES = ["pending", "completed", "failed", "cancelled"] as const;
+export const harnessAuthStatusSchema = z.enum(HARNESS_AUTH_STATUSES);
+export type HarnessAuthStatus = z.infer<typeof harnessAuthStatusSchema>;
+
 export const harnessCapabilitiesSchema = z.object({
   resumeSession: z.boolean(),
   loadSession: z.boolean(),
@@ -30,6 +38,9 @@ export const harnessCapabilitiesSchema = z.object({
   embeddedContext: z.boolean(),
   rewindCheckpoint: z.boolean(),
   availableModes: z.array(nonEmptyString).optional(),
+  supportedRuntimeModes: z.array(runtimeModeSchema).optional(),
+  canSwitchRuntimeMode: z.boolean().optional(),
+  requiresCliPath: z.boolean().optional(),
   slashCommands: z.array(nonEmptyString).optional(),
   systemPromptAppend: z.boolean().optional(),
 });
@@ -111,6 +122,7 @@ export const harnessCatalogEntrySchema = z.object({
   homeDir: nonEmptyString.optional(),
   detectedHomeDir: nonEmptyString.optional(),
   version: nonEmptyString.optional(),
+  authSource: harnessAuthSourceSchema.optional(),
   account: harnessAccountInfoSchema.optional(),
   defaultModel: nonEmptyString.optional(),
   defaultThinkingLevel: nonEmptyString.optional(),
@@ -210,3 +222,52 @@ export const subscriptionUsageSchema = z.object({
   updatedAt: nonNegativeInt.optional(),
 });
 export type SubscriptionUsage = z.infer<typeof subscriptionUsageSchema>;
+
+export const harnessAuthStartParamsSchema = z.object({
+  harnessId: harnessIdSchema,
+});
+export type HarnessAuthStartParams = z.infer<typeof harnessAuthStartParamsSchema>;
+
+export const harnessAuthStartResultSchema = z.object({
+  loginId: nonEmptyString,
+  status: harnessAuthStatusSchema,
+  authorizationUrl: nonEmptyString.optional(),
+  error: z.string().optional(),
+});
+export type HarnessAuthStartResult = z.infer<typeof harnessAuthStartResultSchema>;
+
+export const harnessAuthPollParamsSchema = z.object({
+  harnessId: harnessIdSchema,
+  loginId: nonEmptyString,
+});
+export type HarnessAuthPollParams = z.infer<typeof harnessAuthPollParamsSchema>;
+
+export const harnessAuthPollResultSchema = z.object({
+  loginId: nonEmptyString,
+  status: harnessAuthStatusSchema,
+  authorizationUrl: nonEmptyString.optional(),
+  account: harnessAccountInfoSchema.optional(),
+  error: z.string().optional(),
+});
+export type HarnessAuthPollResult = z.infer<typeof harnessAuthPollResultSchema>;
+
+export const harnessAuthCancelParamsSchema = z.object({
+  harnessId: harnessIdSchema,
+  loginId: nonEmptyString.optional(),
+});
+export type HarnessAuthCancelParams = z.infer<typeof harnessAuthCancelParamsSchema>;
+
+export const harnessAuthCancelResultSchema = z.object({
+  cancelled: z.boolean(),
+});
+export type HarnessAuthCancelResult = z.infer<typeof harnessAuthCancelResultSchema>;
+
+export const harnessAuthLogoutParamsSchema = z.object({
+  harnessId: harnessIdSchema,
+});
+export type HarnessAuthLogoutParams = z.infer<typeof harnessAuthLogoutParamsSchema>;
+
+export const harnessAuthLogoutResultSchema = z.object({
+  loggedOut: z.boolean(),
+});
+export type HarnessAuthLogoutResult = z.infer<typeof harnessAuthLogoutResultSchema>;
