@@ -200,10 +200,6 @@ nav {
 .history {
   overflow-x: hidden;
 }
-.history[data-lock-overflow="true"],
-.historyDockList[data-lock-overflow="true"] {
-  overflow: hidden;
-}
 .history section {
   display: flex;
   flex-direction: column;
@@ -294,9 +290,6 @@ nav {
 }
 .historyDockListSettled {
   max-height: 42vh;
-}
-.sessionRowMotion {
-  width: 100%;
 }
 
 .sessionRow {

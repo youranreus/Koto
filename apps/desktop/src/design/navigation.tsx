@@ -1,6 +1,5 @@
 import { Button, ContextMenu, Icon, MachineIcon } from "@koto/design";
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { AssistantAvatar } from "../desktop/assistant-avatar.tsx";
 import { HarnessMark } from "./harness-meta.tsx";
 import type { Session } from "./scenes.ts";
@@ -30,27 +29,6 @@ function writeStoredUnreadIds(ids: ReadonlySet<string>): void {
   }
 }
 
-function lockOverflowIfNotScrollable(container: HTMLElement | null): boolean {
-  if (!container) return false;
-  const style = getComputedStyle(container);
-  const paddingY =
-    (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
-  const gap = Number.parseFloat(style.rowGap || style.gap) || 0;
-  let naturalHeight = paddingY;
-  const children = Array.from(container.children) as HTMLElement[];
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i];
-    if (!child) continue;
-    naturalHeight += child.offsetHeight;
-    if (i > 0) naturalHeight += gap;
-  }
-  if (naturalHeight <= container.clientHeight + 1) {
-    container.dataset.lockOverflow = "true";
-    return true;
-  }
-  return false;
-}
-
 function formatWorkingElapsed(elapsedMs: number): string {
   const seconds = Math.max(1, Math.floor(Math.max(0, elapsedMs) / 1000));
   if (seconds < 60) return `工作中 ${seconds} 秒`;
@@ -59,14 +37,6 @@ function formatWorkingElapsed(elapsedMs: number): string {
   const hours = Math.floor(minutes / 60);
   return `工作中 ${hours} 小时`;
 }
-
-const ROW_TRANSITION = {
-  layout: { type: "spring" as const, stiffness: 460, damping: 38, mass: 0.9 },
-  opacity: { duration: 0.16, ease: "easeOut" as const },
-  y: { duration: 0.2, ease: [0.22, 1, 0.36, 1] as const },
-};
-
-const INSTANT_TRANSITION = { duration: 0.01 };
 
 export function Navigation({
   sessions,
@@ -135,16 +105,9 @@ export function Navigation({
   const startingInlineRenameRef = useRef(false);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
-  const transitionDirRef = useRef(new Map<string, "down" | "up">());
   const runningSinceRef = useRef(new Map<string, number>());
   const prevRunningIdsRef = useRef<Set<string> | null>(null);
-  const prevGroupMapRef = useRef<Map<string, string> | null>(null);
-  const historyScrollRef = useRef<HTMLDivElement | null>(null);
-  const workingListRef = useRef<HTMLDivElement | null>(null);
-  const settledListRef = useRef<HTMLDivElement | null>(null);
-  const overflowUnlockTimerRef = useRef<number | undefined>(undefined);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const reducedMotion = useReducedMotion();
 
   // Sessions needing approval, answer, or intervention always belong to "需要关注"
   // even while their turn is actively waiting on user input.
@@ -152,31 +115,6 @@ export function Navigation({
   const activeRows = sessions.filter((s) => s.group === "进行中" && !s.running);
   const workingRows = sessions.filter((s) => s.group === "进行中" && s.running);
   const settledRows = sessions.filter((s) => s.group === "已完成");
-
-  const lockScrollbarsDuringGlide = useCallback(() => {
-    if (reducedMotion) return;
-    const lockedHistory = lockOverflowIfNotScrollable(historyScrollRef.current);
-    const lockedWorking = lockOverflowIfNotScrollable(workingListRef.current);
-    const lockedSettled = lockOverflowIfNotScrollable(settledListRef.current);
-    if (!lockedHistory && !lockedWorking && !lockedSettled) return;
-    if (overflowUnlockTimerRef.current !== undefined) {
-      window.clearTimeout(overflowUnlockTimerRef.current);
-    }
-    overflowUnlockTimerRef.current = window.setTimeout(() => {
-      overflowUnlockTimerRef.current = undefined;
-      for (const el of [historyScrollRef.current, workingListRef.current, settledListRef.current]) {
-        if (el) delete el.dataset.lockOverflow;
-      }
-    }, 380);
-  }, [reducedMotion]);
-
-  useEffect(() => {
-    return () => {
-      if (overflowUnlockTimerRef.current !== undefined) {
-        window.clearTimeout(overflowUnlockTimerRef.current);
-      }
-    };
-  }, []);
 
   // Track read/unread completion state when a generating session finishes and returns
   // to the upper list. A session finishing while inactive or while the window is unfocused
@@ -260,28 +198,6 @@ export function Navigation({
     };
   }, [active, activeIsUnread, markSessionRead]);
 
-  // Prevent transient scrollbars (and the resulting width jump) whenever any row moves
-  // between sidebar groups and Motion applies a large temporary translateY projection.
-  useLayoutEffect(() => {
-    const nextMap = new Map<string, string>();
-    for (const s of sessions) {
-      const bucket = s.group === "已完成" ? "settled" : s.running ? "working" : s.group;
-      nextMap.set(s.id, bucket);
-    }
-    const prevMap = prevGroupMapRef.current;
-    prevGroupMapRef.current = nextMap;
-    if (!prevMap) return;
-    let moved = false;
-    for (const [id, bucket] of nextMap) {
-      const prevBucket = prevMap.get(id);
-      if (prevBucket !== undefined && prevBucket !== bucket) {
-        moved = true;
-        break;
-      }
-    }
-    if (moved) lockScrollbarsDuringGlide();
-  }, [sessions, lockScrollbarsDuringGlide]);
-
   // Keep a stable start timestamp for each working session so intermediate activity updates
   // never reset the elapsed timer, and tick once per second only while sessions are working.
   const workingIds = new Set(workingRows.map((s) => s.id));
@@ -326,8 +242,6 @@ export function Navigation({
     event.stopPropagation();
     event.currentTarget.blur();
     lastPointerRef.current = { x: event.clientX, y: event.clientY };
-    transitionDirRef.current.set(id, action === "settle" ? "down" : "up");
-    lockScrollbarsDuringGlide();
     setSuppressHover(true);
     onToggleStatus?.(id, action);
   };
@@ -408,8 +322,6 @@ export function Navigation({
     const runningSince = s.running ? (runningSinceRef.current.get(s.id) ?? nowMs) : undefined;
     const isUnreadCompleted =
       !s.running && !isSettled && (s.syncedUnread ?? unreadCompletedIds.has(s.id));
-    const dir = transitionDirRef.current.get(s.id);
-    const exitY = dir === "up" ? -24 : 28;
 
     const rowBody = (
       <>
@@ -549,8 +461,6 @@ export function Navigation({
               disabled={actionBlocked}
               onSelect={() => {
                 if (!actionBlocked) {
-                  transitionDirRef.current.set(s.id, action === "settle" ? "down" : "up");
-                  lockScrollbarsDuringGlide();
                   setSuppressHover(true);
                   lastPointerRef.current = null;
                   onToggleStatus?.(s.id, action);
@@ -596,29 +506,7 @@ export function Navigation({
       rowInner
     );
 
-    return (
-      <motion.div
-        key={s.id}
-        layout={reducedMotion ? false : "position"}
-        {...(reducedMotion ? {} : { layoutId: `session-row-${s.id}` })}
-        initial={false}
-        animate={{ opacity: 1, y: 0 }}
-        exit={
-          reducedMotion
-            ? { opacity: 0 }
-            : {
-                opacity: 0,
-                y: exitY,
-                pointerEvents: "none",
-                transition: { duration: 0.18, ease: [0.4, 0, 1, 1] },
-              }
-        }
-        transition={reducedMotion ? INSTANT_TRANSITION : ROW_TRANSITION}
-        className="sessionRowMotion"
-      >
-        {rowNode}
-      </motion.div>
-    );
+    return <Fragment key={s.id}>{rowNode}</Fragment>;
   };
 
   return (
@@ -686,126 +574,95 @@ export function Navigation({
         )}
       </button>
 
-      <LayoutGroup id="session-sidebar">
-        <div
-          className="historyContainer"
-          data-suppress-hover={suppressHover ? "true" : undefined}
-          onPointerMove={handleContainerPointerMove}
-          onPointerLeave={() => {
-            setSuppressHover(false);
-            lastPointerRef.current = null;
-          }}
-        >
-          <div className="history koto-scroll-area" ref={historyScrollRef}>
-            {attentionRows.length > 0 && (
-              <section data-session-group="需要关注">
-                <h4 className="historyGroupHead">
-                  <span>需要关注</span>
-                  <span className="historyGroupCount">{attentionRows.length}</span>
-                </h4>
-                <div className="historyGroupList">
-                  <AnimatePresence initial={false} mode="popLayout">
-                    {attentionRows.map((s) => renderSessionRow(s))}
-                  </AnimatePresence>
-                </div>
-              </section>
-            )}
-            {activeRows.length > 0 && (
-              <section data-session-group="进行中">
-                <h4 className="historyGroupHead">
-                  <span>进行中</span>
-                  <span className="historyGroupCount">{activeRows.length}</span>
-                </h4>
-                <div className="historyGroupList">
-                  <AnimatePresence initial={false} mode="popLayout">
-                    {activeRows.map((s) => renderSessionRow(s))}
-                  </AnimatePresence>
-                </div>
-              </section>
-            )}
-            {!sessions.length && (
-              <div className="empty">
-                <Icon name="messages" size="xl" />
-                还没有会话
-                <Button size="sm" disabled={connected?.busy} onClick={create}>
-                  新建会话
-                </Button>
+      <div
+        className="historyContainer"
+        data-suppress-hover={suppressHover ? "true" : undefined}
+        onPointerMove={handleContainerPointerMove}
+        onPointerLeave={() => {
+          setSuppressHover(false);
+          lastPointerRef.current = null;
+        }}
+      >
+        <div className="history koto-scroll-area">
+          {attentionRows.length > 0 && (
+            <section data-session-group="需要关注">
+              <h4 className="historyGroupHead">
+                <span>需要关注</span>
+                <span className="historyGroupCount">{attentionRows.length}</span>
+              </h4>
+              <div className="historyGroupList">
+                {attentionRows.map((s) => renderSessionRow(s))}
               </div>
-            )}
-          </div>
-
-          {(workingRows.length > 0 || settledRows.length > 0) && (
-            <div className="historyDock">
-              {workingRows.length > 0 && (
-                <section className="historyDockGroup" data-session-group="工作中">
-                  <button
-                    type="button"
-                    className="historyDockToggle"
-                    aria-expanded={workingExpanded}
-                    onClick={() => setWorkingExpanded((v) => !v)}
-                  >
-                    <span className="historyDockTitle">工作中</span>
-                    <span className="historyDockMeta">
-                      <motion.span
-                        key={workingRows.length}
-                        initial={reducedMotion ? false : { y: -4, opacity: 0.45 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        transition={{ duration: 0.16, ease: "easeOut" }}
-                        className="historyGroupCount"
-                      >
-                        {workingRows.length}
-                      </motion.span>
-                      <Icon name={workingExpanded ? "chevron-down" : "chevron-right"} size="xs" />
-                    </span>
-                  </button>
-                  {visibleWorkingRows.length > 0 && (
-                    <div className="historyDockList koto-scroll-area" ref={workingListRef}>
-                      <AnimatePresence initial={false} mode="popLayout">
-                        {visibleWorkingRows.map((s) => renderSessionRow(s))}
-                      </AnimatePresence>
-                    </div>
-                  )}
-                </section>
-              )}
-
-              {settledRows.length > 0 && (
-                <section className="historyDockGroup" data-session-group="已完成">
-                  <button
-                    type="button"
-                    className="historyDockToggle"
-                    aria-expanded={settledExpanded}
-                    onClick={() => setSettledExpanded((v) => !v)}
-                  >
-                    <span className="historyDockTitle">已完成</span>
-                    <span className="historyDockMeta">
-                      <motion.span
-                        key={settledRows.length}
-                        initial={reducedMotion ? false : { y: -4, opacity: 0.45 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        transition={{ duration: 0.16, ease: "easeOut" }}
-                        className="historyGroupCount"
-                      >
-                        {settledRows.length}
-                      </motion.span>
-                      <Icon name={settledExpanded ? "chevron-down" : "chevron-right"} size="xs" />
-                    </span>
-                  </button>
-                  {visibleSettledRows.length > 0 && (
-                    <div
-                      className="historyDockList historyDockListSettled koto-scroll-area"
-                      ref={settledListRef}
-                    >
-                      <AnimatePresence initial={false} mode="popLayout">
-                        {visibleSettledRows.map((s) => renderSessionRow(s, true))}
-                      </AnimatePresence>
-                    </div>
-                  )}
-                </section>
-              )}
+            </section>
+          )}
+          {activeRows.length > 0 && (
+            <section data-session-group="进行中">
+              <h4 className="historyGroupHead">
+                <span>进行中</span>
+                <span className="historyGroupCount">{activeRows.length}</span>
+              </h4>
+              <div className="historyGroupList">{activeRows.map((s) => renderSessionRow(s))}</div>
+            </section>
+          )}
+          {!sessions.length && (
+            <div className="empty">
+              <Icon name="messages" size="xl" />
+              还没有会话
+              <Button size="sm" disabled={connected?.busy} onClick={create}>
+                新建会话
+              </Button>
             </div>
           )}
         </div>
-      </LayoutGroup>
+
+        {(workingRows.length > 0 || settledRows.length > 0) && (
+          <div className="historyDock">
+            {workingRows.length > 0 && (
+              <section className="historyDockGroup" data-session-group="工作中">
+                <button
+                  type="button"
+                  className="historyDockToggle"
+                  aria-expanded={workingExpanded}
+                  onClick={() => setWorkingExpanded((v) => !v)}
+                >
+                  <span className="historyDockTitle">工作中</span>
+                  <span className="historyDockMeta">
+                    <span className="historyGroupCount">{workingRows.length}</span>
+                    <Icon name={workingExpanded ? "chevron-down" : "chevron-right"} size="xs" />
+                  </span>
+                </button>
+                {visibleWorkingRows.length > 0 && (
+                  <div className="historyDockList koto-scroll-area">
+                    {visibleWorkingRows.map((s) => renderSessionRow(s))}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {settledRows.length > 0 && (
+              <section className="historyDockGroup" data-session-group="已完成">
+                <button
+                  type="button"
+                  className="historyDockToggle"
+                  aria-expanded={settledExpanded}
+                  onClick={() => setSettledExpanded((v) => !v)}
+                >
+                  <span className="historyDockTitle">已完成</span>
+                  <span className="historyDockMeta">
+                    <span className="historyGroupCount">{settledRows.length}</span>
+                    <Icon name={settledExpanded ? "chevron-down" : "chevron-right"} size="xs" />
+                  </span>
+                </button>
+                {visibleSettledRows.length > 0 && (
+                  <div className="historyDockList historyDockListSettled koto-scroll-area">
+                    {visibleSettledRows.map((s) => renderSessionRow(s, true))}
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+        )}
+      </div>
 
       <footer>
         <div className="row">
