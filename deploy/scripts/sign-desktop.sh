@@ -56,12 +56,16 @@ chmod 0644 "$plist"
 plutil -lint "$plist"
 
 # Seal leaf binaries before their containers. Preserve already signed vendor
-# executables (e.g. Claude) after strict verification.
+# executables (e.g. Claude, Cursor) after strict verification; sign any
+# unsigned or ad-hoc Mach-O executables so notarization cannot fail.
 while IFS= read -r -d '' file; do
   case "$file" in
     *.node|*.so|*.dylib) sign "$file" ;;
     *) if file -b "$file" | grep -q 'Mach-O'; then
-         codesign --verify --strict "$file"
+         if ! codesign --verify --strict "$file" 2>/dev/null ||
+            codesign -dv "$file" 2>&1 | grep -q 'Signature=adhoc'; then
+           sign "$file"
+         fi
        fi ;;
   esac
 done < <(find "$machine/app" -type f \( -perm +111 -o -name '*.node' -o -name '*.so' -o -name '*.dylib' \) -print0)

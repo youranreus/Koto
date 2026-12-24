@@ -92,7 +92,8 @@ function formatCursorThinkingOption(
     const lower = value.toLowerCase();
     return {
       value,
-      label: lower === "true" ? "On" : lower === "false" ? "Off" : formatThinkingLevelLabel(value),
+      label:
+        lower === "true" ? "开启" : lower === "false" ? "关闭" : formatThinkingLevelLabel(value),
     };
   }
   return {

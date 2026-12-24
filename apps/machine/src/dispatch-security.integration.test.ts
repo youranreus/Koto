@@ -1354,7 +1354,35 @@ describe("Machine independent localCeiling validator, policy tightening, red-lin
         isKotoTransportError(err) &&
         err.kotoError.code === "forbidden" &&
         (err.kotoError.details as { reason?: string } | undefined)?.reason ===
-          "mind_max_runtime_mode_exceeded",
+          "mind_max_runtime_mode_exceeded" &&
+        err.kotoError.message.includes("需审批") &&
+        !err.kotoError.message.includes("approval-required"),
+    );
+
+    // 6. User session.create on cursor when machine ceiling is below auto returns unified Chinese ceiling copy
+    const lowUserEnv = await startMachineWithConfig(
+      {
+        localCeiling: "approve-required",
+        maxRuntimeMode: "approval-required",
+        mindMaxRuntimeMode: "approval-required",
+      },
+      { harnessAdapters: withCursorAdapters() },
+    );
+
+    await expect(
+      lowUserEnv.remoteHubMux.request(
+        "session.create",
+        {
+          projectId: lowUserEnv.projectId,
+          harnessId: "cursor",
+        },
+        { clientActionId: "act-cursor-user-low-ceiling" },
+      ),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        isKotoTransportError(err) &&
+        err.kotoError.code === "invalid_request" &&
+        err.kotoError.message === "当前设备或项目的权限上限低于自动执行，无法使用 Grok Build",
     );
 
     const tightAudit = readAllAuditEntries(tightEnv.daemon.paths.auditDir);

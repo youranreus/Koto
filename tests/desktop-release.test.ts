@@ -79,3 +79,58 @@ test.each(["source", "signed"])(
     expect(signatures.every((line) => line.includes("/dist/KotoMac.app"))).toBe(true);
   },
 );
+
+test("build-machine-payload keeps platform optionalDependencies and sign-desktop signs unsigned/ad-hoc Mach-O binaries while preserving vendor-signed ones", () => {
+  const buildScript = readFileSync("deploy/scripts/build-machine-payload.sh", "utf8");
+  expect(buildScript).toContain(
+    "pnpm install --frozen-lockfile --prod --ignore-scripts --filter @koto/machine...",
+  );
+  expect(buildScript).not.toContain("--no-optional");
+
+  const { root, run } = fixture();
+  const putBin = (rel: string) => {
+    const file = join(root, rel);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "macho-stub", { mode: 0o755 });
+  };
+  // 1. Vendor-signed binary (e.g. cursorsandbox / claude)
+  putBin("payload/app/node_modules/@cursor/sdk-darwin-arm64/bin/cursorsandbox");
+  // 2. Ad-hoc signed Mach-O executable
+  putBin("payload/app/node_modules/@cursor/sdk-darwin-arm64/bin/adhoc-helper");
+  // 3. Unsigned Mach-O executable
+  putBin("payload/app/node_modules/@cursor/sdk-darwin-arm64/bin/unsigned-helper");
+  // 4. Native .node addon
+  putBin("payload/app/node_modules/@cursor/sdk-darwin-arm64/vendor/tree-sitter/binding.node");
+
+  // Override `file` and `codesign` stubs to simulate Mach-O binaries with different signature states
+  writeFileSync(
+    join(root, "tools/file"),
+    `#!/bin/bash
+case "$2" in
+  *cursorsandbox|*adhoc-helper|*unsigned-helper|*binding.node) echo "Mach-O 64-bit executable arm64" ;;
+  *) echo "POSIX shell script text executable" ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(root, "tools/codesign"),
+    `#!/bin/bash
+echo "codesign $*" >> "$LOG"
+case "$*" in
+  *--verify*unsigned-helper*) exit 1 ;;
+  *-dv*adhoc-helper*) echo "Signature=adhoc"; exit 0 ;;
+  *) echo "Identifier=test"; exit 0 ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+
+  const log = run("payload");
+  const signedLines = log.filter((line) => line.startsWith("codesign --force"));
+
+  expect(signedLines.some((l) => l.endsWith("/bin/cursorsandbox"))).toBe(false);
+  expect(signedLines.some((l) => l.endsWith("/bin/adhoc-helper"))).toBe(true);
+  expect(signedLines.some((l) => l.endsWith("/bin/unsigned-helper"))).toBe(true);
+  expect(signedLines.some((l) => l.endsWith("/vendor/tree-sitter/binding.node"))).toBe(true);
+});

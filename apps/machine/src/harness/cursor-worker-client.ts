@@ -37,6 +37,7 @@ export interface CursorWorkerOpenInput {
   readonly operation: "create" | "resume";
   readonly agentId?: string;
   readonly storeCwd?: string;
+  readonly backendUrl?: string;
   readonly options: CursorWorkerAgentOptions;
 }
 
@@ -51,7 +52,6 @@ export interface CursorWorkerTextGenerateInput {
   readonly apiKey: string;
   readonly model: ModelSelection;
   readonly cwd: string;
-  readonly stateRoot?: string;
   readonly backendUrl?: string;
 }
 
@@ -78,6 +78,7 @@ export type CursorWorkerRequest =
       readonly operation: "create" | "resume";
       readonly agentId?: string;
       readonly storeCwd?: string;
+      readonly backendUrl?: string;
       readonly options: CursorWorkerAgentOptions;
     }
   | {
@@ -126,7 +127,6 @@ export type CursorWorkerRequest =
       readonly apiKey: string;
       readonly model: ModelSelection;
       readonly cwd: string;
-      readonly stateRoot?: string;
       readonly backendUrl?: string;
     }
   | {
@@ -342,29 +342,6 @@ export function isCursorModelUnavailableError(cause: unknown): boolean {
       name === "ConfigurationError" &&
       typeof message === "string" &&
       message.startsWith("Cannot use this model:")
-    ) {
-      return true;
-    }
-    current = Reflect.get(current, "cause");
-  }
-  return false;
-}
-
-const CURSOR_USAGE_LIMIT_CODE =
-  /^(?:resource_exhausted|rate_limited(?:_changeable)?|\w*_usage_limit|\w*_rate_limit(?:_exceeded)?)$/i;
-
-export function isCursorUsageLimitError(cause: unknown): boolean {
-  const seen = new Set<unknown>();
-  let current: unknown = cause;
-  while (typeof current === "object" && current !== null && !seen.has(current)) {
-    seen.add(current);
-    const name = Reflect.get(current, "name");
-    const status = Reflect.get(current, "status");
-    const code = Reflect.get(current, "code");
-    if (
-      name === "RateLimitError" ||
-      status === 429 ||
-      (typeof code === "string" && CURSOR_USAGE_LIMIT_CODE.test(code))
     ) {
       return true;
     }
@@ -633,6 +610,7 @@ export class ProcessCursorWorkerClient implements CursorWorkerClient {
       operation: input.operation,
       ...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
       ...(input.storeCwd !== undefined ? { storeCwd: input.storeCwd } : {}),
+      ...(input.backendUrl !== undefined ? { backendUrl: input.backendUrl } : {}),
       options: input.options,
     });
     return { sessionId: id, agentId: result.agentId };
@@ -810,7 +788,6 @@ export class ProcessCursorWorkerClient implements CursorWorkerClient {
         apiKey: input.apiKey,
         model: input.model,
         cwd: input.cwd,
-        ...(input.stateRoot !== undefined ? { stateRoot: input.stateRoot } : {}),
         ...(input.backendUrl !== undefined ? { backendUrl: input.backendUrl } : {}),
       });
     } finally {

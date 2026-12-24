@@ -411,6 +411,140 @@ describe("Cursor worker isolation, guards, store ref-counting, prewarm & crash h
     expect(configuredHttp1).toBeNull();
   });
 
+  it("prewarms sandbox before textGenerate creates an unsandboxed agent and propagates non-default backendUrl before SDK load", async () => {
+    const prevBackendUrl = process.env.CURSOR_BACKEND_URL;
+    delete process.env.CURSOR_BACKEND_URL;
+
+    try {
+      const order: string[] = [];
+      let envDuringSdkLoad: string | undefined;
+
+      const runtime = createCursorWorkerRuntime({
+        useHttp1ForAgent: false,
+        loadSdk: async () => {
+          order.push("loadSdk");
+          envDuringSdkLoad = process.env.CURSOR_BACKEND_URL;
+          return {
+            Cursor: { configure() {} },
+            Agent: {
+              async create() {
+                order.push("agentCreate");
+                return {
+                  agentId: "agent-tg",
+                  async send() {
+                    return {
+                      id: "run-tg",
+                      agentId: "agent-tg",
+                      async wait(): Promise<RunResult> {
+                        return { id: "run-tg", status: "finished", result: "short title" };
+                      },
+                      async cancel() {},
+                    };
+                  },
+                  close() {},
+                };
+              },
+            },
+            createAgentPlatform: async () => ({
+              async prewarmLocalWorkspace(opts: {
+                local?: { sandboxOptions?: { enabled: boolean } };
+              }) {
+                expect(opts.local?.sandboxOptions?.enabled).toBe(true);
+                order.push("prewarm");
+                return async () => {};
+              },
+            }),
+          } as never;
+        },
+      });
+
+      const frames: unknown[] = [];
+      await runtime.handleRequest(
+        {
+          id: 1,
+          type: "textGenerate",
+          prompt: "Title?",
+          apiKey: "key-custom",
+          model: { id: "default" },
+          cwd: "/repo/tg",
+          backendUrl: "https://enterprise.cursor.internal",
+        },
+        (msg) => frames.push(msg),
+      );
+
+      expect(envDuringSdkLoad).toBe("https://enterprise.cursor.internal");
+      expect(order).toEqual(["loadSdk", "prewarm", "agentCreate"]);
+      expect(frames[0]).toMatchObject({
+        type: "response",
+        id: 1,
+        ok: true,
+        result: { status: "finished", result: "short title" },
+      });
+
+      await runtime.closeAll();
+
+      // Default backendUrl must NOT overwrite CURSOR_BACKEND_URL when opening a session
+      delete process.env.CURSOR_BACKEND_URL;
+      let envOnDefaultOpen: string | undefined = "sentinel";
+      const defaultRuntime = createCursorWorkerRuntime({
+        useHttp1ForAgent: false,
+        loadSdk: async () => {
+          envOnDefaultOpen = process.env.CURSOR_BACKEND_URL;
+          return {
+            Cursor: { configure() {} },
+            Agent: {
+              async create() {
+                return { agentId: "agent-default", close() {} };
+              },
+            },
+            createAgentPlatform: async () => ({
+              async prewarmLocalWorkspace() {
+                return async () => {};
+              },
+            }),
+          } as never;
+        },
+        loadSqlite: async () =>
+          ({
+            SqliteLocalAgentStore: {
+              async open() {
+                return {
+                  agents: {},
+                  runs: {},
+                  checkpoints: {},
+                  runEvents: {},
+                  async dispose() {},
+                };
+              },
+            },
+          }) as never,
+      });
+
+      await defaultRuntime.handleRequest(
+        {
+          id: 2,
+          type: "open",
+          operation: "create",
+          backendUrl: "https://api.cursor.com",
+          options: {
+            apiKey: "key-default",
+            model: { id: "default" },
+            local: { cwd: "/repo/default", sandboxOptions: { enabled: true } },
+          },
+        } as never,
+        () => {},
+      );
+      expect(envOnDefaultOpen).toBeUndefined();
+      await defaultRuntime.closeAll();
+    } finally {
+      if (prevBackendUrl === undefined) {
+        delete process.env.CURSOR_BACKEND_URL;
+      } else {
+        process.env.CURSOR_BACKEND_URL = prevBackendUrl;
+      }
+    }
+  });
+
   it("isolates stdout pollution and propagates subprocess crash as HarnessProcessCrashError with clean respawn", async () => {
     const dir = makeTempDir("cursor-proc-worker-");
     const scriptPath = join(dir, "mock-worker.mjs");

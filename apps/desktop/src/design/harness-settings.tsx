@@ -11,6 +11,7 @@ import {
 } from "../settings-access.ts";
 import type { SystemIntent } from "../system-types.ts";
 import { HARNESS_ORDER, HarnessMark, toolForHarnessId } from "./harness-meta.tsx";
+import { useHarnessOAuth } from "./use-harness-oauth.ts";
 
 export type HarnessCatalogViewItem = LocalView["harnesses"][number];
 
@@ -376,11 +377,23 @@ function HarnessDetailSection({
   const [newModelId, setNewModelId] = useState("");
   const [newModelName, setNewModelName] = useState("");
   const [probing, setProbing] = useState(false);
-  const [authPending, setAuthPending] = useState(false);
-  const [authLogin, setAuthLogin] = useState<
-    { readonly loginId: string; readonly authorizationUrl?: string | undefined } | undefined
-  >(undefined);
-  const pollInflightRef = useRef(false);
+
+  const {
+    authLogin,
+    authPending,
+    authError,
+    start: handleStartOAuth,
+    cancel: handleCancelOAuth,
+    logout: handleLogoutOAuth,
+  } = useHarnessOAuth({
+    harnessId,
+    connected,
+    disabled: isApiKeyOverride,
+    onAuth: onHarnessAuth,
+    onCompleted: onRefreshAfterAuth,
+    onLoggedOut: onRefreshAfterAuth,
+    onToast,
+  });
 
   // Optimistic local state for instantaneous toggles & default selection without disabling controls.
   // Each override stores the server baseline it was applied against, so it expires automatically
@@ -488,114 +501,6 @@ function HarnessDetailSection({
         harnessId,
       } satisfies HarnessAuthSettingsRequest)
     : undefined;
-
-  useEffect(() => {
-    if (!authLogin || !onHarnessAuth || !connected) return;
-    let active = true;
-    const poll = async () => {
-      if (!active || pollInflightRef.current) return;
-      pollInflightRef.current = true;
-      try {
-        const res = await onHarnessAuth({
-          action: "poll",
-          harnessId,
-          loginId: authLogin.loginId,
-        });
-        if (!active || !res || !("authPoll" in res)) return;
-        const { status } = res.authPoll;
-        if (status === "completed") {
-          setAuthLogin(undefined);
-          onRefreshAfterAuth?.();
-          onToast?.({ message: "已登录 Grok Build" });
-        } else if (status === "failed") {
-          setAuthLogin(undefined);
-          onToast?.({ message: "Grok Build 登录失败，请稍后重试", tone: "danger" });
-        } else if (status === "cancelled") {
-          setAuthLogin(undefined);
-          onToast?.({ message: "已取消登录" });
-        }
-      } catch {
-        // Keep polling while user completes browser login; explicit cancel stops it.
-      } finally {
-        pollInflightRef.current = false;
-      }
-    };
-    const timer = window.setInterval(() => {
-      void poll();
-    }, 1500);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [authLogin, connected, harnessId, onHarnessAuth, onRefreshAfterAuth, onToast]);
-
-  async function handleStartOAuth() {
-    if (authDisconnected || authPending || !onHarnessAuth || isApiKeyOverride) return;
-    setAuthPending(true);
-    try {
-      const res = await onHarnessAuth({ action: "start", harnessId });
-      if (!res || !("authStart" in res)) {
-        onToast?.({ message: "无法启动 Grok Build 登录，请稍后重试", tone: "danger" });
-        return;
-      }
-      const { loginId, status, authorizationUrl, browserOpened, browserWarning } = res.authStart;
-      if (status === "completed") {
-        setAuthLogin(undefined);
-        onRefreshAfterAuth?.();
-        onToast?.({ message: "已登录 Grok Build" });
-      } else if (status === "failed") {
-        setAuthLogin(undefined);
-        onToast?.({ message: "无法启动 Grok Build 登录，请稍后重试", tone: "danger" });
-      } else if (status === "cancelled") {
-        setAuthLogin(undefined);
-        onToast?.({ message: "已取消登录" });
-      } else {
-        setAuthLogin({ loginId, authorizationUrl });
-        if (browserWarning) {
-          onToast?.({ message: browserWarning });
-        } else if (browserOpened) {
-          onToast?.({ message: "已在浏览器中打开 Grok Build 登录页" });
-        } else if (authorizationUrl) {
-          onToast?.({ message: "请点击「打开登录页」完成浏览器授权" });
-        }
-      }
-    } catch {
-      onToast?.({ message: "无法启动 Grok Build 登录，请检查设备连接后重试", tone: "danger" });
-    } finally {
-      setAuthPending(false);
-    }
-  }
-
-  async function handleCancelOAuth() {
-    if (authDisconnected || !onHarnessAuth || !authLogin) return;
-    const loginId = authLogin.loginId;
-    setAuthLogin(undefined);
-    try {
-      await onHarnessAuth({ action: "cancel", harnessId, loginId });
-      onToast?.({ message: "已取消登录" });
-    } catch {
-      onToast?.({ message: "已停止等待登录" });
-    }
-  }
-
-  async function handleLogoutOAuth() {
-    if (authDisconnected || authPending || !onHarnessAuth || isApiKeyOverride) return;
-    setAuthPending(true);
-    try {
-      const res = await onHarnessAuth({ action: "logout", harnessId });
-      if (res && "authLogout" in res) {
-        setAuthLogin(undefined);
-        onRefreshAfterAuth?.();
-        onToast?.({ message: "已退出 Grok Build 登录" });
-      } else {
-        onToast?.({ message: "退出登录失败，请稍后重试", tone: "danger" });
-      }
-    } catch {
-      onToast?.({ message: "退出登录失败，请检查设备连接后重试", tone: "danger" });
-    } finally {
-      setAuthPending(false);
-    }
-  }
 
   async function commitPatch(
     patch: HarnessConfigPatch,
@@ -889,6 +794,14 @@ function HarnessDetailSection({
                 正在等待浏览器完成授权…
               </small>
             )}
+            {authError &&
+              !authLogin &&
+              !isOAuthAuthenticated &&
+              authError !== harness.statusMessage && (
+                <small role="alert" data-cursor-auth-error="true">
+                  {authError}
+                </small>
+              )}
             {remote && (
               <small>
                 当前正在查看远程设备，可在此管理 Grok Build 登录，其余配置请在对应本机修改
@@ -1137,7 +1050,7 @@ function HarnessDetailSection({
             <span>自定义变量</span>
             <small>
               {harnessId === "cursor"
-                ? "启动 Grok Build 时注入的环境变量（例如 CURSOR_API_KEY、CURSOR_API_ENDPOINT）"
+                ? "启动 Grok Build 时注入的环境变量（例如 CURSOR_API_KEY、CURSOR_BACKEND_URL）"
                 : "启动此智能体时注入的 API Key、基础 URL 与其他 CLI 环境变量"}
             </small>
           </div>

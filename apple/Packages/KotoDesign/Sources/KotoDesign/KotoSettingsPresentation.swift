@@ -238,7 +238,7 @@ public enum KotoHarnessSettingsPresentation: Sendable {
             ? trimmed!
             : KotoHarnessDescriptor.descriptor(for: harnessId).displayName
         let minLabel = KotoStrategyPolicy.displayName(for: minimumMode)
-        return "当前设备或项目权限上限低于「\(minLabel)」，无法使用 \(resolvedName)"
+        return "当前设备或项目的权限上限低于\(minLabel)，无法使用 \(resolvedName)"
     }
 
     public static func defaultCommandHint(

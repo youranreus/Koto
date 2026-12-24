@@ -267,6 +267,15 @@ export interface CursorWorkerRuntime {
   closeAll(): Promise<void>;
 }
 
+const DEFAULT_CURSOR_BACKEND_URLS = new Set(["https://api.cursor.com", "https://api2.cursor.sh"]);
+
+function applyCustomCursorBackendUrl(backendUrl: string | undefined): void {
+  const normalized = backendUrl?.trim().replace(/\/+$/, "");
+  if (normalized && !DEFAULT_CURSOR_BACKEND_URLS.has(normalized)) {
+    process.env.CURSOR_BACKEND_URL = normalized;
+  }
+}
+
 /**
  * Pure RPC runtime executed inside the dedicated Cursor Node worker process
  * (and directly unit-testable with injected SDK/SQLite modules).
@@ -475,6 +484,7 @@ export function createCursorWorkerRuntime(deps: CursorWorkerRuntimeDeps = {}): C
           let storeWorkspace: string | undefined;
           let storeLease: WorkspaceStoreLease | undefined;
           try {
+            applyCustomCursorBackendUrl(req.backendUrl);
             const sdk = await getSdk();
             if (req.options.local?.sandboxOptions?.enabled === false) {
               await prewarmSandboxOnce(req.options);
@@ -809,11 +819,9 @@ export function createCursorWorkerRuntime(deps: CursorWorkerRuntimeDeps = {}): C
           textGenerations.set(req.id, controller);
           let agent: SDKAgent | undefined;
           try {
+            applyCustomCursorBackendUrl(req.backendUrl);
             const sdk = await getSdk();
-            if (req.backendUrl !== undefined && req.backendUrl.trim().length > 0) {
-              process.env.CURSOR_BACKEND_URL = req.backendUrl.trim();
-            }
-            agent = await sdk.Agent.create({
+            const agentOptions: AgentOptions = {
               apiKey: req.apiKey,
               model: req.model,
               tools: [],
@@ -823,7 +831,9 @@ export function createCursorWorkerRuntime(deps: CursorWorkerRuntimeDeps = {}): C
                 settingSources: [],
                 sandboxOptions: { enabled: false },
               },
-            });
+            };
+            await prewarmSandboxOnce(agentOptions);
+            agent = await sdk.Agent.create(agentOptions);
             const run = await agent.send(req.prompt, { signal: controller.signal });
             const result: RunResult = await run.wait();
             emit({ type: "response", id: req.id, ok: true, result });

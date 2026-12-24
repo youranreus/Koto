@@ -673,7 +673,7 @@ export class SessionManager {
         createKotoError(
           "invalid_request",
           session.harnessId === "cursor"
-            ? "Grok Build 仅支持「自动执行」和「完全访问」权限，当前权限或安全上限不满足要求，请调整权限上限或更换智能体"
+            ? "当前设备或项目的权限上限低于自动执行，无法使用 Grok Build"
             : "当前版本不支持所选权限或交互模式，请更换选项或升级后重试",
           false,
         ),

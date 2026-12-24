@@ -235,16 +235,6 @@ extension KotoStrategyPolicy {
         }
     }
 
-    public static func displayName(for mode: KotoRuntimeMode) -> String {
-        switch mode {
-        case .approvalRequired: return "需审批"
-        case .autoAcceptEdits: return "自动改文件"
-        case .auto: return "自动执行"
-        case .fullAccess: return "完全访问"
-        case .unknown(let raw): return raw
-        }
-    }
-
     public static func shortDescription(for mode: KotoRuntimeMode) -> String {
         switch mode {
         case .approvalRequired: return "高危工具与命令逐项确认"

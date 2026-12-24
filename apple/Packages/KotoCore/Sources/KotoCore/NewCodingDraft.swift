@@ -266,15 +266,8 @@ extension NewCodingDraft {
                 for: target.harness,
                 capabilities: agent.capabilities
             ) ?? .auto
-            let minLabel: String
-            switch minMode {
-            case .approvalRequired: minLabel = "需审批"
-            case .autoAcceptEdits: minLabel = "自动改文件"
-            case .auto: minLabel = "自动执行"
-            case .fullAccess: minLabel = "完全访问"
-            case .unknown(let raw): minLabel = raw
-            }
-            return "当前设备或项目权限上限低于「\(minLabel)」，无法使用 \(agent.displayName)"
+            let minLabel = KotoStrategyPolicy.displayName(for: minMode)
+            return "当前设备或项目的权限上限低于\(minLabel)，无法使用 \(agent.displayName)"
         }
         if !allowed.contains(mode) { return "请重新选择执行权限" }
         if let id = model, !agent.models.isEmpty, !agent.models.contains(where: { $0.id == id }) {

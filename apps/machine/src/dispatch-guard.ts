@@ -16,6 +16,7 @@ import {
 import { createKotoError, KotoTransportError } from "@koto/transport";
 import type { AppendOnlyAuditLogger } from "./audit-logger.ts";
 import type { MachineConfig } from "./config.ts";
+import { formatRuntimeModeZh } from "./harness/shared.ts";
 import type { MachinePanicLockFile } from "./panic-lock.ts";
 import type { MachineStore } from "./store.ts";
 
@@ -772,7 +773,7 @@ export class MachineDispatchGuard {
       deny(
         "mind_max_runtime_mode_exceeded",
         input.harnessId === "cursor" && input.requestedRuntimeMode === undefined
-          ? `Grok Build 至少需要「自动执行」权限，但当前助理权限上限为 "${policy.effectiveMindMaxRuntimeMode}"，无法派发`
+          ? `Grok Build 至少需要「自动执行」权限，但当前助理权限上限为「${formatRuntimeModeZh(policy.effectiveMindMaxRuntimeMode)}」，无法派发`
           : `Mind requested runtimeMode "${effectiveRequestedRuntimeMode}" exceeds hard mindMaxRuntimeMode ceiling "${policy.effectiveMindMaxRuntimeMode}"`,
         {
           requestedRuntimeMode: effectiveRequestedRuntimeMode,

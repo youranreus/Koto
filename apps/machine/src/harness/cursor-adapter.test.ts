@@ -932,6 +932,81 @@ describe("CursorHarnessAdapter core execution, streaming, permissions & recovery
     expect(retriedPrompt).toContain("<koto_context>host</koto_context>");
     expect(retriedPrompt).not.toContain("KOTO_LOCAL_TOOL_INSTRUCTIONS");
 
+    // 1b. Emits a concise non-fatal Chinese notice via onToolCall once per newly blocked server set (no raw English error name)
+    const blockedToolCalls: Array<{
+      toolCallId: string;
+      title: string;
+      kind?: string | undefined;
+      status: string;
+      rawOutput?: unknown;
+    }> = [];
+    const { adapter: noticeAdapter } = createAdapterWithFake(
+      { blockedMcpServers: ["koto"] },
+      { userHome },
+    );
+    const noticeHandle = await noticeAdapter.createSession({
+      sessionId: "s-mcp-notice",
+      cwd: projDir,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    });
+    const kotoMcp = {
+      command: "node",
+      args: ["-e", "bridge"],
+      env: { KOTO_MCP_TOKEN: "secret-tok" },
+      enableDynamicDiscovery: () => {},
+      instructions: () => "KOTO_LOCAL_TOOL_INSTRUCTIONS",
+    };
+    await noticeAdapter.prompt(
+      {
+        sessionId: "s-mcp-notice",
+        harnessSessionId: noticeHandle.harnessSessionId,
+        prompt: "first turn",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        kotoMcp,
+      },
+      {
+        onTextDelta: () => {},
+        onThinkingDelta: () => {},
+        onToolCall: (tool) => {
+          if (tool.toolCallId.startsWith("cursor:mcp-blocked:")) {
+            blockedToolCalls.push(tool);
+          }
+        },
+        onToolCallUpdate: () => {},
+      },
+    );
+    expect(blockedToolCalls).toHaveLength(1);
+    expect(blockedToolCalls[0]?.kind).toBe("mcp");
+    expect(blockedToolCalls[0]?.status).toBe("completed");
+    expect(blockedToolCalls[0]?.title).toContain("MCP");
+    expect(blockedToolCalls[0]?.title).not.toContain("InlineMcpServersBlockedError");
+    expect(JSON.stringify(blockedToolCalls[0])).not.toContain("InlineMcpServersBlockedError");
+
+    // Second turn on the same session must NOT emit a duplicate notice
+    await noticeAdapter.prompt(
+      {
+        sessionId: "s-mcp-notice",
+        harnessSessionId: noticeHandle.harnessSessionId,
+        prompt: "second turn",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        kotoMcp,
+      },
+      {
+        onTextDelta: () => {},
+        onThinkingDelta: () => {},
+        onToolCall: (tool) => {
+          if (tool.toolCallId.startsWith("cursor:mcp-blocked:")) {
+            blockedToolCalls.push(tool);
+          }
+        },
+        onToolCallUpdate: () => {},
+      },
+    );
+    expect(blockedToolCalls).toHaveLength(1);
+
     // 2. Allowed koto server: koto takes precedence over workspace "koto", includes instructions, and summarizes koto_session_read without leaking private transcripts
     const { adapter: okAdapter, fake: okFake } = createAdapterWithFake({}, { userHome });
     const okHandle = await okAdapter.createSession({
@@ -1215,5 +1290,28 @@ describe("CursorHarnessAdapter core execution, streaming, permissions & recovery
       5_000,
     );
     expect(fakeCursor.textGenerateCalls.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("uses Chinese RuntimeMode labels in deriveCursorAgentPolicy errors and propagates custom backendUrl to worker open", async () => {
+    expect(() => deriveCursorAgentPolicy("approval-required")).toThrow("需审批");
+    expect(() => deriveCursorAgentPolicy("approval-required")).not.toThrow("approval-required");
+    expect(() => deriveCursorAgentPolicy("auto-accept-edits")).toThrow("自动改文件");
+    expect(() => deriveCursorAgentPolicy("auto-accept-edits")).not.toThrow("auto-accept-edits");
+
+    const { adapter, fake, dir } = createAdapterWithFake(
+      {},
+      {
+        backendUrl: "https://custom.cursor.internal",
+      },
+    );
+
+    await adapter.createSession({
+      sessionId: "s-custom-backend",
+      cwd: dir,
+      runtimeMode: "auto",
+      interactionMode: "default",
+    });
+
+    expect(fake.openCalls[0]?.backendUrl).toBe("https://custom.cursor.internal");
   });
 });

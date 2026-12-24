@@ -17,6 +17,8 @@ import {
   type HarnessSkillsListResult,
   harnessSkillsListResultSchema,
 } from "@koto/protocol";
+import { CursorFileCredentialStore, resolveCursorCredential } from "./cursor-credentials.ts";
+import { asRecord } from "./shared.ts";
 
 export const DEFAULT_SKILL_CACHE_TTL_MS = 30_000;
 
@@ -52,6 +54,11 @@ export interface HarnessSkillDiscoveryOptions {
   readonly codexAdapter?: CodexSkillsLister;
   readonly listCodexSkills?: (cwd: string) => Promise<readonly Record<string, unknown>[]>;
   readonly listCursorEnabledPlugins?: () => Promise<readonly CursorEnabledPlugin[]>;
+  readonly cursorAuthPath?: string;
+  readonly cursorApiEndpoint?: string;
+  readonly cursorExchangeEndpoint?: string;
+  readonly cursorPluginsFetchFn?: typeof fetch;
+  readonly cursorPluginsTimeoutMs?: number;
   readonly cacheTtlMs?: number;
   readonly now?: () => number;
 }
@@ -433,11 +440,347 @@ function scanSkillManifestIfPresent(
 }
 
 const CURSOR_PUBLIC_MARKETPLACE = "cursor-public";
+const DEFAULT_CURSOR_PLUGINS_API_ENDPOINT = "https://api2.cursor.sh";
+const CURSOR_PLUGINS_TIMEOUT_MS = 3_000;
 const CURSOR_MAX_SKILL_DEPTH = 10;
 const CURSOR_MAX_SKILL_BYTES = 1_000_000;
 const CURSOR_MAX_SCAN_ENTRIES = 10_000;
 const CURSOR_MAX_SCAN_STATS = 100_000;
 const CURSOR_MAX_SCAN_BYTES = 8_000_000;
+
+function normalizeCursorEndpoint(raw: string): string {
+  return raw.trim().replace(/\/+$/, "");
+}
+
+function dedupeCursorEnabledPlugins(
+  entries: readonly CursorEnabledPlugin[],
+): CursorEnabledPlugin[] {
+  const seen = new Set<string>();
+  const out: CursorEnabledPlugin[] = [];
+  for (const entry of entries) {
+    const marketplace = entry.marketplace.trim();
+    const name = entry.name.trim();
+    if (!marketplace || !name) continue;
+    const key = `${marketplace}\0${name}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ marketplace, name });
+  }
+  return out;
+}
+
+function parsePluginCompositeKey(rawKey: string): CursorEnabledPlugin | undefined {
+  const atIndex = rawKey.lastIndexOf("@");
+  if (atIndex <= 0 || atIndex >= rawKey.length - 1) {
+    return undefined;
+  }
+  const name = rawKey.slice(0, atIndex).trim();
+  const marketplace = rawKey.slice(atIndex + 1).trim();
+  if (!name || !marketplace) {
+    return undefined;
+  }
+  return { name, marketplace };
+}
+
+function isPluginEntryEnabled(raw: unknown): boolean {
+  if (typeof raw === "boolean") {
+    return raw;
+  }
+  if (Array.isArray(raw)) {
+    if (raw.length === 0) return false;
+    return raw.some((item) => isPluginEntryEnabled(item));
+  }
+  const rec = asRecord(raw);
+  if (rec === null) {
+    return false;
+  }
+  if (rec.isEnabled === false || rec.enabled === false) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Parses Cursor's `GetEffectiveUserPlugins` Connect JSON response into enabled
+ * `{ marketplace, name }` pairs, filtering out disabled plugins and `pluginChecks` blocks.
+ */
+export function parseCursorEffectiveUserPluginsResponse(raw: unknown): CursorEnabledPlugin[] {
+  const rec = asRecord(raw);
+  if (rec === null) {
+    return [];
+  }
+
+  const blocked = new Set<string>();
+  if (Array.isArray(rec.pluginChecks)) {
+    for (const check of rec.pluginChecks) {
+      const checkRec = asRecord(check);
+      const pluginName = typeof checkRec?.pluginName === "string" ? checkRec.pluginName.trim() : "";
+      if (pluginName.length > 0) {
+        blocked.add(pluginName.toLowerCase());
+      }
+    }
+  }
+
+  const marketplacesById = new Map<string, string>();
+  if (Array.isArray(rec.marketplaces)) {
+    for (const candidate of rec.marketplaces) {
+      const marketRec = asRecord(candidate);
+      const id = marketRec?.id;
+      const name = typeof marketRec?.name === "string" ? marketRec.name.trim() : "";
+      if ((typeof id === "string" || typeof id === "number") && name.length > 0) {
+        marketplacesById.set(String(id), name);
+      }
+    }
+  }
+
+  const enabled: CursorEnabledPlugin[] = [];
+  if (Array.isArray(rec.plugins)) {
+    for (const item of rec.plugins) {
+      const itemRec = asRecord(item);
+      if (itemRec?.isEnabled !== true) {
+        continue;
+      }
+      const pluginRec = asRecord(itemRec.plugin);
+      const name = typeof pluginRec?.name === "string" ? pluginRec.name.trim() : "";
+      const directMarketplace = asRecord(pluginRec?.marketplace);
+      const directName =
+        typeof directMarketplace?.name === "string" ? directMarketplace.name.trim() : "";
+      const marketplaceId = pluginRec?.marketplaceId;
+      const marketplace =
+        directName ||
+        (typeof marketplaceId === "string" || typeof marketplaceId === "number"
+          ? (marketplacesById.get(String(marketplaceId)) ?? "")
+          : "");
+      if (name.length > 0 && marketplace.length > 0 && !blocked.has(name.toLowerCase())) {
+        enabled.push({ marketplace, name });
+      }
+    }
+  }
+
+  return dedupeCursorEnabledPlugins(enabled);
+}
+
+function parseLocalPluginsStatePayload(raw: unknown): CursorEnabledPlugin[] | undefined {
+  if (Array.isArray(raw)) {
+    const out: CursorEnabledPlugin[] = [];
+    for (const item of raw) {
+      const rec = asRecord(item);
+      if (rec === null || !isPluginEntryEnabled(rec)) continue;
+      const name = typeof rec.name === "string" ? rec.name.trim() : "";
+      const marketplace = typeof rec.marketplace === "string" ? rec.marketplace.trim() : "";
+      if (name && marketplace) {
+        out.push({ name, marketplace });
+      }
+    }
+    return dedupeCursorEnabledPlugins(out);
+  }
+
+  const rec = asRecord(raw);
+  if (rec === null) {
+    return undefined;
+  }
+
+  if (Array.isArray(rec.plugins)) {
+    return parseLocalPluginsStatePayload(rec.plugins);
+  }
+
+  const pluginsMap = asRecord(rec.plugins);
+  if (pluginsMap !== null) {
+    const out: CursorEnabledPlugin[] = [];
+    for (const [key, value] of Object.entries(pluginsMap)) {
+      const parsedKey = parsePluginCompositeKey(key);
+      if (parsedKey !== undefined && isPluginEntryEnabled(value)) {
+        out.push(parsedKey);
+      }
+    }
+    return dedupeCursorEnabledPlugins(out);
+  }
+
+  const enabledMap = asRecord(rec.enabledPlugins);
+  if (enabledMap !== null) {
+    const out: CursorEnabledPlugin[] = [];
+    for (const [key, value] of Object.entries(enabledMap)) {
+      const parsedKey = parsePluginCompositeKey(key);
+      if (parsedKey !== undefined && value === true) {
+        out.push(parsedKey);
+      }
+    }
+    return dedupeCursorEnabledPlugins(out);
+  }
+
+  return undefined;
+}
+
+function readLocalCursorEnabledPlugins(userHome: string): CursorEnabledPlugin[] {
+  const pluginsBase = join(userHome, ".cursor", "plugins");
+
+  // 1. Prefer explicit local plugin enablement state when present.
+  const stateFiles = [
+    join(pluginsBase, "installed_plugins.json"),
+    join(pluginsBase, "enabled_plugins.json"),
+    join(userHome, ".cursor", "cli-config.json"),
+  ];
+  for (const statePath of stateFiles) {
+    if (!existsSync(statePath)) continue;
+    try {
+      const raw = JSON.parse(readFileSync(statePath, "utf8")) as unknown;
+      const parsed = parseLocalPluginsStatePayload(raw);
+      if (parsed !== undefined) {
+        return parsed;
+      }
+    } catch {
+      // Malformed state file is ignored; fall through cleanly.
+    }
+  }
+
+  // 2. Fallback: discover complete cached plugins under ~/.cursor/plugins/cache/<marketplace>/<name>/<ver>/.cache-complete.
+  const cacheDir = safeRealpath(join(pluginsBase, "cache"));
+  if (cacheDir === undefined) {
+    return [];
+  }
+
+  const discovered: CursorEnabledPlugin[] = [];
+  for (const marketEntry of safeReadDirEntries(cacheDir) ?? []) {
+    if (marketEntry.name.startsWith(".") || marketEntry.isFile()) continue;
+    const marketDir = safeRealpath(join(cacheDir, marketEntry.name));
+    if (marketDir === undefined || !marketDir.startsWith(`${cacheDir}${sep}`)) continue;
+
+    for (const pluginEntry of safeReadDirEntries(marketDir) ?? []) {
+      if (pluginEntry.name.startsWith(".") || pluginEntry.isFile()) continue;
+      const pluginDir = safeRealpath(join(marketDir, pluginEntry.name));
+      if (pluginDir === undefined || !pluginDir.startsWith(`${marketDir}${sep}`)) continue;
+
+      const hasCompleteVersion = (safeReadDirEntries(pluginDir) ?? []).some((verEntry) => {
+        if (verEntry.name.startsWith(".") || !verEntry.isDirectory()) return false;
+        const verDir = safeRealpath(join(pluginDir, verEntry.name));
+        if (verDir === undefined || !verDir.startsWith(`${pluginDir}${sep}`)) return false;
+        const complete = safeStat(join(verDir, ".cache-complete"));
+        const disabled = safeStat(join(verDir, ".disabled"));
+        return complete?.isFile() === true && disabled === undefined;
+      });
+      if (hasCompleteVersion) {
+        discovered.push({
+          marketplace: marketEntry.name,
+          name: pluginEntry.name,
+        });
+      }
+    }
+  }
+  return dedupeCursorEnabledPlugins(discovered);
+}
+
+export interface ReadCursorEnabledPluginsOptions {
+  readonly userHome: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly cursorAuthPath?: string;
+  readonly apiEndpoint?: string;
+  readonly exchangeEndpoint?: string;
+  readonly fetchFn?: typeof fetch;
+  readonly timeoutMs?: number;
+}
+
+/**
+ * Default production enabled-plugins reader for Cursor / Grok Build:
+ * 1. Queries Cursor's `GetEffectiveUserPlugins` API (3s timeout) when credentials are available.
+ * 2. Falls back safely to local `~/.cursor/plugins/installed_plugins.json` (or `cli-config.json`)
+ *    and complete `~/.cursor/plugins/cache/` entries when offline or unauthenticated.
+ */
+export async function readCursorEnabledPlugins(
+  options: ReadCursorEnabledPluginsOptions,
+): Promise<CursorEnabledPlugin[]> {
+  const env = options.env ?? process.env;
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? CURSOR_PLUGINS_TIMEOUT_MS;
+
+  const endpoint = normalizeCursorEndpoint(
+    options.apiEndpoint?.trim() ||
+      env.CURSOR_API_ENDPOINT?.trim() ||
+      DEFAULT_CURSOR_PLUGINS_API_ENDPOINT,
+  );
+  const exchangeEndpoint = normalizeCursorEndpoint(
+    options.exchangeEndpoint?.trim() || DEFAULT_CURSOR_PLUGINS_API_ENDPOINT,
+  );
+
+  let token = env.CURSOR_AUTH_TOKEN?.trim() || undefined;
+  let apiKey = env.CURSOR_API_KEY?.trim() || undefined;
+
+  if (token === undefined && apiKey === undefined && options.cursorAuthPath !== undefined) {
+    try {
+      const store = new CursorFileCredentialStore(options.cursorAuthPath, {
+        diskSpaceCheck: false,
+      });
+      const credential = await resolveCursorCredential({ store, processEnv: env });
+      if (credential !== null) {
+        apiKey = credential.apiKey;
+      }
+    } catch {
+      // Ignore credential read errors; fall back to local cache state.
+    }
+  }
+
+  const canCallApi = token !== undefined || (apiKey !== undefined && endpoint === exchangeEndpoint);
+
+  if (canCallApi) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+    }, timeoutMs);
+    try {
+      if (token === undefined && apiKey !== undefined) {
+        const exchangeRes = await fetchFn(`${exchangeEndpoint}/auth/exchange_user_api_key`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${apiKey}`,
+          },
+          body: "{}",
+          signal: controller.signal,
+        });
+        if (!exchangeRes.ok) {
+          throw new Error(`HTTP ${exchangeRes.status}`);
+        }
+        const exchanged = asRecord((await exchangeRes.json()) as unknown);
+        const accessToken =
+          typeof exchanged?.accessToken === "string" ? exchanged.accessToken.trim() : "";
+        if (!accessToken) {
+          throw new Error("Empty accessToken");
+        }
+        token = accessToken;
+      }
+
+      const pluginsRes = await fetchFn(
+        `${endpoint}/aiserver.v1.DashboardService/GetEffectiveUserPlugins`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+            "connect-protocol-version": "1",
+          },
+          body: JSON.stringify({
+            supportsBackendContent: true,
+            excludeConfiguredVariables: true,
+          }),
+          signal: controller.signal,
+        },
+      );
+      if (!pluginsRes.ok) {
+        throw new Error(`HTTP ${pluginsRes.status}`);
+      }
+      return parseCursorEffectiveUserPluginsResponse((await pluginsRes.json()) as unknown);
+    } catch {
+      // Offline, timeout, or API failure -> fall back to local plugin state/cache below.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  try {
+    return readLocalCursorEnabledPlugins(options.userHome);
+  } catch {
+    return [];
+  }
+}
 
 interface CursorSkillScanBudget {
   remainingEntries: number;
@@ -778,6 +1121,11 @@ export class HarnessSkillDiscoveryService {
   private readonly codexAdapter?: CodexSkillsLister;
   private readonly listCodexSkillsFn?: (cwd: string) => Promise<readonly Record<string, unknown>[]>;
   private readonly listCursorEnabledPluginsFn?: () => Promise<readonly CursorEnabledPlugin[]>;
+  private readonly cursorAuthPath?: string;
+  private readonly cursorApiEndpoint?: string;
+  private readonly cursorExchangeEndpoint?: string;
+  private readonly cursorPluginsFetchFn?: typeof fetch;
+  private readonly cursorPluginsTimeoutMs?: number;
   private readonly cacheTtlMs: number;
   private readonly now: () => number;
   private readonly cache = new Map<string, CachedSkillList>();
@@ -797,6 +1145,21 @@ export class HarnessSkillDiscoveryService {
     }
     if (options.listCursorEnabledPlugins !== undefined) {
       this.listCursorEnabledPluginsFn = options.listCursorEnabledPlugins;
+    }
+    if (options.cursorAuthPath !== undefined) {
+      this.cursorAuthPath = options.cursorAuthPath;
+    }
+    if (options.cursorApiEndpoint !== undefined) {
+      this.cursorApiEndpoint = options.cursorApiEndpoint;
+    }
+    if (options.cursorExchangeEndpoint !== undefined) {
+      this.cursorExchangeEndpoint = options.cursorExchangeEndpoint;
+    }
+    if (options.cursorPluginsFetchFn !== undefined) {
+      this.cursorPluginsFetchFn = options.cursorPluginsFetchFn;
+    }
+    if (options.cursorPluginsTimeoutMs !== undefined) {
+      this.cursorPluginsTimeoutMs = options.cursorPluginsTimeoutMs;
     }
     this.cacheTtlMs = options.cacheTtlMs ?? DEFAULT_SKILL_CACHE_TTL_MS;
     this.now = options.now ?? (() => Date.now());
@@ -863,6 +1226,20 @@ export class HarnessSkillDiscoveryService {
       } catch {
         enabledPlugins = [];
       }
+    } else {
+      enabledPlugins = await readCursorEnabledPlugins({
+        userHome,
+        env,
+        ...(this.cursorAuthPath !== undefined ? { cursorAuthPath: this.cursorAuthPath } : {}),
+        ...(this.cursorApiEndpoint !== undefined ? { apiEndpoint: this.cursorApiEndpoint } : {}),
+        ...(this.cursorExchangeEndpoint !== undefined
+          ? { exchangeEndpoint: this.cursorExchangeEndpoint }
+          : {}),
+        ...(this.cursorPluginsFetchFn !== undefined ? { fetchFn: this.cursorPluginsFetchFn } : {}),
+        ...(this.cursorPluginsTimeoutMs !== undefined
+          ? { timeoutMs: this.cursorPluginsTimeoutMs }
+          : {}),
+      });
     }
 
     const rootsBelow = (base: string, scope: HarnessSkillScope): CursorSkillRoot[] => [

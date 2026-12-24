@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { accessSync, constants, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
-import type { HarnessSkillEntry } from "@koto/protocol";
+import type { HarnessSkillEntry, RuntimeMode } from "@koto/protocol";
 import type {
   HarnessPermissionOption,
   HarnessPromptAttachment,
@@ -214,4 +214,15 @@ const AUTH_ERROR_PATTERNS: readonly RegExp[] = [
 
 export function isAuthErrorMessage(message: string): boolean {
   return AUTH_ERROR_PATTERNS.some((pattern) => pattern.test(message));
+}
+
+const RUNTIME_MODE_ZH: Readonly<Record<RuntimeMode, string>> = {
+  "approval-required": "需审批",
+  "auto-accept-edits": "自动改文件",
+  auto: "自动执行",
+  "full-access": "完全访问",
+};
+
+export function formatRuntimeModeZh(mode: RuntimeMode): string {
+  return RUNTIME_MODE_ZH[mode];
 }

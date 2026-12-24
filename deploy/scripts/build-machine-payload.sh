@@ -125,7 +125,7 @@ cp "${REPO_ROOT}/apps/machine/package.json" "${REPO_ROOT}/apps/machine/tsconfig.
 
 (
   cd "${STAGING_DIR}/app"
-  pnpm install --frozen-lockfile --prod --no-optional --ignore-scripts --filter @koto/machine...
+  pnpm install --frozen-lockfile --prod --ignore-scripts --filter @koto/machine...
 )
 
 cp -R "${REPO_ROOT}/packages/protocol/src" "${STAGING_DIR}/app/packages/protocol/src"

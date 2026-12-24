@@ -1067,6 +1067,7 @@ export class MachineDaemon {
       const codexAdapter = adapters.get("codex");
       this.skillDiscovery = new HarnessSkillDiscoveryService({
         getEnv: () => this.getChildProcessEnv(),
+        cursorAuthPath: this.paths.cursorAuthPath,
         ...(codexAdapter instanceof CodexHarnessAdapter ? { codexAdapter } : {}),
         now: nowFn,
         ...this.options.skillDiscoveryOptions,
@@ -2172,103 +2173,43 @@ export class MachineDaemon {
         }
 
         case "harness.auth.start": {
-          const parsed = harnessAuthStartParamsSchema.safeParse(req.params ?? {});
-          if (!parsed.success) {
-            throw new KotoTransportError(
-              createKotoError("invalid_request", parsed.error.message, false),
-            );
-          }
-          const adapter = this.harnessAdapters?.get(parsed.data.harnessId);
-          if (!(adapter instanceof CursorHarnessAdapter)) {
-            throw new KotoTransportError(
-              createKotoError(
-                "invalid_request",
-                `Harness "${parsed.data.harnessId}" does not support browser OAuth login`,
-                false,
-              ),
-            );
-          }
-          try {
-            const result = await adapter.startAuth();
-            return harnessAuthStartResultSchema.parse(result) as unknown as JsonObject;
-          } catch (err) {
-            if (err instanceof CursorAuthError) {
-              throw new KotoTransportError(createKotoError(err.code, err.message, false));
-            }
-            throw err;
-          }
+          return await this.handleCursorAuthRpc(
+            req.params,
+            harnessAuthStartParamsSchema,
+            harnessAuthStartResultSchema,
+            "login",
+            (adapter) => adapter.startAuth(),
+          );
         }
 
         case "harness.auth.poll": {
-          const parsed = harnessAuthPollParamsSchema.safeParse(req.params ?? {});
-          if (!parsed.success) {
-            throw new KotoTransportError(
-              createKotoError("invalid_request", parsed.error.message, false),
-            );
-          }
-          const adapter = this.harnessAdapters?.get(parsed.data.harnessId);
-          if (!(adapter instanceof CursorHarnessAdapter)) {
-            throw new KotoTransportError(
-              createKotoError(
-                "invalid_request",
-                `Harness "${parsed.data.harnessId}" does not support browser OAuth login`,
-                false,
-              ),
-            );
-          }
-          return harnessAuthPollResultSchema.parse(
-            adapter.pollAuth(parsed.data.loginId),
-          ) as unknown as JsonObject;
+          return await this.handleCursorAuthRpc(
+            req.params,
+            harnessAuthPollParamsSchema,
+            harnessAuthPollResultSchema,
+            "login",
+            (adapter, params) => adapter.pollAuth(params.loginId),
+          );
         }
 
         case "harness.auth.cancel": {
-          const parsed = harnessAuthCancelParamsSchema.safeParse(req.params ?? {});
-          if (!parsed.success) {
-            throw new KotoTransportError(
-              createKotoError("invalid_request", parsed.error.message, false),
-            );
-          }
-          const adapter = this.harnessAdapters?.get(parsed.data.harnessId);
-          if (!(adapter instanceof CursorHarnessAdapter)) {
-            throw new KotoTransportError(
-              createKotoError(
-                "invalid_request",
-                `Harness "${parsed.data.harnessId}" does not support browser OAuth login`,
-                false,
-              ),
-            );
-          }
-          return harnessAuthCancelResultSchema.parse(
-            adapter.cancelAuth(parsed.data.loginId),
-          ) as unknown as JsonObject;
+          return await this.handleCursorAuthRpc(
+            req.params,
+            harnessAuthCancelParamsSchema,
+            harnessAuthCancelResultSchema,
+            "login",
+            (adapter, params) => adapter.cancelAuth(params.loginId),
+          );
         }
 
         case "harness.auth.logout": {
-          const parsed = harnessAuthLogoutParamsSchema.safeParse(req.params ?? {});
-          if (!parsed.success) {
-            throw new KotoTransportError(
-              createKotoError("invalid_request", parsed.error.message, false),
-            );
-          }
-          const adapter = this.harnessAdapters?.get(parsed.data.harnessId);
-          if (!(adapter instanceof CursorHarnessAdapter)) {
-            throw new KotoTransportError(
-              createKotoError(
-                "invalid_request",
-                `Harness "${parsed.data.harnessId}" does not support browser OAuth logout`,
-                false,
-              ),
-            );
-          }
-          try {
-            const result = await adapter.logoutAuth();
-            return harnessAuthLogoutResultSchema.parse(result) as unknown as JsonObject;
-          } catch (err) {
-            if (err instanceof CursorAuthError) {
-              throw new KotoTransportError(createKotoError(err.code, err.message, false));
-            }
-            throw err;
-          }
+          return await this.handleCursorAuthRpc(
+            req.params,
+            harnessAuthLogoutParamsSchema,
+            harnessAuthLogoutResultSchema,
+            "logout",
+            (adapter) => adapter.logoutAuth(),
+          );
         }
 
         case "machine.directory.snapshot": {
@@ -4424,6 +4365,42 @@ export class MachineDaemon {
           this.eventSubscribers.delete(conn);
         }
       });
+    }
+  }
+
+  private async handleCursorAuthRpc<TParams extends { readonly harnessId: HarnessId }, TResult>(
+    rawParams: unknown,
+    paramsSchema: {
+      safeParse(
+        input: unknown,
+      ): { success: true; data: TParams } | { success: false; error: { message: string } };
+    },
+    resultSchema: { parse(input: unknown): TResult },
+    actionLabel: "login" | "logout",
+    execute: (adapter: CursorHarnessAdapter, params: TParams) => Promise<TResult> | TResult,
+  ): Promise<JsonObject> {
+    const parsed = paramsSchema.safeParse(rawParams ?? {});
+    if (!parsed.success) {
+      throw new KotoTransportError(createKotoError("invalid_request", parsed.error.message, false));
+    }
+    const adapter = this.harnessAdapters?.get(parsed.data.harnessId);
+    if (!(adapter instanceof CursorHarnessAdapter)) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          `Harness "${parsed.data.harnessId}" does not support browser OAuth ${actionLabel}`,
+          false,
+        ),
+      );
+    }
+    try {
+      const result = await execute(adapter, parsed.data);
+      return resultSchema.parse(result) as unknown as JsonObject;
+    } catch (err) {
+      if (err instanceof CursorAuthError) {
+        throw new KotoTransportError(createKotoError(err.code, err.message, false));
+      }
+      throw err;
     }
   }
 }

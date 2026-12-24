@@ -42,6 +42,7 @@ export interface FakeCursorRecordedOpen {
   readonly operation: "create" | "resume";
   readonly agentId?: string;
   readonly storeCwd?: string;
+  readonly backendUrl?: string;
   readonly options: CursorWorkerOpenInput["options"];
 }
 
@@ -224,6 +225,7 @@ export function createFakeCursorSdk(fakeOptions: FakeCursorSdkOptions = {}): Fak
         operation: input.operation,
         ...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
         ...(input.storeCwd !== undefined ? { storeCwd: input.storeCwd } : {}),
+        ...(input.backendUrl !== undefined ? { backendUrl: input.backendUrl } : {}),
         options: input.options,
       };
       openCalls.push(record);

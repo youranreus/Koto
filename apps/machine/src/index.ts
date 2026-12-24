@@ -219,7 +219,6 @@ export {
   isCursorCancellationError,
   isCursorModelUnavailableError,
   isCursorSandboxUnsupportedError,
-  isCursorUsageLimitError,
   ProcessCursorWorkerClient,
   type ProcessCursorWorkerClientOptions,
   type SerializedWorkerError,

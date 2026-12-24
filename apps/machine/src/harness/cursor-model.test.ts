@@ -175,13 +175,13 @@ describe("cursor-model", () => {
       defaultThinkingLevel: "high",
     });
 
-    // boolean thinking parameter maps cleanly when no effort/reasoning parameter exists
+    // boolean thinking parameter maps cleanly to Chinese labels when no effort/reasoning parameter exists
     expect(models[3]).toEqual({
       id: "cursor-toggle-thinking",
       name: "Toggle Thinking Model",
       supportedThinkingLevels: [
-        { value: "false", label: "Off" },
-        { value: "true", label: "On" },
+        { value: "false", label: "关闭" },
+        { value: "true", label: "开启" },
       ],
       defaultThinkingLevel: "false",
     });

@@ -156,7 +156,7 @@ private func makeCatalogEntry(
     )
     #expect(
         KotoHarnessSettingsPresentation.ceilingTooLowMessage(for: .cursor)
-            == "当前设备或项目权限上限低于「自动执行」，无法使用 Grok Build"
+            == "当前设备或项目的权限上限低于自动执行，无法使用 Grok Build"
     )
 }
 

@@ -310,8 +310,11 @@ extension NewCodingDraftTests {
         draft.target = lowTarget
         draft.text = "hello"
         let notice = try #require(draft.notice(using: store))
-        #expect(notice.contains("自动执行"))
-        #expect(notice.contains("Grok Build"))
+        #expect(notice == "当前设备或项目的权限上限低于自动执行，无法使用 Grok Build")
+        #expect(KotoStrategyPolicy.displayName(for: .approvalRequired) == "需审批")
+        #expect(KotoStrategyPolicy.displayName(for: .autoAcceptEdits) == "自动改文件")
+        #expect(KotoStrategyPolicy.displayName(for: .auto) == "自动执行")
+        #expect(KotoStrategyPolicy.displayName(for: .fullAccess) == "完全访问")
         #expect(draft.canSend(using: store) == false)
     }
 }

@@ -704,4 +704,190 @@ describe("HarnessSkillDiscoveryService", () => {
       },
     ]);
   });
+
+  it("uses default Cursor enabled-plugins reader via GetEffectiveUserPlugins API when credentials are present (respecting pluginChecks and marketplaces)", async () => {
+    const homeDir = realpathSync(makeTempDir("koto-cursor-default-api-home-"));
+    const projectDir = realpathSync(makeTempDir("koto-cursor-default-api-proj-"));
+
+    // Cached plugins: 1 enabled public, 1 enabled team (via marketplaceId), 1 disabled, 1 blocked by pluginChecks
+    const makeCachedPlugin = (marketplace: string, plugin: string, skillName: string) => {
+      const verDir = join(homeDir, ".cursor", "plugins", "cache", marketplace, plugin, "1.0.0");
+      mkdirSync(verDir, { recursive: true });
+      writeFileSync(join(verDir, ".cache-complete"), "", "utf8");
+      return writeSkill(
+        join(verDir, "skills"),
+        skillName,
+        ["---", `description: Skill from ${plugin}`, "---"].join("\n"),
+      );
+    };
+    const pubPath = makeCachedPlugin("cursor-public", "pub-tool", "pub-skill");
+    const teamPath = makeCachedPlugin("acme-team", "team-tool", "team-skill");
+    makeCachedPlugin("acme-team", "disabled-tool", "disabled-skill");
+    makeCachedPlugin("acme-team", "blocked-tool", "blocked-skill");
+
+    const requests: Array<{ url: string; auth: string | null }> = [];
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const headers = new Headers(init?.headers);
+      requests.push({ url, auth: headers.get("authorization") });
+      if (url.endsWith("/auth/exchange_user_api_key")) {
+        return new Response(JSON.stringify({ accessToken: "exchanged-jwt" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.endsWith("/aiserver.v1.DashboardService/GetEffectiveUserPlugins")) {
+        return new Response(
+          JSON.stringify({
+            marketplaces: [{ id: 42, name: "acme-team" }],
+            pluginChecks: [{ pluginName: "Blocked-Tool" }],
+            plugins: [
+              {
+                isEnabled: true,
+                plugin: { name: "pub-tool", marketplace: { name: "cursor-public" } },
+              },
+              {
+                isEnabled: true,
+                plugin: { name: "team-tool", marketplaceId: 42 },
+              },
+              {
+                isEnabled: false,
+                plugin: { name: "disabled-tool", marketplaceId: 42 },
+              },
+              {
+                isEnabled: true,
+                plugin: { name: "blocked-tool", marketplaceId: 42 },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const service = new HarnessSkillDiscoveryService({
+      getHomeDir: () => homeDir,
+      getEnv: () => ({ CURSOR_API_KEY: "sk-cursor-test" }),
+      cursorPluginsFetchFn: fetchFn,
+    });
+
+    const result = await service.listSkills({ harnessId: "cursor", cwd: projectDir });
+    expect(requests.map((r) => new URL(r.url).pathname)).toEqual([
+      "/auth/exchange_user_api_key",
+      "/aiserver.v1.DashboardService/GetEffectiveUserPlugins",
+    ]);
+    expect(requests[1]?.auth).toBe("Bearer exchanged-jwt");
+    expect(result.skills).toEqual([
+      {
+        name: "pub-skill",
+        description: "Skill from pub-tool",
+        scope: "user",
+        path: pubPath,
+        userInvocationOnly: false,
+      },
+      {
+        name: "team-skill",
+        description: "Skill from team-tool",
+        scope: "user",
+        path: teamPath,
+        userInvocationOnly: true,
+      },
+    ]);
+  });
+
+  it("falls back to local installed_plugins.json and ~/.cursor/plugins/cache/.cache-complete when offline or API fails", async () => {
+    const homeDir = realpathSync(makeTempDir("koto-cursor-offline-home-"));
+    const projectDir = realpathSync(makeTempDir("koto-cursor-offline-proj-"));
+
+    const enabledVer = join(
+      homeDir,
+      ".cursor",
+      "plugins",
+      "cache",
+      "cursor-public",
+      "local-enabled",
+      "1.0.0",
+    );
+    mkdirSync(enabledVer, { recursive: true });
+    writeFileSync(join(enabledVer, ".cache-complete"), "", "utf8");
+    const enabledPath = writeSkill(
+      join(enabledVer, "skills"),
+      "offline-ok",
+      ["---", "description: Enabled offline", "---"].join("\n"),
+    );
+
+    const disabledVer = join(
+      homeDir,
+      ".cursor",
+      "plugins",
+      "cache",
+      "cursor-public",
+      "local-disabled",
+      "1.0.0",
+    );
+    mkdirSync(disabledVer, { recursive: true });
+    writeFileSync(join(disabledVer, ".cache-complete"), "", "utf8");
+    writeSkill(
+      join(disabledVer, "skills"),
+      "offline-skip",
+      ["---", "description: Disabled offline", "---"].join("\n"),
+    );
+
+    // 1. With installed_plugins.json present and API throwing network error -> respects local state
+    writeFileSync(
+      join(homeDir, ".cursor", "plugins", "installed_plugins.json"),
+      JSON.stringify({
+        plugins: {
+          "local-enabled@cursor-public": { enabled: true },
+          "local-disabled@cursor-public": { enabled: false },
+        },
+      }),
+      "utf8",
+    );
+
+    const serviceWithState = new HarnessSkillDiscoveryService({
+      getHomeDir: () => homeDir,
+      getEnv: () => ({ CURSOR_API_KEY: "sk-offline" }),
+      cursorPluginsFetchFn: async () => {
+        throw new Error("ENETUNREACH");
+      },
+    });
+    const res1 = await serviceWithState.listSkills({ harnessId: "cursor", cwd: projectDir });
+    expect(res1.skills).toEqual([
+      {
+        name: "offline-ok",
+        description: "Enabled offline",
+        scope: "user",
+        path: enabledPath,
+        userInvocationOnly: false,
+      },
+    ]);
+
+    // 2. Without installed_plugins.json and without credentials -> discovers complete cache entries safely
+    rmSync(join(homeDir, ".cursor", "plugins", "installed_plugins.json"));
+    const incompleteVer = join(
+      homeDir,
+      ".cursor",
+      "plugins",
+      "cache",
+      "acme-corp",
+      "incomplete-plug",
+      "1.0.0",
+    );
+    mkdirSync(incompleteVer, { recursive: true });
+    writeSkill(
+      join(incompleteVer, "skills"),
+      "should-ignore",
+      ["---", "description: Incomplete", "---"].join("\n"),
+    );
+
+    const serviceNoState = new HarnessSkillDiscoveryService({
+      getHomeDir: () => homeDir,
+      getEnv: () => ({}),
+    });
+    const res2 = await serviceNoState.listSkills({ harnessId: "cursor", cwd: projectDir });
+    expect(res2.skills.map((s) => s.name)).toEqual(["offline-ok", "offline-skip"]);
+  });
 });

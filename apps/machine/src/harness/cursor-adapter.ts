@@ -82,6 +82,7 @@ import {
   asRecord,
   EMBEDDED_ATTACHMENT_BUDGET,
   formatAttachmentFallbackNote,
+  formatRuntimeModeZh,
   mergeRuntimeEnv,
   promptParts,
 } from "./shared.ts";
@@ -208,7 +209,7 @@ export function deriveCursorAgentPolicy(runtimeMode: RuntimeMode): CursorDerived
       };
     default:
       throw new Error(
-        `Grok Build 仅支持「自动执行」和「完全访问」权限，不支持「${runtimeMode}」。`,
+        `Grok Build 仅支持「自动执行」和「完全访问」权限，不支持「${formatRuntimeModeZh(runtimeMode)}」。`,
       );
   }
 }
@@ -952,7 +953,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
     existingAgentId?: string,
   ): Promise<HarnessSessionHandle> {
     const policy = deriveCursorAgentPolicy(input.runtimeMode);
-    const { apiKey } = await this.requireApiKey();
+    const { apiKey, backendUrl } = await this.requireApiKey();
 
     // Close any stale loaded handle for this sessionId before opening a new one.
     const existing = this.loadedSessions.get(input.sessionId);
@@ -973,6 +974,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
         operation,
         ...(existingAgentId !== undefined ? { agentId: existingAgentId } : {}),
         storeCwd,
+        ...(backendUrl !== undefined ? { backendUrl } : {}),
         options: {
           apiKey,
           model: modelSelection,
@@ -1523,12 +1525,33 @@ export class CursorHarnessAdapter implements HarnessAdapter {
         if (newlyBlocked.length === 0) {
           throw err;
         }
+        const freshBlocked = newlyBlocked.filter((server) => !blockedSet.has(server));
         const retryBlocked = new Set([...blockedSet, ...newlyBlocked]);
         sendResult = await startSendWithBlocked(retryBlocked);
         for (const server of newlyBlocked) {
           blockedSet.add(server);
         }
-        this.onBlockedMcpServers?.(input.sessionId, newlyBlocked);
+        if (freshBlocked.length > 0) {
+          this.onBlockedMcpServers?.(input.sessionId, freshBlocked);
+          const sortedServers = [...freshBlocked].sort();
+          const onlyKoto = sortedServers.length === 1 && sortedServers[0] === "koto";
+          const serverLabels = freshBlocked
+            .map((name) => (name === "koto" ? "Koto" : name))
+            .join("、");
+          callbacks.onToolCall({
+            toolCallId: `cursor:mcp-blocked:${sortedServers.join(",")}`,
+            title: onlyKoto
+              ? "已跳过受团队策略限制的 Koto MCP 服务"
+              : `已跳过受团队策略限制的 MCP 服务（${serverLabels}）`,
+            kind: "mcp",
+            status: "completed",
+            rawOutput: {
+              notice: onlyKoto
+                ? "当前团队策略限制了内联 MCP 服务，已自动跳过 Koto MCP 服务并继续执行；本会话暂无法使用 Koto 本地查询工具。"
+                : `当前团队策略限制了内联 MCP 服务（${serverLabels}），已自动跳过并继续执行。`,
+            },
+          });
+        }
       }
 
       const { run, sentText, attachedContext, draftConfirmed } = sendResult;

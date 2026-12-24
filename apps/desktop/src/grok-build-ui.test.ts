@@ -9,6 +9,7 @@ import {
   type HarnessToastMessage,
 } from "./design/harness-settings.tsx";
 import { HarnessSwitchHandoffModal } from "./desktop/dev-env-controls.tsx";
+import { OnboardingModal } from "./desktop/onboarding-modal.tsx";
 import type { LocalView } from "./onboarding-types.ts";
 import { RuntimeModeSelect } from "./session-options.tsx";
 
@@ -116,6 +117,12 @@ describe("HarnessSettingsPanel for Grok Build", () => {
     expect(container.querySelector('[data-setting-id="harness-runtime"]')).toBeNull();
     expect(container.querySelector('[data-setting-id="harness-display-name"]')).not.toBeNull();
     expect(container.querySelector('[data-setting-id="harness-env"]')).not.toBeNull();
+    expect(container.querySelector('[data-setting-id="harness-env"]')?.textContent).toContain(
+      "CURSOR_BACKEND_URL",
+    );
+    expect(container.querySelector('[data-setting-id="harness-env"]')?.textContent).not.toContain(
+      "CURSOR_API_ENDPOINT",
+    );
     expect(container.querySelector('[data-setting-id="harness-models"]')).not.toBeNull();
   });
 
@@ -222,6 +229,158 @@ describe("HarnessSettingsPanel for Grok Build", () => {
     for (const btn of authButtons) {
       expect(btn.disabled).toBe(true);
     }
+  });
+
+  it("preserves specific authPoll.error and authStart.error messages (e.g. plan_required) in Settings and Onboarding", async () => {
+    vi.useFakeTimers();
+    const planError = "当前 Grok Build 账号需要付费订阅才能使用，请升级套餐或切换账号登录。";
+    const startError = "已通过环境变量 CURSOR_API_KEY 配置凭据，请先移除后再使用浏览器登录。";
+
+    // 1. Settings: authPoll.error preserved
+    const pollToasts: HarnessToastMessage[] = [];
+    const pollAuth = vi.fn(async (req: { action: string }) => {
+      if (req.action === "start") {
+        return {
+          authStart: {
+            loginId: "login-plan",
+            status: "pending" as const,
+            authorizationUrl: "https://cursor.com/login?id=plan",
+            browserOpened: true,
+          },
+        };
+      }
+      return {
+        authPoll: {
+          loginId: "login-plan",
+          status: "failed" as const,
+          error: planError,
+        },
+      };
+    });
+
+    await act(async () => {
+      root.render(
+        createElement(HarnessSettingsPanel, {
+          harnesses: [cursorBase],
+          targetKey: "mac",
+          connected: true,
+          onSelectDefaultHarness: vi.fn(),
+          onSaveTool: vi.fn(async () => true),
+          onProbe: vi.fn(async () => true),
+          onHarnessAuth: pollAuth,
+          onToast: (t) => pollToasts.push(t),
+        }),
+      );
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-cursor-auth-action="start"]')?.click();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    expect(pollToasts.some((t) => t.tone === "danger" && t.message === planError)).toBe(true);
+    expect(container.querySelector('[data-cursor-auth-error="true"]')?.textContent).toBe(planError);
+
+    // 2. Settings: authStart.error preserved
+    const startToasts: HarnessToastMessage[] = [];
+    await act(async () => {
+      root.render(
+        createElement(HarnessSettingsPanel, {
+          harnesses: [cursorBase],
+          targetKey: "mac",
+          connected: true,
+          onSelectDefaultHarness: vi.fn(),
+          onSaveTool: vi.fn(async () => true),
+          onProbe: vi.fn(async () => true),
+          onHarnessAuth: vi.fn(async () => ({
+            authStart: {
+              loginId: "login-start-err",
+              status: "failed" as const,
+              error: startError,
+            },
+          })),
+          onToast: (t) => startToasts.push(t),
+        }),
+      );
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-cursor-auth-action="start"]')?.click();
+    });
+    expect(startToasts.some((t) => t.tone === "danger" && t.message === startError)).toBe(true);
+
+    // 3. OnboardingModal: authPoll.error preserved
+    const onboardingToasts: HarnessToastMessage[] = [];
+    const settingsBridge = vi.fn(async (req: { kind: string; action?: string }) => {
+      if (req.kind === "harnessAuth" && req.action === "start") {
+        return {
+          authStart: {
+            loginId: "login-onb",
+            status: "pending" as const,
+            authorizationUrl: "https://cursor.com/login?id=onb",
+            browserOpened: true,
+          },
+        };
+      }
+      if (req.kind === "harnessAuth" && req.action === "poll") {
+        return {
+          authPoll: {
+            loginId: "login-onb",
+            status: "failed" as const,
+            error: planError,
+          },
+        };
+      }
+      return { ok: true };
+    });
+
+    await act(async () => {
+      root.render(
+        createElement(OnboardingModal, {
+          bridge: {
+            readStatus: async () => ({ disk: "granted", service: "enabled" }),
+            settings: settingsBridge as never,
+          } as never,
+          view: {
+            connected: true,
+            mode: "embedded",
+            targetKey: "mac",
+            projects: [],
+            harnesses: [cursorBase],
+            rows: [],
+            detail: "ready",
+            pending: false,
+          } as never,
+          busy: false,
+          firstRun: true,
+          nativePanelOpen: false,
+          onIntent: vi.fn(async () => true),
+          onProbe: vi.fn(async () => true),
+          onClose: vi.fn(async () => {}),
+          onToast: (t) => onboardingToasts.push(t),
+        }),
+      );
+    });
+
+    // Advance welcome -> permissions -> harnesses
+    const clickButtonWithText = async (label: string) => {
+      const btn = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+        b.textContent?.includes(label),
+      );
+      expect(btn).toBeDefined();
+      await act(async () => {
+        btn?.click();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(350);
+      });
+    };
+    await clickButtonWithText("开始配置");
+    await clickButtonWithText("下一步");
+    await clickButtonWithText("登录");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1600);
+    });
+    expect(onboardingToasts.some((t) => t.tone === "danger" && t.message === planError)).toBe(true);
   });
 });
 
