@@ -189,20 +189,20 @@ nav {
   flex: 1;
   min-height: 0;
 }
-.historyContainer {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-.history {
-  flex: 1;
-  min-height: 0;
+/* Short groups keep their natural height. When space runs out, grid shares
+   the remaining height between the groups that still need to scroll. */
+.historyContainer,
+.history,
+.historyDock {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: minmax(0, auto);
-  align-content: start;
+  grid-auto-rows: minmax(0, max-content);
+  min-height: 0;
+}
+.historyContainer {
+  flex: 1;
+  align-content: space-between;
+  overflow: hidden;
 }
 .history section,
 .historyDockGroup {
@@ -247,17 +247,9 @@ nav {
   opacity: 0.72;
 }
 .historyDock {
-  flex: none;
-  max-height: 100%;
-  display: flex;
-  flex-direction: column;
   gap: 6px;
-  margin-top: auto;
   padding-top: 8px;
   padding-bottom: 4px;
-}
-.history:has(section) + .historyDock {
-  max-height: 56%;
 }
 .historyDockGroup + .historyDockGroup {
   margin-top: 2px;
@@ -1557,14 +1549,23 @@ body {
   color: var(--koto-accent-text);
   font: inherit;
   line-height: inherit;
+  text-align: left;
   vertical-align: baseline;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .inlineMentionTag:hover {
   background: var(--koto-accent-link-hover);
 }
 .inlineMentionTag > :is(svg, img, [aria-hidden="true"]) {
-  align-self: center;
+  flex: none;
+  align-self: flex-start;
+  margin-top: calc((1lh - 1em) / 2);
+}
+.inlineMentionTag > span[aria-hidden="true"] {
+  height: 1lh;
+  margin-top: 0;
+  align-items: center;
 }
 .inlineMentionTag svg {
   color: var(--koto-accent-text);
@@ -4018,9 +4019,16 @@ body {
   padding-top: 2px;
 }
 .composerMentionTag {
+  align-items: center;
+  white-space: nowrap;
   font-size: var(--koto-msg-font-size);
   line-height: var(--koto-coding-line-height);
   padding: 0 4px;
+}
+.composerMentionTag > :is(svg, img, [aria-hidden="true"]) {
+  align-self: center;
+  margin-top: 0;
+  height: auto;
 }
 .composerMentionTag .mentionRemoveIcon {
   display: inline-flex;

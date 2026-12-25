@@ -305,6 +305,7 @@
   border: none;
   color: inherit;
   font: inherit;
+  text-align: left;
   padding: 0 var(--koto-spacing-xxs);
   border-radius: var(--koto-radius-sm);
   user-select: text;
@@ -375,6 +376,8 @@ button.mention {
   gap: var(--koto-spacing-xxs);
   vertical-align: baseline;
   max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 .markdown li:has(> input[type="checkbox"]) {
   list-style: none;
@@ -405,5 +408,12 @@ button.mention {
   transform: rotate(45deg);
 }
 .markdown .mention > :is(svg, img, [aria-hidden="true"]) {
-  align-self: center;
+  flex: none;
+  align-self: flex-start;
+  margin-top: calc((1lh - 1em) / 2);
+}
+.markdown .mention > span[aria-hidden="true"] {
+  height: 1lh;
+  margin-top: 0;
+  align-items: center;
 }
