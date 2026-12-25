@@ -992,7 +992,9 @@ test("单行文件标签的悬停底色不会从气泡内复制按钮上方漏�
           projects: [{ id: "p", name: "工作区", path: "/example" }],
           sessionId: "s",
           session: { title: "测试", cwd: "/example" },
-          rows: [{ id: "u", kind: "user", text: "你好 [《羊脂球》读后感.md](book.md)" }],
+          rows: [
+            { id: "u", kind: "user", steered: true, text: "你好 [《羊脂球》读后感.md](book.md)" },
+          ],
           detail: "ready",
           pending: false,
           harnesses: [],
@@ -1004,7 +1006,9 @@ test("单行文件标签的悬停底色不会从气泡内复制按钮上方漏�
   const bubble = page.locator(".userBubble");
   const file = bubble.getByRole("button", { name: "《羊脂球》读后感.md" });
   const copy = bubble.getByRole("button", { name: "复制用户消息" });
-  const time = page.locator(".userMeta .timestampTooltipAnchor");
+  const time = page.locator(".userMeta");
+  await expect(time.locator(".steerBadge")).toHaveText("引导");
+  await expect(time.locator("time")).toHaveCount(1);
   await expect(time).toHaveCSS("opacity", "0");
   await file.hover();
   await expect(time).toHaveCSS("opacity", "1");
@@ -1965,6 +1969,20 @@ test("侧边栏工作中独立分组、已完成底部默认收起向上展开�
             settled: false,
             updatedAt: Date.now() - 10_000,
           },
+          ...Array.from({ length: 43 }, (_, index) => ({
+            machineId: "m1",
+            machine: "本机",
+            online: true,
+            projectId: "p1",
+            project: "Koto",
+            projectPath: "/tmp/koto",
+            path: "/tmp/koto",
+            sessionId: `history-${index}`,
+            title: `历史会话 ${index}`,
+            tool: "Codex",
+            settled: true,
+            updatedAt: Date.now() - 120_000 - index,
+          })),
         ],
       },
       rows: [],
@@ -2035,6 +2053,10 @@ test("侧边栏工作中独立分组、已完成底部默认收起向上展开�
 
   await settledToggle.click();
   await expect(settledToggle).toHaveAttribute("aria-expanded", "true");
+  const workingList = workingGroup.locator(".historyDockList");
+  expect(await workingList.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  await expect(workingList).toHaveCSS("--history-fade-bottom", "0px");
+  await expect(settledGroup.locator(".historyDockList")).toHaveCSS("--history-fade-bottom", "20px");
   const settledS2Row = settledGroup.locator(".sessionRow[data-session-id='s2']");
   await expect(settledS2Row).toBeVisible();
 

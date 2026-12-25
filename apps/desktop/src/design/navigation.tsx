@@ -605,7 +605,7 @@ export function Navigation({
       </button>
 
       <div
-        className="historyContainer"
+        className="historyContainer history koto-scroll-area"
         data-suppress-hover={suppressHover ? "true" : undefined}
         onPointerMove={handleContainerPointerMove}
         onPointerLeave={() => {
@@ -613,7 +613,7 @@ export function Navigation({
           lastPointerRef.current = null;
         }}
       >
-        <div className="history">
+        <div className="historyTop">
           {attentionRows.length > 0 && (
             <section data-session-group="需要关注">
               <h4 className="historyGroupHead">
@@ -686,7 +686,7 @@ export function Navigation({
                   </span>
                 </button>
                 {visibleSettledRows.length > 0 && (
-                  <HistoryList className="historyDockList historyDockListSettled">
+                  <HistoryList className="historyDockList">
                     {visibleSettledRows.map((s) => renderSessionRow(s, true))}
                   </HistoryList>
                 )}
