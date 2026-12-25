@@ -606,6 +606,7 @@ public struct KotoADEIconCopyButton: View {
     private let helpText: String
 
     @State private var isHovered = false
+    @Environment(\.kotoCopyFeedback) private var copyFeedback
     @State private var isCopied = false
     @State private var resetTask: Task<Void, Never>?
 
@@ -675,6 +676,10 @@ public struct KotoADEIconCopyButton: View {
     }
 
     private func triggerCopiedFeedback() {
+        if let copyFeedback {
+            copyFeedback()
+            return
+        }
         resetTask?.cancel()
         withAnimation(.easeInOut(duration: 0.12)) {
             isCopied = true

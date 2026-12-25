@@ -46,7 +46,7 @@ await build({
   format: "cjs",
 });
 await build({
-  entryPoints: ["src/app.tsx"],
+  entryPoints: ["src/app.tsx", "src/boot-theme.ts"],
   define: desktopVersion(),
   loader: { ".png": "dataurl" },
   outdir: `${out}/renderer`,

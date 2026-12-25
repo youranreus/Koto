@@ -31,7 +31,11 @@ public struct KotoMaxHeightScrollView<Content: View>: View {
     }
 }
 
-/// Shared restrained copy button with instant "已复制" checkmark feedback.
+public extension EnvironmentValues {
+    @Entry var kotoCopyFeedback: (@MainActor () -> Void)? = nil
+}
+
+/// Use the host's feedback surface when provided.
 public struct KotoCopyFeedbackButton: View {
     private let label: String?
     private let copiedLabel: String
@@ -39,6 +43,7 @@ public struct KotoCopyFeedbackButton: View {
     private let onCopy: () -> Void
     private let onCopiedStateChange: ((Bool) -> Void)?
 
+    @Environment(\.kotoCopyFeedback) private var copyFeedback
     @State private var isCopied = false
     @State private var resetTask: Task<Void, Never>?
 
@@ -110,6 +115,10 @@ public struct KotoCopyFeedbackButton: View {
     }
 
     private func triggerCopiedFeedback() {
+        if let copyFeedback {
+            copyFeedback()
+            return
+        }
         resetTask?.cancel()
         withAnimation(.easeInOut(duration: 0.14)) {
             isCopied = true

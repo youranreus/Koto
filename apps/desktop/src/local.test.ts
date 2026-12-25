@@ -224,6 +224,30 @@ test("enable performs no registration on read, reports approval, and connects on
   expect(connections).toBe(1);
 });
 
+test("a delivered prompt replaces only its own pending bubble before the receipt arrives", () => {
+  const pending = {
+    clientActionId: "second",
+    sessionId: "s",
+    createdAt: "2026-12-25T17:10:00Z",
+    input: { prompt: "你好你好", harnessId: "claude" as const },
+  };
+  const message = (seq: number, clientActionId: string) => ({
+    type: "event" as const,
+    epochId: "epoch",
+    channel: "session:s",
+    timestamp: pending.createdAt,
+    event: "session.user_message",
+    seq,
+    clientActionId,
+    payload: { text: pending.input.prompt, clientActionId },
+  });
+  const events = [message(1, "first")];
+  const ids = () => transcript({ pending, draft: undefined, events }).map((row) => row.id);
+  expect(ids()).toEqual(["1", "pending"]);
+  events.push(message(2, "second"));
+  expect(ids()).toEqual(["1", "2"]);
+});
+
 test("a running tool changes in place and never discloses raw command payloads", () => {
   const base = {
     type: "event",

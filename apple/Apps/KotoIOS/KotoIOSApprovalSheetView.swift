@@ -70,15 +70,6 @@ struct KotoIOSApprovalSheetView: View {
                             .frame(height: 0)
                             .id("focused-approval-anchor")
 
-                        if let notice = model.store.lastNotice {
-                            KotoTransientNoticeToastView(notice: notice) {
-                                if model.store.lastNotice == notice {
-                                    model.dismissTransientNotice()
-                                }
-                            }
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                        }
-
                         // Focused two-phase wake status cards (loading skeleton, terminal status, or fallback notice)
                         focusedWakeStatusBanner(
                             proposals: orderedProposals,
@@ -245,25 +236,7 @@ struct KotoIOSApprovalSheetView: View {
             .onDisappear {
                 model.clearFocusedApprovalWake()
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if let feedback = model.transientFeedback {
-                    HStack(spacing: 6) {
-                        KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.accentColor)
-                        Text(feedback)
-                            .font(KotoDesignTokens.Typography.caption)
-                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .kotoFloatingControlGlass(interactive: false)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(.easeInOut(duration: 0.18), value: model.store.lastNotice)
-            .animation(.easeInOut(duration: 0.18), value: model.transientFeedback)
+            .overlay(alignment: .top) { KotoTopFeedback(model: model) }
             .animation(.easeInOut(duration: 0.18), value: stack.totalCount)
             .animation(.easeInOut(duration: 0.18), value: wakePhase)
         }

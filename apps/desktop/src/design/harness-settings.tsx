@@ -12,6 +12,7 @@ import {
 import type { SystemIntent } from "../system-types.ts";
 import { HARNESS_ORDER, HarnessMark, toolForHarnessId } from "./harness-meta.tsx";
 import { useHarnessOAuth } from "./use-harness-oauth.ts";
+import { DelayedStatus } from "./waiting.tsx";
 
 export type HarnessCatalogViewItem = LocalView["harnesses"][number];
 
@@ -190,6 +191,7 @@ export type HarnessAuthAction =
   | { readonly action: "logout"; readonly harnessId: HarnessId };
 
 export interface HarnessSettingsPanelProps {
+  readonly catalogStatus?: LocalView["catalogStatus"];
   readonly harnesses: readonly HarnessCatalogViewItem[];
   readonly configs?: readonly HarnessConfigRecord[] | undefined;
   readonly targetKey?: string | undefined;
@@ -212,6 +214,7 @@ export interface HarnessSettingsPanelProps {
 }
 
 export function HarnessSettingsPanel({
+  catalogStatus,
   harnesses,
   configs,
   targetKey,
@@ -253,12 +256,43 @@ export function HarnessSettingsPanel({
   const active = ordered.find((h) => h.id === selectedId) ?? ordered[0];
   const activeConfig = configs?.find((c) => c.harnessId === active?.id);
 
+  const [retrying, setRetrying] = useState(false);
   if (!active) {
     return (
       <div className="appearance">
         <h3>编码工具</h3>
         <div className="formGroup">
-          <p>暂无可用编码工具，请确认本机后台服务已连接。</p>
+          {!connected ? (
+            <p>设备离线，连接后可查看编码工具</p>
+          ) : catalogStatus === "loading" ? (
+            <DelayedStatus>正在加载编码工具…</DelayedStatus>
+          ) : (
+            <div className="row" data-setting-id="harness-status">
+              <span>
+                {catalogStatus === "failed" ? "无法加载编码工具" : "尚未发现可用的编码工具"}
+              </span>
+              {targetKey && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={retrying}
+                  data-settings-action={settingsGesture({ kind: "probe", targetKey })}
+                  onClick={async () => {
+                    setRetrying(true);
+                    const ok = await onProbe().catch(() => false);
+                    setRetrying(false);
+                    onToast?.(
+                      ok
+                        ? { message: "已重新检查编码工具" }
+                        : { message: "无法检查编码工具，请稍后重试", tone: "danger" },
+                    );
+                  }}
+                >
+                  重新检查
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -742,7 +776,7 @@ function HarnessDetailSection({
           <Button
             type="button"
             size="sm"
-            variant="secondary"
+            variant="ghost"
             data-settings-action={probeGesture}
             disabled={disconnected || probing}
             onClick={() => void handleProbe()}

@@ -918,18 +918,13 @@
 
 .branchMenuRow.isCurrent .branchMenuCopyBtn,
 .branchMenuRow:hover .branchMenuCopyBtn,
-.branchMenuCopyBtn:focus-visible,
-.branchMenuCopyBtn.isCopied {
+.branchMenuCopyBtn:focus-visible {
   opacity: 1;
 }
 
 .branchMenuCopyBtn:hover {
   background: var(--koto-fill-hover);
   color: var(--koto-icon-primary);
-}
-
-.branchMenuCopyBtn.isCopied {
-  color: var(--koto-status-online-text);
 }
 
 .branchMenuFooter {
@@ -1385,7 +1380,7 @@
 
 .dailySettingsHeaderRow h3,
 .dailySettingsSectionHead h4 {
-  margin-bottom: 0;
+  margin-block: 0;
 }
 
 .dailySettingsSectionHead {
@@ -1393,6 +1388,22 @@
   margin-bottom: 8px;
 }
 
+[data-setting-id="general-updates"] .dailySettingsRow {
+  flex-wrap: wrap;
+}
+[data-setting-id="general-updates"] .dailySettingsRowText {
+  flex: 1 1 15em;
+}
+[data-setting-id="general-updates"] .dailySettingsActions {
+  margin-inline-start: auto;
+  max-width: 100%;
+}
+.dailySettingsActions .updateAction {
+  min-width: 6em;
+}
+.dailySettingsActions .updateAction:last-child {
+  min-width: 8em;
+}
 .dailySettingsRow {
   display: flex;
   align-items: center;

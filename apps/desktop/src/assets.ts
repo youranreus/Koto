@@ -3,6 +3,7 @@ import { page } from "./access.ts";
 const resources = new Map([
   ["koto-app://desktop/pdf.worker.mjs", { file: "pdf.worker.mjs", type: "text/javascript" }],
   [page, { file: "index.html", type: "text/html" }],
+  ["koto-app://desktop/boot-theme.js", { file: "boot-theme.js", type: "text/javascript" }],
   ["koto-app://desktop/app.js", { file: "app.js", type: "text/javascript" }],
   ["koto-app://desktop/app.css", { file: "app.css", type: "text/css" }],
 ]);

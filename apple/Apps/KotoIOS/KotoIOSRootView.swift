@@ -41,6 +41,12 @@ struct KotoIOSRootView: View {
                 }
             }
         }
+        .overlay(alignment: .top) {
+            if !model.isSettingsSheetPresented && !model.isApprovalSheetPresented && !model.choosingTarget && !model.isPanicSheetPresented {
+                KotoTopFeedback(model: model)
+            }
+        }
+        .environment(\.kotoCopyFeedback, { model.showFeedback("已复制") })
         .sensoryFeedback(.selection, trigger: model.selectedTab)
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: model.isApprovalSheetPresented)
         .sensoryFeedback(.warning, trigger: model.store.isGlobalPanicActive)
@@ -61,12 +67,14 @@ struct KotoIOSRootView: View {
         }
         .sheet(isPresented: $model.choosingTarget) {
             NewCodingTargetSheet(model: model)
+                .overlay(alignment: .top) { KotoTopFeedback(model: model) }
         }
         .task(id: model.newDraft.pendingID) {
             await model.reconcileCreation()
         }
         .sheet(isPresented: $model.isPanicSheetPresented) {
             KotoIOSPanicStopSheet(model: model)
+                .overlay(alignment: .top) { KotoTopFeedback(model: model) }
         }
         .sheet(isPresented: $model.isApprovalSheetPresented) {
             KotoIOSApprovalSheetView(model: model)
@@ -82,7 +90,7 @@ struct KotoIOSRootView: View {
             }
         }
         .overlay(alignment: .top) {
-            if !model.store.isHubConnected && !model.store.isGlobalPanicActive {
+            if !model.store.isHubConnected && !model.store.isGlobalPanicActive && model.store.lastNotice == nil && model.transientFeedback == nil {
                 connectionTip
                     .padding(.top, model.selectedTab == .mind ? conversationHeaderHeight : 6)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
@@ -135,20 +143,6 @@ struct KotoIOSRootView: View {
 
     private var bottomControls: some View {
         VStack(spacing: 8) {
-            if let notice = model.store.lastNotice {
-                KotoTransientNoticeToastView(notice: notice) {
-                    if model.store.lastNotice == notice {
-                        model.dismissTransientNotice()
-                    }
-                }
-                .padding(.horizontal, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if let feedback = model.transientFeedback {
-                feedbackPill(feedback)
-                    .padding(.horizontal, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
             if !composing {
                 bottomFloatingNavBar
             }
@@ -483,6 +477,32 @@ struct KotoIOSRootView: View {
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.32)) {
             model.selectedTab = tab
         }
+    }
+}
+
+struct KotoTopFeedback: View {
+    let model: KotoIOSModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if let notice = model.store.lastNotice {
+                KotoTransientNoticeToastView(notice: notice) {
+                    if model.store.lastNotice == notice {
+                        model.dismissTransientNotice()
+                    }
+                }
+                .padding(.horizontal, 16)
+                .transition(.opacity)
+            } else if let feedback = model.transientFeedback {
+                feedbackPill(feedback)
+                    .padding(.horizontal, 16)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.top, 8)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
+        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.transientFeedback)
     }
 
     private func feedbackPill(_ text: String) -> some View {

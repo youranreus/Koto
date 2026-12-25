@@ -449,6 +449,7 @@ export function transcript(
       ...(!label && typeof status === "string" ? { rawStatus: status } : {}),
     });
   }
+  let pendingRendered = false;
   for (const frame of orderedSessionFrames(events, draft)) {
     timestamp = Date.parse(frame.timestamp);
     const { turnId, text, toolCall } = frame.payload;
@@ -515,6 +516,10 @@ export function transcript(
           },
         );
         const message = rows.get(String(frame.seq));
+        // The event can reach the transcript before the send request resolves.
+        if (message && pending && frame.payload.clientActionId === pending.clientActionId) {
+          pendingRendered = true;
+        }
         if (message && frame.payload.steered === true) message.steered = true;
         break;
       }
@@ -832,7 +837,7 @@ export function transcript(
     for (const call of draft.toolCalls) step(draft.turnId, call);
     for (const part of order) add(part.id, "assistant", part.text, undefined, "running");
   }
-  if (pending) {
+  if (pending && !pendingRendered) {
     const pendingAttachments: { id: string; filename: string }[] = [
       ...(pending.attachments?.map((file) => ({ id: file.id, filename: file.filename })) ?? []),
       ...(pending.pastedTexts?.map((_, index) => ({
@@ -991,6 +996,8 @@ export class LocalDesktop {
   private readonly workspaceOptionsInflight = new Map<string, Promise<void>>();
   private handoffPreview: LocalView["handoffPreview"];
   private catalog: Catalog = [];
+  private catalogStatus: "loading" | "ready" | "failed" = "loading";
+  private catalogRequest = 0;
   private directConnection: LocalConnection | undefined;
   private busy: Intent | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -1009,6 +1016,7 @@ export class LocalDesktop {
     this.publish = publish;
     this.cache = cache ?? { workspaceOptions: new Map() };
     this.catalog = this.cache.catalog ?? [];
+    if (this.cache.catalog) this.catalogStatus = "ready";
     this.workspaceOptionsMap = this.cache.workspaceOptions;
     let lastSeq: number | undefined;
     let target = targetStamp(client.snapshot());
@@ -1125,9 +1133,23 @@ export class LocalDesktop {
     return this.client.complete(input, tool?.capabilities.slashCommands);
   }
   async loadCatalog(refresh = false) {
-    this.catalog = await this.client.requestCatalog(refresh);
-    this.cache.catalog = this.catalog;
-    this.publish(this.view());
+    const request = ++this.catalogRequest;
+    if (!this.catalog.length) {
+      this.catalogStatus = "loading";
+      this.publish(this.view());
+    }
+    try {
+      const catalog = await this.client.requestCatalog(refresh);
+      if (request !== this.catalogRequest) return;
+      this.catalog = catalog;
+      this.cache.catalog = catalog;
+      this.catalogStatus = "ready";
+    } catch (error) {
+      if (request === this.catalogRequest) this.catalogStatus = "failed";
+      throw error;
+    } finally {
+      if (request === this.catalogRequest) this.publish(this.view());
+    }
   }
   async harnessAuth(input: HarnessAuthSettingsRequest): Promise<SettingsResult> {
     const conn = this.services.connection?.() ?? this.directConnection;
@@ -1203,6 +1225,7 @@ export class LocalDesktop {
         (p) => p.projectId === state.project?.projectId && p.rootPath === state.project.rootPath,
       )?.projectId,
       harnesses,
+      catalogStatus: this.catalogStatus,
       workspaceOptions: activeOptions,
       ...(workspaceOptionsStatus ? { workspaceOptionsStatus } : {}),
       handoffPreview:
@@ -1315,6 +1338,7 @@ export class LocalDesktop {
       );
       if (epochId !== connection.epochId) throw Error();
       this.catalog = catalog.harnesses;
+      this.catalogStatus = "ready";
       this.directConnection = connection;
       connection.onClose(() => {
         if (this.directConnection === connection) this.directConnection = undefined;

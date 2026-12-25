@@ -428,7 +428,7 @@ export function HubSettings(props: Props) {
   const [notice, tell] = useState("");
   const [pending, wait] = useState(false);
   const targetKey = view.targetKey ?? "";
-  const [copied, confirmCopy] = useCopyFeedback();
+  const confirmCopy = useCopyFeedback();
   const status = view.hubStatus ?? "unpaired";
   async function send(action: ProjectSettingsRequest | { kind: "pair" | "reconnectHub" }) {
     wait(true);
@@ -447,7 +447,7 @@ export function HubSettings(props: Props) {
         if (!bridge.projects) throw Error();
         const projects = bridge.projects;
         if (action.kind === "copyLink") {
-          if (!(await confirmCopy("link", () => projects(action)))) return;
+          if (!(await confirmCopy(() => projects(action)))) return;
         } else await projects(action);
         tell(
           action.kind === "copyLink"
@@ -493,7 +493,7 @@ export function HubSettings(props: Props) {
                 data-projects-action={JSON.stringify({ targetKey, kind: "copyLink" })}
                 onClick={() => void send({ targetKey, kind: "copyLink" })}
               >
-                <Icon name={copied ? "check" : "copy"} size="sm" />
+                <Icon name="copy" size="sm" />
                 复制配对链接
               </Button>
               {view.machines?.some((m) => m.local && m.connected) && (

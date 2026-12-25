@@ -211,7 +211,7 @@ export function BranchSwitcher({
   const [query, setQuery] = useState("");
   const [visibleCount, setVisibleCount] = useState(BRANCH_PAGE_SIZE);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [copiedBranch, confirmCopy] = useCopyFeedback();
+  const confirmCopy = useCopyFeedback();
   const [creating, setCreating] = useState(false);
   const [newBranchName, setNewBranchName] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -253,7 +253,7 @@ export function BranchSwitcher({
   };
 
   const handleCopyBranch = (name: string) => {
-    void confirmCopy(name, () => copyText(name));
+    void confirmCopy(() => copyText(name));
   };
 
   const commitCreateBranch = (rawName: string) => {
@@ -366,15 +366,15 @@ export function BranchSwitcher({
                     </button>
                     <button
                       type="button"
-                      className={`branchMenuCopyBtn${copiedBranch === name ? " isCopied" : ""}`}
+                      className="branchMenuCopyBtn"
                       aria-label={`复制分支名 ${name}`}
-                      title={copiedBranch === name ? "已复制" : "复制分支名"}
+                      title="复制分支名"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleCopyBranch(name);
                       }}
                     >
-                      <Icon name={copiedBranch === name ? "check" : "copy"} size="xs" />
+                      <Icon name="copy" size="xs" />
                     </button>
                   </div>
                 );

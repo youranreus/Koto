@@ -158,6 +158,9 @@
 :global(.isExpanded) [data-inline-editor] .input::-webkit-scrollbar-track {
   margin-block-start: 16px;
 }
+[data-inline-editor] .menu[data-placement="bottom"] {
+  inset: calc(100% + 8px) 0 auto;
+}
 [data-inline-editor] .menu {
   max-height: min(320px, 40vh);
   border-radius: 14px;

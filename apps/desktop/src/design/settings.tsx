@@ -7,22 +7,22 @@ import { nextSettingsNavIndex } from "./settings-nav.ts";
 import { Choice, Modal } from "./shared.tsx";
 
 const sections = [
-  ["常规", "外观", "对话", "工作台"],
+  ["常规", "外观", "工作台"],
   ["编码工具", "助理", "执行权限"],
   ["设备", "项目", "服务连接"],
   ["快捷键", "关于"],
 ] as const;
 const connectedSectionsFull = [
-  ["常规", "外观", "对话"],
+  ["常规", "外观"],
   ["编码工具", "助理", "执行权限"],
   ["项目", "服务连接"],
-  ["快捷键", "关于"],
+  ["快捷键", "高级", "关于"],
 ] as const;
 const connectedSectionsNoHarness = [
-  ["常规", "外观", "对话"],
+  ["常规", "外观"],
   ["助理", "执行权限"],
   ["项目", "服务连接"],
-  ["快捷键", "关于"],
+  ["快捷键", "高级", "关于"],
 ] as const;
 interface SettingSearchItem {
   readonly id: string;
@@ -37,23 +37,16 @@ interface SettingSearchItem {
 const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
   // 常规
   {
-    id: "general-theme",
-    tab: "常规",
-    group: "应用",
-    label: "主题",
-    keywords: "常规 主题 浅色 深色 跟随系统 外观 配色",
-  },
-  {
     id: "general-scrollbar",
-    tab: "常规",
-    group: "应用",
+    tab: "外观",
+    group: "显示",
     label: "滚动条",
     keywords: "常规 滚动条 滚动时显示 始终显示 跟随系统",
   },
   {
     id: "general-motion",
-    tab: "常规",
-    group: "应用",
+    tab: "外观",
+    group: "显示",
     label: "减少动态效果",
     keywords: "常规 减少动态效果 动画 动效 无障碍",
   },
@@ -83,15 +76,23 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
   },
   {
     id: "general-service",
-    tab: "常规",
+    tab: "高级",
     group: "本机后台服务",
     label: "本机后台服务管理",
-    keywords: "常规 本机后台服务 连接 启用 关闭 重置数据 排空 停服 登录项",
+    keywords: "常规 本机后台服务 连接 启用 关闭 排空 停服 登录项",
+    connectedOnly: true,
+  },
+  {
+    id: "general-service-reset",
+    tab: "高级",
+    group: "危险操作",
+    label: "重置本机数据",
+    keywords: "常规 清除 数据 重置",
     connectedOnly: true,
   },
   {
     id: "general-command-link",
-    tab: "常规",
+    tab: "高级",
     group: "本机后台服务",
     label: "命令链接",
     keywords: "常规 命令链接 CLI 安装链接 移除链接 命令行",
@@ -99,24 +100,24 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
   },
   {
     id: "general-privacy",
-    tab: "常规",
+    tab: "高级",
     group: "系统授权",
-    label: "系统授权（磁盘与终端）",
+    label: "完全磁盘访问权限",
     keywords: "常规 系统授权 完全磁盘访问权限 重新检查 系统设置",
     connectedOnly: true,
   },
   {
     id: "general-onboarding",
-    tab: "常规",
-    group: "初始设置与安装",
+    tab: "高级",
+    group: "初始设置",
     label: "重新打开初始设置",
     keywords: "常规 初始设置 首次引导 向导 重开",
     connectedOnly: true,
   },
   {
     id: "general-updates",
-    tab: "常规",
-    group: "初始设置与安装",
+    tab: "关于",
+    group: "应用信息",
     label: "软件更新",
     keywords: "常规 软件更新 检查更新 更新包",
     connectedOnly: true,
@@ -127,7 +128,7 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     tab: "外观",
     group: "显示",
     label: "主题",
-    keywords: "外观 显示 主题 浅色 深色 跟随系统",
+    keywords: "常规 外观 显示 主题 浅色 深色 跟随系统",
   },
   {
     id: "appearance-local-override",
@@ -195,9 +196,9 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
   {
     id: "appearance-collapse-tools",
     tab: "外观",
-    group: "会话样式",
+    group: "对话显示",
     label: "默认折叠工具调用",
-    keywords: "外观 会话样式 工具调用 折叠 实时预览",
+    keywords: "外观 对话显示 工具调用 折叠 实时预览",
   },
   {
     id: "appearance-preview",
@@ -206,25 +207,18 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     label: "实时预览",
     keywords: "外观 实时预览 预览 恢复默认排版",
   },
-  // 对话
+  // 对话显示
   {
     id: "chat-wide",
-    tab: "对话",
-    group: "阅读与输入",
+    tab: "外观",
+    group: "对话显示",
     label: "宽对话",
     keywords: "对话 宽对话 宽度 阅读 大窗口",
   },
   {
-    id: "chat-send-shortcut",
-    tab: "对话",
-    group: "阅读与输入",
-    label: "发送快捷键",
-    keywords: "对话 发送快捷键 Enter Command Ctrl 快捷键 输入",
-  },
-  {
     id: "chat-collapse-code",
-    tab: "对话",
-    group: "阅读与输入",
+    tab: "外观",
+    group: "对话显示",
     label: "默认折叠长代码块",
     keywords: "对话 折叠 代码块 长代码块 阅读",
   },
@@ -378,14 +372,6 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
   },
   // 服务连接 / 快捷键
   {
-    id: "service-instance",
-    tab: "服务连接",
-    group: "运行实例与数据隔离",
-    label: "运行实例与数据隔离",
-    keywords: "服务连接 日常实例 隔离开发 数据隔离 Swift",
-    connectedOnly: true,
-  },
-  {
     id: "service-address",
     tab: "服务连接",
     group: "Hub 与多机",
@@ -397,8 +383,7 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     tab: "快捷键",
     group: "消息发送",
     label: "发送快捷键",
-    keywords: "快捷键 消息发送 Enter Command Ctrl 发送",
-    connectedOnly: true,
+    keywords: "快捷键 对话 消息发送 Enter Command Ctrl 发送",
   },
   {
     id: "shortcut-new-session",
@@ -412,46 +397,22 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     id: "about-version",
     tab: "关于",
     group: "应用信息",
-    label: "版本与连接状态",
-    keywords: "关于 应用信息 版本 协议版本 Koto Desktop 后台服务 状态",
-  },
-  {
-    id: "about-mode",
-    tab: "关于",
-    group: "应用信息",
-    label: "运行模式",
-    keywords: "关于 应用信息 运行模式 后台服务 开发模式",
-    connectedOnly: true,
-  },
-  {
-    id: "about-machines",
-    tab: "关于",
-    group: "应用信息",
-    label: "在线设备",
-    keywords: "关于 应用信息 在线设备 机器",
-    connectedOnly: true,
-  },
-  {
-    id: "about-harnesses",
-    tab: "关于",
-    group: "应用信息",
-    label: "可用编码工具",
-    keywords: "关于 应用信息 可用编码工具 智能体",
-    connectedOnly: true,
+    label: "应用版本",
+    keywords: "关于 应用信息 版本 Koto Desktop",
   },
   {
     id: "about-diagnostics",
     tab: "关于",
     group: "诊断",
     label: "诊断摘要",
-    keywords: "关于 诊断 诊断摘要 复制诊断信息 排查",
+    keywords: "关于 诊断 诊断摘要 复制诊断信息 排查 安装位置 在线设备 运行模式 可用编码工具",
     connectedOnly: true,
   },
 ];
 const icons = {
   常规: "settings",
   外观: "sliders",
-  对话: "messages-square",
+  高级: "wrench",
   工作台: "panel-right",
   编码工具: "code",
   助理: "sparkles",
@@ -486,7 +447,7 @@ export const initial = {
   scrollbar: "跟随系统" as keyof typeof scrollbars,
   shared: defaults,
   local: null as typeof defaults | null,
-  theme: "浅色" as ThemeChoice,
+  theme: "跟随系统" as ThemeChoice,
   tool: "Codex" as Tool,
   name: "",
   shortcut: "Mod+N",
@@ -575,6 +536,20 @@ function Appearance({ prefs, patch }: { prefs: Preferences; patch: Patch }) {
           value={prefs.theme}
           change={(theme) => patch({ theme })}
         />
+        <Choice
+          settingId="general-scrollbar"
+          label="滚动条"
+          items={["跟随系统", "滚动时显示", "始终显示"] as const}
+          value={prefs.scrollbar}
+          change={(scrollbar) => patch({ scrollbar })}
+        />
+        <Choice
+          settingId="general-motion"
+          label="减少动态效果"
+          items={["跟随系统", "始终减少", "从不减少"] as const}
+          value={prefs.motion}
+          change={(motion) => patch({ motion })}
+        />
       </div>
       <h4>排版偏好</h4>
       <div className="formGroup">
@@ -586,10 +561,6 @@ function Appearance({ prefs, patch }: { prefs: Preferences; patch: Patch }) {
             onCheckedChange={(checked) => patch({ local: checked ? { ...prefs.shared } : null })}
           />
         </label>
-        <small>
-          另一台设备 · 界面 {prefs.shared.uiSize} · 消息 {prefs.shared.messageSize} · 代码{" "}
-          {prefs.shared.codeSize}
-        </small>
       </div>
       <h4>字体与字号</h4>
       <div className="formGroup" key={String(!!prefs.local)}>
@@ -625,8 +596,29 @@ function Appearance({ prefs, patch }: { prefs: Preferences; patch: Patch }) {
         {size("terminal", "终端字号", "appearance-terminal-size")}
         {size("agent", "工具消息字号", "appearance-agent-size")}
       </div>
-      <h4>会话样式</h4>
+      <h4>对话显示</h4>
       <div className="formGroup">
+        <label htmlFor="wide-chat" data-setting-id="chat-wide">
+          <span>
+            宽对话<small>在大窗口中增加消息的显示宽度</small>
+          </span>
+          <Switch
+            id="wide-chat"
+            checked={prefs.wide}
+            onCheckedChange={(checked) => patch({ wide: checked })}
+          />
+        </label>
+        <label htmlFor="collapse-long-code" data-setting-id="chat-collapse-code">
+          <span>
+            默认折叠长代码块
+            <small>超过 14 行的代码块自动收起以保持正文连贯</small>
+          </span>
+          <Switch
+            id="collapse-long-code"
+            checked={prefs.collapseLongCode}
+            onCheckedChange={(checked) => patch({ collapseLongCode: checked })}
+          />
+        </label>
         <label htmlFor="collapse-tools" data-setting-id="appearance-collapse-tools">
           <span>
             默认折叠工具调用
@@ -808,6 +800,8 @@ export function Settings({
   connectedHarnesses,
   connectedAssistant,
   connectedGeneral,
+  connectedAdvanced,
+  hiddenSettings,
   connectedProjects,
   connectedService,
   connectedShortcuts,
@@ -817,7 +811,7 @@ export function Settings({
   available,
   offline,
   recover,
-  start,
+  start: requestedPage,
   startSeq,
   onPageChange,
   narrow,
@@ -831,6 +825,8 @@ export function Settings({
   connectedHarnesses?: ReactNode;
   connectedAssistant?: ReactNode;
   connectedGeneral?: ReactNode;
+  connectedAdvanced?: ReactNode;
+  hiddenSettings?: ReadonlySet<string> | undefined;
   connectedProjects?: ReactNode;
   connectedService?: ReactNode;
   connectedShortcuts?: ReactNode;
@@ -840,6 +836,7 @@ export function Settings({
   onPageChange?: ((page: string) => void) | undefined;
   narrow: boolean;
 }) {
+  const start = requestedPage === "对话" ? "外观" : requestedPage;
   const [page, go] = useState(start);
   const lastExternalNavRef = useRef({ start, startSeq });
   const [searchQuery, setSearchQuery] = useState("");
@@ -868,13 +865,13 @@ export function Settings({
     if (!normalizedQuery) return [];
     const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
     return SETTING_SEARCH_CATALOG.filter((item) => {
-      if (!visibleTabSet.has(item.tab)) return false;
+      if (!visibleTabSet.has(item.tab) || hiddenSettings?.has(item.id)) return false;
       if (item.connectedOnly && !isConnected) return false;
       if (item.previewOnly && isConnected) return false;
       const haystack = `${item.tab} ${item.group} ${item.label} ${item.keywords}`.toLowerCase();
       return tokens.every((token) => haystack.includes(token));
     });
-  }, [normalizedQuery, visibleTabSet, isConnected]);
+  }, [normalizedQuery, visibleTabSet, isConnected, hiddenSettings]);
 
   const clampedSearchIndex =
     searchResults.length > 0 ? Math.min(activeSearchIndex, searchResults.length - 1) : -1;
@@ -1130,7 +1127,17 @@ export function Settings({
             </Button>
           )}
           <div className="settingsContent">
-            {activePage === "编码工具" && connectedHarnesses ? (
+            {activePage === "常规" && connectedGeneral ? (
+              <>
+                <h3>常规</h3>
+                {connectedGeneral}
+              </>
+            ) : activePage === "高级" && connectedAdvanced ? (
+              <>
+                <h3>高级</h3>
+                {connectedAdvanced}
+              </>
+            ) : activePage === "编码工具" && connectedHarnesses ? (
               connectedHarnesses
             ) : activePage === "助理" && connectedAssistant ? (
               connectedAssistant
@@ -1152,7 +1159,7 @@ export function Settings({
                     {
                       {
                         常规: "应用",
-                        对话: "阅读与输入",
+                        高级: "维护",
                         工作台: "文件显示",
                         编码工具: "新建会话",
                         助理: "显示",
@@ -1167,63 +1174,16 @@ export function Settings({
                   </h4>
                 )}
                 <div className={activePage === "外观" ? "appearance" : "formGroup"}>
-                  {activePage === "常规" && (
-                    <>
-                      <Choice
-                        settingId="general-theme"
-                        label="主题"
-                        items={["跟随系统", "浅色", "深色"] as const}
-                        value={prefs.theme}
-                        change={(theme) => patch({ theme })}
-                      />
-                      <Choice
-                        settingId="general-scrollbar"
-                        label="滚动条"
-                        items={["跟随系统", "滚动时显示", "始终显示"] as const}
-                        value={prefs.scrollbar}
-                        change={(scrollbar) => patch({ scrollbar })}
-                      />
-                      <Choice
-                        settingId="general-motion"
-                        label="减少动态效果"
-                        items={["跟随系统", "始终减少", "从不减少"] as const}
-                        value={prefs.motion}
-                        change={(motion) => patch({ motion })}
-                      />
-                    </>
-                  )}
+                  {activePage === "常规" && !isConnected && <p>应用偏好请前往外观和快捷键设置</p>}
                   {page === "外观" && <Appearance prefs={prefs} patch={patch} />}
-                  {page === "对话" && (
-                    <>
-                      <label htmlFor="wide-chat" data-setting-id="chat-wide">
-                        <span>
-                          宽对话<small>在大窗口中增加消息的显示宽度</small>
-                        </span>
-                        <Switch
-                          id="wide-chat"
-                          checked={prefs.wide}
-                          onCheckedChange={(checked) => patch({ wide: checked })}
-                        />
-                      </label>
-                      <Choice
-                        settingId="chat-send-shortcut"
-                        label="发送快捷键"
-                        items={["Enter 发送", "⌘/Ctrl+Enter 发送"] as const}
-                        value={prefs.sendShortcut}
-                        change={(sendShortcut) => patch({ sendShortcut })}
-                      />
-                      <label htmlFor="collapse-long-code" data-setting-id="chat-collapse-code">
-                        <span>
-                          默认折叠长代码块
-                          <small>超过 14 行的代码块自动收起以保持正文连贯</small>
-                        </span>
-                        <Switch
-                          id="collapse-long-code"
-                          checked={prefs.collapseLongCode}
-                          onCheckedChange={(checked) => patch({ collapseLongCode: checked })}
-                        />
-                      </label>
-                    </>
+                  {page === "快捷键" && (
+                    <Choice
+                      settingId="shortcut-send"
+                      label="发送快捷键"
+                      items={["Enter 发送", "⌘/Ctrl+Enter 发送"] as const}
+                      value={prefs.sendShortcut}
+                      change={(sendShortcut) => patch({ sendShortcut })}
+                    />
                   )}
                   {page === "工作台" && (
                     <NumberField
@@ -1313,7 +1273,6 @@ export function Settings({
                     </p>
                   )}
                 </div>
-                {activePage === "常规" && connectedGeneral}
               </>
             )}
           </div>

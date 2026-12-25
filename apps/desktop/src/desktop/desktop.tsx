@@ -1,12 +1,16 @@
 import { isPasteUpload, pasteUploadId } from "@koto/client-core/paste-upload-id";
 import { copyFailure } from "../clipboard.ts";
 import { machineIcons } from "../design/machine-icon.ts";
+import { themes } from "../design/settings.tsx";
+import { ConversationSkeleton, DelayedStatus } from "../design/waiting.tsx";
+import { initialTheme } from "../theme-preference.ts";
 import { CopyNotice } from "../use-copy-feedback.ts";
 import { useSkillCatalog } from "./use-skill-catalog.ts";
 import "../design/style.css";
 import "./desktop.css";
 import {
   Button,
+  DesignProvider,
   formatKotoMentionToken,
   Icon,
   MachineIcons,
@@ -96,10 +100,12 @@ import {
   CrossMachineHandoffModal,
 } from "./assistant-panels.tsx";
 import {
+  AdvancedSettings,
   GeneralSystemSettings,
   HubAndDevicesSettingsPanel,
   MachinePermissionsSection,
   ShortcutsSettingsPanel,
+  UpdateSettings,
 } from "./daily-settings-panels.tsx";
 import {
   allowedRuntimeModes,
@@ -197,7 +203,7 @@ function pickPreferredHarness(
 ): View["harnesses"][number] | undefined {
   const visible = harnesses.filter((h) => !HIDDEN_HARNESS_IDS.has(h.id));
   const pool = visible.length > 0 ? visible : harnesses;
-  const ready = pool.filter((h) => !h.unavailable && h.models.length > 0);
+  const ready = pool.filter((h) => h.enabled !== false && !h.unavailable && h.models.length > 0);
   if (preferredId && !HIDDEN_HARNESS_IDS.has(preferredId)) {
     const exact = ready.find((h) => h.id === preferredId);
     if (exact) return exact;
@@ -537,9 +543,18 @@ export default function Desktop({
   const needsExample = Boolean(
     control && !view?.remote && view?.connected && !view.projects.length,
   );
+  const [examplePending, setExamplePending] = useState(true);
+  const openExample = useCallback(async () => {
+    setExamplePending(true);
+    try {
+      await run({ kind: "pick" });
+    } finally {
+      setExamplePending(false);
+    }
+  }, [run]);
   useEffect(() => {
-    if (needsExample && targetKey) void run({ kind: "pick" });
-  }, [run, needsExample, targetKey]);
+    if (needsExample && targetKey) void openExample();
+  }, [openExample, needsExample, targetKey]);
 
   const [toolConfigs, setToolConfigs] = useState<HarnessConfigRecord[] | undefined>();
 
@@ -579,6 +594,7 @@ export default function Desktop({
     [bridge, targetKey, refreshViewQuiet],
   );
 
+  const [checkingTools, setCheckingTools] = useState(false);
   const probe = useCallback(async (): Promise<boolean> => {
     if (!bridge.settings || !targetKey) return false;
     try {
@@ -631,12 +647,14 @@ export default function Desktop({
 
   const project = view?.projects.find((p) => p.id === view.projectId);
   const visibleHarnesses = (view?.harnesses ?? []).filter((h) => !HIDDEN_HARNESS_IDS.has(h.id));
-  const readyHarnesses = visibleHarnesses.filter((h) => !h.unavailable && h.models.length > 0);
+  const readyHarnesses = visibleHarnesses.filter(
+    (h) => h.enabled !== false && !h.unavailable && h.models.length > 0,
+  );
   const activeSessionTool = view?.strategy?.harnessId
     ? view.harnesses.find((h) => h.id === view.strategy?.harnessId)
     : undefined;
   const noReadyHarness = Boolean(
-    view?.connected && visibleHarnesses.length > 0 && readyHarnesses.length === 0,
+    view?.connected && view.catalogStatus !== "loading" && readyHarnesses.length === 0,
   );
   const activeSessionUnavailable = Boolean(
     view?.sessionId &&
@@ -647,101 +665,95 @@ export default function Desktop({
   const isConnectingRemote = Boolean(view?.remote && !view.connected && view.connectingRemote);
   const blocked = busy || !!view?.pending || !!view?.turnActive;
 
-  const notice = (
-    <>
-      {view?.connectingLocal ? null : !view?.connected && !isConnectingRemote ? (
-        <div className="warning">
-          {view?.remote ? "尚未连接远程设备" : "尚未连接本机后台服务"}
-          <Button
-            disabled={busy}
-            onClick={() => run(view ? { kind: "connect" } : { kind: "read" })}
-          >
-            重新连接
-          </Button>
-        </div>
-      ) : needsExample ? (
-        <div className="warning">
-          正在打开示例项目
-          <Button disabled={busy} onClick={() => run({ kind: "pick" })}>
+  const catalogLoading = view?.catalogStatus === "loading" && !visibleHarnesses.length;
+  const notice =
+    view?.connectingLocal || isConnectingRemote ? null : !view?.connected ? (
+      <div className="composerNotice" role="status">
+        <span>{view?.remote ? "远程设备已离线" : "未连接本机后台服务"}，暂时无法发送消息</span>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => run(view ? { kind: "connect" } : { kind: "read" })}
+        >
+          重新连接
+        </Button>
+      </div>
+    ) : needsExample ? (
+      !examplePending && targetKey ? (
+        <div className="composerNotice" role="status">
+          未能打开示例项目
+          <Button size="sm" variant="ghost" disabled={busy} onClick={openExample}>
             重试
           </Button>
         </div>
-      ) : activeSessionUnavailable && activeSessionTool ? (
-        <div className="warning">
-          {activeSessionTool.name} · {activeSessionTool.unavailable ?? "暂无可用模型"}
-          ，请检查安装和登录状态。
+      ) : (
+        <DelayedStatus>正在打开示例项目…</DelayedStatus>
+      )
+    ) : catalogLoading ? (
+      <DelayedStatus>正在加载编码工具…</DelayedStatus>
+    ) : activeSessionUnavailable || noReadyHarness ? (
+      <div className="composerNotice" role="status">
+        <span>
+          {activeSessionUnavailable && activeSessionTool
+            ? activeSessionTool.name + " · " + (activeSessionTool.unavailable ?? "暂无可用模型")
+            : view.catalogStatus === "failed"
+              ? "无法加载编码工具"
+              : "暂无可用的编码工具，请检查安装和登录状态"}
+        </span>
+        {bridge.settings && targetKey && (
           <Button
-            data-settings-action={
-              targetKey ? settingsGesture({ kind: "probe", targetKey }) : undefined
-            }
-            onClick={() =>
-              void probe().then((ok) => {
-                if (!ok) {
-                  pushToast({
-                    message: "暂时无法检查编码工具状态，请确认已安装并登录后重试。",
-                    tone: "danger",
-                  });
-                }
-              })
-            }
+            size="sm"
+            variant="ghost"
+            data-settings-action={settingsGesture({ kind: "probe", targetKey })}
+            disabled={checkingTools}
+            onClick={async () => {
+              setCheckingTools(true);
+              const ok = await probe();
+              setCheckingTools(false);
+              pushToast(
+                ok
+                  ? { message: "已重新检查编码工具" }
+                  : { message: "无法检查编码工具，请稍后重试", tone: "danger" },
+              );
+            }}
           >
             重新检查
           </Button>
-        </div>
-      ) : noReadyHarness ? (
-        <div className="warning">
-          暂无可用编码智能体，请检查 Codex、Claude Code、Grok Build 或 Antigravity
-          的安装和登录状态。
-          <Button
-            data-settings-action={
-              targetKey ? settingsGesture({ kind: "probe", targetKey }) : undefined
-            }
-            onClick={() =>
-              void probe().then((ok) => {
-                if (!ok) {
-                  pushToast({
-                    message: "暂时无法检查编码工具状态，请确认已安装并登录后重试。",
-                    tone: "danger",
-                  });
-                }
-              })
-            }
-          >
-            重新检查
-          </Button>
-        </div>
-      ) : null}
-    </>
-  );
+        )}
+      </div>
+    ) : null;
 
   if (!view) {
     return (
-      <div className="desktopBootScreen" data-boot-loading={error ? undefined : "true"}>
-        <div className="desktopBootDragRegion" aria-hidden="true" />
-        <div className="desktopBootBody" role={error ? "alert" : "status"} aria-live="polite">
-          <img className="desktopBootIcon" src={appIcon} width="56" height="56" alt="Koto" />
-          {error ? (
-            <>
-              <p className="desktopBootError">{error}</p>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onClick={() => run({ kind: "read" })}
-              >
-                重新连接
-              </Button>
-            </>
-          ) : (
-            <div className="desktopBootStatus">
-              <span className="harnessProbeSpin" aria-hidden="true">
-                <Icon name="rotate-cw" size="sm" />
-              </span>
-              <span>正在连接工作台…</span>
-            </div>
-          )}
+      <DesignProvider theme={themes[initialTheme(live)]}>
+        <div className="desktopBootScreen" data-boot-loading={error ? undefined : "true"}>
+          <div className="desktopBootDragRegion" aria-hidden="true" />
+          <div className="desktopBootBody" role={error ? "alert" : "status"} aria-live="polite">
+            <img className="desktopBootIcon" src={appIcon} width="56" height="56" alt="Koto" />
+            {error ? (
+              <>
+                <p className="desktopBootError">{error}</p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => run({ kind: "read" })}
+                >
+                  重新连接
+                </Button>
+              </>
+            ) : (
+              <div className="desktopBootStatus">
+                <span className="harnessProbeSpin" aria-hidden="true">
+                  <Icon name="rotate-cw" size="sm" />
+                </span>
+                <span>正在连接工作台…</span>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      </DesignProvider>
     );
   }
   return (
@@ -771,6 +783,7 @@ export default function Desktop({
             pushToast,
             pendingStatusIds,
             notice,
+            toolsBlocked: catalogLoading || activeSessionUnavailable || noReadyHarness,
             mode: runtime === "production" && view.remote ? "远程设备" : mode,
             blocked,
             busy,
@@ -786,11 +799,8 @@ export default function Desktop({
           canAdd={live}
           disabled={
             (!project && !isConnectingRemote) ||
-            (!view.sessionId && !view.connected && !isConnectingRemote) ||
             busy ||
             !!view.pending ||
-            noReadyHarness ||
-            activeSessionUnavailable ||
             !!view.failed?.id ||
             !!view.strategy?.settled
           }
@@ -893,6 +903,8 @@ export interface ConnectedDesktop {
   permissions: ReactNode;
   harnesses?: ReactNode;
   generalSettings?: ReactNode;
+  advancedSettings?: ReactNode;
+  hiddenSettings?: ReadonlySet<string>;
   projectsSettings?: ReactNode;
   serviceSettings?: ReactNode;
   renderShortcuts?:
@@ -908,6 +920,7 @@ export interface ConnectedDesktop {
   historyNotice?: ReactNode;
   composer: NonNullable<ComposerPanelProps["connected"]>;
   notice: ReactNode;
+  blockedPermission?: string | undefined;
   requests: ReactNode;
   question?: ReactNode;
   loading: ReactNode;
@@ -1500,6 +1513,7 @@ function ConnectedWindow({
   projectId,
   disabled,
   notice,
+  toolsBlocked,
   mode,
   busy,
   blocked,
@@ -1532,6 +1546,7 @@ function ConnectedWindow({
   projectId: string;
   disabled: boolean;
   notice: ReactNode;
+  toolsBlocked: boolean;
   mode: string;
   busy: boolean;
   blocked: boolean;
@@ -2152,7 +2167,9 @@ function ConnectedWindow({
     !sessionId && view.remote && !view.connected && view.connectingRemote,
   );
   const isCatalogPending = Boolean(
-    !sessionId && (isConnectingDraft || (view.connected && view.harnesses.length === 0)),
+    !sessionId &&
+      (isConnectingDraft ||
+        (view.connected && view.catalogStatus === "loading" && !view.harnesses.length)),
   );
   const isBranchLoading = Boolean(
     !sessionId &&
@@ -2542,6 +2559,7 @@ function ConnectedWindow({
       pastedTexts.length > 0 ||
       (Boolean(sessionId) && messageReferences.length > 0);
     if (
+      toolsBlocked ||
       uploadsBlocked ||
       (sessionId && view.detail !== "ready") ||
       disabled ||
@@ -3095,7 +3113,7 @@ function ConnectedWindow({
 
   const loading =
     sessionId && !view.connected && !view.rows.length ? (
-      <p>设备已离线，本机还没有这段会话的记录。</p>
+      <div className="empty">设备已离线，本机还没有这段会话的记录。</div>
     ) : view.detail === "failed" && !view.rows.length ? (
       <div className="empty">
         暂时无法加载会话。
@@ -3104,7 +3122,7 @@ function ConnectedWindow({
         </Button>
       </div>
     ) : view.detail === "loading" && !view.rows.length ? (
-      <p>正在加载会话…</p>
+      <ConversationSkeleton key={sessionId} />
     ) : null;
 
   const historyNotice =
@@ -3215,6 +3233,7 @@ function ConnectedWindow({
 
   const harnessesPanel = (
     <HarnessSettingsPanel
+      catalogStatus={view.catalogStatus}
       harnesses={view.harnesses}
       configs={toolConfigs}
       targetKey={view.targetKey}
@@ -3262,6 +3281,17 @@ function ConnectedWindow({
 
   const generalSettings = (
     <GeneralSystemSettings
+      bridge={bridge}
+      view={view}
+      busy={busy}
+      devRuntime={devRuntime}
+      onIntent={(intent) => run(intent)}
+      onToast={pushToast}
+    />
+  );
+
+  const advancedSettings = (
+    <AdvancedSettings
       bridge={bridge}
       view={view}
       busy={busy}
@@ -3613,7 +3643,21 @@ function ConnectedWindow({
     assistantSendable,
   ]);
 
-  const aboutSettings = <AboutSettingsPanel view={view} devRuntime={devRuntime} />;
+  const aboutSettings = (
+    <AboutSettingsPanel
+      updates={
+        <UpdateSettings
+          bridge={bridge}
+          view={view}
+          busy={busy}
+          devRuntime={devRuntime}
+          onToast={pushToast}
+        />
+      }
+      view={view}
+      devRuntime={devRuntime}
+    />
+  );
 
   return (
     <TerminalProvider
@@ -3975,16 +4019,8 @@ function ConnectedWindow({
               ? Boolean(view.machines?.some((machine) => machine.local && machine.connected))
               : view.connected),
           disabled,
-          notice: (
-            <>
-              {notice}
-              {draftPermissionBlockedReason && (
-                <div className="warning" role="alert" data-draft-ceiling-blocked="true">
-                  {draftPermissionBlockedReason}
-                </div>
-              )}
-            </>
-          ),
+          notice,
+          blockedPermission: !notice && view.connected ? draftPermissionBlockedReason : undefined,
           handoffBanner,
           sessionInfo: {
             ...(workbenchTarget
@@ -4130,6 +4166,15 @@ function ConnectedWindow({
           },
           harnesses: harnessesPanel,
           generalSettings,
+          advancedSettings,
+          hiddenSettings: new Set([
+            ...(!bridge.settings || !view.targetKey ? ["general-editor"] : []),
+            ...(!bridge.system ? ["general-browser"] : []),
+            ...(view.remote ? ["general-service", "general-privacy"] : []),
+            ...(view.remote || devRuntime ? ["general-command-link"] : []),
+            ...(view.remote || devRuntime || view.mode === "cli" ? ["general-service-reset"] : []),
+            ...(devRuntime || !bridge.settings || !view.targetKey ? ["general-updates"] : []),
+          ]),
           projectsSettings,
           serviceSettings,
           renderShortcuts,
@@ -4216,6 +4261,7 @@ function ConnectedWindow({
               void run({ kind: "removeReference", projectId, sessionId, seq });
             },
             canSendOverride:
+              toolsBlocked ||
               uploadsBlocked ||
               isCatalogPending ||
               draftPermissionBlockedReason ||
@@ -4224,11 +4270,14 @@ function ConnectedWindow({
                 ? false
                 : undefined,
             disableAttachments: isConnectingDraft || !view.connected,
-            sendButtonLabel: isConnectingDraft
-              ? "连接设备中…"
-              : isCatalogPending
-                ? "加载智能体中…"
-                : undefined,
+            sendButtonLabel:
+              !view.connected && !isConnectingDraft
+                ? "设备离线，暂时无法发送"
+                : isConnectingDraft
+                  ? "连接设备中…"
+                  : isCatalogPending
+                    ? "加载智能体中…"
+                    : undefined,
             removeAttachment: (attachmentId) => {
               void run({ kind: "removeAttachment", ...target, attachmentId });
             },

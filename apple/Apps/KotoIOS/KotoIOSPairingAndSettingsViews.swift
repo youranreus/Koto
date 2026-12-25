@@ -153,8 +153,6 @@ struct KotoIOSSettingsSheet: View {
     @Bindable var model: KotoIOSModel
     @State private var assistantNameDraft: String = ""
     @State private var showPanic = false
-    @State private var copiedVersion = false
-    @State private var copied = false
     @AppStorage("iosAppearance") private var appearance = IOSAppearance.system
 
     private static let version: String = {
@@ -208,24 +206,19 @@ struct KotoIOSSettingsSheet: View {
                 } footer: {
                     Button {
                         UIPasteboard.general.string = Self.version
-                        copiedVersion = true
+                        model.showFeedback("已复制")
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Koto").font(.subheadline.weight(.medium))
                             HStack(spacing: 6) {
                                 Text(Self.version)
-                                KotoIcon(copiedVersion ? .check : .copy, size: 14)
+                                KotoIcon(.copy, size: 14)
                             }
                         }
                         .frame(minHeight: 44)
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("复制版本信息")
-                    .task(id: copiedVersion) {
-                        guard copiedVersion else { return }
-                        try? await Task.sleep(for: .seconds(2))
-                        if !Task.isCancelled { copiedVersion = false }
-                    }
                 }
             }
             .contentMargins(.top, 18, for: .scrollContent)
@@ -266,6 +259,7 @@ struct KotoIOSSettingsSheet: View {
                 assistantNameDraft = newValue ?? ""
             }
         }
+        .overlay(alignment: .top) { KotoTopFeedback(model: model) }
         .sheet(isPresented: $showPanic) { KotoIOSPanicStopSheet(model: model) }
         .preferredColorScheme(appearance.scheme)
         .presentationDragIndicator(.visible)
@@ -571,18 +565,13 @@ struct KotoIOSSettingsSheet: View {
                         Spacer()
                         Button {
                             UIPasteboard.general.string = credential.hubUrl
-                            copied = true
+                            model.showFeedback("已复制")
                         } label: {
-                            KotoIcon(copied ? .check : .copy, size: 20)
+                            KotoIcon(.copy, size: 20)
                                 .frame(width: 44, height: 44)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(copied ? "已复制" : "复制地址")
-                        .task(id: copied) {
-                            guard copied else { return }
-                            try? await Task.sleep(for: .seconds(2))
-                            if !Task.isCancelled { copied = false }
-                        }
+                        .accessibilityLabel("复制地址")
                     }
                     connectionValue("设备 ID", credential.deviceId)
                 }

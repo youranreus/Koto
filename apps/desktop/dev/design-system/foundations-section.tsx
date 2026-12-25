@@ -212,9 +212,9 @@ export function FoundationsSection({
     return ICON_NAMES.filter((name) => name.toLowerCase().includes(q));
   }, [iconQuery]);
 
-  const [copied, confirmCopy] = useCopyFeedback();
+  const confirmCopy = useCopyFeedback();
   const copyIconName = (name: IconName) => {
-    void confirmCopy(name, () => copyText(name)).then((ok) =>
+    void confirmCopy(() => copyText(name)).then((ok) =>
       onNotify(ok ? `已复制图标名称：${name}` : copyFailure),
     );
   };
@@ -520,7 +520,7 @@ export function FoundationsSection({
               onClick={() => copyIconName(name)}
               title={`点击复制 ${name}`}
             >
-              <Icon name={copied === name ? "check" : name} size={iconSize} />
+              <Icon name={name} size={iconSize} />
               <span className={styles.iconName}>{name}</span>
             </button>
           ))}

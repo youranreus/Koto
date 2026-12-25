@@ -384,7 +384,7 @@ export function LiveWorkbenchDiff({
   const [expandedContext, setExpandedContext] = useState<Record<string, boolean>>({});
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [activeFilePath, setActiveFilePath] = useState<string | null>(null);
-  const [copiedPath, confirmCopy] = useCopyFeedback();
+  const confirmCopy = useCopyFeedback();
   const [confirmation, setConfirmation] = useState<GitDiffFileSummary | "commit" | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
   const [commitStageAll, setCommitStageAll] = useState(false);
@@ -617,9 +617,7 @@ export function LiveWorkbenchDiff({
   }
 
   function copyPath(filePath: string) {
-    void confirmCopy(filePath, () => copyText(filePath)).then((ok) => {
-      if (ok) onNotify(`已复制路径：${filePath}`);
-    });
+    void confirmCopy(() => copyText(filePath));
   }
 
   const branchItems = (
@@ -940,9 +938,9 @@ export function LiveWorkbenchDiff({
                             className="wbDiffCopyPathBtn"
                             aria-label={`复制路径 ${file.path}`}
                             title="复制路径"
-                            onClick={() => void confirmCopy(file.path, () => copyText(file.path))}
+                            onClick={() => void confirmCopy(() => copyText(file.path))}
                           >
-                            <Icon name={copiedPath === file.path ? "check" : "copy"} size="xs" />
+                            <Icon name="copy" size="xs" />
                           </button>
 
                           <div className="wbDiffHeaderSpacer" />

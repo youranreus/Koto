@@ -221,6 +221,7 @@ public struct KotoCodeBlockStyle: StructuredText.CodeBlockStyle {
 private struct KotoADECodeBlockBodyView: View {
     let configuration: StructuredText.CodeBlockStyleConfiguration
     @State private var isHovered = false
+    @Environment(\.kotoCopyFeedback) private var copyFeedback
     @State private var isCopied = false
     @State private var resetTask: Task<Void, Never>?
 
@@ -297,6 +298,10 @@ private struct KotoADECodeBlockBodyView: View {
     }
 
     private func triggerCopiedFeedback() {
+        if let copyFeedback {
+            copyFeedback()
+            return
+        }
         resetTask?.cancel()
         withAnimation(.easeInOut(duration: 0.12)) {
             isCopied = true

@@ -361,7 +361,7 @@ test("复制终端选区保留空格，不向终端发送输入", async ({ page 
   });
   expect(selection).toMatch(/^ {2}npm run test\n?$/);
   await page.getByRole("button", { name: "复制选中输出" }).click();
-  await expect(page.getByRole("button", { name: "已复制" })).toBeVisible();
+  await expect(page.getByText("已复制", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, "pasted"))).toBe(selection);
   expect(
     await page.evaluate(() =>

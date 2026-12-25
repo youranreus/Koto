@@ -1,3 +1,4 @@
+import { DESKTOP_PREFS_KEY, DESKTOP_THEME_KEY, initialTheme } from "../theme-preference.ts";
 import "./style.css";
 import {
   Button,
@@ -60,7 +61,7 @@ import {
   USER_INPUT_WINDOW_MS,
 } from "./scroll-follow.ts";
 import { resolveSessionInfoMode, SessionInfoPanel } from "./session-info-popover.tsx";
-import { initial, motions, Settings, scrollbars, type ThemeChoice, themes } from "./settings.tsx";
+import { initial, motions, Settings, scrollbars, themes } from "./settings.tsx";
 import { Modal } from "./shared.tsx";
 import {
   openBlankFileTab,
@@ -392,13 +393,6 @@ function PlaybackDriver({
   return null;
 }
 
-const DESKTOP_THEME_KEY = "koto.desktop.theme";
-const DESKTOP_PREFS_KEY = "koto.desktop.prefs.v1";
-
-function isThemeChoice(value: string | null): value is ThemeChoice {
-  return value === "跟随系统" || value === "浅色" || value === "深色";
-}
-
 function readStoredDesktopPrefs(): Partial<typeof initial> {
   try {
     const raw = window.localStorage.getItem(DESKTOP_PREFS_KEY);
@@ -406,7 +400,6 @@ function readStoredDesktopPrefs(): Partial<typeof initial> {
     const parsed = JSON.parse(raw) as Partial<typeof initial>;
     if (!parsed || typeof parsed !== "object") return {};
     const out: Partial<typeof initial> = {};
-    if (parsed.theme && isThemeChoice(parsed.theme)) out.theme = parsed.theme;
     if (parsed.scrollbar && parsed.scrollbar in scrollbars) out.scrollbar = parsed.scrollbar;
     if (parsed.motion && parsed.motion in motions) out.motion = parsed.motion;
     if (typeof parsed.wide === "boolean") out.wide = parsed.wide;
@@ -454,7 +447,6 @@ function readInitialPrefs(live: boolean): typeof initial {
   try {
     const stored = live ? readStoredDesktopPrefs() : {};
     const q = new URLSearchParams(window.location.search);
-    const themeParam = q.get("theme");
     const uiParam = Number(q.get("uiSize"));
     const msgParam = Number(q.get("msgSize"));
     const codeParam = Number(q.get("codeSize"));
@@ -469,21 +461,10 @@ function readInitialPrefs(live: boolean): typeof initial {
         ? { codeSize: codeParam }
         : {}),
     };
-    let resolvedInitialTheme: ThemeChoice = stored.theme ?? initial.theme;
-    if (themeParam === "dark") {
-      resolvedInitialTheme = "深色";
-    } else if (themeParam === "light") {
-      resolvedInitialTheme = "浅色";
-    } else if (themeParam === "system") {
-      resolvedInitialTheme = "跟随系统";
-    } else if (live && !stored.theme) {
-      const saved = window.localStorage.getItem(DESKTOP_THEME_KEY);
-      resolvedInitialTheme = isThemeChoice(saved) ? saved : "跟随系统";
-    }
     return {
       ...initial,
       ...stored,
-      theme: resolvedInitialTheme,
+      theme: initialTheme(live),
       shared: nextShared,
     };
   } catch {
@@ -596,11 +577,10 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   const lastUserScrollInputRef = useRef(0);
   const programmaticFollowUntilRef = useRef(0);
   const settleUntilRef = useRef(0);
-  const seenTurnIdsBySessionRef = useRef<Map<string, Set<string>>>(new Map());
-  const animatedTurnIdsRef = useRef<{ session: string; ids: Set<string> }>({
-    session: "",
-    ids: new Set(),
-  });
+  const sentAfter = useRef<{ session: string; last: string | undefined } | null>(null);
+  function markSending() {
+    sentAfter.current = { session: active, last: w.codingTurns.at(-1)?.id };
+  }
 
   const available = connected?.projects ?? previewProjects;
   const sessions = connected?.sessions ?? previewSessions;
@@ -1084,6 +1064,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   }, [scrollKey]);
 
   function send() {
+    markSending();
     if (connected) {
       pinToBottomOnSendIfWithinThreshold();
       connected.send();
@@ -1443,31 +1424,15 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     };
   }, [scrollKey, live]);
 
-  // Track newly appearing turns per session so newly sent / live turns animate upward smoothly,
-  // while historical turns loaded on session switch appear immediately without rippling.
-  if (animatedTurnIdsRef.current.session !== active) {
-    animatedTurnIdsRef.current = { session: active, ids: new Set() };
-  }
-  const seenTurnIdsForActive = seenTurnIdsBySessionRef.current.get(active);
-  for (const turn of w.codingTurns) {
-    if (seenTurnIdsForActive) {
-      if (!seenTurnIdsForActive.has(turn.id)) {
-        animatedTurnIdsRef.current.ids.add(turn.id);
-      }
-    } else if (turn.isGenerating) {
-      animatedTurnIdsRef.current.ids.add(turn.id);
-    }
-  }
-  const turnIdsKey = w.codingTurns.map((t) => t.id).join(",");
+  // Only a locally initiated send may animate the incoming user bubble.
+  const latestTurnId = w.codingTurns.at(-1)?.id;
+  const enteringTurn =
+    sentAfter.current?.session === active && sentAfter.current.last !== latestTurnId
+      ? latestTurnId
+      : undefined;
   useEffect(() => {
-    const ids = turnIdsKey ? turnIdsKey.split(",") : [];
-    const existing = seenTurnIdsBySessionRef.current.get(active);
-    if (existing) {
-      for (const id of ids) existing.add(id);
-    } else {
-      seenTurnIdsBySessionRef.current.set(active, new Set(ids));
-    }
-  }, [active, turnIdsKey]);
+    if (enteringTurn || sentAfter.current?.session !== active) sentAfter.current = null;
+  }, [active, enteringTurn]);
 
   const totalDiffFiles = w.codingTurns.reduce(
     (sum, t) => sum + (t.diffFileChanges?.length ?? 0),
@@ -1585,24 +1550,6 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     ro.observe(lane);
     return () => ro.disconnect();
   }, [active, starting]);
-
-  // Sync exact scrollbar gutter width on .scroll into parent .chat so floating composer aligns 0.0px with .lane
-  useLayoutEffect(() => {
-    void [active, prefs.scrollbar, opened, width, starting];
-    const el = scrollRef.current;
-    if (!el) return;
-    const syncGutter = () => {
-      const chatEl = el.closest<HTMLElement>(".chat");
-      if (!chatEl) return;
-      const gutter = Math.max(0, el.offsetWidth - el.clientWidth);
-      chatEl.style.setProperty("--scroll-gutter-side", `${gutter / 2}px`);
-    };
-    syncGutter();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(syncGutter);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [active, prefs.scrollbar, opened, width, starting]);
 
   useEffect(() => {
     function resize() {
@@ -2076,12 +2023,13 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                 <Button
                   variant="ghost"
                   shape="circle"
-                  disabled={live && !liveWb?.available}
+                  aria-disabled={live && !liveWb?.available}
+                  title={live && !liveWb?.available ? "当前会话无法打开工作台" : "工作台"}
                   aria-label="工作台"
                   aria-pressed={opened}
                   onClick={() => {
                     if (live) {
-                      liveWb?.toggleOpen();
+                      if (liveWb?.available) liveWb.toggleOpen();
                     } else {
                       updateWorkbench((prev) => ({
                         ...prev,
@@ -2109,7 +2057,6 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
             />
           )}
 
-          {connected?.notice}
           {fault !== "正常" && (
             <div className="warning" role="alert">
               <Icon name="circle-alert" />
@@ -2265,10 +2212,6 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                       ) : w.codingTurns.length === 0 ? (
                         <div className="codingTranscript" data-transcript-kind="coding">
                           {connected?.handoffBanner}
-                          <div className="empty">
-                            <Icon name="message-square-plus" size="hero" />
-                            输入消息，开始新会话
-                          </div>
                         </div>
                       ) : (
                         <div className="codingTranscript" data-transcript-kind="coding">
@@ -2305,7 +2248,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                               onEditFailed={connected?.onEditFailed}
                               onQuoteMessage={connected?.quoteMessage}
                               isLatestTurn={idx === w.codingTurns.length - 1}
-                              animateEnter={animatedTurnIdsRef.current.ids.has(turn.id)}
+                              animateEnter={enteringTurn === turn.id}
                             />
                           ))}
                         </div>
@@ -2328,7 +2271,28 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
           {isKanban || (!current && connected && connected.renderAssistantUnpaired) ? null : (
             <ComposerPanel
               draftControls={current ? draftControls : undefined}
-              aboveComposer={current ? connected?.question : connected?.assistantAboveComposer}
+              aboveComposer={
+                current ? (
+                  <>
+                    {connected?.notice}
+                    {connected?.blockedPermission && (
+                      <div
+                        className="composerNotice"
+                        role="status"
+                        data-draft-ceiling-blocked="true"
+                      >
+                        <span>{connected.blockedPermission}</span>
+                        <Button size="sm" variant="ghost" onClick={() => settings("执行权限")}>
+                          查看执行权限
+                        </Button>
+                      </div>
+                    )}
+                    {connected?.question}
+                  </>
+                ) : (
+                  connected?.assistantAboveComposer
+                )
+              }
               connected={current ? connected?.composer : connected?.assistantComposer}
               sessionId={current ? active : (connected?.assistantSessionContext ?? active)}
               sessionKind={current ? "coding" : "assistant"}
@@ -2414,6 +2378,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                 connected
                   ? () => {
                       pinToBottomOnSendIfWithinThreshold();
+                      markSending();
                       connected.send();
                     }
                   : steerWith
@@ -2593,6 +2558,8 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               connectedHarnesses={connected?.harnesses}
               connectedAssistant={connected?.renderAssistantSettings?.((tab) => settings(tab))}
               connectedGeneral={connected?.generalSettings}
+              connectedAdvanced={connected?.advancedSettings}
+              hiddenSettings={connected?.hiddenSettings}
               connectedProjects={connected?.projectsSettings}
               connectedService={connected?.serviceSettings}
               connectedShortcuts={connected?.renderShortcuts?.({

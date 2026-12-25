@@ -8,6 +8,30 @@ test.beforeAll(async () => {
   server = await startDevServer({ port: 0, strictPort: false });
 });
 test.afterAll(() => server.close());
+test("启动等待时跟随系统，手动指定主题优先", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      koto: {
+        listen: () => () => {},
+        local: () => new Promise(() => {}),
+        readStatus: () => new Promise(() => {}),
+      },
+    });
+  });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto(`${server.url}/app?desktop=koto`);
+  await expect(page.locator(".desktopBootScreen")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.evaluate(() =>
+    localStorage.setItem("koto.desktop.prefs.v1", JSON.stringify({ theme: "深色" })),
+  );
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+});
+
 test("组词不发送，失败保留输入，已建会话只刷新详情并按原会话追问", async ({ page }) => {
   const calls: Intent[] = [];
   await page.exposeFunction("recordIntent", (intent: Intent) => calls.push(intent));
@@ -68,6 +92,9 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
     Object.assign(window, {
       kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
       koto: {
+        async complete() {
+          return [{ kind: "skill", label: "Draft Skill", token: "$draft-skill", scope: "project" }];
+        },
         async readStatus() {
           return { service: "enabled", disk: "granted", browserCount: 0 };
         },
@@ -152,6 +179,14 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await expect(page.locator(".chatBar .actions")).toHaveCount(0);
   await expect(page.locator(".composerPlusBtn")).toBeEnabled();
   await expect(page.locator(".composerExpandedStack")).toBeVisible();
+  await input.fill("/draft");
+  const candidates = page.getByRole("listbox", { name: "补全" });
+  await expect(candidates).toHaveAttribute("data-placement", "top");
+  const menuBounds = await candidates.boundingBox();
+  const draftBounds = await input.boundingBox();
+  expect(
+    menuBounds && draftBounds && menuBounds.y + menuBounds.height <= draftBounds.y,
+  ).toBeTruthy();
   await input.fill("保留草稿");
   const controlLabels = await page
     .locator(".draftControls > *")
@@ -195,7 +230,15 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await page.keyboard.press("Escape");
   await page.getByLabel("选择模型与思考深度").click();
   await page.getByRole("menuitem", { name: /模型/ }).hover();
-  await page.getByPlaceholder("搜索模型").fill("测试");
+  const modelSearch = page.getByPlaceholder("搜索模型");
+  await expect(modelSearch).toBeVisible();
+  await expect(modelSearch).not.toBeFocused();
+  await page.keyboard.press("Escape");
+  const modelItem = page.getByRole("menuitem", { name: /模型/ });
+  await expect(modelItem).toBeFocused();
+  await modelItem.press("ArrowRight");
+  await expect(modelSearch).toBeFocused();
+  await modelSearch.fill("测试");
   await expect(page.getByRole("menuitemradio")).toHaveCount(1);
   await expect(page.getByRole("menuitemradio")).toHaveText("测试模型");
   await page.getByRole("menuitemradio").click();
@@ -936,7 +979,7 @@ test("表格同时复制制表符文本和安全 HTML，菜单失败时提示", 
   await expect(table.getByRole("columnheader").first()).toHaveCSS("border-left-width", "0px");
   await table.hover();
   await page.getByRole("button", { name: "复制表格" }).click();
-  await expect(page.getByRole("button", { name: "已复制" })).toBeVisible();
+  await expect(page.getByText("已复制", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, "pasted"))).toEqual({
     text: "名字\t值\nA&B\t42",
     html: "<table><thead><tr><th>名字</th><th>值</th></tr></thead><tbody><tr><td>A&amp;B</td><td>42</td></tr></tbody></table>",
@@ -969,7 +1012,7 @@ test("复制等待写入确认，拒绝后显示错误并允许重试", async ({
   await expect(page.getByText("复制失败，请重试。")).toBeVisible();
   await copy.click();
   await page.evaluate(() => Reflect.get(window, "acceptCopy")());
-  await expect(page.getByRole("button", { name: "已复制" })).toBeVisible();
+  await expect(page.getByText("已复制", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, "pasted"))).toBe(raw);
   await expect(copy).toBeVisible();
   await page.locator("pre").first().hover();
@@ -1280,7 +1323,7 @@ test("搜索刷新未完成时仍能从 A 切到 B 再到 C，迟到的正文不
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.locator('[data-session-id="b"] .session').click({ timeout: 1500 });
-  await expect(page.getByText("正在加载会话…")).toBeVisible();
+  await expect(page.getByRole("status", { name: "正在加载会话" })).toBeVisible();
   await page.locator('[data-session-id="c"] .session').click();
   await expect(page.getByText("最后选择的会话")).toBeVisible();
   await page.evaluate(() => (window as unknown as { finishOpen(): void }).finishOpen());
@@ -1308,11 +1351,11 @@ test("跨设备正文未返回时立即切换并编辑，掉线后可切回且�
   });
   console.log("切换耗时 ms", response);
   expect(response).toBeLessThanOrEqual(100);
-  await expect(page.getByText("正在加载会话…")).toBeVisible();
+  await expect(page.getByRole("status", { name: "正在加载会话" })).toBeVisible();
   const input = page.getByRole("textbox", { name: "消息" });
   await input.fill("本地草稿");
   await page.evaluate(() => (window as unknown as { disconnect(): void }).disconnect());
-  await expect(page.getByText(/尚未连接远程设备/)).toBeVisible();
+  await expect(page.locator(".composerNotice").filter({ hasText: "远程设备已离线" })).toBeVisible();
   await expect(input).toBeEditable();
   await page.locator('[data-session-id="a"] .session').click();
   await expect(page.getByText("原会话内容")).toBeVisible();
@@ -1561,7 +1604,7 @@ test("本机启动时只在侧栏底部显示连接进度，失败时保留重�
       },
       { connected, connectingLocal },
     );
-  const warning = page.getByText(/尚未连接本机后台服务/);
+  const warning = page.locator(".composerNotice").filter({ hasText: "未连接本机后台服务" });
   await update(false, true);
   await expect(footer.getByRole("status")).toHaveText("正在连接本机");
   await expect(warning).toBeHidden();
@@ -1571,6 +1614,34 @@ test("本机启动时只在侧栏底部显示连接进度，失败时保留重�
   await update(false, false);
   await expect(warning).toBeVisible();
   await expect(warning.getByRole("button", { name: "重新连接" })).toBeVisible();
+  const editor = page.getByRole("textbox", { name: "消息" });
+  await editor.fill("离线草稿");
+  await expect(page.locator("[data-send-button]")).toBeDisabled();
+  await expect(page.locator(".chat > .warning")).toHaveCount(0);
+  await update(true, false);
+  await expect(warning).toHaveCount(0);
+  await expect(editor).toHaveText("离线草稿");
+});
+
+test("探测中、空工具目录和探测失败分别展示，恢复后撤下提示", async ({ page }) => {
+  await openRunningTools(page);
+  await expect(page.locator(".composerAnchor")).toBeVisible();
+  const patch = (detail: Partial<View>) =>
+    page.evaluate((data) => {
+      window.dispatchEvent(new CustomEvent("m2-update", { detail: data }));
+    }, detail);
+  const hint = page.locator(".composerNotice");
+  await patch({ harnesses: [], catalogStatus: "loading" });
+  await expect(hint).toContainText("正在加载编码工具");
+  await patch({ catalogStatus: "ready" });
+  await expect(hint).toContainText("暂无可用的编码工具");
+  await patch({ catalogStatus: "failed" });
+  await expect(hint).toContainText("无法加载编码工具");
+  await patch({
+    catalogStatus: "ready",
+    harnesses: [{ id: "codex", name: "Codex", models: [{ id: "m1", name: "Codex" }] }],
+  });
+  await expect(hint).toHaveCount(0);
 });
 
 async function openToolFoldingSetting(page: Page) {
@@ -2059,6 +2130,48 @@ test("侧边栏工作中独立分组、已完成底部默认收起向上展开�
   await expect(settledGroup.locator(".historyDockList")).toHaveCSS("--history-fade-bottom", "20px");
   const settledS2Row = settledGroup.locator(".sessionRow[data-session-id='s2']");
   await expect(settledS2Row).toBeVisible();
+
+  // Long and short groups keep the same row edges in both scrollbar modes.
+  const initialMode = await page.locator("html").getAttribute("data-scrollbar");
+  for (const mode of ["always", "overlay"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.scrollbar = value;
+    }, mode);
+    const margins = await page.locator(".historyRows, .historyDockToggle").evaluateAll((lists) =>
+      lists.map((list) => {
+        const nav = list.closest("nav");
+        if (!nav) throw Error("Missing history navigation");
+        const left = nav.getBoundingClientRect().left + nav.clientLeft;
+        const rect = list.getBoundingClientRect();
+        return [rect.left - left, left + nav.clientWidth - rect.right];
+      }),
+    );
+    expect(margins.length).toBeGreaterThan(1);
+    for (const pair of margins) expect(pair).toEqual([8, 8]);
+  }
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  const completedList = settledGroup.locator(".historyDockList");
+  await completedList.evaluate((list) => list.scrollBy(0, 800));
+  await expect(completedList).toHaveAttribute("data-scrolling", "true");
+  const scrollbar = await completedList.evaluate((list) => {
+    const thumb = getComputedStyle(list, "::-webkit-scrollbar-thumb");
+    return {
+      track: getComputedStyle(list, "::-webkit-scrollbar-track").backgroundColor,
+      width:
+        parseFloat(getComputedStyle(list, "::-webkit-scrollbar").width) -
+        2 * parseFloat(thumb.borderLeftWidth),
+      color: thumb.backgroundColor,
+    };
+  });
+  expect(scrollbar.track).toBe("rgba(0, 0, 0, 0)");
+  expect(scrollbar.width).toBe(4);
+  expect(scrollbar.color).not.toBe("rgba(0, 0, 0, 0)");
+  await expect(completedList).not.toHaveAttribute("data-scrolling", "true");
+  await completedList.evaluate((list) => list.scrollTo(0, 0));
+  await page.evaluate((mode) => {
+    if (mode) document.documentElement.dataset.scrollbar = mode;
+  }, initialMode);
 
   // Moving pointer clears hover suppression so reopen icon reveals cleanly on hover
   await page.mouse.move(10, 10);
@@ -3376,8 +3489,10 @@ test("工具栏实时预览在步骤间隙不反复折叠、新消息渐显、�
 
   await page.goto(`${server.url}/app?desktop=koto`);
 
-  // 1. Live turn's user message receives upward fade-in entrance class
-  await expect(page.locator("[data-user-message='true']").first()).toHaveClass(/messageEnter/);
+  // 1. Restoring a running session must not replay the send animation.
+  const restoredMessage = page.locator("[data-user-message='true']").first();
+  await expect(restoredMessage).toBeVisible();
+  await expect(restoredMessage).not.toHaveClass(/messageEnter/);
 
   // 2. Live step peek is open while tool is running, and STAYS open during the inter-tool gap
   const peek = page.locator("[data-step-peek='true']");
@@ -3983,7 +4098,7 @@ test("M4：非 Git 兼容、Worktree 选择/新建/单独确认删除、权限�
     .toMatchObject({ kind: "openProject", sessionId: "s-codex" });
 });
 
-test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设置弹窗（常规/外观/对话/项目/关于）", async ({
+test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设置弹窗（常规/外观/高级/项目/关于）", async ({
   page,
 }) => {
   const settingsCalls: unknown[] = [];
@@ -4163,6 +4278,15 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   const generalTab = dialog.locator("#settings-常规");
   const appearanceTab = dialog.locator("#settings-外观");
   await expect(generalTab).toHaveAttribute("aria-current", "true");
+  const tabInsets = await generalTab.evaluate((tab) => {
+    const nav = tab.closest("nav");
+    if (!nav) throw Error("Missing settings navigation");
+    const rect = tab.getBoundingClientRect();
+    const box = nav.getBoundingClientRect();
+    const border = parseFloat(getComputedStyle(nav).borderRightWidth);
+    return [rect.left - box.left, box.right - rect.right - border];
+  });
+  expect(tabInsets).toEqual([10, 10]);
   await expect(generalTab).toHaveCSS("font-size", "14px");
   await expect(generalTab).toHaveCSS("font-weight", "600");
   await expect(appearanceTab).toHaveCSS("font-size", "14px");
@@ -4204,8 +4328,7 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await msgSizeInput.fill("17");
   await msgSizeInput.blur();
 
-  // 6. 对话 tab: toggle 宽对话 & switch 发送快捷键
-  await dialog.locator("#settings-对话").click();
+  await expect(dialog.locator("#settings-对话")).toHaveCount(0);
   await expect(dialog.getByText("宽对话")).toBeVisible();
   await dialog.locator("#wide-chat").click();
   await expect(dialog.locator("#wide-chat")).toHaveAttribute("aria-checked", "true");
@@ -4264,7 +4387,7 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await page.evaluate(() => window.dispatchEvent(new Event("disconnectHub")));
   await expect(graph).toHaveCount(0);
   await expect(dialog.getByText("Hub 已断开", { exact: true })).toBeVisible();
-  // 8. 关于 tab: shows Koto Desktop, runtime mode, instance, devices, and harnesses
+  // 8. 版本和诊断操作同页，设备与工具统计只在诊断内容里。
   await dialog.locator("#settings-关于").click();
   const aboutPane = dialog.locator("[data-settings-about='true']");
   await expect(aboutPane).toContainText("Koto Desktop");
@@ -4280,8 +4403,8 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await aboutPane.getByRole("button", { name: "复制诊断信息" }).click();
   await expect(page.locator("body")).toHaveAttribute("data-copied", /协议版本:.+后台服务: 已连接/s);
   expect(await page.getByText("已复制诊断信息").count()).toBe(0);
-  await expect(aboutPane).toContainText("隔离开发模式（实例：m4-ui · 真实智能体）");
-  await expect(aboutPane).toContainText("2 个（Codex、Antigravity）");
+  await expect(aboutPane).not.toContainText("隔离开发模式（实例：m4-ui · 真实智能体）");
+  await expect(aboutPane).not.toContainText("2 个（Codex、Antigravity）");
 
   // 9. Settings search: lists Tab › Group › Item, supports Escape clear without closing modal,
   //    and ArrowDown/Enter jumps to target, restores tabs + empty input, and highlights target row
@@ -5216,6 +5339,7 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
   const dialog = page.getByRole("dialog", { name: "设置" });
   await expect(dialog).toBeVisible();
   const notifications = page.getByRole("region", { name: "通知提示" });
+  await dialog.locator("#settings-高级").click();
   await expect(dialog.getByRole("button", { name: "安装链接" })).toBeVisible();
   await expect(notifications.getByRole("status")).toHaveCount(0);
   await expect(dialog).not.toContainText("应用托管已启用，登录时自动启动。");
@@ -5239,7 +5363,8 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
   expect(positions[0]).toBeLessThan(52);
   expect(Math.max(...positions)).toBeCloseTo(52);
   expect(positions.at(-1)).toBeLessThan(52);
-  await expect(dialog).toContainText("/Applications/KotoMac.app");
+  await expect(dialog).not.toContainText("/Applications/KotoMac.app");
+  await dialog.locator("#settings-关于").click();
 
   await dialog.getByRole("button", { name: "检查更新" }).click();
   const updateFailure = notifications.getByRole("alert");
@@ -5264,6 +5389,7 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
   await expect(dialog.getByRole("button", { name: "检查更新" })).toBeEnabled();
   await expect(page.getByText("已取消更新。")).toHaveCount(0);
   // Default browser switch
+  await dialog.locator("#settings-常规").click();
   await dialog.getByRole("combobox", { name: "默认网页浏览器" }).click();
   await page.getByRole("option", { name: "com.google.Chrome" }).click();
   await expect
@@ -5284,6 +5410,7 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
   await expect(browser).toContainText("com.google.Chrome");
   await notifications.getByRole("button", { name: "关闭提示" }).click();
   await expect(notifications.getByRole("alert")).toHaveCount(0);
+  await dialog.locator("#settings-高级").click();
   // Command link install carries settingsGesture
   const installLinkBtn = dialog.getByRole("button", { name: "安装链接" });
   await expect(installLinkBtn).toHaveAttribute("data-settings-action", /"installLink"/);
@@ -5334,8 +5461,8 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
   await dialog.getByRole("combobox", { name: "发送快捷键" }).click();
   await page.getByRole("option", { name: "⌘/Ctrl+Enter 发送" }).click();
 
-  // 5. Reopen onboarding from 常规
-  await page.locator("#settings-常规").click();
+  // 5. Reopen onboarding from 高级
+  await page.locator("#settings-高级").click();
   await dialog.getByRole("button", { name: "重新打开" }).click();
   await expect(onboarding).toBeVisible();
   await expect(onboarding).toContainText("欢迎使用 Koto");

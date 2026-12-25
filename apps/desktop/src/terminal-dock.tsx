@@ -138,9 +138,9 @@ const TerminalRuntimeContext = createContext<TerminalRuntimeValue | null>(null);
 
 export function CopyTerminalSelection({ id }: { id: string }) {
   const runtime = useTerminalRuntime();
-  const [copied, confirmCopy] = useCopyFeedback();
+  const confirmCopy = useCopyFeedback();
   if (!runtime) return null;
-  const label = copied === id ? "已复制" : "复制选中输出";
+  const label = "复制选中输出";
   return (
     <Button
       size="sm"
@@ -151,10 +151,10 @@ export function CopyTerminalSelection({ id }: { id: string }) {
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => {
         const text = runtime.selectedOutput(id);
-        if (text) void confirmCopy(id, () => copyText(text));
+        if (text) void confirmCopy(() => copyText(text));
       }}
     >
-      <Icon name={copied === id ? "check" : "copy"} size="sm" />
+      <Icon name="copy" size="sm" />
     </Button>
   );
 }

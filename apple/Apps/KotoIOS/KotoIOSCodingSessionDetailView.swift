@@ -1060,29 +1060,6 @@ struct KotoIOSCodingSessionDetailView: View {
                 .id(key)
                 .padding(.horizontal, 16)
             }
-            if let notice = model.store.lastNotice {
-                KotoTransientNoticeToastView(notice: notice) {
-                    if model.store.lastNotice == notice {
-                        model.dismissTransientNotice()
-                    }
-                }
-                .padding(.horizontal, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if let feedback = model.transientFeedback {
-                HStack(spacing: 6) {
-                    KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.accentColor)
-                    Text(feedback)
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .kotoFloatingControlGlass(interactive: false)
-                .padding(.horizontal, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
             if let session = model.activeCodingSession, session.status == .settled {
                 HStack {
                     Text("此会话已标记为完成")

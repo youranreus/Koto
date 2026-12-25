@@ -180,6 +180,11 @@ export function LiveWorkbenchPanel({
   const hasTabs = tabs.length > 0;
   const maximized = layout.right.mode === "maximized";
   const terminalEnabled = Boolean(view.terminals && view.connected && bridge.terminal);
+  const terminalHint = terminalEnabled
+    ? undefined
+    : view.connected
+      ? "当前项目暂时无法使用终端"
+      : "设备离线，重新连接后可使用终端";
   const openTerminalGesture = terminalEnabled
     ? terminalGesture({ ...target, kind: "open" })
     : undefined;
@@ -489,15 +494,18 @@ export function LiveWorkbenchPanel({
                 <span>更改</span>
                 <span className="wbMenuShortcut">⇧⌘D</span>
               </DropdownMenu.Item>
-              <DropdownMenu.Item
-                disabled={!terminalEnabled}
-                data-terminal-action={openTerminalGesture}
-                onSelect={onOpenTerminal}
-              >
-                <Icon name="terminal" size="sm" />
-                <span>终端</span>
-                <span className="wbMenuShortcut">⌘J</span>
-              </DropdownMenu.Item>
+              {bridge.terminal && (
+                <DropdownMenu.Item
+                  title={terminalHint}
+                  disabled={!terminalEnabled}
+                  data-terminal-action={openTerminalGesture}
+                  onSelect={onOpenTerminal}
+                >
+                  <Icon name="terminal" size="sm" />
+                  <span>终端</span>
+                  <span className="wbMenuShortcut">{terminalHint ?? "⌘J"}</span>
+                </DropdownMenu.Item>
+              )}
             </DropdownMenu.Content>
           </DropdownMenu.Root>
         </div>
@@ -554,18 +562,22 @@ export function LiveWorkbenchPanel({
                 </span>
                 <span className="wbEmptyCardLabel">更改</span>
               </button>
-              <button
-                type="button"
-                className="wbEmptyCard"
-                disabled={!terminalEnabled}
-                data-terminal-action={openTerminalGesture}
-                onClick={onOpenTerminal}
-              >
-                <span className="wbEmptyCardIcon">
-                  <Icon name="terminal" size="base" />
-                </span>
-                <span className="wbEmptyCardLabel">终端</span>
-              </button>
+              {bridge.terminal && (
+                <button
+                  type="button"
+                  className="wbEmptyCard"
+                  title={terminalHint}
+                  aria-description={terminalHint}
+                  aria-disabled={!terminalEnabled}
+                  data-terminal-action={openTerminalGesture}
+                  onClick={terminalEnabled ? onOpenTerminal : undefined}
+                >
+                  <span className="wbEmptyCardIcon">
+                    <Icon name="terminal" size="base" />
+                  </span>
+                  <span className="wbEmptyCardLabel">终端</span>
+                </button>
+              )}
             </section>
           </div>
         ) : activeTab.kind === "files" || activeTab.kind === "file" ? (

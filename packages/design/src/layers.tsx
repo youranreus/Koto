@@ -181,6 +181,22 @@ export function DesignProvider({
   useLayoutEffect(() => {
     if (!ownsScrollbar) return;
     const root = document.documentElement;
+    // Scroll events do not bubble. Capture also covers menus rendered in portals.
+    const scrolling = new Map<HTMLElement, number>();
+    const showThumb = ({ target }: Event) => {
+      if (!(target instanceof HTMLElement) || root.dataset.scrollbar !== "overlay") return;
+      if (target.hasAttribute("data-native-scrollbar")) return;
+      if (!scrolling.has(target)) target.dataset.scrolling = "true";
+      window.clearTimeout(scrolling.get(target));
+      scrolling.set(
+        target,
+        window.setTimeout(() => {
+          delete target.dataset.scrolling;
+          scrolling.delete(target);
+        }, 800),
+      );
+    };
+    document.addEventListener("scroll", showThumb, { capture: true, passive: true });
     const previous = root.getAttribute("data-scrollbar");
     const previousPref = root.getAttribute("data-scrollbar-preference");
     const sync = () => {
@@ -195,6 +211,11 @@ export function DesignProvider({
     return () => {
       if (resolvedScrollbarPref === "system") {
         window.removeEventListener("resize", sync);
+      }
+      document.removeEventListener("scroll", showThumb, true);
+      for (const [element, timer] of scrolling) {
+        window.clearTimeout(timer);
+        delete element.dataset.scrolling;
       }
       if (previous === null) root.removeAttribute("data-scrollbar");
       else root.dataset.scrollbar = previous;

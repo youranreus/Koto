@@ -289,6 +289,41 @@ function Editor({
     : !!trigger && results?.target === trigger && results.context === context;
   const items = !panel && !disabled && resolved ? (matches ?? results?.items ?? []) : [];
   const selected = items[index];
+  const [waitingFor, setWaitingFor] = useState<Active>();
+  useEffect(() => {
+    if (!trigger || resolved || panel || disabled) return;
+    const id = setTimeout(() => setWaitingFor(trigger), 200);
+    return () => clearTimeout(id);
+  }, [trigger, resolved, panel, disabled]);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuKind = selected
+    ? "listbox"
+    : inline && complete && trigger && !disabled && !panel && (resolved || waitingFor === trigger)
+      ? "status"
+      : undefined;
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const anchor = menu?.offsetParent;
+    if (!inline || !menuKind || !menu || !(anchor instanceof HTMLElement)) return;
+    const place = () => {
+      const rect = anchor.getBoundingClientRect();
+      const topBoundary =
+        anchor.closest(".chat")?.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+      const above = rect.top - topBoundary - 16;
+      const below = window.innerHeight - rect.bottom - 16;
+      const down = above < 80 && below > above;
+      menu.dataset.placement = down ? "bottom" : "top";
+      menu.style.maxHeight = Math.max(40, Math.min(320, down ? below : above)) + "px";
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(anchor);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [menuKind, inline]);
   useLayoutEffect(() => {
     if (matches) setIndex(0);
   }, [matches]);
@@ -634,8 +669,8 @@ function Editor({
         !disabled &&
         !panel &&
         !selected &&
-        (!local || resolved) && (
-          <div className={styles.menu} role="status">
+        (resolved || waitingFor === trigger) && (
+          <div ref={menuRef} className={styles.menu} role="status">
             <span className={styles.empty}>
               {!resolved
                 ? "正在查找…"
@@ -646,7 +681,7 @@ function Editor({
           </div>
         )}
       {selected && (
-        <div className={styles.menu} id={id} role="listbox" aria-label="补全">
+        <div ref={menuRef} className={styles.menu} id={id} role="listbox" aria-label="补全">
           {items.map((item, i) => (
             <button
               type="button"

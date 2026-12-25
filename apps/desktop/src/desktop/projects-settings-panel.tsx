@@ -608,9 +608,11 @@ export function ProjectsSettingsPanel({
 declare const __KOTO_VERSION__: string;
 
 export function AboutSettingsPanel({
+  updates,
   view,
   devRuntime,
 }: {
+  updates: React.ReactNode;
   view: View;
   devRuntime?: DevRuntimeMeta | undefined;
 }) {
@@ -626,7 +628,7 @@ export function AboutSettingsPanel({
         ? "日常实例 · 仅远程模式"
         : "日常实例 · 应用托管本机后台服务";
 
-  const [copied, confirmCopy] = useCopyFeedback();
+  const confirmCopy = useCopyFeedback();
   const copyDiagnostics = () => {
     const lines = [
       `Koto Desktop ${version}`,
@@ -640,7 +642,7 @@ export function AboutSettingsPanel({
         ? [`隔离工作目录: ${devRuntime.workspaceDir}`, `隔离数据目录: ${devRuntime.desktopDataDir}`]
         : []),
     ];
-    void confirmCopy("diagnostics", () => copyText(lines.join("\n")));
+    void confirmCopy(() => copyText(lines.join("\n")));
   };
 
   return (
@@ -657,39 +659,15 @@ export function AboutSettingsPanel({
                 type="button"
                 className="aboutVersion"
                 aria-label="复制版本信息"
-                onClick={() => void confirmCopy("version", () => copyText(version))}
+                onClick={() => void confirmCopy(() => copyText(version))}
               >
                 {version}
-                <Icon name={copied === "version" ? "check" : "copy"} size="sm" />
+                <Icon name="copy" size="sm" />
               </button>
             </small>
           </span>
         </p>
-        <div className="row aboutKvRow" data-setting-id="about-mode">
-          <span>运行模式</span>
-          <small className="aboutValue">{modeLabel}</small>
-        </div>
-        <div className="row aboutKvRow" data-setting-id="about-machines">
-          <span>在线设备</span>
-          <small className="aboutValue aboutNumeric">
-            {onlineMachines} / {totalMachines}
-          </small>
-        </div>
-        <div className="row aboutKvRow" data-setting-id="about-harnesses">
-          <span>可用编码工具</span>
-          <small className="aboutValue aboutNumeric">
-            {readyHarnesses.length} 个
-            {readyHarnesses.length > 0 ? `（${readyHarnesses.map((h) => h.name).join("、")}）` : ""}
-          </small>
-        </div>
-        {devRuntime && (
-          <div className="row aboutKvRow" data-setting-id="about-workspace">
-            <span>隔离工作目录</span>
-            <small className="aboutValue aboutMono" title={devRuntime.workspaceDir}>
-              {devRuntime.workspaceDir}
-            </small>
-          </div>
-        )}
+        {updates}
       </div>
 
       <h4>诊断</h4>
@@ -697,10 +675,10 @@ export function AboutSettingsPanel({
         <div className="row aboutKvRow" data-setting-id="about-diagnostics">
           <span>
             诊断摘要
-            <small>复制协议版本、连接状态与已就绪智能体清单，便于排查问题</small>
+            <small>包含安装位置、连接状态和可用工具，便于排查问题</small>
           </span>
           <Button size="sm" variant="secondary" onClick={copyDiagnostics}>
-            <Icon name={copied === "diagnostics" ? "check" : "copy"} size="sm" />
+            <Icon name="copy" size="sm" />
             复制诊断信息
           </Button>
         </div>

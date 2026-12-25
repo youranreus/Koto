@@ -41,11 +41,11 @@
   --koto-heading5-font-size: var(--koto-font-size-heading5);
   --koto-heading5-line-height: var(--koto-line-height-heading5);
 
-  /* Scrollbar sizing tokens (calibrated against Grok Build 3.35.4: --cursor-scrollbar-vertical-size: 8px) */
+  /* Keep an 8px hit target around a 4px thumb. */
   --koto-scrollbar-size-overlay: 8px;
   --koto-scrollbar-thumb-idle: transparent;
-  --koto-scrollbar-thumb-hover: var(--koto-border-secondary);
-  --koto-scrollbar-thumb-active: var(--koto-border-primary);
+  --koto-scrollbar-thumb-hover: color-mix(in srgb, var(--koto-text-primary) 28%, transparent);
+  --koto-scrollbar-thumb-active: color-mix(in srgb, var(--koto-text-primary) 45%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -74,18 +74,24 @@
 }
 
 [data-scrollbar="always"] {
-  --koto-scrollbar-thumb-idle: var(--koto-border-secondary);
+  --koto-scrollbar-thumb-idle: color-mix(in srgb, var(--koto-text-primary) 20%, transparent);
 }
 
-:where([data-scrollbar="always"]) .koto-scroll-area,
-.koto-scroll-area:where([data-scrollbar="always"]) {
-  scrollbar-gutter: stable;
+/* The system preference controls visibility only. The styled track always
+   has the same width, including on macOS with overlay scrollbars enabled. */
+:root {
+  --koto-scrollbar-inset: var(--koto-scrollbar-size-overlay);
+}
+
+:where(.koto-scroll-area, [role="menu"], [role="listbox"]) {
+  scrollbar-gutter: stable both-edges;
 }
 
 @supports selector(::-webkit-scrollbar) {
   :where(:not([data-native-scrollbar]))::-webkit-scrollbar {
     width: var(--koto-scrollbar-size-overlay);
     height: var(--koto-scrollbar-size-overlay);
+    background: transparent;
   }
 
   :where(:not([data-native-scrollbar]))::-webkit-scrollbar-track,
@@ -96,18 +102,17 @@
   :where(:not([data-native-scrollbar]))::-webkit-scrollbar-thumb {
     background-color: var(--koto-scrollbar-thumb-idle);
     background-clip: padding-box;
-    border: 1px solid transparent;
+    border: 2px solid transparent;
     border-radius: var(--koto-radius-full);
   }
 
-  :is(:hover, :focus-within, [data-scrolling="true"])::-webkit-scrollbar-thumb {
+  :where([data-scrolling="true"])::-webkit-scrollbar-thumb {
     background-color: var(--koto-scrollbar-thumb-hover);
   }
 
   ::-webkit-scrollbar-thumb:hover,
   ::-webkit-scrollbar-thumb:active {
     background-color: var(--koto-scrollbar-thumb-active);
-    border-width: 0;
   }
 }
 
@@ -117,7 +122,7 @@
     scrollbar-color: var(--koto-scrollbar-thumb-idle) transparent;
   }
 
-  :where(:hover, :focus-within, [data-scrolling="true"]) {
+  :where(:hover, [data-scrolling="true"]) {
     scrollbar-color: var(--koto-scrollbar-thumb-hover) transparent;
   }
 }

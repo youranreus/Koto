@@ -170,33 +170,30 @@ export async function writeClipboardText(
 
 export function TimedCopyIconButton({
   label,
-  copiedLabel = "已复制",
   onCopy,
   className = "",
   showLabel = false,
 }: {
   label: string;
-  copiedLabel?: string;
   onCopy: () => void | Promise<void>;
   className?: string;
   showLabel?: boolean;
 }) {
-  const [copied, confirmCopy] = useCopyFeedback();
+  const confirmCopy = useCopyFeedback();
 
   return (
     <button
       type="button"
       className={`richIconBtn ${className}`}
-      data-copied={copied ? "true" : "false"}
-      aria-label={copied ? copiedLabel : label}
-      title={copied ? copiedLabel : label}
+      aria-label={label}
+      title={label}
       onClick={(e) => {
         e.stopPropagation();
-        void confirmCopy(label, onCopy);
+        void confirmCopy(onCopy);
       }}
     >
-      <Icon name={copied ? "check" : "copy"} size="sm" />
-      {showLabel && <span>{copied ? copiedLabel : label}</span>}
+      <Icon name="copy" size="sm" />
+      {showLabel && <span>{label}</span>}
     </button>
   );
 }
@@ -744,7 +741,7 @@ export function ZoomOverlay({
   close: () => void;
   onCopyRecord?: ((record: CopyRecord) => void) | undefined;
 }) {
-  const [copied, confirmCopy] = useCopyFeedback();
+  const confirmCopy = useCopyFeedback();
   const [scale, setScale] = useState(1);
 
   return (
@@ -757,7 +754,7 @@ export function ZoomOverlay({
                 variant="secondary"
                 size="sm"
                 onClick={() =>
-                  void confirmCopy("table", () =>
+                  void confirmCopy(() =>
                     writeClipboardDual(
                       serializeTableToTsv(payload.table),
                       serializeTableToHtml(payload.table),
@@ -766,14 +763,14 @@ export function ZoomOverlay({
                   )
                 }
               >
-                <Icon name={copied === "table" ? "check" : "copy"} size="sm" />
+                <Icon name="copy" size="sm" />
                 复制为表格
               </Button>
               <Button
                 variant="secondary"
                 size="sm"
                 onClick={() =>
-                  void confirmCopy("markdown", () =>
+                  void confirmCopy(() =>
                     writeClipboardText(
                       serializeTableToMarkdown(payload.table),
                       "table-markdown",
@@ -782,7 +779,7 @@ export function ZoomOverlay({
                   )
                 }
               >
-                <Icon name={copied === "markdown" ? "check" : "code"} size="sm" />
+                <Icon name="code" size="sm" />
                 复制 Markdown 原文
               </Button>
             </div>

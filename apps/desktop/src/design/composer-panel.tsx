@@ -32,6 +32,7 @@ import {
 import type { ActivityTurnItem } from "./conversation-engine.ts";
 import { HarnessMark, harnessIdForTool } from "./harness-meta.tsx";
 import type { Tool } from "./scenes.ts";
+import { useCascadeHover } from "./use-cascade-hover.ts";
 
 export interface ComposerAttachment {
   id: string;
@@ -249,8 +250,17 @@ export function CascadingModelPicker({
   const [submenu, setSubmenu] = useState<"none" | "effort" | "model">("none");
   const [query, setQuery] = useState("");
   const [flipLeft, setFlipLeft] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLFieldSetElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const hover = useCascadeHover(rootRef, open, setSubmenu);
+  function activate(branch: "model" | "effort") {
+    hover.cancel();
+    setSubmenu(branch);
+    requestAnimationFrame(() => {
+      if (branch === "model") searchRef.current?.focus({ preventScroll: true });
+      else rootRef.current?.querySelector<HTMLElement>(".effortSubPanel button")?.focus();
+    });
+  }
 
   useEffect(() => {
     if (!open) {
@@ -264,12 +274,15 @@ export function CascadingModelPicker({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.isComposing) {
         e.preventDefault();
         e.stopPropagation();
+        hover.cancel();
         if (submenu !== "none") {
+          rootRef.current?.querySelector<HTMLElement>(".cascadeRow.active")?.focus();
           setSubmenu("none");
         } else {
+          rootRef.current?.querySelector<HTMLElement>(".composerModelTrigger")?.focus();
           setOpen(false);
         }
       }
@@ -280,23 +293,41 @@ export function CascadingModelPicker({
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [open, submenu]);
+  }, [open, submenu, hover.cancel]);
 
   useLayoutEffect(() => {
-    void submenu;
     if (!open || !rootRef.current) return;
-    const rect = rootRef.current.getBoundingClientRect();
-    const chatRect = rootRef.current.closest(".chat")?.getBoundingClientRect();
-    const rightEdge = chatRect ? chatRect.right : window.innerWidth;
-    // Flip submenu to left when there is less than 280px inside the chat column on the right
-    setFlipLeft(rightEdge - rect.right < 280);
-  }, [open, submenu]);
-
-  useEffect(() => {
-    if (submenu === "model") {
-      requestAnimationFrame(() => searchRef.current?.focus({ preventScroll: true }));
+    const root = rootRef.current;
+    const parent = root.querySelector<HTMLElement>(".rootPanel");
+    const chat = root.closest(".chat");
+    if (!parent) return;
+    function place() {
+      const rect = parent?.getBoundingClientRect();
+      if (!rect) return;
+      const chatRect = chat?.getBoundingClientRect();
+      const right = (chatRect?.right ?? window.innerWidth) - rect.right;
+      const left = rect.left - (chatRect?.left ?? 0);
+      const flip = right < 280 && left > right;
+      setFlipLeft(flip);
+      const panel = root.querySelector<HTMLElement>(`[data-cascade-submenu="${submenu}"]`);
+      if (!panel) return;
+      const room = flip ? left : right;
+      const stacked = room < 200;
+      panel.dataset.stacked = String(stacked);
+      const bottom = panel.getBoundingClientRect().bottom;
+      panel.style.maxHeight = Math.max(80, bottom - (chatRect?.top ?? 0) - 12) + "px";
+      panel.style.maxWidth = (stacked ? rect.width : Math.max(0, room - 12)) + "px";
     }
-  }, [submenu]);
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(chat ?? root);
+    observer.observe(parent);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("resize", place);
+      observer.disconnect();
+    };
+  }, [open, submenu]);
 
   const normalizedQuery = query.trim().toLowerCase();
   const filteredModels = useMemo(() => {
@@ -344,7 +375,55 @@ export function CascadingModelPicker({
   }, [filteredModels]);
 
   return (
-    <div ref={rootRef} className="modelPickerAnchor">
+    <fieldset
+      ref={rootRef}
+      className="modelPickerAnchor"
+      onPointerEnter={hover.cancel}
+      onPointerLeave={(e) => {
+        if (open && e.pointerType === "mouse") hover.leave();
+      }}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        const el = e.target as HTMLElement;
+        const sub = el.closest<HTMLElement>(".subPanel");
+        const editing = el.tagName === "INPUT";
+        if (!open && e.key === "ArrowDown") {
+          e.preventDefault();
+          setOpen(true);
+          requestAnimationFrame(() =>
+            rootRef.current?.querySelector<HTMLElement>(".cascadeRow:not(:disabled)")?.focus(),
+          );
+          return;
+        }
+        if (!open) return;
+        if (e.key === "ArrowLeft" && sub && !editing) {
+          e.preventDefault();
+          hover.cancel();
+          rootRef.current?.querySelector<HTMLElement>(".cascadeRow.active")?.focus();
+          setSubmenu("none");
+          return;
+        }
+        if (e.key === "ArrowRight" && !sub && el.matches(".cascadeRow")) {
+          e.preventDefault();
+          el.click();
+          return;
+        }
+        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+        e.preventDefault();
+        hover.cancel();
+        const rows = Array.from(
+          (sub ?? rootRef.current)?.querySelectorAll<HTMLElement>(
+            sub
+              ? "input,[role=menuitemradio]:not(:disabled)"
+              : ".cascadeRowAnchor > button:not(:disabled)",
+          ) ?? [],
+        );
+        const index = rows.indexOf(el);
+        rows[
+          index < 0 ? 0 : (index + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length
+        ]?.focus();
+      }}
+    >
       <button
         type="button"
         className="composerModelTrigger"
@@ -383,8 +462,11 @@ export function CascadingModelPicker({
               disabled={!options.length}
               aria-expanded={submenu === "effort"}
               className={`cascadeRow ${submenu === "effort" ? "active" : ""}`}
-              onMouseEnter={() => options.length && setSubmenu("effort")}
-              onClick={() => setSubmenu("effort")}
+              onPointerEnter={(e) => {
+                if (e.pointerType === "mouse" && !e.currentTarget.disabled) hover.enter("effort");
+              }}
+              onPointerLeave={hover.cancel}
+              onClick={() => activate("effort")}
             >
               <span className="cascadeRowLabel">思考深度</span>
               <span className="cascadeRowValue">
@@ -398,6 +480,7 @@ export function CascadingModelPicker({
                 className="cascadePanel subPanel effortSubPanel"
                 role="menu"
                 aria-label="思考深度"
+                onPointerEnter={hover.cancel}
                 data-cascade-submenu="effort"
               >
                 {options.map((opt) => (
@@ -429,8 +512,11 @@ export function CascadingModelPicker({
               aria-haspopup="menu"
               aria-expanded={submenu === "model"}
               className={`cascadeRow ${submenu === "model" ? "active" : ""}`}
-              onMouseEnter={() => setSubmenu("model")}
-              onClick={() => setSubmenu("model")}
+              onPointerEnter={(e) => {
+                if (e.pointerType === "mouse" && !e.currentTarget.disabled) hover.enter("model");
+              }}
+              onPointerLeave={hover.cancel}
+              onClick={() => activate("model")}
             >
               <span className="cascadeRowLabel">模型</span>
               <span className="cascadeRowValue">
@@ -444,6 +530,7 @@ export function CascadingModelPicker({
                 className="cascadePanel subPanel modelSubPanel"
                 role="menu"
                 aria-label="选择模型"
+                onPointerEnter={hover.cancel}
                 data-cascade-submenu="model"
               >
                 <div className="cascadeSearchWrap">
@@ -457,6 +544,18 @@ export function CascadingModelPicker({
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                   />
+                  {query && (
+                    <button
+                      type="button"
+                      aria-label="清空模型搜索"
+                      onClick={() => {
+                        setQuery("");
+                        searchRef.current?.focus();
+                      }}
+                    >
+                      <Icon name="x" size="xs" />
+                    </button>
+                  )}
                 </div>
 
                 <div className="cascadeModelList koto-scroll-area">
@@ -512,7 +611,7 @@ export function CascadingModelPicker({
           </div>
         </div>
       )}
-    </div>
+    </fieldset>
   );
 }
 

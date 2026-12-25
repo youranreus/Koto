@@ -21,6 +21,7 @@ import type {
 } from "../access.ts";
 import { copyFailure, copyText } from "../clipboard.ts";
 import { machineIcon } from "../design/machine-icon.ts";
+import { useDelayedVisible } from "../design/waiting.tsx";
 import type { ServiceAction, ServiceReport } from "../service-settings.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Editor, editors, settingsGesture } from "../settings-access.ts";
@@ -175,28 +176,41 @@ export function SystemPermissionsSection({
   const [info, setInfo] = useState<Snapshot | null | undefined>(undefined);
   const generation = useRef(0);
 
-  const refresh = useCallback(() => {
-    const req = ++generation.current;
-    setInfo(undefined);
-    void bridge.readStatus().then(
-      (result) => {
-        if (req === generation.current) setInfo(result);
-      },
-      () => {
-        if (req === generation.current) {
-          setInfo(null);
-          onToast?.({ message: "无法读取系统授权状态，请检查访问权限后重试", tone: "danger" });
-        }
-      },
-    );
-  }, [bridge, onToast]);
+  const [checking, setChecking] = useState(false);
+  const refresh = useCallback(
+    (manual = false) => {
+      const req = ++generation.current;
+      setChecking(true);
+      void bridge.readStatus().then(
+        (result) => {
+          if (req !== generation.current) return;
+          setChecking(false);
+          setInfo(result);
+          if (manual)
+            onToast?.({
+              message: "完全磁盘访问权限：" + resolvePermissionBadge(result, devRuntime).label,
+            });
+        },
+        () => {
+          if (req === generation.current) {
+            setChecking(false);
+            setInfo((previous) => previous ?? null);
+            if (manual)
+              onToast?.({ message: "无法读取系统授权状态，请检查访问权限后重试", tone: "danger" });
+          }
+        },
+      );
+    },
+    [bridge, devRuntime, onToast],
+  );
 
   useEffect(() => {
-    refresh();
-    window.addEventListener("focus", refresh);
+    const check = () => refresh();
+    check();
+    window.addEventListener("focus", check);
     return () => {
       generation.current++;
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", check);
     };
   }, [refresh]);
 
@@ -205,7 +219,7 @@ export function SystemPermissionsSection({
     <div className={compact ? "onboardingSection" : undefined} data-setting-id="general-privacy">
       <div className="dailySettingsSectionHead">
         <h4>系统授权</h4>
-        <Button size="sm" variant="secondary" disabled={info === undefined} onClick={refresh}>
+        <Button size="sm" variant="ghost" disabled={checking} onClick={() => refresh(true)}>
           重新检查
         </Button>
       </div>
@@ -475,7 +489,7 @@ export function LocalServiceSection({
         {!setup && (
           <Button
             size="sm"
-            variant="secondary"
+            variant="ghost"
             disabled={Boolean(pending) || busy}
             onClick={() => void refresh(true)}
           >
@@ -487,9 +501,7 @@ export function LocalServiceSection({
         <div className="row dailySettingsRow">
           <span className="dailySettingsRowText">
             <strong>{localConnected ? "本机后台服务运行中" : "尚未连接本机后台服务"}</strong>
-            {pending ? (
-              <small role="status">{waiting ? "正在等待服务停止…" : "正在检查服务状态…"}</small>
-            ) : report?.registration === "requiresApproval" ? (
+            {report?.registration === "requiresApproval" ? (
               <small role="alert">请在系统设置的登录项中批准 Koto 后台运行</small>
             ) : (
               <small>应用托管的服务在关闭窗口后继续运行，退出 Koto 时停止</small>
@@ -497,7 +509,10 @@ export function LocalServiceSection({
           </span>
           <div className="dailySettingsActions">
             {waiting ? (
-              runServiceControl("cancelDrain", "取消等待", "secondary")
+              <>
+                <span role="status">正在等待服务停止…</span>
+                {runServiceControl("cancelDrain", "取消等待", "secondary")}
+              </>
             ) : (
               <>
                 {!localConnected && (
@@ -526,22 +541,13 @@ export function LocalServiceSection({
         </div>
 
         {!setup && view.mode !== "cli" && (
-          <>
-            <div className="row dailySettingsRow" data-setting-id="general-service-disable">
-              <span className="dailySettingsRowText">
-                <strong>关闭本机服务</strong>
-                <small>停止运行中的本机后台服务，保留本地项目与会话数据</small>
-              </span>
-              {runServiceControl("disable", "关闭服务", "secondary")}
-            </div>
-            <div className="row dailySettingsRow" data-setting-id="general-service-reset">
-              <span className="dailySettingsRowText">
-                <strong>重置本机数据</strong>
-                <small>停止本机后台服务并清除本地服务配置与数据</small>
-              </span>
-              {runServiceControl("reset", "重置数据", "danger")}
-            </div>
-          </>
+          <div className="row dailySettingsRow" data-setting-id="general-service-disable">
+            <span className="dailySettingsRowText">
+              <strong>关闭本机服务</strong>
+              <small>停止运行中的本机后台服务，保留本地项目与会话数据</small>
+            </span>
+            {runServiceControl("disable", "关闭服务", "secondary")}
+          </div>
         )}
 
         {!setup && (
@@ -564,6 +570,20 @@ export function LocalServiceSection({
           </div>
         )}
       </div>
+      {!setup && view.mode !== "cli" && (
+        <>
+          <h4>危险操作</h4>
+          <div className="formGroup">
+            <div className="row dailySettingsRow" data-setting-id="general-service-reset">
+              <span className="dailySettingsRowText">
+                <strong>重置本机数据</strong>
+                <small>停止本机后台服务并清除本地服务配置与数据</small>
+              </span>
+              {runServiceControl("reset", "重置数据", "danger")}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -574,7 +594,6 @@ export function GeneralSystemSettings({
   busy,
   devRuntime,
   onIntent,
-  onReopenSetup,
   onToast,
 }: {
   bridge: DesktopBridge;
@@ -582,7 +601,6 @@ export function GeneralSystemSettings({
   busy: boolean;
   devRuntime?: DevRuntimeMeta | undefined;
   onIntent: (intent: Intent) => Promise<boolean>;
-  onReopenSetup: () => void;
   onToast: (toast: DailySettingsToast) => void;
 }) {
   const editorBaseline = `${view.targetKey ?? ""}:${view.editor ?? "system"}`;
@@ -617,7 +635,6 @@ export function GeneralSystemSettings({
     };
   }, [bridge]);
 
-  const [updatePending, setUpdatePending] = useState<"check" | "local">();
   const targetKey = view.targetKey ?? "";
 
   const browserOptions = [
@@ -785,23 +802,30 @@ export function GeneralSystemSettings({
         staged
         onIntent={onIntent}
       />
+    </>
+  );
+}
 
-      {!view.remote && (
-        <>
-          <LocalServiceSection
-            key={`service-${view.targetKey ?? "none"}`}
-            bridge={bridge}
-            view={view}
-            busy={busy}
-            devRuntime={devRuntime}
-            onIntent={onIntent}
-            onToast={onToast}
-          />
-          <SystemPermissionsSection bridge={bridge} devRuntime={devRuntime} onToast={onToast} />
-        </>
-      )}
-
-      <h4>初始设置与安装</h4>
+export function AdvancedSettings({
+  bridge,
+  view,
+  busy,
+  devRuntime,
+  onIntent,
+  onReopenSetup,
+  onToast,
+}: {
+  bridge: DesktopBridge;
+  view: View;
+  busy: boolean;
+  devRuntime?: DevRuntimeMeta | undefined;
+  onIntent: (intent: Intent) => Promise<boolean>;
+  onReopenSetup: () => void;
+  onToast: (toast: DailySettingsToast) => void;
+}) {
+  return (
+    <>
+      <h4>初始设置</h4>
       <div className="formGroup">
         <div className="row dailySettingsRow" data-setting-id="general-onboarding">
           <span className="dailySettingsRowText">
@@ -812,64 +836,92 @@ export function GeneralSystemSettings({
             重新打开
           </Button>
         </div>
-        {view.installationPath && (
-          <div className="row dailySettingsRow" data-setting-id="general-install-path">
+      </div>
+      {!view.remote && (
+        <SystemPermissionsSection bridge={bridge} devRuntime={devRuntime} onToast={onToast} />
+      )}
+      {!view.remote && (
+        <LocalServiceSection
+          key={`service-${view.targetKey ?? "none"}`}
+          bridge={bridge}
+          view={view}
+          busy={busy}
+          devRuntime={devRuntime}
+          onIntent={onIntent}
+          onToast={onToast}
+        />
+      )}
+    </>
+  );
+}
+
+export function UpdateSettings({
+  bridge,
+  view,
+  busy,
+  devRuntime,
+  onToast,
+}: {
+  bridge: DesktopBridge;
+  view: View;
+  busy: boolean;
+  devRuntime?: DevRuntimeMeta | undefined;
+  onToast: (toast: DailySettingsToast) => void;
+}) {
+  const [updatePending, setUpdatePending] = useState<"check" | "local">();
+  const showProgress = useDelayedVisible(Boolean(updatePending));
+  const targetKey = view.targetKey ?? "";
+  return (
+    <>
+      {!devRuntime && bridge.settings && targetKey && (
+        <div className="row dailySettingsStack" data-setting-id="general-updates">
+          <div className="dailySettingsRow">
             <span className="dailySettingsRowText">
-              <strong>安装位置</strong>
-              <small className="aboutMono" title={view.installationPath}>
-                {view.installationPath}
-              </small>
+              <strong>软件更新</strong>
+              <small>验证更新包签名后，会请你确认安装并重新启动</small>
             </span>
-          </div>
-        )}
-        {!devRuntime && bridge.settings && targetKey && (
-          <div className="row dailySettingsStack" data-setting-id="general-updates">
-            <div className="dailySettingsRow">
-              <span className="dailySettingsRowText">
-                <strong>软件更新</strong>
-                <small role="status">验证更新包签名后，会请你确认安装并重新启动</small>
-              </span>
-              <div className="dailySettingsActions">
-                {(["check", "local"] as const).map((action) => {
-                  const req = { kind: "update" as const, action, targetKey };
-                  return (
-                    <Button
-                      key={action}
-                      size="sm"
-                      variant="secondary"
-                      disabled={Boolean(updatePending) || busy}
-                      data-settings-action={settingsGesture(req)}
-                      onClick={async () => {
-                        setUpdatePending(action);
-                        try {
-                          const res = await bridge.settings?.(req);
-                          if (!res || !("update" in res)) throw Error();
-                          if (res.update.cancelled) return;
-                          onToast({
-                            message: res.update.message,
-                            tone: res.update.ok ? "default" : "danger",
-                          });
-                        } catch {
-                          const msg = "无法检查更新，请稍后再试。";
-                          onToast({ message: msg, tone: "danger" });
-                        } finally {
-                          setUpdatePending(undefined);
-                        }
-                      }}
-                    >
-                      {updatePending === action
-                        ? "正在检查…"
-                        : action === "check"
-                          ? "检查更新"
-                          : "选择更新包…"}
-                    </Button>
-                  );
-                })}
-              </div>
+            <div className="dailySettingsActions">
+              {(["check", "local"] as const).map((action) => {
+                const req = { kind: "update" as const, action, targetKey };
+                return (
+                  <Button
+                    key={action}
+                    size="sm"
+                    variant={action === "local" ? "ghost" : "secondary"}
+                    className="updateAction"
+                    aria-busy={updatePending === action}
+                    disabled={Boolean(updatePending) || busy}
+                    data-settings-action={settingsGesture(req)}
+                    onClick={async () => {
+                      setUpdatePending(action);
+                      try {
+                        const res = await bridge.settings?.(req);
+                        if (!res || !("update" in res)) throw Error();
+                        if (res.update.cancelled) return;
+                        onToast({
+                          message: res.update.message,
+                          tone: res.update.ok ? "default" : "danger",
+                        });
+                      } catch {
+                        const msg = "无法检查更新，请稍后再试。";
+                        onToast({ message: msg, tone: "danger" });
+                      } finally {
+                        setUpdatePending(undefined);
+                      }
+                    }}
+                  >
+                    {showProgress && updatePending === action
+                      ? "检查中…"
+                      : action === "check"
+                        ? "检查更新"
+                        : "选择更新包…"}
+                  </Button>
+                );
+              })}
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </>
   );
 }
@@ -1398,14 +1450,14 @@ export function HubAndDevicesSettingsPanel({
     }
   }
 
-  const [copied, confirmCopy] = useCopyFeedback();
+  const confirmCopy = useCopyFeedback();
   async function runHubProjectAction(action: ProjectSettingsRequest, successMessage?: string) {
     if (!bridge.projects) return;
     setPending(true);
     try {
       const projects = bridge.projects;
       if (action.kind === "copyLink") {
-        if (!(await confirmCopy("link", () => projects(action)))) return;
+        if (!(await confirmCopy(() => projects(action)))) return;
       } else await projects(action);
       setConfirmAction(null);
       if (successMessage) onToast({ message: successMessage });
@@ -1419,20 +1471,6 @@ export function HubAndDevicesSettingsPanel({
   return (
     <div className="dailyServicePanel" data-settings-service="true">
       <h3>服务连接</h3>
-
-      <h4>运行实例与数据隔离</h4>
-      <div className="formGroup" data-setting-id="service-instance">
-        <div className="row dailySettingsRow">
-          <span className="dailySettingsRowText">
-            <strong>{devRuntime ? `隔离开发实例 · ${devRuntime.instance}` : "日常桌面实例"}</strong>
-            <small>
-              {devRuntime
-                ? `独立数据目录 ${devRuntime.desktopDataDir}，与日常实例和原有客户端完全隔离`
-                : "配置保存在独立桌面目录，可连接日常本机后台服务并保留原有客户端"}
-            </small>
-          </span>
-        </div>
-      </div>
 
       <h4>Hub 与多机</h4>
       <div className="formGroup" data-setting-id="service-address">
@@ -1499,7 +1537,7 @@ export function HubAndDevicesSettingsPanel({
                     data-projects-action={JSON.stringify({ targetKey, kind: "copyLink" })}
                     onClick={() => void runHubProjectAction({ targetKey, kind: "copyLink" })}
                   >
-                    <Icon name={copied ? "check" : "copy"} size="sm" />
+                    <Icon name="copy" size="sm" />
                     复制配对链接
                   </Button>
                   <small>一次性链接，10 分钟内有效</small>
@@ -1822,7 +1860,7 @@ export function ShortcutsSettingsPanel({
         <SettingsSelectField
           settingId="shortcut-send"
           label="发送快捷键"
-          description="与「对话」设置同步，中文输入法组词回车不会误发"
+          description="中文输入法组词回车不会误发"
           value={sendShortcut}
           options={[
             { value: "Enter 发送", label: "Enter 发送" },

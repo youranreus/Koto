@@ -600,20 +600,6 @@ struct NewCodingComposerInset: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if let feedback = model.transientFeedback {
-                HStack(spacing: 6) {
-                    KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.accentColor)
-                    Text(feedback)
-                        .font(KotoDesignTokens.Typography.caption)
-                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .kotoFloatingControlGlass(interactive: false)
-                .padding(.horizontal, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
             Group {
                 if isComposerLocked {
                     disabledBlankComposer

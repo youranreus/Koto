@@ -1,8 +1,16 @@
 import { copyText } from "../src/clipboard.ts";
-import { useCopyFeedback } from "../src/use-copy-feedback.ts";
 import "../src/renderer-csp.ts";
 import "../src/app.css";
-import { Button, ChoiceGroup, DesignProvider, Icon, Select, type ThemeMode } from "@koto/design";
+import {
+  Button,
+  ChoiceGroup,
+  DesignProvider,
+  Icon,
+  Select,
+  type ThemeMode,
+  ToastStack,
+  useToastQueue,
+} from "@koto/design";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { DesktopBridge } from "../src/access.ts";
@@ -218,8 +226,7 @@ function DevAppRoot({ mockRuntime }: { mockRuntime: Extract<AppRuntime, { kind: 
     streaming: mockRuntime.initialScenario === "streaming",
     replaying: false,
   });
-  const [copyError, setCopyError] = useState(false);
-  const [copied, confirmCopy] = useCopyFeedback();
+  const notices = useToastQueue();
   const [collapsed, setCollapsed] = useState(
     () => new URLSearchParams(window.location.search).get("toolbar") === "collapsed",
   );
@@ -270,7 +277,10 @@ function DevAppRoot({ mockRuntime }: { mockRuntime: Extract<AppRuntime, { kind: 
 
   const handleCopyLink = () => {
     const url = window.location.href;
-    void confirmCopy("url", () => copyText(url)).then((ok) => setCopyError(!ok));
+    void copyText(url).then(
+      () => notices.push({ message: "已复制链接" }),
+      () => notices.push({ message: "复制失败，请重试", tone: "danger" }),
+    );
   };
 
   return (
@@ -278,6 +288,7 @@ function DevAppRoot({ mockRuntime }: { mockRuntime: Extract<AppRuntime, { kind: 
       <div className={styles.root}>
         <div className={styles.stage}>
           {ready ? <Workspace bridge={mockRuntime.bridge} /> : null}
+          <ToastStack items={notices.items} onDismiss={notices.dismiss} floating />
         </div>
         {!hideToolbar &&
           (collapsed ? (
@@ -364,8 +375,8 @@ function DevAppRoot({ mockRuntime }: { mockRuntime: Extract<AppRuntime, { kind: 
               </span>
 
               <Button size="sm" variant="quiet" aria-label="复制场景链接" onClick={handleCopyLink}>
-                <Icon name={copied ? "check" : "link"} size="xs" />
-                {copied ? "已复制链接" : copyError ? "复制失败，请重试" : "复制链接"}
+                <Icon name="link" size="xs" />
+                复制链接
               </Button>
 
               {!mockRuntime.isElectron && (
