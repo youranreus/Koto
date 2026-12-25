@@ -226,6 +226,8 @@ export interface HubDaemonOptions extends HubConfigInput {
   readonly retentionMaxCount?: number;
   readonly retentionMaxAgeMs?: number;
   readonly clientActionTtlMs?: number;
+  readonly activityTerminalTtlMs?: number;
+  readonly apnsIdleSweepIntervalMs?: number;
   readonly maxCatchupLag?: number;
   readonly proxyDefaultTimeoutMs?: number;
   readonly proxyWorktreeTimeoutMs?: number;
@@ -474,6 +476,10 @@ export class HubDaemon {
     return this.apnsService;
   }
 
+  async sweepIdleLiveActivities(): Promise<void> {
+    await this.apnsService?.sweepIdleLiveActivities();
+  }
+
   /**
    * Returns in-process loopback-only internal endpoint coordinates (situation snapshot +
    * read-only MCP server). Strictly bound to `127.0.0.1` with a per-process random token;
@@ -632,6 +638,9 @@ export class HubDaemon {
         ...(this.options.clientActionTtlMs !== undefined
           ? { clientActionTtlMs: this.options.clientActionTtlMs }
           : {}),
+        ...(this.options.activityTerminalTtlMs !== undefined
+          ? { activityTerminalTtlMs: this.options.activityTerminalTtlMs }
+          : {}),
       });
       this.store.markAllMachinesOfflineOnBoot(this.now());
 
@@ -645,6 +654,9 @@ export class HubDaemon {
         config: this.config.apns,
         store: this.store,
         now: this.now,
+        ...(this.options.apnsIdleSweepIntervalMs !== undefined
+          ? { idleSweepIntervalMs: this.options.apnsIdleSweepIntervalMs }
+          : {}),
       });
 
       this.handoffOrchestrator = new CrossMachineHandoffOrchestrator({
@@ -1394,6 +1406,7 @@ export class HubDaemon {
       ...(params.preferences !== undefined ? { preferences: params.preferences } : {}),
       nowMs: this.now(),
     });
+    this.apnsService?.handleDeviceRegistrationUpdated(registration);
     return apnsDeviceRegisterResultSchema.parse({
       registered: true,
       apnsEnabled: this.apnsService?.isEnabled() ?? false,
@@ -1428,6 +1441,7 @@ export class HubDaemon {
       ...(bundleId !== undefined ? { bundleId } : {}),
       nowMs: this.now(),
     });
+    this.apnsService?.handleLiveActivityRegistered(device.deviceId);
     return apnsLiveActivityRegisterResultSchema.parse({
       registered: true,
       apnsEnabled: this.apnsService?.isEnabled() ?? false,
@@ -1452,6 +1466,9 @@ export class HubDaemon {
         : {}),
       ...(params.activityId !== undefined ? { activityId: params.activityId } : {}),
     });
+    if (removedCount > 0) {
+      this.apnsService?.handleLiveActivityUnregistered(device.deviceId);
+    }
     return apnsLiveActivityUnregisterResultSchema.parse({
       unregistered: removedCount > 0,
       removedCount,
@@ -2398,6 +2415,7 @@ export class HubDaemon {
           });
         }
       }
+      this.apnsService.reconcileLiveActivities();
     }
   }
 
@@ -3021,6 +3039,7 @@ export class HubDaemon {
             turnId: deletedReq.turnId,
           });
         }
+        this.apnsService?.reconcileLiveActivities();
         if (this.dispatchEngine !== null) {
           if (params.machine.panicLocked === true) {
             await this.dispatchEngine.reconcileMachinePanicState(params.machine);
@@ -3124,9 +3143,6 @@ export class HubDaemon {
             for (const createdReq of outcome.liveRuntimeRequestsCreated) {
               this.apnsService.notifyRuntimeRequestCreated(createdReq);
             }
-            for (const turnEv of outcome.liveTurnTerminalEvents) {
-              this.apnsService.notifyCodingSessionTurnEnded(turnEv);
-            }
           }
           for (const resolvedReq of outcome.runtimeRequestsResolved) {
             this.withdrawRuntimeRequestApproval({
@@ -3147,6 +3163,11 @@ export class HubDaemon {
               sessionId: deletedReq.sessionId,
               turnId: deletedReq.turnId,
             });
+          }
+          if (params.priority === "live" && outcome.liveTurnTerminalEvents.length > 0) {
+            this.apnsService.handleCodingSessionTurnBatch(outcome.liveTurnTerminalEvents);
+          } else {
+            this.apnsService.reconcileLiveActivities();
           }
         }
         if (
