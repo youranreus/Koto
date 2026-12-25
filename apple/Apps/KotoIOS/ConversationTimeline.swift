@@ -506,12 +506,14 @@ struct ReaderRow: Encodable, Equatable {
     enum Waiting: String, Codable { case working }
 
     struct Item: Encodable, Equatable {
-        enum Kind: String, Codable { case markdown, thinking, tool, approval, askQuestion, compaction }
+        enum Kind: String, Codable { case markdown, thinking, tool, approval, askQuestion, compaction, plan }
         enum Status: String, Codable { case skipped, aborted, running, done, error }
 
         let id: String
         let kind: Kind
+        var title: String?
         var text: String?
+        var prose: Bool?
         var tool: KotoToolCallSummary?
         var status: Status?
         var beforeTokens: Int?
@@ -590,6 +592,17 @@ struct ReaderRow: Encodable, Equatable {
             case .singleStep(let step): row.items.append(Item(step))
             case .standaloneTool(let id, let summary):
                 row.items.append(Item(id: id, kind: .tool, tool: summary))
+            case .planUpdate(let id, let payload):
+                var item = Item(
+                    id: id,
+                    kind: .plan,
+                    text: KotoSessionPlanPresentation.timelineDetail(for: payload)
+                )
+                item.title = KotoSessionPlanPresentation.timelineTitle(for: payload)
+                if KotoSessionPlanPresentation.isProseOnly(payload) {
+                    item.prose = true
+                }
+                row.items.append(item)
             case .contextCompaction(let id, let payload):
                 var item = Item(id: id, kind: .compaction)
                 switch payload.status {

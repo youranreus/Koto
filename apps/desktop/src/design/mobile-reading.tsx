@@ -15,6 +15,13 @@ type Item =
     }
   | {
       id: string;
+      kind: "plan";
+      title: string;
+      text: string;
+      prose?: boolean;
+    }
+  | {
+      id: string;
       kind: "compaction";
       status?: "running" | "done" | "error" | "aborted";
       beforeTokens?: number;
@@ -67,6 +74,16 @@ function activity(item: Item, running: boolean): TurnItem {
   const base = { id: item.id, startMs: 0 };
   if (item.kind === "markdown")
     return { ...base, kind: item.kind, text: item.text, streaming: running };
+  if (item.kind === "plan")
+    return {
+      ...base,
+      kind: "plan",
+      standalone: true,
+      label: item.title,
+      detail: item.text,
+      status: "done",
+      planKind: item.prose ? "prose" : "checklist",
+    };
   if (item.kind === "compaction")
     return {
       ...base,

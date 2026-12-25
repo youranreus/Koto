@@ -634,7 +634,7 @@ public final class KotoStore {
                self.harnessCatalogsByMachineId[localId] == nil {
                 self.harnessCatalogsByMachineId[localId] = localCatalog
             }
-            self.sessionDetailsById = hydrated.sessionDetails
+            self.sessionDetailsById = hydrated.sessionDetails.mapValues(Self.migrateLegacyPlanEntries)
             self.composerDrafts = hydrated.composerDrafts
 
             self.hubEpochId = hydrated.hubEpochId
@@ -2914,21 +2914,7 @@ public final class KotoStore {
                 return
             }
             detail.latestPlan = payload
-            let steps = payload.steps.map { step -> String in
-                let label: String
-                switch step.status {
-                case .pending: label = "待处理"
-                case .inProgress: label = "进行中"
-                case .completed: label = "已完成"
-                case .unknown: label = "状态未知"
-                }
-                return "\(label) · \(step.step)"
-            }
-            let body = (["计划", payload.explanation ?? ""] + steps).filter { !$0.isEmpty }.joined(separator: "\n")
-            var entry = TranscriptEntry(id: "\(payload.turnId):plan:\(payload.itemId ?? "plan")",
-                seq: frame.seq, turnId: payload.turnId, timestamp: frame.timestamp,
-                kind: .assistantMessage(text: body))
-            entry.afterSeq = payload.afterSeq ?? frame.seq
+            let entry = Self.makePlanTranscriptEntry(payload: payload, seq: frame.seq, timestamp: frame.timestamp)
             upsertTranscriptEntry(entry, into: &detail)
             detail.transcript.sort(by: SessionDetailState.precedes)
 
@@ -3629,5 +3615,98 @@ public final class KotoStore {
         guard channel.hasPrefix(prefix) else { return nil }
         let id = String(channel.dropFirst(prefix.count))
         return id.isEmpty ? nil : id
+    }
+
+    internal static func makePlanTranscriptEntry(
+        payload: KotoSessionPlanUpdatedPayload,
+        seq: Int,
+        timestamp: String
+    ) -> TranscriptEntry {
+        let isProseOnly = payload.steps.isEmpty
+            && !(payload.explanation?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let entryId = isProseOnly
+            ? "\(payload.turnId):plan:\(payload.itemId ?? "plan")"
+            : "\(payload.turnId):plan:seq:\(seq)"
+        var entry = TranscriptEntry(
+            id: entryId,
+            seq: seq,
+            turnId: payload.turnId,
+            timestamp: timestamp,
+            kind: .planUpdate(payload)
+        )
+        entry.afterSeq = payload.afterSeq ?? seq
+        return entry
+    }
+
+    internal static func migrateLegacyPlanEntries(_ detail: SessionDetailState) -> SessionDetailState {
+        let hasLegacyPlan = detail.transcript.contains { entry in
+            guard entry.id.contains(":plan:"), case .assistantMessage = entry.kind else { return false }
+            return true
+        }
+        guard hasLegacyPlan else { return detail }
+
+        var migrated = detail
+        var planPayloadsBySeq: [Int: (frame: KotoEventFrame, payload: KotoSessionPlanUpdatedPayload)] = [:]
+        var planPayloadsByLegacyId: [String: (frame: KotoEventFrame, payload: KotoSessionPlanUpdatedPayload)] = [:]
+        for frame in detail.events where frame.event == "session.plan.updated" {
+            guard let payload = try? KotoJSONCodec.decode(KotoSessionPlanUpdatedPayload.self, from: frame.payload) else {
+                continue
+            }
+            planPayloadsBySeq[frame.seq] = (frame, payload)
+            planPayloadsByLegacyId["\(payload.turnId):plan:\(payload.itemId ?? "plan")"] = (frame, payload)
+        }
+
+        migrated.transcript = detail.transcript.map { entry in
+            guard entry.id.contains(":plan:"), case .assistantMessage(let text) = entry.kind else {
+                return entry
+            }
+            if let seq = entry.seq, let matched = planPayloadsBySeq[seq] {
+                return makePlanTranscriptEntry(
+                    payload: matched.payload,
+                    seq: matched.frame.seq,
+                    timestamp: matched.frame.timestamp
+                )
+            }
+            if let matched = planPayloadsByLegacyId[entry.id] {
+                return makePlanTranscriptEntry(
+                    payload: matched.payload,
+                    seq: matched.frame.seq,
+                    timestamp: matched.frame.timestamp
+                )
+            }
+            // Fallback when cached event history was truncated: parse legacy "计划\n..." body.
+            let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            let bodyLines = lines.first == "计划" ? Array(lines.dropFirst()) : lines
+            var steps: [KotoSessionPlanStep] = []
+            var explanationLines: [String] = []
+            for line in bodyLines {
+                if line.hasPrefix("待处理 · ") {
+                    steps.append(KotoSessionPlanStep(step: String(line.dropFirst("待处理 · ".count)), status: .pending))
+                } else if line.hasPrefix("进行中 · ") {
+                    steps.append(KotoSessionPlanStep(step: String(line.dropFirst("进行中 · ".count)), status: .inProgress))
+                } else if line.hasPrefix("已完成 · ") {
+                    steps.append(KotoSessionPlanStep(step: String(line.dropFirst("已完成 · ".count)), status: .completed))
+                } else if line.hasPrefix("状态未知 · ") {
+                    steps.append(KotoSessionPlanStep(step: String(line.dropFirst("状态未知 · ".count)), status: .unknown("unknown")))
+                } else if !line.isEmpty {
+                    explanationLines.append(line)
+                }
+            }
+            let explanation = explanationLines.isEmpty ? nil : explanationLines.joined(separator: "\n")
+            let payload = KotoSessionPlanUpdatedPayload(
+                itemId: nil,
+                afterSeq: entry.afterSeq,
+                sessionId: detail.sessionId,
+                turnId: entry.turnId ?? "",
+                explanation: explanation,
+                steps: steps,
+                updatedAt: entry.timestamp
+            )
+            var updated = entry
+            updated.kind = .planUpdate(payload)
+            return updated
+        }
+        migrated.transcript.sort(by: SessionDetailState.precedes)
+        return migrated
     }
 }

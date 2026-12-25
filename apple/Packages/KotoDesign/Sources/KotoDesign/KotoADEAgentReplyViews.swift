@@ -196,6 +196,19 @@ public struct KotoADEWorkItemView: View {
         case .standaloneTool(_, let summary):
             KotoADEStepRowView(step: .toolCall(id: summary.toolCallId, summary: summary))
 
+        case .planUpdate(_, let payload):
+            DisclosureGroup {
+                Text(KotoSessionPlanPresentation.timelineDetail(for: payload))
+                    .font(KotoDesignTokens.Typography.transcriptBody)
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            } label: {
+                Text(KotoSessionPlanPresentation.timelineTitle(for: payload))
+                    .font(KotoDesignTokens.Typography.transcriptBody)
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            }
+
         case .contextCompaction(_, let payload):
             HStack(spacing: 6) {
                 KotoIcon(
@@ -863,7 +876,7 @@ private struct KotoMacTurnWorkView: View {
             case .singleStep(let step): return [step]
             case .standaloneTool(_, let summary):
                 return [.toolCall(id: summary.toolCallId, summary: summary)]
-            case .intermediateMarkdown, .requestHistory, .contextCompaction: return []
+            case .intermediateMarkdown, .requestHistory, .planUpdate, .contextCompaction: return []
             }
         }
         let summary = KotoADEStepGroupAggregator.summarize(steps: steps, isStreaming: turn.isRunning)

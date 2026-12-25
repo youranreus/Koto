@@ -429,3 +429,58 @@ test("移动端助理行透传连续气泡贴合圆角（含紧贴三点等待�
   expect(userGrouped.querySelector(".userBubble.contPrev")).toBeTruthy();
   expect(userGrouped.querySelector(".userBubble.contNext")).toBeNull();
 });
+
+test("移动端会话计划默认折叠为单列步骤，连续更新收拢为最终状态且点击可展开", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { flushSync } = await import("react-dom");
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  try {
+    flushSync(() =>
+      root.render(
+        createElement(MobileRow, {
+          row: {
+            id: "turn-plan",
+            mode: "coding",
+            running: true,
+            items: [
+              { id: "p1", kind: "plan", title: "更新任务进度 · 0/1", text: "进行中 · 构建真机包" },
+              {
+                id: "p2",
+                kind: "plan",
+                title: "更新任务进度 · 0/3",
+                text: "进行中 · 构建真机包\n待处理 · 等待上线\n待处理 · 安装启动",
+              },
+              {
+                id: "t1",
+                kind: "tool",
+                tool: { title: "读取文件", kind: "read", status: "completed" },
+              },
+              {
+                id: "p3",
+                kind: "plan",
+                title: "计划",
+                text: "先完成基础改造",
+                prose: true,
+              },
+            ],
+          },
+        }),
+      ),
+    );
+    const triggers = [...el.querySelectorAll<HTMLButtonElement>('[data-step-kind="plan"] button')];
+    expect(triggers).toHaveLength(2);
+    expect(triggers[0]?.textContent).toContain("更新任务进度 · 0/3");
+    expect(triggers[0]?.getAttribute("aria-expanded")).toBe("false");
+    expect(el.textContent).not.toContain("待处理 · 安装启动");
+    expect(triggers[1]?.textContent).toContain("计划");
+    expect(triggers[1]?.getAttribute("aria-expanded")).toBe("false");
+    expect(el.textContent).not.toContain("先完成基础改造");
+
+    flushSync(() => triggers[0]?.click());
+    expect(triggers[0]?.getAttribute("aria-expanded")).toBe("true");
+    expect(el.textContent).toContain("待处理 · 安装启动");
+  } finally {
+    root.unmount();
+  }
+});

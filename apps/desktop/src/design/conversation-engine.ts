@@ -69,6 +69,7 @@ export interface ActivityTurnItem {
   created?: boolean | undefined;
   deleted?: boolean | undefined;
   standalone?: boolean | undefined;
+  planKind?: "checklist" | "prose" | undefined;
   parseHeaders?: boolean | undefined;
   approvalTitle?: string | undefined;
   approvalDetail?: string | undefined;
@@ -127,6 +128,7 @@ function isStandaloneBreaker(item: ActivityTurnItem): boolean {
     Boolean(item.standalone) ||
     item.kind === "askQuestion" ||
     item.kind === "task" ||
+    item.kind === "plan" ||
     item.kind === "approval" ||
     item.kind === "compaction"
   );
@@ -234,6 +236,22 @@ export function groupActivities(
     if (isStandaloneBreaker(item)) {
       flushBrowserBuffer(browserBuf, out);
       flushNonBrowserBuffer(normalBuf, out);
+      const prev = out.at(-1);
+      if (
+        item.kind === "plan" &&
+        item.planKind !== "prose" &&
+        prev?.type === "activity" &&
+        prev.item.kind === "plan" &&
+        prev.item.planKind !== "prose"
+      ) {
+        out[out.length - 1] = {
+          type: "activity",
+          id: prev.id,
+          item: { ...item, id: prev.item.id },
+          count: 1,
+        };
+        continue;
+      }
       out.push({ type: "activity", id: `a:${item.id}`, item, count: 1 });
       continue;
     }

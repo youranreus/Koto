@@ -563,8 +563,10 @@ export function transcript(
             "step",
             plan.explanation,
             undefined,
-            undefined,
+            "success",
             "计划",
+            undefined,
+            { toolKind: "plan" },
           );
           break;
         }

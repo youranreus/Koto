@@ -63,9 +63,73 @@ extension SessionRecoveryTests {
             pendingRuntimeRequests: [], recentEvents: events, generatedAt: session.createdAt))
         let entries = try #require(store.sessionDetailsById["s"]?.orderedTranscript)
         #expect(entries.count == 4)
-        #expect(entries.dropFirst(2).first?.kind == .assistantMessage(text: "计划\n修订"))
+        if case .planUpdate(let plan) = entries.dropFirst(2).first?.kind {
+            #expect(plan.explanation == "修订")
+            #expect(plan.steps.isEmpty)
+        } else {
+            Issue.record("Expected planUpdate entry for session.plan.updated")
+        }
         #expect(entries.first?.kind == .assistantMessage(text: "适配器"))
         #expect(entries.last?.kind == .assistantMessage(text: "总结"))
+    }
+
+    @Test func checklistPlanUpdatesAndLegacyCachedPlansDecodeAsPlanUpdateEntries() throws {
+        let store = KotoStore()
+        let session = TestFixtures.makeSession(sessionId: "s-plan", machineId: "remote")
+        func event(_ seq: Int, _ json: String) throws -> KotoEventFrame {
+            .init(
+                channel: "session:s-plan",
+                event: "session.plan.updated",
+                seq: seq,
+                epochId: "machine",
+                timestamp: session.updatedAt,
+                payload: try JSONDecoder().decode([String: KotoJSONValue].self, from: Data(json.utf8))
+            )
+        }
+        let events = try [
+            event(1, #"{"turnId":"t","sessionId":"s-plan","itemId":"legacy","afterSeq":1,"steps":[{"step":"构建真机包","status":"in_progress"}],"updatedAt":"2026-01-01T00:00:00Z"}"#),
+            event(2, #"{"turnId":"t","sessionId":"s-plan","itemId":"legacy","afterSeq":2,"steps":[{"step":"构建真机包","status":"completed"},{"step":"安装应用","status":"pending"}],"updatedAt":"2026-01-01T00:00:01Z"}"#),
+        ]
+        store.applySessionSnapshot(.init(
+            epochId: "machine",
+            sessionSeq: 2,
+            session: session,
+            queuedTurns: [],
+            pendingRuntimeRequests: [],
+            recentEvents: events,
+            generatedAt: session.createdAt
+        ))
+        let entries = try #require(store.sessionDetailsById["s-plan"]?.orderedTranscript)
+        #expect(entries.count == 2)
+        if case .planUpdate(let first) = entries[0].kind,
+           case .planUpdate(let second) = entries[1].kind {
+            #expect(first.steps.count == 1)
+            #expect(second.steps.count == 2)
+        } else {
+            Issue.record("Expected two planUpdate entries for checklist snapshots")
+        }
+
+        // Legacy cached assistantMessage entries with ":plan:" id migrate cleanly to .planUpdate
+        let legacyDetail = SessionDetailState(
+            sessionId: "s-legacy",
+            transcript: [
+                TranscriptEntry(
+                    id: "t:plan:p1",
+                    seq: 4,
+                    turnId: "t",
+                    timestamp: session.updatedAt,
+                    kind: .assistantMessage(text: "计划\n已完成 · 构建真机包\n进行中 · 等待上线")
+                )
+            ]
+        )
+        let migrated = KotoStore.migrateLegacyPlanEntries(legacyDetail)
+        if case .planUpdate(let payload) = migrated.transcript.first?.kind {
+            #expect(payload.steps.count == 2)
+            #expect(payload.steps[0].status == .completed)
+            #expect(payload.steps[1].status == .inProgress)
+        } else {
+            Issue.record("Expected legacy cached plan assistantMessage to migrate to .planUpdate")
+        }
     }
 }
 

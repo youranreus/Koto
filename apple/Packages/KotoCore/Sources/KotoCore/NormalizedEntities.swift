@@ -33,6 +33,7 @@ public enum TranscriptEntryKind: Codable, Sendable, Equatable {
     case assistantMessage(text: String)
     case thinking(text: String)
     case toolCall(KotoToolCallSummary)
+    case planUpdate(KotoSessionPlanUpdatedPayload)
     case contextCompaction(KotoSessionContextCompactionPayload)
     case runtimeRequest(KotoRuntimeRequest)
     case turnStatus(status: KotoTurnStatus, stopReason: String?, errorMessage: String?)
@@ -50,6 +51,7 @@ public enum TranscriptEntryKind: Codable, Sendable, Equatable {
         case assistantMessage
         case thinking
         case toolCall
+        case planUpdate
         case contextCompaction
         case runtimeRequest
         case turnStatus
@@ -99,6 +101,9 @@ public enum TranscriptEntryKind: Codable, Sendable, Equatable {
         case .toolCall:
             let nested = try container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .toolCall)
             self = .toolCall(try nested.decode(KotoToolCallSummary.self, forKey: ._0))
+        case .planUpdate:
+            let nested = try container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .planUpdate)
+            self = .planUpdate(try nested.decode(KotoSessionPlanUpdatedPayload.self, forKey: ._0))
         case .contextCompaction:
             let nested = try container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .contextCompaction)
             self = .contextCompaction(try nested.decode(KotoSessionContextCompactionPayload.self, forKey: ._0))
@@ -154,6 +159,9 @@ public enum TranscriptEntryKind: Codable, Sendable, Equatable {
         case .toolCall(let summary):
             var nested = container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .toolCall)
             try nested.encode(summary, forKey: ._0)
+        case .planUpdate(let payload):
+            var nested = container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .planUpdate)
+            try nested.encode(payload, forKey: ._0)
         case .contextCompaction(let payload):
             var nested = container.nestedContainer(keyedBy: SingleValueKeys.self, forKey: .contextCompaction)
             try nested.encode(payload, forKey: ._0)

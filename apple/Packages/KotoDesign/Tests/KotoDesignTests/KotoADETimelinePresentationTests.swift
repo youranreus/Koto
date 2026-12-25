@@ -432,4 +432,63 @@ struct KotoADETimelinePresentationTests {
         #expect(runningTurns.count == 1)
         #expect(runningTurns.first?.turnId == "turn-9")
     }
+
+    @Test func planUpdateEntriesStayInWorkItemsAndFormatMacAlignedCopy() {
+        let checklistPayload = KotoSessionPlanUpdatedPayload(
+            sessionId: "s1",
+            turnId: "t1",
+            explanation: "先验证构建",
+            steps: [
+                KotoSessionPlanStep(step: "构建真机包", status: .completed),
+                KotoSessionPlanStep(step: "等待上线", status: .inProgress),
+                KotoSessionPlanStep(step: "安装应用", status: .pending),
+            ],
+            updatedAt: "2026-12-25T10:00:00Z"
+        )
+        let clearedPayload = KotoSessionPlanUpdatedPayload(
+            sessionId: "s1",
+            turnId: "t1",
+            steps: [],
+            updatedAt: "2026-12-25T10:00:01Z"
+        )
+        let prosePayload = KotoSessionPlanUpdatedPayload(
+            sessionId: "s1",
+            turnId: "t1",
+            explanation: "先改时间线再测移动端",
+            steps: [],
+            updatedAt: "2026-12-25T10:00:02Z"
+        )
+
+        #expect(KotoSessionPlanPresentation.timelineTitle(for: checklistPayload) == "更新任务进度 · 1/3")
+        #expect(KotoSessionPlanPresentation.timelineDetail(for: checklistPayload) == "先验证构建\n已完成 · 构建真机包\n进行中 · 等待上线\n待处理 · 安装应用")
+        #expect(!KotoSessionPlanPresentation.isProseOnly(checklistPayload))
+
+        #expect(KotoSessionPlanPresentation.timelineTitle(for: clearedPayload) == "清空任务进度")
+        #expect(KotoSessionPlanPresentation.timelineDetail(for: clearedPayload) == "任务清单已清空")
+        #expect(!KotoSessionPlanPresentation.isProseOnly(clearedPayload))
+
+        #expect(KotoSessionPlanPresentation.timelineTitle(for: prosePayload) == "计划")
+        #expect(KotoSessionPlanPresentation.timelineDetail(for: prosePayload) == "先改时间线再测移动端")
+        #expect(KotoSessionPlanPresentation.isProseOnly(prosePayload))
+
+        let entries: [TranscriptEntry] = [
+            TranscriptEntry(id: "u1", seq: 1, turnId: "t1", timestamp: "2026-12-25T10:00:00Z", kind: .userMessage(text: "构建", attachments: [], clientActionId: nil, deliveryState: .confirmed(seq: 1))),
+            TranscriptEntry(id: "t1:plan:seq:2", seq: 2, turnId: "t1", timestamp: "2026-12-25T10:00:01Z", kind: .planUpdate(checklistPayload)),
+            TranscriptEntry(id: "a1", seq: 3, turnId: "t1", timestamp: "2026-12-25T10:00:02Z", kind: .assistantMessage(text: "已完成构建")),
+        ]
+        let segments = KotoADETimelineBuilder.build(entries: entries)
+        guard segments.count == 2, case .assistantTurn(let turn) = segments[1] else {
+            Issue.record("Expected userMessage + assistantTurn")
+            return
+        }
+        #expect(turn.markdownSegments == ["已完成构建"])
+        let workItems = turn.workGroup?.items ?? turn.unwrappedWorkItems
+        #expect(workItems.count == 1)
+        if case .planUpdate(let id, let payload) = workItems.first {
+            #expect(id == "t1:plan:seq:2")
+            #expect(payload == checklistPayload)
+        } else {
+            Issue.record("Expected planUpdate work item")
+        }
+    }
 }

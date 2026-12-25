@@ -488,10 +488,47 @@ public enum KotoADEStepGroupAggregator: Sendable {
 
 // MARK: - Two-Tier ADE Turn Projection (WorkGroup -> StepGroup / Standalone)
 
+public enum KotoSessionPlanPresentation: Sendable {
+    public static func isProseOnly(_ payload: KotoSessionPlanUpdatedPayload) -> Bool {
+        payload.steps.isEmpty
+            && !(payload.explanation?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    public static func timelineTitle(for payload: KotoSessionPlanUpdatedPayload) -> String {
+        if isProseOnly(payload) {
+            return "计划"
+        }
+        if payload.steps.isEmpty {
+            return "清空任务进度"
+        }
+        let completed = payload.steps.filter { $0.status == .completed }.count
+        return "更新任务进度 · \(completed)/\(payload.steps.count)"
+    }
+
+    public static func timelineDetail(for payload: KotoSessionPlanUpdatedPayload) -> String {
+        if isProseOnly(payload) {
+            return payload.explanation ?? ""
+        }
+        let stepLines = payload.steps.map { step -> String in
+            let label: String
+            switch step.status {
+            case .pending: label = "待处理"
+            case .inProgress: label = "进行中"
+            case .completed: label = "已完成"
+            case .unknown: label = "状态未知"
+            }
+            return "\(label) · \(step.step)"
+        }
+        let body = ([payload.explanation ?? ""] + stepLines).filter { !$0.isEmpty }.joined(separator: "\n")
+        return body.isEmpty ? "任务清单已清空" : body
+    }
+}
+
 public enum KotoADEWorkItem: Sendable, Equatable, Identifiable {
     case stepGroup(id: String, steps: [KotoADEStepItem], isStreaming: Bool)
     case singleStep(KotoADEStepItem)
     case standaloneTool(id: String, summary: KotoToolCallSummary)
+    case planUpdate(id: String, payload: KotoSessionPlanUpdatedPayload)
     case contextCompaction(id: String, payload: KotoSessionContextCompactionPayload)
     case requestHistory(KotoRuntimeRequest)
     case intermediateMarkdown(id: String, text: String)
@@ -503,6 +540,8 @@ public enum KotoADEWorkItem: Sendable, Equatable, Identifiable {
         case .singleStep(let step):
             return step.id
         case .standaloneTool(let id, _):
+            return id
+        case .planUpdate(let id, _):
             return id
         case .contextCompaction(let id, _):
             return id
@@ -715,7 +754,7 @@ public enum KotoADETimelineBuilder: Sendable {
                     rawSegments.append(.turnStatus(entry))
                 }
 
-            case .thinking, .toolCall, .contextCompaction, .assistantMessage, .runtimeRequest:
+            case .thinking, .toolCall, .planUpdate, .contextCompaction, .assistantMessage, .runtimeRequest:
                 if let existing = currentBuffer {
                     // Start a new turn if both have explicit differing turnIds
                     if let existingTurnId = existing.turnId,
@@ -889,7 +928,7 @@ public enum KotoADETimelineBuilder: Sendable {
                         // Single standalone tool does not double-wrap in WorkGroup (oZe)
                         shouldWrapInWorkGroup = false
                     }
-                case .standaloneTool, .contextCompaction:
+                case .standaloneTool, .planUpdate, .contextCompaction:
                     shouldWrapInWorkGroup = false
                 case .intermediateMarkdown, .requestHistory:
                     shouldWrapInWorkGroup = true
@@ -934,6 +973,9 @@ public enum KotoADETimelineBuilder: Sendable {
             case .runtimeRequest(let request):
                 flushPending()
                 result.append(.requestHistory(request))
+            case .planUpdate(let payload):
+                flushPending()
+                result.append(.planUpdate(id: entry.id, payload: payload))
             case .contextCompaction(let payload):
                 flushPending()
                 result.append(.contextCompaction(id: entry.id, payload: payload))

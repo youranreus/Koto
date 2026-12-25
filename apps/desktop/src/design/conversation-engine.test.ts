@@ -629,4 +629,81 @@ describe("conversation-engine: Grok Build thinking headers, kL summaries, tool v
     const rows = buildTurnRows(items, { isGenerating: true });
     expect(rows[0]).toMatchObject({ type: "activityGroup", activeTail: true });
   });
+
+  test("groupActivities coalesces consecutive checklist plan updates while preserving separated and prose plans", () => {
+    const items: TurnItem[] = [
+      {
+        id: "p1",
+        kind: "plan",
+        standalone: true,
+        planKind: "checklist",
+        label: "更新任务进度 · 0/1",
+        detail: "进行中 · 步骤一",
+        status: "done",
+        startMs: 1,
+      },
+      {
+        id: "p2",
+        kind: "plan",
+        standalone: true,
+        planKind: "checklist",
+        label: "更新任务进度 · 0/3",
+        detail: "进行中 · 步骤一\n待处理 · 步骤二\n待处理 · 步骤三",
+        status: "done",
+        startMs: 2,
+      },
+      read("r1", "src/app.ts"),
+      {
+        id: "p3",
+        kind: "plan",
+        standalone: true,
+        planKind: "checklist",
+        label: "更新任务进度 · 1/1",
+        detail: "已完成 · 步骤一",
+        status: "done",
+        startMs: 4,
+      },
+      {
+        id: "p4",
+        kind: "plan",
+        standalone: true,
+        planKind: "checklist",
+        label: "更新任务进度 · 1/3",
+        detail: "已完成 · 步骤一\n进行中 · 步骤二\n待处理 · 步骤三",
+        status: "done",
+        startMs: 5,
+      },
+      {
+        id: "p5",
+        kind: "plan",
+        standalone: true,
+        planKind: "prose",
+        label: "计划",
+        detail: "先改时间线再测移动端",
+        status: "done",
+        startMs: 6,
+      },
+    ];
+    const rows = groupActivities(items);
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toMatchObject({
+      type: "activity",
+      id: "a:p1",
+      count: 1,
+      item: { id: "p1", kind: "plan", label: "更新任务进度 · 0/3" },
+    });
+    expect(rows[1]).toMatchObject({ type: "activity", item: { kind: "read" } });
+    expect(rows[2]).toMatchObject({
+      type: "activity",
+      id: "a:p3",
+      count: 1,
+      item: { id: "p3", kind: "plan", label: "更新任务进度 · 1/3" },
+    });
+    expect(rows[3]).toMatchObject({
+      type: "activity",
+      id: "a:p5",
+      count: 1,
+      item: { id: "p5", kind: "plan", planKind: "prose", label: "计划" },
+    });
+  });
 });

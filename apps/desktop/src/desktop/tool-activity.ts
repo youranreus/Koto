@@ -61,7 +61,13 @@ export function toolActivity(
   row: ViewRow,
 ): Omit<ActivityTurnItem, "id" | "status" | "startMs" | "completedAtMs"> {
   if (row.toolKind === "plan" && row.title)
-    return { kind: "plan", standalone: true, label: row.title, detail: row.text };
+    return {
+      kind: "plan",
+      standalone: true,
+      label: row.title,
+      detail: row.text,
+      planKind: row.title === "计划" ? "prose" : "checklist",
+    };
   if (!row.toolTitle) {
     const isThinking = row.title === "思考过程";
     return {
