@@ -153,23 +153,47 @@ public struct NoOpApnsNotificationCenterController: ApnsNotificationCenterContro
 public protocol ApnsPreferenceStoring: Sendable {
     func loadPushEnabled() -> Bool
     func savePushEnabled(_ enabled: Bool)
+    func loadOnlyWhenNeeded() -> Bool
+    func saveOnlyWhenNeeded(_ enabled: Bool)
+    func loadLiveActivitiesEnabled() -> Bool
+    func saveLiveActivitiesEnabled(_ enabled: Bool)
     func loadCachedDeviceToken() -> String?
     func saveCachedDeviceToken(_ token: String?)
+    func loadCachedPushToStartToken() -> String?
+    func saveCachedPushToStartToken(_ token: String?)
+}
+
+public extension ApnsPreferenceStoring {
+    func loadOnlyWhenNeeded() -> Bool { false }
+    func saveOnlyWhenNeeded(_ enabled: Bool) {}
+    func loadLiveActivitiesEnabled() -> Bool { true }
+    func saveLiveActivitiesEnabled(_ enabled: Bool) {}
+    func loadCachedPushToStartToken() -> String? { nil }
+    func saveCachedPushToStartToken(_ token: String?) {}
 }
 
 public final class UserDefaultsApnsPreferenceStore: ApnsPreferenceStoring, @unchecked Sendable {
     private let defaults: UserDefaults
     private let enabledKey: String
+    private let onlyWhenNeededKey: String
+    private let liveActivitiesEnabledKey: String
     private let tokenKey: String
+    private let pushToStartTokenKey: String
 
     public init(
         defaults: UserDefaults = .standard,
         enabledKey: String = "dev.koto.ios.apns.enabled",
-        tokenKey: String = "dev.koto.ios.apns.cachedDeviceToken"
+        onlyWhenNeededKey: String = "dev.koto.ios.apns.onlyWhenNeeded",
+        liveActivitiesEnabledKey: String = "dev.koto.ios.apns.liveActivitiesEnabled",
+        tokenKey: String = "dev.koto.ios.apns.cachedDeviceToken",
+        pushToStartTokenKey: String = "dev.koto.ios.apns.cachedPushToStartToken"
     ) {
         self.defaults = defaults
         self.enabledKey = enabledKey
+        self.onlyWhenNeededKey = onlyWhenNeededKey
+        self.liveActivitiesEnabledKey = liveActivitiesEnabledKey
         self.tokenKey = tokenKey
+        self.pushToStartTokenKey = pushToStartTokenKey
     }
 
     public func loadPushEnabled() -> Bool {
@@ -183,6 +207,25 @@ public final class UserDefaultsApnsPreferenceStore: ApnsPreferenceStoring, @unch
         defaults.set(enabled, forKey: enabledKey)
     }
 
+    public func loadOnlyWhenNeeded() -> Bool {
+        defaults.bool(forKey: onlyWhenNeededKey)
+    }
+
+    public func saveOnlyWhenNeeded(_ enabled: Bool) {
+        defaults.set(enabled, forKey: onlyWhenNeededKey)
+    }
+
+    public func loadLiveActivitiesEnabled() -> Bool {
+        if defaults.object(forKey: liveActivitiesEnabledKey) == nil {
+            return true
+        }
+        return defaults.bool(forKey: liveActivitiesEnabledKey)
+    }
+
+    public func saveLiveActivitiesEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: liveActivitiesEnabledKey)
+    }
+
     public func loadCachedDeviceToken() -> String? {
         defaults.string(forKey: tokenKey)
     }
@@ -194,16 +237,40 @@ public final class UserDefaultsApnsPreferenceStore: ApnsPreferenceStoring, @unch
             defaults.removeObject(forKey: tokenKey)
         }
     }
+
+    public func loadCachedPushToStartToken() -> String? {
+        defaults.string(forKey: pushToStartTokenKey)
+    }
+
+    public func saveCachedPushToStartToken(_ token: String?) {
+        if let token, !token.isEmpty {
+            defaults.set(token, forKey: pushToStartTokenKey)
+        } else {
+            defaults.removeObject(forKey: pushToStartTokenKey)
+        }
+    }
 }
 
 public final class InMemoryApnsPreferenceStore: ApnsPreferenceStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var enabled: Bool
+    private var onlyWhenNeeded: Bool
+    private var liveActivitiesEnabled: Bool
     private var token: String?
+    private var pushToStartToken: String?
 
-    public init(isPushEnabled: Bool = true, cachedDeviceToken: String? = nil) {
+    public init(
+        isPushEnabled: Bool = true,
+        onlyWhenNeeded: Bool = false,
+        liveActivitiesEnabled: Bool = true,
+        cachedDeviceToken: String? = nil,
+        cachedPushToStartToken: String? = nil
+    ) {
         self.enabled = isPushEnabled
+        self.onlyWhenNeeded = onlyWhenNeeded
+        self.liveActivitiesEnabled = liveActivitiesEnabled
         self.token = cachedDeviceToken
+        self.pushToStartToken = cachedPushToStartToken
     }
 
     public func loadPushEnabled() -> Bool {
@@ -214,12 +281,36 @@ public final class InMemoryApnsPreferenceStore: ApnsPreferenceStoring, @unchecke
         lock.withLock { self.enabled = enabled }
     }
 
+    public func loadOnlyWhenNeeded() -> Bool {
+        lock.withLock { onlyWhenNeeded }
+    }
+
+    public func saveOnlyWhenNeeded(_ enabled: Bool) {
+        lock.withLock { self.onlyWhenNeeded = enabled }
+    }
+
+    public func loadLiveActivitiesEnabled() -> Bool {
+        lock.withLock { liveActivitiesEnabled }
+    }
+
+    public func saveLiveActivitiesEnabled(_ enabled: Bool) {
+        lock.withLock { self.liveActivitiesEnabled = enabled }
+    }
+
     public func loadCachedDeviceToken() -> String? {
         lock.withLock { token }
     }
 
     public func saveCachedDeviceToken(_ token: String?) {
         lock.withLock { self.token = token }
+    }
+
+    public func loadCachedPushToStartToken() -> String? {
+        lock.withLock { pushToStartToken }
+    }
+
+    public func saveCachedPushToStartToken(_ token: String?) {
+        lock.withLock { self.pushToStartToken = token }
     }
 }
 
@@ -249,11 +340,11 @@ public enum ApnsRegistrationStatus: Sendable, Equatable {
         case .permissionDenied:
             return "无通知权限（已降级为端内实时审批）"
         case .registering:
-            return "正在向 Hub 注册设备 Token…"
+            return "正在向 Hub 注册推送…"
         case .registered(let apnsEnabledOnHub, _, _):
             return apnsEnabledOnHub
-                ? "已注册 · Hub APNs 已启用"
-                : "已注册 · Hub 未配置 .p8（端内实时审批可用）"
+                ? "已注册 · Hub 推送已启用"
+                : "已注册 · Hub 未配置推送证书（端内实时审批可用）"
         case .degraded:
             return "已降级为端内实时审批"
         }
@@ -346,6 +437,7 @@ public enum ApnsNotificationActionOutcome: Sendable, Equatable {
     case quickDeclineFailed(String)
     case openedReview(KotoApprovalSnapshotResponse)
     case openedReviewSnapshotFailed(KotoFocusedApprovalTarget, String)
+    case openedSession(sessionKind: KotoApnsTurnNotificationSessionKind, sessionId: String, deepLink: String)
     case ignored
 }
 
@@ -374,13 +466,30 @@ public final class ApnsNotificationCoordinator {
 
     public private(set) var authorizationStatus: ApnsAuthorizationStatus = .notDetermined
     public private(set) var isPushEnabledByUser: Bool
+    public var notificationsEnabled: Bool { isPushEnabledByUser }
+    public private(set) var onlyWhenNeeded: Bool
+    public private(set) var liveActivitiesEnabled: Bool
     public private(set) var registrationStatus: ApnsRegistrationStatus = .unpaired
     public private(set) var hubApnsEnabled: Bool?
     public private(set) var deviceTokenHex: String?
+    public private(set) var pushToStartTokenHex: String?
+    public private(set) var activeLiveActivityId: String?
+    public private(set) var activeLiveActivityPushTokenHex: String?
+    public private(set) var areLiveActivitiesSupportedBySystem: Bool
     public private(set) var isMutatingPushPreference: Bool = false
 
     public private(set) var activeFocusedTarget: KotoFocusedApprovalTarget?
     public private(set) var focusedApprovalWakePhase: KotoFocusedApprovalWakePhase = .idle
+    public private(set) var activeFocusedSessionId: String?
+    public private(set) var activeFocusedSessionKind: KotoApnsTurnNotificationSessionKind?
+
+    public var currentPreferences: KotoApnsNotificationPreferences {
+        KotoApnsNotificationPreferences(
+            notificationsEnabled: isPushEnabledByUser,
+            onlyWhenNeeded: onlyWhenNeeded,
+            liveActivitiesEnabled: liveActivitiesEnabled
+        )
+    }
 
     /// Invoked synchronously on `@MainActor` when the user taps a notification or "打开审阅"
     /// so `KotoIOSRootView` immediately presents/focuses `KotoIOSApprovalSheetView` (Phase 1).
@@ -390,19 +499,37 @@ public final class ApnsNotificationCoordinator {
     @ObservationIgnored public var onTriggerBackgroundCatchUp: (@MainActor (KotoFocusedApprovalTarget) -> Void)?
     /// Optional lightweight foreground feedback hook after lock-screen or silent quick-decline.
     @ObservationIgnored public var onQuickDeclineFeedback: (@MainActor (String) -> Void)?
+    /// Invoked when the user taps a turn completion/failure notification to navigate directly to the target session.
+    @ObservationIgnored public var onOpenSessionForNotification: (@MainActor (KotoApnsTurnNotificationSessionKind, String, String) -> Void)?
+
+    private struct DeviceSyncSignature: Equatable {
+        let deviceToken: String
+        let pushToStartToken: String?
+        let preferences: KotoApnsNotificationPreferences
+    }
+
+    private struct ActivityTokenSyncSignature: Equatable {
+        let activityId: String?
+        let activityPushToken: String
+    }
 
     @ObservationIgnored private let notificationCenter: any ApnsNotificationCenterControlling
+    @ObservationIgnored private let liveActivityController: any LiveActivityControlling
     @ObservationIgnored private let preferenceStore: any ApnsPreferenceStoring
     @ObservationIgnored private let environment: KotoApnsEnvironment
     @ObservationIgnored private let bundleId: String?
     @ObservationIgnored private let appVersion: String?
     @ObservationIgnored private var hasBootstrapped: Bool = false
+    @ObservationIgnored private var hasStartedLiveActivityObservation: Bool = false
+    @ObservationIgnored private var lastSyncedDeviceSignature: DeviceSyncSignature?
+    @ObservationIgnored private var lastSyncedActivityTokenSignature: ActivityTokenSyncSignature?
     @ObservationIgnored private var wakeGeneration: UInt64 = 0
 
     public init(
         store: KotoStore,
         httpClient: HubApprovalsHTTPClient,
         notificationCenter: any ApnsNotificationCenterControlling = NoOpApnsNotificationCenterController(),
+        liveActivityController: any LiveActivityControlling = NoOpLiveActivityController(),
         preferenceStore: any ApnsPreferenceStoring = UserDefaultsApnsPreferenceStore(),
         environment: KotoApnsEnvironment = KotoApnsConstants.defaultEnvironment,
         bundleId: String? = Bundle.main.bundleIdentifier,
@@ -411,12 +538,21 @@ public final class ApnsNotificationCoordinator {
         self.store = store
         self.httpClient = httpClient
         self.notificationCenter = notificationCenter
+        self.liveActivityController = liveActivityController
         self.preferenceStore = preferenceStore
         self.environment = environment
         self.bundleId = bundleId
         self.appVersion = appVersion
         self.isPushEnabledByUser = preferenceStore.loadPushEnabled()
+        self.onlyWhenNeeded = preferenceStore.loadOnlyWhenNeeded()
+        self.liveActivitiesEnabled = preferenceStore.loadLiveActivitiesEnabled()
         self.deviceTokenHex = preferenceStore.loadCachedDeviceToken()
+        self.pushToStartTokenHex = preferenceStore.loadCachedPushToStartToken()
+        self.areLiveActivitiesSupportedBySystem = liveActivityController.areLiveActivitiesEnabled()
+        self.activeLiveActivityId = liveActivityController.activeActivityIds().first
+        if let activeId = self.activeLiveActivityId {
+            self.activeLiveActivityPushTokenHex = liveActivityController.pushToken(for: activeId)
+        }
         self.registrationStatus = store.isHubConfigured
             ? (self.isPushEnabledByUser ? .permissionNotDetermined : .disabledByUser)
             : .unpaired
@@ -435,22 +571,49 @@ public final class ApnsNotificationCoordinator {
 
     // MARK: - Bootstrap & Permission Lifecycle
 
-    /// Registers strict Invariant-9 notification categories and synchronizes permission/token state.
+    /// Registers strict Invariant-9 notification categories, starts ActivityKit token observation,
+    /// and synchronizes permission/token state.
     public func bootstrap() async {
         await notificationCenter.registerCategories(KotoApnsNotificationCatalog.categories)
         hasBootstrapped = true
+        startLiveActivityObservationIfNeeded()
+        areLiveActivitiesSupportedBySystem = liveActivityController.areLiveActivitiesEnabled()
         await refreshAuthorizationStatus()
 
         guard store.isHubConfigured else {
             registrationStatus = .unpaired
             return
         }
-        guard isPushEnabledByUser else {
+        guard shouldMaintainHubDeviceRegistration else {
             registrationStatus = .disabledByUser
             return
         }
 
-        await requestPermissionIfNeededAndRegister()
+        if isPushEnabledByUser {
+            await requestPermissionIfNeededAndRegister()
+        } else if deviceTokenHex != nil {
+            await registerCachedTokenWithHub()
+        }
+    }
+
+    private func startLiveActivityObservationIfNeeded() {
+        guard !hasStartedLiveActivityObservation else { return }
+        hasStartedLiveActivityObservation = true
+
+        liveActivityController.observePushToStartTokens { [weak self] token in
+            Task { @MainActor [weak self] in
+                await self?.handlePushToStartToken(token)
+            }
+        }
+        liveActivityController.observeActivityPushTokens { [weak self] activityId, token in
+            Task { @MainActor [weak self] in
+                await self?.handleActivityPushToken(activityId: activityId, hexToken: token)
+            }
+        }
+    }
+
+    private var shouldMaintainHubDeviceRegistration: Bool {
+        isPushEnabledByUser || (liveActivitiesEnabled && areLiveActivitiesSupportedBySystem)
     }
 
     /// Re-reads system notification permission (e.g. after returning from iOS Settings).
@@ -564,12 +727,38 @@ public final class ApnsNotificationCoordinator {
             registrationStatus = .unpaired
             return
         }
-        guard isPushEnabledByUser else {
+        guard shouldMaintainHubDeviceRegistration else {
             registrationStatus = .disabledByUser
             return
         }
 
         await registerCachedTokenWithHub()
+    }
+
+    /// Invoked when ActivityKit vends or rotates a Push-to-Start token for remote Live Activity creation.
+    public func handlePushToStartToken(_ hexToken: String) async {
+        let normalized = hexToken.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return }
+        pushToStartTokenHex = normalized
+        preferenceStore.saveCachedPushToStartToken(normalized)
+
+        guard store.isHubConfigured, shouldMaintainHubDeviceRegistration, deviceTokenHex != nil else {
+            return
+        }
+        await registerCachedTokenWithHub()
+    }
+
+    /// Invoked when ActivityKit vends or rotates a per-activity push update token.
+    public func handleActivityPushToken(activityId: String, hexToken: String) async {
+        let normalized = hexToken.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return }
+        activeLiveActivityId = activityId
+        activeLiveActivityPushTokenHex = normalized
+
+        guard store.isHubConfigured, liveActivitiesEnabled else {
+            return
+        }
+        await registerActivityPushTokenWithHub(activityId: activityId, hexToken: normalized)
     }
 
     /// Invoked from `UIApplicationDelegate.didFailToRegisterForRemoteNotificationsWithError`.
@@ -588,18 +777,29 @@ public final class ApnsNotificationCoordinator {
 
     /// Called immediately after `store.enrollHub(...)` succeeds so the paired Hub starts receiving the device token.
     public func handleHubPaired() async {
+        lastSyncedDeviceSignature = nil
+        lastSyncedActivityTokenSignature = nil
+        areLiveActivitiesSupportedBySystem = liveActivityController.areLiveActivitiesEnabled()
         guard store.isHubConfigured else {
             registrationStatus = .unpaired
             return
         }
-        guard isPushEnabledByUser else {
+        guard shouldMaintainHubDeviceRegistration else {
             registrationStatus = .disabledByUser
             return
         }
-        await requestPermissionIfNeededAndRegister()
+        if isPushEnabledByUser {
+            await requestPermissionIfNeededAndRegister()
+        } else if deviceTokenHex != nil {
+            await registerCachedTokenWithHub()
+        }
+        await reconcileLiveActivityOnForeground()
     }
 
-    /// Toggles push notifications from Settings. Turning OFF unregisters the APNs token from Hub.
+    /// Toggles device notifications (`notificationsEnabled`).
+    /// When Live Activities are also disabled/unavailable, unregisters the device token from Hub;
+    /// when Live Activities remain active, preserves the device row & Push-to-Start token while syncing
+    /// `notificationsEnabled = false`.
     public func setPushEnabled(_ enabled: Bool) async {
         guard !isMutatingPushPreference else { return }
         isMutatingPushPreference = true
@@ -607,6 +807,7 @@ public final class ApnsNotificationCoordinator {
 
         isPushEnabledByUser = enabled
         preferenceStore.savePushEnabled(enabled)
+        areLiveActivitiesSupportedBySystem = liveActivityController.areLiveActivitiesEnabled()
 
         guard store.isHubConfigured else {
             registrationStatus = .unpaired
@@ -615,17 +816,255 @@ public final class ApnsNotificationCoordinator {
 
         if enabled {
             await requestPermissionIfNeededAndRegister()
+            if deviceTokenHex != nil {
+                await registerCachedTokenWithHub()
+            }
+        } else if liveActivitiesEnabled && areLiveActivitiesSupportedBySystem {
+            if deviceTokenHex != nil {
+                await registerCachedTokenWithHub(force: true)
+            } else {
+                registrationStatus = .disabledByUser
+            }
         } else {
             await unregisterFromHubBestEffort()
+            lastSyncedDeviceSignature = nil
             hubApnsEnabled = nil
             registrationStatus = .disabledByUser
         }
     }
 
+    /// Toggles `onlyWhenNeeded` (silences routine turn completion pushes while keeping approvals, questions, and failures).
+    public func setOnlyWhenNeeded(_ enabled: Bool) async {
+        guard !isMutatingPushPreference else { return }
+        isMutatingPushPreference = true
+        defer { isMutatingPushPreference = false }
+
+        onlyWhenNeeded = enabled
+        preferenceStore.saveOnlyWhenNeeded(enabled)
+
+        guard store.isHubConfigured, shouldMaintainHubDeviceRegistration, deviceTokenHex != nil else {
+            return
+        }
+        await registerCachedTokenWithHub(force: true)
+    }
+
+    /// Toggles `liveActivitiesEnabled`. Turning OFF immediately ends all local Live Activities,
+    /// unregisters the active Live Activity push token from Hub, and syncs the updated preference.
+    public func setLiveActivitiesEnabled(_ enabled: Bool) async {
+        guard !isMutatingPushPreference else { return }
+        isMutatingPushPreference = true
+        defer { isMutatingPushPreference = false }
+
+        liveActivitiesEnabled = enabled
+        preferenceStore.saveLiveActivitiesEnabled(enabled)
+        areLiveActivitiesSupportedBySystem = liveActivityController.areLiveActivitiesEnabled()
+
+        if !enabled {
+            let previousToken = activeLiveActivityPushTokenHex
+            let previousId = activeLiveActivityId
+            await liveActivityController.endAllActivities()
+            activeLiveActivityId = nil
+            activeLiveActivityPushTokenHex = nil
+            lastSyncedActivityTokenSignature = nil
+
+            if store.isHubConfigured {
+                _ = try? await httpClient.unregisterLiveActivityToken(previousToken, activityId: previousId)
+                if isPushEnabledByUser {
+                    if deviceTokenHex != nil {
+                        await registerCachedTokenWithHub(force: true)
+                    }
+                } else {
+                    await unregisterFromHubBestEffort()
+                    lastSyncedDeviceSignature = nil
+                    hubApnsEnabled = nil
+                    registrationStatus = .disabledByUser
+                }
+            }
+            return
+        }
+
+        guard store.isHubConfigured else {
+            registrationStatus = .unpaired
+            return
+        }
+        if deviceTokenHex != nil {
+            await registerCachedTokenWithHub(force: true)
+        }
+        await reconcileLiveActivityOnForeground()
+    }
+
+    /// Reconciles Live Activity state and retries unsynced tokens when the app enters foreground `.active`.
+    public func reconcileLiveActivityOnForeground() async {
+        startLiveActivityObservationIfNeeded()
+        areLiveActivitiesSupportedBySystem = liveActivityController.areLiveActivitiesEnabled()
+        await liveActivityController.dismissEndedActivities()
+
+        guard store.isHubConfigured else {
+            return
+        }
+
+        // Retry device / push-to-start / preference registration if previously failed or stale
+        if shouldMaintainHubDeviceRegistration, deviceTokenHex != nil {
+            await registerCachedTokenWithHub()
+        }
+
+        guard liveActivitiesEnabled else {
+            if !liveActivityController.activeActivityIds().isEmpty {
+                let previousToken = activeLiveActivityPushTokenHex
+                let previousId = activeLiveActivityId
+                await liveActivityController.endAllActivities()
+                activeLiveActivityId = nil
+                activeLiveActivityPushTokenHex = nil
+                lastSyncedActivityTokenSignature = nil
+                _ = try? await httpClient.unregisterLiveActivityToken(previousToken, activityId: previousId)
+            }
+            return
+        }
+
+        guard areLiveActivitiesSupportedBySystem else {
+            return
+        }
+
+        // Retry any existing active Live Activity push token first
+        let currentActiveIds = liveActivityController.activeActivityIds()
+        if let existingId = currentActiveIds.first {
+            activeLiveActivityId = existingId
+            if let token = liveActivityController.pushToken(for: existingId) {
+                activeLiveActivityPushTokenHex = token
+                await registerActivityPushTokenWithHub(activityId: existingId, hexToken: token)
+            }
+        }
+
+        do {
+            let snapshot = try await httpClient.fetchActivitySnapshot()
+            if hubApnsEnabled == nil {
+                hubApnsEnabled = snapshot.apnsEnabled
+            }
+            let activeIds = liveActivityController.activeActivityIds()
+            let propsJson = KotoLiveActivityPresentationModel.encodeProps(snapshot.aggregate)
+            let staleDate = Self.recommendedStaleDate(for: snapshot.aggregate)
+
+            if snapshot.aggregate.activeCount > 0 && activeIds.isEmpty, let propsJson {
+                if let startedId = await liveActivityController.startActivity(
+                    propsJson: propsJson,
+                    staleDate: staleDate
+                ) {
+                    activeLiveActivityId = startedId
+                    if let token = liveActivityController.pushToken(for: startedId) {
+                        activeLiveActivityPushTokenHex = token
+                        await registerActivityPushTokenWithHub(activityId: startedId, hexToken: token)
+                    }
+                }
+            } else if let existingId = activeIds.first,
+                      let propsJson,
+                      snapshot.aggregate.activeCount > 0 || !snapshot.aggregate.activities.isEmpty {
+                await liveActivityController.updateActivity(
+                    activityId: existingId,
+                    propsJson: propsJson,
+                    staleDate: staleDate
+                )
+            }
+        } catch {
+            // Graceful degradation: foreground reconcile never throws or disrupts UX
+        }
+    }
+
+    /// Non-blocking local fallback arming called when sending a Coding Session message from iOS.
+    /// Starts a single global Live Activity immediately if none exists so updates attach seamlessly.
+    public func armLiveActivityForLocalWork(
+        title: String,
+        projectName: String?,
+        sessionId: String
+    ) async {
+        startLiveActivityObservationIfNeeded()
+        areLiveActivitiesSupportedBySystem = liveActivityController.areLiveActivitiesEnabled()
+
+        guard store.isHubConfigured, liveActivitiesEnabled, areLiveActivitiesSupportedBySystem else {
+            return
+        }
+
+        let activeIds = liveActivityController.activeActivityIds()
+        if let existingId = activeIds.first {
+            activeLiveActivityId = existingId
+            if let token = liveActivityController.pushToken(for: existingId) {
+                activeLiveActivityPushTokenHex = token
+                await registerActivityPushTokenWithHub(activityId: existingId, hexToken: token)
+            }
+            return
+        }
+
+        let nowIso = ISO8601DateFormatter().string(from: Date())
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedProject = projectName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayTitle: String
+        if !trimmedTitle.isEmpty {
+            displayTitle = trimmedTitle
+        } else if let trimmedProject, !trimmedProject.isEmpty {
+            displayTitle = trimmedProject
+        } else {
+            displayTitle = "编码会话"
+        }
+
+        let encodedSessionId = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let session = store.sessionsById[sessionId]
+        let row = KotoApnsActivityRow(
+            rowKey: "session:\(sessionId)",
+            kind: .codingSession,
+            machineId: session?.machineId ?? "remote",
+            machineName: session.flatMap { store.machinesById[$0.machineId]?.name },
+            projectId: session?.projectId,
+            projectName: trimmedProject?.isEmpty == false ? trimmedProject : nil,
+            sessionId: sessionId,
+            title: displayTitle,
+            phase: .starting,
+            statusLabel: KotoLiveActivityPresentationModel.statusLabel(for: .starting),
+            updatedAt: nowIso,
+            deepLink: "koto://session/\(encodedSessionId)"
+        )
+        let aggregate = KotoApnsActivityAggregateState(
+            activeCount: 1,
+            updatedAt: nowIso,
+            activities: [row]
+        )
+        guard let propsJson = KotoLiveActivityPresentationModel.encodeProps(aggregate) else {
+            return
+        }
+
+        let staleDate = Date().addingTimeInterval(KotoLiveActivityDefaults.runningStaleIntervalSeconds)
+        if let startedId = await liveActivityController.startActivity(
+            propsJson: propsJson,
+            staleDate: staleDate
+        ) {
+            activeLiveActivityId = startedId
+            if let token = liveActivityController.pushToken(for: startedId) {
+                activeLiveActivityPushTokenHex = token
+                await registerActivityPushTokenWithHub(activityId: startedId, hexToken: token)
+            }
+        }
+    }
+
     /// MUST be called BEFORE `store.unpairHub()` clears Keychain credentials so Hub receives
-    /// an authenticated `DELETE /api/v1/apns/devices/:token` (or `/api/v1/apns/devices`).
+    /// authenticated unregister calls for both Live Activity and APNs Device tokens.
     public func prepareForHubUnpair() async {
+        let previousActivityToken = activeLiveActivityPushTokenHex
+        let previousActivityId = activeLiveActivityId
+        let hadLiveActivity = previousActivityToken != nil
+            || previousActivityId != nil
+            || lastSyncedActivityTokenSignature != nil
+            || !liveActivityController.activeActivityIds().isEmpty
+        await liveActivityController.endAllActivities()
+        activeLiveActivityId = nil
+        activeLiveActivityPushTokenHex = nil
+        lastSyncedActivityTokenSignature = nil
+        lastSyncedDeviceSignature = nil
+
         if store.isHubConfigured {
+            if hadLiveActivity {
+                _ = try? await httpClient.unregisterLiveActivityToken(
+                    previousActivityToken,
+                    activityId: previousActivityId
+                )
+            }
             await unregisterFromHubBestEffort()
         }
         hubApnsEnabled = nil
@@ -633,18 +1072,96 @@ public final class ApnsNotificationCoordinator {
         clearFocusedApproval()
     }
 
-    private func registerCachedTokenWithHub() async {
-        guard store.isHubConfigured, isPushEnabledByUser, let token = deviceTokenHex else {
+    // MARK: - Foreground Session Suppression & Turn Notification Routing
+
+    /// Updates which session the user is actively viewing in the foreground so same-session
+    /// turn completion/failure banners are suppressed while all other notifications still appear.
+    public func setFocusedSession(
+        kind: KotoApnsTurnNotificationSessionKind?,
+        sessionId: String?
+    ) {
+        let trimmed = sessionId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let kind, let trimmed, !trimmed.isEmpty {
+            activeFocusedSessionKind = kind
+            activeFocusedSessionId = trimmed
+        } else {
+            activeFocusedSessionKind = nil
+            activeFocusedSessionId = nil
+        }
+    }
+
+    public func shouldSuppressForegroundBanner(for payload: KotoApnsTurnNotificationPayload) -> Bool {
+        guard let focusedKind = activeFocusedSessionKind,
+              let focusedId = activeFocusedSessionId else {
+            return false
+        }
+        return focusedKind == payload.sessionKind && focusedId == payload.sessionId
+    }
+
+    public func shouldSuppressForegroundBanner(for payload: KotoApnsApprovalNotificationPayload) -> Bool {
+        if payload.action == .withdraw {
+            return true
+        }
+        guard let focused = activeFocusedTarget else {
+            return false
+        }
+        return focused.kind == payload.kind && focused.approvalId == payload.approvalId
+    }
+
+    @discardableResult
+    public func handleNotificationAction(
+        actionIdentifier: String,
+        payload: KotoApnsNotificationPayload,
+        clientActionId: String = UUID().uuidString
+    ) async -> ApnsNotificationActionOutcome {
+        switch payload {
+        case .approval(let approvalPayload):
+            return await handleNotificationAction(
+                actionIdentifier: actionIdentifier,
+                payload: approvalPayload,
+                clientActionId: clientActionId
+            )
+        case .turn(let turnPayload):
+            guard actionIdentifier == KotoApnsConstants.defaultNotificationTapActionIdentifier else {
+                return .ignored
+            }
+            handleTurnNotificationTap(turnPayload)
+            return .openedSession(
+                sessionKind: turnPayload.sessionKind,
+                sessionId: turnPayload.sessionId,
+                deepLink: turnPayload.deepLink
+            )
+        }
+    }
+
+    public func handleTurnNotificationTap(_ payload: KotoApnsTurnNotificationPayload) {
+        onOpenSessionForNotification?(payload.sessionKind, payload.sessionId, payload.deepLink)
+    }
+
+    private func registerCachedTokenWithHub(force: Bool = false) async {
+        guard store.isHubConfigured, shouldMaintainHubDeviceRegistration, let token = deviceTokenHex else {
             return
         }
+        let signature = DeviceSyncSignature(
+            deviceToken: token,
+            pushToStartToken: pushToStartTokenHex,
+            preferences: currentPreferences
+        )
+        if !force && lastSyncedDeviceSignature == signature {
+            return
+        }
+
         registrationStatus = .registering
         do {
             let result = try await httpClient.registerDeviceToken(
                 token,
                 environment: environment,
                 bundleId: bundleId,
-                appVersion: appVersion
+                appVersion: appVersion,
+                pushToStartToken: pushToStartTokenHex,
+                preferences: currentPreferences
             )
+            lastSyncedDeviceSignature = signature
             hubApnsEnabled = result.apnsEnabled
             registrationStatus = .registered(
                 apnsEnabledOnHub: result.apnsEnabled,
@@ -652,9 +1169,50 @@ public final class ApnsNotificationCoordinator {
                 deviceTokenPrefix: String(token.prefix(12))
             )
         } catch {
-            // Graceful degradation: never throw or block in-app realtime approvals
+            // Graceful degradation: leave lastSyncedDeviceSignature nil/stale so next foreground retries
             registrationStatus = .degraded(reason: error.localizedDescription)
         }
+    }
+
+    private func registerActivityPushTokenWithHub(
+        activityId: String?,
+        hexToken: String,
+        force: Bool = false
+    ) async {
+        guard store.isHubConfigured, liveActivitiesEnabled else {
+            return
+        }
+        let signature = ActivityTokenSyncSignature(
+            activityId: activityId,
+            activityPushToken: hexToken
+        )
+        if !force && lastSyncedActivityTokenSignature == signature {
+            return
+        }
+        do {
+            let result = try await httpClient.registerLiveActivityToken(
+                hexToken,
+                activityId: activityId,
+                environment: environment,
+                bundleId: bundleId
+            )
+            lastSyncedActivityTokenSignature = signature
+            if hubApnsEnabled == nil {
+                hubApnsEnabled = result.apnsEnabled
+            }
+        } catch {
+            // Keep signature unsynced so foreground reconcile retries automatically
+        }
+    }
+
+    private static func recommendedStaleDate(for aggregate: KotoApnsActivityAggregateState) -> Date {
+        let hasRunning = aggregate.activities.contains {
+            $0.phase == .running || $0.phase == .starting
+        }
+        let interval = hasRunning
+            ? KotoLiveActivityDefaults.runningStaleIntervalSeconds
+            : KotoLiveActivityDefaults.waitingOrTerminalStaleIntervalSeconds
+        return Date().addingTimeInterval(interval)
     }
 
     private func unregisterFromHubBestEffort() async {

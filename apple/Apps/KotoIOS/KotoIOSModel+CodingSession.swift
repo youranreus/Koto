@@ -305,6 +305,7 @@ extension KotoIOSModel {
         hydratePartialCreationFailureBubbleIfNeeded(for: sessionId)
         highlightedSessionId = sessionId
         selectedTab = .sessions
+        syncFocusedSessionForNotifications()
 
         if previousId != sessionId {
             isCodingDiffViewActive = false
@@ -369,6 +370,7 @@ extension KotoIOSModel {
             stoppingCodingTurnIdBySessionId.removeValue(forKey: closingId)
             store.retainRecentSession(closingId)
         }
+        syncFocusedSessionForNotifications()
     }
 
     func jumpToCodingSession(_ sessionId: String) {
@@ -681,6 +683,16 @@ extension KotoIOSModel {
         codingInlineErrorMessage = nil
         store.setComposerDraft("", for: sessionId)
         codingPendingAttachmentsBySessionId[sessionId] = []
+
+        let liveTitle = activeCodingSession?.title ?? ""
+        let liveProjectName = activeCodingProject?.name
+        Task {
+            await apnsCoordinator.armLiveActivityForLocalWork(
+                title: liveTitle,
+                projectName: liveProjectName,
+                sessionId: sessionId
+            )
+        }
 
         Task {
             defer { isCodingSubmitting = false }

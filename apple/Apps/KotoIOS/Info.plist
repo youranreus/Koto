@@ -21,6 +21,8 @@
 	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>使用相机扫描自建 Hub 的 koto://enroll 配对二维码</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
