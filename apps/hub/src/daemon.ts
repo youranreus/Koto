@@ -8,12 +8,19 @@ import type { AddressInfo } from "node:net";
 import {
   type ApnsDeviceRegisterParams,
   type ApnsDeviceUnregisterParams,
+  type ApnsLiveActivityRegisterParams,
+  type ApnsLiveActivityUnregisterParams,
   type ApprovalQuickDeclineResponse,
   type ApprovalSnapshotStatus,
+  apnsActivitySnapshotResultSchema,
   apnsDeviceRegisterParamsSchema,
   apnsDeviceRegisterResultSchema,
   apnsDeviceUnregisterParamsSchema,
   apnsDeviceUnregisterResultSchema,
+  apnsLiveActivityRegisterParamsSchema,
+  apnsLiveActivityRegisterResultSchema,
+  apnsLiveActivityUnregisterParamsSchema,
+  apnsLiveActivityUnregisterResultSchema,
   approvalKindSchema,
   approvalQuickDeclineRequestSchema,
   approvalQuickDeclineResponseSchema,
@@ -90,6 +97,7 @@ import {
   mindSessionSendResultSchema,
   mindSettingsGetParamsSchema,
   mindSettingsUpdateParamsSchema,
+  mindTurnCompletedPayloadSchema,
   PROTOCOL_VERSION,
   panicClearParamsSchema,
   panicStatusParamsSchema,
@@ -375,6 +383,8 @@ export class HubDaemon {
   private readonly eventSubscribers = new Map<TransportConnection, HubEventSubscriber>();
   private readonly mindSessionSubscribers = new Map<string, Map<TransportConnection, StreamMux>>();
   private readonly inFlightRequests = new Set<Promise<unknown>>();
+  private cachedMindDisplayName: string | undefined;
+  private readonly cachedMindSessionTitles = new Map<string, string>();
 
   constructor(options?: HubDaemonOptions) {
     this.options = options ?? {};
@@ -586,6 +596,7 @@ export class HubDaemon {
       nowMs: options?.nowMs ?? this.now(),
     });
     void this.broadcastEvent(frame, options?.machineId);
+    this.handleMindEventApnsHook(event, payload, frame.timestamp);
     return frame;
   }
 
@@ -1211,6 +1222,19 @@ export class HubDaemon {
       return;
     }
 
+    if (
+      pathname === "/api/v1/apns/live-activity" ||
+      pathname.startsWith("/api/v1/apns/live-activity/")
+    ) {
+      await this.handleApnsLiveActivityHttp(req, res, pathname);
+      return;
+    }
+
+    if (pathname === "/api/v1/apns/activity") {
+      await this.handleApnsActivitySnapshotHttp(req, res);
+      return;
+    }
+
     if (pathname === "/api/v1/approvals/quick-decline") {
       await this.handleApprovalsQuickDeclineHttp(req, res);
       return;
@@ -1364,6 +1388,10 @@ export class HubDaemon {
       environment,
       ...(bundleId !== undefined ? { bundleId } : {}),
       ...(params.appVersion !== undefined ? { appVersion: params.appVersion } : {}),
+      ...(params.pushToStartToken !== undefined
+        ? { pushToStartToken: params.pushToStartToken }
+        : {}),
+      ...(params.preferences !== undefined ? { preferences: params.preferences } : {}),
       nowMs: this.now(),
     });
     return apnsDeviceRegisterResultSchema.parse({
@@ -1383,6 +1411,213 @@ export class HubDaemon {
       unregistered: removedCount > 0,
       removedCount,
     });
+  }
+
+  private registerApnsLiveActivity(
+    device: HubDeviceSummary,
+    params: ApnsLiveActivityRegisterParams,
+  ) {
+    const store = this.getStore();
+    const environment = params.environment ?? this.config.apns.environment;
+    const bundleId = params.bundleId ?? this.config.apns.bundleId;
+    const record = store.registerApnsLiveActivity({
+      deviceId: device.deviceId,
+      activityPushToken: params.activityPushToken,
+      ...(params.activityId !== undefined ? { activityId: params.activityId } : {}),
+      environment,
+      ...(bundleId !== undefined ? { bundleId } : {}),
+      nowMs: this.now(),
+    });
+    return apnsLiveActivityRegisterResultSchema.parse({
+      registered: true,
+      apnsEnabled: this.apnsService?.isEnabled() ?? false,
+      deviceId: record.deviceId,
+      activityPushToken: record.activityPushToken ?? params.activityPushToken.trim().toLowerCase(),
+      ...(record.activityId !== undefined ? { activityId: record.activityId } : {}),
+      environment: record.environment,
+      ...(record.bundleId !== undefined ? { bundleId: record.bundleId } : {}),
+      updatedAt: record.updatedAt,
+    });
+  }
+
+  private unregisterApnsLiveActivity(
+    device: HubDeviceSummary,
+    params: ApnsLiveActivityUnregisterParams,
+  ) {
+    const store = this.getStore();
+    const removedCount = store.unregisterApnsLiveActivity({
+      deviceId: device.deviceId,
+      ...(params.activityPushToken !== undefined
+        ? { activityPushToken: params.activityPushToken }
+        : {}),
+      ...(params.activityId !== undefined ? { activityId: params.activityId } : {}),
+    });
+    return apnsLiveActivityUnregisterResultSchema.parse({
+      unregistered: removedCount > 0,
+      removedCount,
+    });
+  }
+
+  private getApnsActivitySnapshot() {
+    const store = this.getStore();
+    const nowMs = this.now();
+    const aggregate = store.buildApnsActivityAggregateState(nowMs);
+    return apnsActivitySnapshotResultSchema.parse({
+      apnsEnabled: this.apnsService?.isEnabled() ?? false,
+      aggregate,
+      epochId: store.getEpochId(),
+      hubSeq: store.getLatestSeq(),
+      fetchedAt: new Date(nowMs).toISOString(),
+    });
+  }
+
+  private async handleApnsLiveActivityHttp(
+    req: IncomingMessage,
+    res: ServerResponse,
+    pathname: string,
+  ): Promise<void> {
+    const device = this.authenticateClientHttpRequest(req, res);
+    if (device === null) {
+      return;
+    }
+
+    const method = (req.method ?? "GET").toUpperCase();
+
+    if (pathname === "/api/v1/apns/live-activity" && method === "POST") {
+      try {
+        const rawBody = await readJsonBody(req, APPROVAL_API_MAX_BODY_BYTES);
+        const parsed = apnsLiveActivityRegisterParamsSchema.safeParse(rawBody);
+        if (!parsed.success) {
+          this.sendJson(res, 400, {
+            error: createKotoError(
+              "invalid_request",
+              parsed.error.issues[0]?.message ?? "Invalid APNs Live Activity registration payload",
+              false,
+            ),
+          });
+          return;
+        }
+        const result = this.registerApnsLiveActivity(device, parsed.data);
+        this.sendJson(res, 200, result);
+      } catch (err) {
+        if (isKotoTransportError(err)) {
+          this.sendJson(res, httpStatusForKotoError(err.kotoError.code), { error: err.kotoError });
+          return;
+        }
+        this.sendJson(res, 500, {
+          error: createKotoError("internal_error", "Failed to register APNs Live Activity", true),
+        });
+      }
+      return;
+    }
+
+    if (method === "DELETE") {
+      try {
+        let tokenFromPath: string | undefined;
+        if (pathname.startsWith("/api/v1/apns/live-activity/")) {
+          const encoded = pathname.slice("/api/v1/apns/live-activity/".length);
+          if (encoded.includes("/") || encoded.length === 0) {
+            this.sendJson(res, 400, {
+              error: createKotoError(
+                "invalid_request",
+                "Invalid APNs Live Activity token path",
+                false,
+              ),
+            });
+            return;
+          }
+          try {
+            tokenFromPath = decodeURIComponent(encoded).trim();
+          } catch {
+            this.sendJson(res, 400, {
+              error: createKotoError(
+                "invalid_request",
+                "Malformed APNs Live Activity token encoding",
+                false,
+              ),
+            });
+            return;
+          }
+        }
+
+        let tokenFromBody: string | undefined;
+        let activityIdFromBody: string | undefined;
+        if (tokenFromPath === undefined) {
+          const contentLength = Number.parseInt(String(req.headers["content-length"] ?? "0"), 10);
+          const hasTransferEncoding = req.headers["transfer-encoding"] !== undefined;
+          if ((Number.isFinite(contentLength) && contentLength > 0) || hasTransferEncoding) {
+            const rawBody = await readJsonBody(req, APPROVAL_API_MAX_BODY_BYTES);
+            const parsed = apnsLiveActivityUnregisterParamsSchema.safeParse(rawBody);
+            if (!parsed.success) {
+              this.sendJson(res, 400, {
+                error: createKotoError(
+                  "invalid_request",
+                  parsed.error.issues[0]?.message ??
+                    "Invalid APNs Live Activity unregister payload",
+                  false,
+                ),
+              });
+              return;
+            }
+            tokenFromBody = parsed.data.activityPushToken;
+            activityIdFromBody = parsed.data.activityId;
+          }
+        }
+
+        const activityPushToken = tokenFromPath ?? tokenFromBody;
+        const result = this.unregisterApnsLiveActivity(device, {
+          ...(activityPushToken !== undefined && activityPushToken.length > 0
+            ? { activityPushToken }
+            : {}),
+          ...(activityIdFromBody !== undefined && activityIdFromBody.length > 0
+            ? { activityId: activityIdFromBody }
+            : {}),
+        });
+        this.sendJson(res, 200, result);
+      } catch (err) {
+        if (isKotoTransportError(err)) {
+          this.sendJson(res, httpStatusForKotoError(err.kotoError.code), { error: err.kotoError });
+          return;
+        }
+        this.sendJson(res, 500, {
+          error: createKotoError("internal_error", "Failed to unregister APNs Live Activity", true),
+        });
+      }
+      return;
+    }
+
+    this.sendJson(res, 405, {
+      error: createKotoError("invalid_request", "Method Not Allowed", false),
+    });
+  }
+
+  private async handleApnsActivitySnapshotHttp(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const device = this.authenticateClientHttpRequest(req, res);
+    if (device === null) {
+      return;
+    }
+
+    if ((req.method ?? "GET").toUpperCase() !== "GET") {
+      this.sendJson(res, 405, {
+        error: createKotoError("invalid_request", "Method Not Allowed", false),
+      });
+      return;
+    }
+
+    try {
+      this.sendJson(res, 200, this.getApnsActivitySnapshot());
+    } catch (err) {
+      if (isKotoTransportError(err)) {
+        this.sendJson(res, httpStatusForKotoError(err.kotoError.code), { error: err.kotoError });
+        return;
+      }
+      this.sendJson(res, 500, {
+        error: createKotoError("internal_error", "Failed to build APNs activity snapshot", true),
+      });
+    }
   }
 
   private async handleApnsDevicesHttp(
@@ -2025,6 +2260,87 @@ export class HubDaemon {
       sessionId: input.sessionId,
       ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
       ...(input.force === true ? { force: true } : {}),
+    });
+  }
+
+  private handleMindEventApnsHook(
+    event: HubEventType,
+    payload: JsonObject,
+    frameTimestamp: string,
+  ): void {
+    if (event === "mind.settings.updated") {
+      const settingsObj = payload.settings;
+      if (typeof settingsObj === "object" && settingsObj !== null && !Array.isArray(settingsObj)) {
+        const rawDisplayName = (settingsObj as Record<string, unknown>).displayName;
+        this.cachedMindDisplayName =
+          typeof rawDisplayName === "string" && rawDisplayName.trim().length > 0
+            ? rawDisplayName.trim()
+            : undefined;
+      }
+      return;
+    }
+
+    if (event === "mind.session.created" || event === "mind.session.updated") {
+      const sessionObj = payload.session;
+      if (typeof sessionObj === "object" && sessionObj !== null && !Array.isArray(sessionObj)) {
+        const rec = sessionObj as Record<string, unknown>;
+        if (typeof rec.sessionId === "string" && typeof rec.title === "string") {
+          this.cachedMindSessionTitles.set(rec.sessionId, rec.title);
+        }
+      }
+      return;
+    }
+
+    if (event === "mind.session.deleted") {
+      if (typeof payload.sessionId === "string") {
+        this.cachedMindSessionTitles.delete(payload.sessionId);
+      }
+      return;
+    }
+
+    if (event !== "mind.turn.completed" || this.apnsService === null) {
+      return;
+    }
+
+    const parsed = mindTurnCompletedPayloadSchema.safeParse(payload);
+    if (!parsed.success) {
+      return;
+    }
+    const data = parsed.data;
+    if (data.status !== "complete" && data.status !== "error") {
+      return;
+    }
+
+    if (data.status === "complete") {
+      const hasVisibleText =
+        data.text.trim().length > 0 || (data.message?.text?.trim().length ?? 0) > 0;
+      if (!hasVisibleText) {
+        return;
+      }
+    }
+
+    let assistantDisplayName = this.cachedMindDisplayName;
+    if (assistantDisplayName === undefined && this.hermesService !== null) {
+      try {
+        const fromHermes = this.hermesService.getMindSettings({}).settings.displayName;
+        if (fromHermes !== undefined && fromHermes.trim().length > 0) {
+          assistantDisplayName = fromHermes.trim();
+        }
+      } catch {
+        // Non-fatal fallback to default "助理"
+      }
+    }
+
+    const sessionTitle = this.cachedMindSessionTitles.get(data.sessionId);
+    const updatedAt = data.message?.createdAt ?? frameTimestamp;
+
+    this.apnsService.notifyMindSessionTurnEnded({
+      eventKind: data.status === "error" ? "turn_failed" : "turn_completed",
+      sessionId: data.sessionId,
+      ...(data.turnId !== undefined ? { turnId: data.turnId } : {}),
+      ...(sessionTitle !== undefined ? { sessionTitle } : {}),
+      ...(assistantDisplayName !== undefined ? { assistantDisplayName } : {}),
+      updatedAt,
     });
   }
 
@@ -2808,6 +3124,9 @@ export class HubDaemon {
             for (const createdReq of outcome.liveRuntimeRequestsCreated) {
               this.apnsService.notifyRuntimeRequestCreated(createdReq);
             }
+            for (const turnEv of outcome.liveTurnTerminalEvents) {
+              this.apnsService.notifyCodingSessionTurnEnded(turnEv);
+            }
           }
           for (const resolvedReq of outcome.runtimeRequestsResolved) {
             this.withdrawRuntimeRequestApproval({
@@ -3036,6 +3355,35 @@ export class HubDaemon {
           req,
           async () => this.unregisterApnsDevice(device, params) as unknown as JsonObject,
         );
+      }
+
+      case "apns.live_activity.register": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(apnsLiveActivityRegisterParamsSchema, req.params, req.method);
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => this.registerApnsLiveActivity(device, params) as unknown as JsonObject,
+        );
+      }
+
+      case "apns.live_activity.unregister": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(
+          apnsLiveActivityUnregisterParamsSchema,
+          req.params,
+          req.method,
+        );
+        return await this.executeWithClientActionIdempotency(
+          device.deviceId,
+          req,
+          async () => this.unregisterApnsLiveActivity(device, params) as unknown as JsonObject,
+        );
+      }
+
+      case "apns.activity.snapshot": {
+        assertDeviceRole(device, "client", req.method);
+        return this.getApnsActivitySnapshot() as unknown as JsonObject;
       }
 
       // ---- Mind Sidecar, Sessions, prompt.resolve_unknown & Settings (client-only) ----

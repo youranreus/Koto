@@ -1,5 +1,160 @@
 {
   "$defs": {
+    "ApnsActivityAggregateState": {
+      "$id": "#/$defs/ApnsActivityAggregateState",
+      "additionalProperties": false,
+      "properties": {
+        "activeCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "activities": {
+          "items": {
+            "$ref": "#/$defs/ApnsActivityRow"
+          },
+          "type": "array"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "activeCount",
+        "updatedAt",
+        "activities"
+      ],
+      "type": "object"
+    },
+    "ApnsActivityPhase": {
+      "$id": "#/$defs/ApnsActivityPhase",
+      "enum": [
+        "starting",
+        "running",
+        "waiting_for_approval",
+        "waiting_for_input",
+        "completed",
+        "failed",
+        "stale"
+      ],
+      "type": "string"
+    },
+    "ApnsActivityRow": {
+      "$id": "#/$defs/ApnsActivityRow",
+      "additionalProperties": false,
+      "properties": {
+        "approvalId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "deepLink": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ApnsActivityRowKind"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/ApnsActivityPhase"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "rowKey": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "statusLabel": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "subtitle": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rowKey",
+        "kind",
+        "machineId",
+        "title",
+        "phase",
+        "statusLabel",
+        "updatedAt",
+        "deepLink"
+      ],
+      "type": "object"
+    },
+    "ApnsActivityRowKind": {
+      "$id": "#/$defs/ApnsActivityRowKind",
+      "enum": [
+        "coding_session",
+        "dispatch_proposal"
+      ],
+      "type": "string"
+    },
+    "ApnsActivitySnapshotResult": {
+      "$id": "#/$defs/ApnsActivitySnapshotResult",
+      "additionalProperties": false,
+      "properties": {
+        "aggregate": {
+          "$ref": "#/$defs/ApnsActivityAggregateState"
+        },
+        "apnsEnabled": {
+          "type": "boolean"
+        },
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "fetchedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "hubSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "apnsEnabled",
+        "aggregate",
+        "epochId",
+        "hubSeq",
+        "fetchedAt"
+      ],
+      "type": "object"
+    },
     "ApnsApprovalNotificationPayload": {
       "$id": "#/$defs/ApnsApprovalNotificationPayload",
       "additionalProperties": false,
@@ -95,6 +250,15 @@
         },
         "environment": {
           "$ref": "#/$defs/ApnsEnvironment"
+        },
+        "preferences": {
+          "$ref": "#/$defs/ApnsNotificationPreferences"
+        },
+        "pushToStartToken": {
+          "maxLength": 512,
+          "minLength": 32,
+          "pattern": "^[0-9a-fA-F]+$",
+          "type": "string"
         }
       },
       "required": [
@@ -145,6 +309,13 @@
         },
         "environment": {
           "$ref": "#/$defs/ApnsEnvironment"
+        },
+        "preferences": {
+          "$ref": "#/$defs/ApnsNotificationPreferences"
+        },
+        "pushToStartToken": {
+          "minLength": 1,
+          "type": "string"
         },
         "registeredAt": {
           "format": "date-time",
@@ -204,11 +375,228 @@
       ],
       "type": "string"
     },
+    "ApnsLiveActivityRegisterParams": {
+      "$id": "#/$defs/ApnsLiveActivityRegisterParams",
+      "additionalProperties": false,
+      "properties": {
+        "activityId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "activityPushToken": {
+          "maxLength": 512,
+          "minLength": 32,
+          "pattern": "^[0-9a-fA-F]+$",
+          "type": "string"
+        },
+        "bundleId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "environment": {
+          "$ref": "#/$defs/ApnsEnvironment"
+        }
+      },
+      "required": [
+        "activityPushToken"
+      ],
+      "type": "object"
+    },
+    "ApnsLiveActivityRegisterResult": {
+      "$id": "#/$defs/ApnsLiveActivityRegisterResult",
+      "additionalProperties": false,
+      "properties": {
+        "activityId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "activityPushToken": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "apnsEnabled": {
+          "type": "boolean"
+        },
+        "bundleId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "deviceId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "environment": {
+          "$ref": "#/$defs/ApnsEnvironment"
+        },
+        "registered": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "registered",
+        "apnsEnabled",
+        "deviceId",
+        "activityPushToken",
+        "environment",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
+    "ApnsLiveActivityUnregisterParams": {
+      "$id": "#/$defs/ApnsLiveActivityUnregisterParams",
+      "additionalProperties": false,
+      "properties": {
+        "activityId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "activityPushToken": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ApnsLiveActivityUnregisterResult": {
+      "$id": "#/$defs/ApnsLiveActivityUnregisterResult",
+      "additionalProperties": false,
+      "properties": {
+        "removedCount": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unregistered": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "unregistered",
+        "removedCount"
+      ],
+      "type": "object"
+    },
+    "ApnsNotificationPreferences": {
+      "$id": "#/$defs/ApnsNotificationPreferences",
+      "additionalProperties": false,
+      "properties": {
+        "liveActivitiesEnabled": {
+          "type": "boolean"
+        },
+        "notificationsEnabled": {
+          "type": "boolean"
+        },
+        "onlyWhenNeeded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "notificationsEnabled",
+        "onlyWhenNeeded",
+        "liveActivitiesEnabled"
+      ],
+      "type": "object"
+    },
     "ApnsPushAction": {
       "$id": "#/$defs/ApnsPushAction",
       "enum": [
         "notify",
         "withdraw"
+      ],
+      "type": "string"
+    },
+    "ApnsTurnNotificationEventKind": {
+      "$id": "#/$defs/ApnsTurnNotificationEventKind",
+      "enum": [
+        "turn_completed",
+        "turn_failed"
+      ],
+      "type": "string"
+    },
+    "ApnsTurnNotificationPayload": {
+      "$id": "#/$defs/ApnsTurnNotificationPayload",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "const": "notify",
+          "type": "string"
+        },
+        "body": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "deepLink": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "eventKind": {
+          "$ref": "#/$defs/ApnsTurnNotificationEventKind"
+        },
+        "machineId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "machineName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionKind": {
+          "$ref": "#/$defs/ApnsTurnNotificationSessionKind"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "updatedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "eventKind",
+        "sessionKind",
+        "sessionId",
+        "title",
+        "body",
+        "deepLink",
+        "updatedAt",
+        "timestamp"
+      ],
+      "type": "object"
+    },
+    "ApnsTurnNotificationSessionKind": {
+      "$id": "#/$defs/ApnsTurnNotificationSessionKind",
+      "enum": [
+        "coding",
+        "mind"
       ],
       "type": "string"
     },

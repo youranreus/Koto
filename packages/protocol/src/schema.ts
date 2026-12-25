@@ -1,5 +1,10 @@
 import { z } from "zod";
 import {
+  apnsActivityAggregateStateSchema,
+  apnsActivityPhaseSchema,
+  apnsActivityRowKindSchema,
+  apnsActivityRowSchema,
+  apnsActivitySnapshotResultSchema,
   apnsApprovalNotificationPayloadSchema,
   apnsDeviceRegisterParamsSchema,
   apnsDeviceRegisterResultSchema,
@@ -7,7 +12,15 @@ import {
   apnsDeviceUnregisterParamsSchema,
   apnsDeviceUnregisterResultSchema,
   apnsEnvironmentSchema,
+  apnsLiveActivityRegisterParamsSchema,
+  apnsLiveActivityRegisterResultSchema,
+  apnsLiveActivityUnregisterParamsSchema,
+  apnsLiveActivityUnregisterResultSchema,
+  apnsNotificationPreferencesSchema,
   apnsPushActionSchema,
+  apnsTurnNotificationEventKindSchema,
+  apnsTurnNotificationPayloadSchema,
+  apnsTurnNotificationSessionKindSchema,
   approvalKindSchema,
   approvalQuickDeclineOutcomeSchema,
   approvalQuickDeclineRequestSchema,
@@ -916,16 +929,29 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(auditEventTypeSchema, { id: "AuditEventType" });
   registry.add(auditLogEntrySchema, { id: "AuditLogEntry" });
   registry.add(apnsEnvironmentSchema, { id: "ApnsEnvironment" });
+  registry.add(apnsActivityPhaseSchema, { id: "ApnsActivityPhase" });
+  registry.add(apnsActivityRowKindSchema, { id: "ApnsActivityRowKind" });
+  registry.add(apnsTurnNotificationEventKindSchema, { id: "ApnsTurnNotificationEventKind" });
+  registry.add(apnsTurnNotificationSessionKindSchema, { id: "ApnsTurnNotificationSessionKind" });
   registry.add(approvalKindSchema, { id: "ApprovalKind" });
   registry.add(apnsPushActionSchema, { id: "ApnsPushAction" });
   registry.add(approvalQuickDeclineOutcomeSchema, { id: "ApprovalQuickDeclineOutcome" });
   registry.add(approvalSnapshotStatusSchema, { id: "ApprovalSnapshotStatus" });
+  registry.add(apnsNotificationPreferencesSchema, { id: "ApnsNotificationPreferences" });
   registry.add(apnsDeviceRegisterParamsSchema, { id: "ApnsDeviceRegisterParams" });
   registry.add(apnsDeviceRegistrationSchema, { id: "ApnsDeviceRegistration" });
   registry.add(apnsDeviceRegisterResultSchema, { id: "ApnsDeviceRegisterResult" });
   registry.add(apnsDeviceUnregisterParamsSchema, { id: "ApnsDeviceUnregisterParams" });
   registry.add(apnsDeviceUnregisterResultSchema, { id: "ApnsDeviceUnregisterResult" });
+  registry.add(apnsLiveActivityRegisterParamsSchema, { id: "ApnsLiveActivityRegisterParams" });
+  registry.add(apnsLiveActivityRegisterResultSchema, { id: "ApnsLiveActivityRegisterResult" });
+  registry.add(apnsLiveActivityUnregisterParamsSchema, { id: "ApnsLiveActivityUnregisterParams" });
+  registry.add(apnsLiveActivityUnregisterResultSchema, { id: "ApnsLiveActivityUnregisterResult" });
+  registry.add(apnsActivityRowSchema, { id: "ApnsActivityRow" });
+  registry.add(apnsActivityAggregateStateSchema, { id: "ApnsActivityAggregateState" });
+  registry.add(apnsActivitySnapshotResultSchema, { id: "ApnsActivitySnapshotResult" });
   registry.add(apnsApprovalNotificationPayloadSchema, { id: "ApnsApprovalNotificationPayload" });
+  registry.add(apnsTurnNotificationPayloadSchema, { id: "ApnsTurnNotificationPayload" });
   registry.add(approvalQuickDeclineRequestSchema, { id: "ApprovalQuickDeclineRequest" });
   registry.add(approvalQuickDeclineResponseSchema, { id: "ApprovalQuickDeclineResponse" });
   registry.add(approvalSnapshotResponseSchema, { id: "ApprovalSnapshotResponse" });

@@ -61,6 +61,93 @@ public enum KotoJSONValue: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoApnsActivityPhase: Codable, Sendable, Equatable {
+    case starting
+    case running
+    case waitingForApproval
+    case waitingForInput
+    case completed
+    case failed
+    case stale
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "starting":
+            self = .starting
+        case "running":
+            self = .running
+        case "waiting_for_approval":
+            self = .waitingForApproval
+        case "waiting_for_input":
+            self = .waitingForInput
+        case "completed":
+            self = .completed
+        case "failed":
+            self = .failed
+        case "stale":
+            self = .stale
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .starting:
+            try container.encode("starting")
+        case .running:
+            try container.encode("running")
+        case .waitingForApproval:
+            try container.encode("waiting_for_approval")
+        case .waitingForInput:
+            try container.encode("waiting_for_input")
+        case .completed:
+            try container.encode("completed")
+        case .failed:
+            try container.encode("failed")
+        case .stale:
+            try container.encode("stale")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoApnsActivityRowKind: Codable, Sendable, Equatable {
+    case codingSession
+    case dispatchProposal
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "coding_session":
+            self = .codingSession
+        case "dispatch_proposal":
+            self = .dispatchProposal
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .codingSession:
+            try container.encode("coding_session")
+        case .dispatchProposal:
+            try container.encode("dispatch_proposal")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoApnsEnvironment: Codable, Sendable, Equatable {
     case production
     case sandbox
@@ -117,6 +204,68 @@ public enum KotoApnsPushAction: Codable, Sendable, Equatable {
             try container.encode("notify")
         case .withdraw:
             try container.encode("withdraw")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoApnsTurnNotificationEventKind: Codable, Sendable, Equatable {
+    case turnCompleted
+    case turnFailed
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "turn_completed":
+            self = .turnCompleted
+        case "turn_failed":
+            self = .turnFailed
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .turnCompleted:
+            try container.encode("turn_completed")
+        case .turnFailed:
+            try container.encode("turn_failed")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoApnsTurnNotificationSessionKind: Codable, Sendable, Equatable {
+    case coding
+    case mind
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "coding":
+            self = .coding
+        case "mind":
+            self = .mind
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .coding:
+            try container.encode("coding")
+        case .mind:
+            try container.encode("mind")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -3744,6 +3893,93 @@ public enum KotoWorktreeStatus: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoApnsActivityAggregateState: Codable, Sendable, Equatable {
+    public let activeCount: Int
+    public let updatedAt: String
+    public let activities: [KotoApnsActivityRow]
+
+    public init(
+        activeCount: Int,
+        updatedAt: String,
+        activities: [KotoApnsActivityRow]
+    ) {
+        self.activeCount = activeCount
+        self.updatedAt = updatedAt
+        self.activities = activities
+    }
+}
+
+public struct KotoApnsActivityRow: Codable, Sendable, Equatable {
+    public let rowKey: String
+    public let kind: KotoApnsActivityRowKind
+    public let machineId: String
+    public let machineName: String?
+    public let projectId: String?
+    public let projectName: String?
+    public let sessionId: String?
+    public let approvalId: String?
+    public let title: String
+    public let subtitle: String?
+    public let phase: KotoApnsActivityPhase
+    public let statusLabel: String
+    public let updatedAt: String
+    public let deepLink: String
+
+    public init(
+        rowKey: String,
+        kind: KotoApnsActivityRowKind,
+        machineId: String,
+        machineName: String? = nil,
+        projectId: String? = nil,
+        projectName: String? = nil,
+        sessionId: String? = nil,
+        approvalId: String? = nil,
+        title: String,
+        subtitle: String? = nil,
+        phase: KotoApnsActivityPhase,
+        statusLabel: String,
+        updatedAt: String,
+        deepLink: String
+    ) {
+        self.rowKey = rowKey
+        self.kind = kind
+        self.machineId = machineId
+        self.machineName = machineName
+        self.projectId = projectId
+        self.projectName = projectName
+        self.sessionId = sessionId
+        self.approvalId = approvalId
+        self.title = title
+        self.subtitle = subtitle
+        self.phase = phase
+        self.statusLabel = statusLabel
+        self.updatedAt = updatedAt
+        self.deepLink = deepLink
+    }
+}
+
+public struct KotoApnsActivitySnapshotResult: Codable, Sendable, Equatable {
+    public let apnsEnabled: Bool
+    public let aggregate: KotoApnsActivityAggregateState
+    public let epochId: String
+    public let hubSeq: Int
+    public let fetchedAt: String
+
+    public init(
+        apnsEnabled: Bool,
+        aggregate: KotoApnsActivityAggregateState,
+        epochId: String,
+        hubSeq: Int,
+        fetchedAt: String
+    ) {
+        self.apnsEnabled = apnsEnabled
+        self.aggregate = aggregate
+        self.epochId = epochId
+        self.hubSeq = hubSeq
+        self.fetchedAt = fetchedAt
+    }
+}
+
 public struct KotoApnsApprovalNotificationPayload: Codable, Sendable, Equatable {
     public let action: KotoApnsPushAction
     public let kind: KotoApprovalKind
@@ -3801,17 +4037,23 @@ public struct KotoApnsDeviceRegisterParams: Codable, Sendable, Equatable {
     public let environment: KotoApnsEnvironment?
     public let bundleId: String?
     public let appVersion: String?
+    public let pushToStartToken: String?
+    public let preferences: KotoApnsNotificationPreferences?
 
     public init(
         deviceToken: String,
         environment: KotoApnsEnvironment? = nil,
         bundleId: String? = nil,
-        appVersion: String? = nil
+        appVersion: String? = nil,
+        pushToStartToken: String? = nil,
+        preferences: KotoApnsNotificationPreferences? = nil
     ) {
         self.deviceToken = deviceToken
         self.environment = environment
         self.bundleId = bundleId
         self.appVersion = appVersion
+        self.pushToStartToken = pushToStartToken
+        self.preferences = preferences
     }
 }
 
@@ -3837,6 +4079,8 @@ public struct KotoApnsDeviceRegistration: Codable, Sendable, Equatable {
     public let environment: KotoApnsEnvironment
     public let bundleId: String?
     public let appVersion: String?
+    public let pushToStartToken: String?
+    public let preferences: KotoApnsNotificationPreferences?
     public let registeredAt: String
     public let updatedAt: String
 
@@ -3846,6 +4090,8 @@ public struct KotoApnsDeviceRegistration: Codable, Sendable, Equatable {
         environment: KotoApnsEnvironment,
         bundleId: String? = nil,
         appVersion: String? = nil,
+        pushToStartToken: String? = nil,
+        preferences: KotoApnsNotificationPreferences? = nil,
         registeredAt: String,
         updatedAt: String
     ) {
@@ -3854,6 +4100,8 @@ public struct KotoApnsDeviceRegistration: Codable, Sendable, Equatable {
         self.environment = environment
         self.bundleId = bundleId
         self.appVersion = appVersion
+        self.pushToStartToken = pushToStartToken
+        self.preferences = preferences
         self.registeredAt = registeredAt
         self.updatedAt = updatedAt
     }
@@ -3879,6 +4127,147 @@ public struct KotoApnsDeviceUnregisterResult: Codable, Sendable, Equatable {
     ) {
         self.unregistered = unregistered
         self.removedCount = removedCount
+    }
+}
+
+public struct KotoApnsLiveActivityRegisterParams: Codable, Sendable, Equatable {
+    public let activityPushToken: String
+    public let activityId: String?
+    public let environment: KotoApnsEnvironment?
+    public let bundleId: String?
+
+    public init(
+        activityPushToken: String,
+        activityId: String? = nil,
+        environment: KotoApnsEnvironment? = nil,
+        bundleId: String? = nil
+    ) {
+        self.activityPushToken = activityPushToken
+        self.activityId = activityId
+        self.environment = environment
+        self.bundleId = bundleId
+    }
+}
+
+public struct KotoApnsLiveActivityRegisterResult: Codable, Sendable, Equatable {
+    public let registered: Bool
+    public let apnsEnabled: Bool
+    public let deviceId: String
+    public let activityPushToken: String
+    public let activityId: String?
+    public let environment: KotoApnsEnvironment
+    public let bundleId: String?
+    public let updatedAt: String
+
+    public init(
+        registered: Bool,
+        apnsEnabled: Bool,
+        deviceId: String,
+        activityPushToken: String,
+        activityId: String? = nil,
+        environment: KotoApnsEnvironment,
+        bundleId: String? = nil,
+        updatedAt: String
+    ) {
+        self.registered = registered
+        self.apnsEnabled = apnsEnabled
+        self.deviceId = deviceId
+        self.activityPushToken = activityPushToken
+        self.activityId = activityId
+        self.environment = environment
+        self.bundleId = bundleId
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct KotoApnsLiveActivityUnregisterParams: Codable, Sendable, Equatable {
+    public let activityPushToken: String?
+    public let activityId: String?
+
+    public init(
+        activityPushToken: String? = nil,
+        activityId: String? = nil
+    ) {
+        self.activityPushToken = activityPushToken
+        self.activityId = activityId
+    }
+}
+
+public struct KotoApnsLiveActivityUnregisterResult: Codable, Sendable, Equatable {
+    public let unregistered: Bool
+    public let removedCount: Int
+
+    public init(
+        unregistered: Bool,
+        removedCount: Int
+    ) {
+        self.unregistered = unregistered
+        self.removedCount = removedCount
+    }
+}
+
+public struct KotoApnsNotificationPreferences: Codable, Sendable, Equatable {
+    public let notificationsEnabled: Bool
+    public let onlyWhenNeeded: Bool
+    public let liveActivitiesEnabled: Bool
+
+    public init(
+        notificationsEnabled: Bool,
+        onlyWhenNeeded: Bool,
+        liveActivitiesEnabled: Bool
+    ) {
+        self.notificationsEnabled = notificationsEnabled
+        self.onlyWhenNeeded = onlyWhenNeeded
+        self.liveActivitiesEnabled = liveActivitiesEnabled
+    }
+}
+
+public struct KotoApnsTurnNotificationPayload: Codable, Sendable, Equatable {
+    public let action: String
+    public let eventKind: KotoApnsTurnNotificationEventKind
+    public let sessionKind: KotoApnsTurnNotificationSessionKind
+    public let machineId: String?
+    public let machineName: String?
+    public let projectId: String?
+    public let projectName: String?
+    public let sessionId: String
+    public let turnId: String?
+    public let title: String
+    public let body: String
+    public let deepLink: String
+    public let updatedAt: String
+    public let timestamp: String
+
+    public init(
+        action: String = "notify",
+        eventKind: KotoApnsTurnNotificationEventKind,
+        sessionKind: KotoApnsTurnNotificationSessionKind,
+        machineId: String? = nil,
+        machineName: String? = nil,
+        projectId: String? = nil,
+        projectName: String? = nil,
+        sessionId: String,
+        turnId: String? = nil,
+        title: String,
+        body: String,
+        deepLink: String,
+        updatedAt: String,
+        timestamp: String
+    ) {
+        self.action = action
+        self.eventKind = eventKind
+        self.sessionKind = sessionKind
+        self.machineId = machineId
+        self.machineName = machineName
+        self.projectId = projectId
+        self.projectName = projectName
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.title = title
+        self.body = body
+        self.deepLink = deepLink
+        self.updatedAt = updatedAt
+        self.timestamp = timestamp
     }
 }
 

@@ -73,9 +73,10 @@ export interface ApnsSendRequest {
   readonly deviceToken: string;
   readonly environment?: ApnsEnvironment;
   readonly bundleId?: string;
-  readonly pushType: "alert" | "background";
+  readonly topic?: string;
+  readonly pushType: "alert" | "background" | "liveactivity";
   readonly priority: 5 | 10;
-  readonly collapseId: string;
+  readonly collapseId?: string;
   readonly expirationEpochSeconds?: number;
   readonly payload: Readonly<Record<string, unknown>>;
 }
@@ -277,7 +278,7 @@ export class ApnsHttp2Client {
   private async sendOnce(request: ApnsSendRequest): Promise<SendAttemptOutcome> {
     const environment = request.environment ?? this.defaultEnvironment;
     const endpoint = resolveApnsEndpoint(environment, this.endpointOverride);
-    const topic = request.bundleId ?? this.defaultBundleId;
+    const topic = request.topic ?? request.bundleId ?? this.defaultBundleId;
     const token = encodeURIComponent(request.deviceToken.trim().toLowerCase());
     const jwt = this.jwtProvider.getToken();
     const bodyBuffer = Buffer.from(JSON.stringify(request.payload), "utf8");
@@ -289,7 +290,9 @@ export class ApnsHttp2Client {
       "apns-topic": topic,
       "apns-push-type": request.pushType,
       "apns-priority": String(request.priority),
-      "apns-collapse-id": request.collapseId,
+      ...(request.collapseId !== undefined && request.collapseId.length > 0
+        ? { "apns-collapse-id": request.collapseId }
+        : {}),
       "content-type": "application/json; charset=utf-8",
       "content-length": bodyBuffer.byteLength,
       ...(request.expirationEpochSeconds !== undefined

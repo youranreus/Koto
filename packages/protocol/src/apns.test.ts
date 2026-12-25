@@ -1,13 +1,29 @@
 import { describe, expect, it } from "vitest";
 import {
+  APNS_ACTIVITY_PHASES,
+  APNS_ACTIVITY_ROW_KINDS,
   APNS_CATEGORY_DISPATCH_PROPOSAL,
   APNS_CATEGORY_RUNTIME_REQUEST,
+  APNS_CATEGORY_TURN_NOTIFICATION,
   APNS_COLLAPSE_ID_MAX_BYTES,
+  APNS_LIVE_ACTIVITY_MAX_ROWS,
+  APNS_TERMINAL_NOTIFICATION_FRESHNESS_MS,
+  APNS_TURN_NOTIFICATION_EVENT_KINDS,
+  APNS_TURN_NOTIFICATION_SESSION_KINDS,
+  apnsActivityAggregateStateSchema,
+  apnsActivityRowSchema,
+  apnsActivitySnapshotResultSchema,
   apnsApprovalNotificationPayloadSchema,
   apnsDeviceRegisterParamsSchema,
   apnsDeviceRegisterResultSchema,
   apnsDeviceUnregisterParamsSchema,
   apnsDeviceUnregisterResultSchema,
+  apnsLiveActivityRegisterParamsSchema,
+  apnsLiveActivityRegisterResultSchema,
+  apnsLiveActivityUnregisterParamsSchema,
+  apnsLiveActivityUnregisterResultSchema,
+  apnsNotificationPreferencesSchema,
+  apnsTurnNotificationPayloadSchema,
   approvalQuickDeclineRequestSchema,
   approvalQuickDeclineResponseSchema,
   approvalSnapshotResponseSchema,
@@ -134,5 +150,174 @@ describe("APNs & 1-RTT Approval Protocol Schemas", () => {
       fetchedAt: "2026-12-12T06:01:05.000Z",
     });
     expect(snap.machineOnline).toBe(true);
+  });
+
+  it("validates notification preferences, pushToStartToken, and Live Activity token schemas", () => {
+    const deviceToken = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    const pushToStartToken = "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff";
+    const activityPushToken = "ffeeddccbbaa00998877665544332211ffeeddccbbaa00998877665544332211";
+
+    const prefs = apnsNotificationPreferencesSchema.parse({
+      notificationsEnabled: true,
+      onlyWhenNeeded: true,
+      liveActivitiesEnabled: false,
+    });
+    expect(prefs).toEqual({
+      notificationsEnabled: true,
+      onlyWhenNeeded: true,
+      liveActivitiesEnabled: false,
+    });
+
+    const regParams = apnsDeviceRegisterParamsSchema.parse({
+      deviceToken,
+      pushToStartToken,
+      preferences: prefs,
+    });
+    expect(regParams.pushToStartToken).toBe(pushToStartToken);
+    expect(regParams.preferences?.onlyWhenNeeded).toBe(true);
+
+    expect(() =>
+      apnsDeviceRegisterParamsSchema.parse({
+        deviceToken,
+        pushToStartToken: "bad-token!",
+      }),
+    ).toThrow();
+
+    const regRes = apnsDeviceRegisterResultSchema.parse({
+      registered: true,
+      apnsEnabled: true,
+      registration: {
+        deviceId: "client-ios-1",
+        deviceToken,
+        environment: "sandbox",
+        pushToStartToken,
+        preferences: prefs,
+        registeredAt: "2026-12-25T08:00:00.000Z",
+        updatedAt: "2026-12-25T08:00:00.000Z",
+      },
+    });
+    expect(regRes.registration.pushToStartToken).toBe(pushToStartToken);
+    expect(regRes.registration.preferences?.liveActivitiesEnabled).toBe(false);
+
+    const laRegParams = apnsLiveActivityRegisterParamsSchema.parse({
+      activityPushToken,
+      activityId: "act-live-1",
+      environment: "sandbox",
+      bundleId: "dev.koto.ios",
+    });
+    expect(laRegParams.activityPushToken).toBe(activityPushToken);
+
+    expect(() =>
+      apnsLiveActivityRegisterParamsSchema.parse({
+        activityPushToken: "short",
+      }),
+    ).toThrow();
+
+    const laRegRes = apnsLiveActivityRegisterResultSchema.parse({
+      registered: true,
+      apnsEnabled: true,
+      deviceId: "client-ios-1",
+      activityPushToken,
+      activityId: "act-live-1",
+      environment: "sandbox",
+      bundleId: "dev.koto.ios",
+      updatedAt: "2026-12-25T08:01:00.000Z",
+    });
+    expect(laRegRes.registered).toBe(true);
+
+    const laUnregParams = apnsLiveActivityUnregisterParamsSchema.parse({
+      activityPushToken,
+    });
+    expect(laUnregParams.activityPushToken).toBe(activityPushToken);
+
+    const laUnregRes = apnsLiveActivityUnregisterResultSchema.parse({
+      unregistered: true,
+      removedCount: 1,
+    });
+    expect(laUnregRes.removedCount).toBe(1);
+  });
+
+  it("validates Live Activity aggregate state, activity snapshot, and turn notification payloads", () => {
+    expect(APNS_ACTIVITY_PHASES).toEqual([
+      "starting",
+      "running",
+      "waiting_for_approval",
+      "waiting_for_input",
+      "completed",
+      "failed",
+      "stale",
+    ]);
+    expect(APNS_ACTIVITY_ROW_KINDS).toEqual(["coding_session", "dispatch_proposal"]);
+    expect(APNS_TURN_NOTIFICATION_EVENT_KINDS).toEqual(["turn_completed", "turn_failed"]);
+    expect(APNS_TURN_NOTIFICATION_SESSION_KINDS).toEqual(["coding", "mind"]);
+    expect(APNS_CATEGORY_TURN_NOTIFICATION).toBe("KOTO_TURN_NOTIFICATION");
+    expect(APNS_LIVE_ACTIVITY_MAX_ROWS).toBe(5);
+    expect(APNS_TERMINAL_NOTIFICATION_FRESHNESS_MS).toBe(120_000);
+
+    const row = apnsActivityRowSchema.parse({
+      rowKey: "session:sess-1",
+      kind: "coding_session",
+      machineId: "machine-1",
+      machineName: "Mac Studio",
+      projectId: "proj-koto",
+      projectName: "Koto",
+      sessionId: "sess-1",
+      title: "实现通知闭环",
+      subtitle: "Koto",
+      phase: "running",
+      statusLabel: "运行中",
+      updatedAt: "2026-12-25T08:02:00.000Z",
+      deepLink: "koto://session/sess-1",
+    });
+    expect(row.phase).toBe("running");
+
+    const aggregate = apnsActivityAggregateStateSchema.parse({
+      activeCount: 1,
+      updatedAt: "2026-12-25T08:02:00.000Z",
+      activities: [row],
+    });
+    expect(aggregate.activities).toHaveLength(1);
+
+    const snapshot = apnsActivitySnapshotResultSchema.parse({
+      apnsEnabled: true,
+      aggregate,
+      epochId: "hub-epoch-1",
+      hubSeq: 88,
+      fetchedAt: "2026-12-25T08:02:01.000Z",
+    });
+    expect(snapshot.aggregate.activeCount).toBe(1);
+
+    const codingTurn = apnsTurnNotificationPayloadSchema.parse({
+      action: "notify",
+      eventKind: "turn_completed",
+      sessionKind: "coding",
+      machineId: "machine-1",
+      machineName: "Mac Studio",
+      projectId: "proj-koto",
+      projectName: "Koto",
+      sessionId: "sess-1",
+      turnId: "turn-1",
+      title: "实现通知闭环",
+      body: "已完成 · Koto",
+      deepLink: "koto://session/sess-1",
+      updatedAt: "2026-12-25T08:03:00.000Z",
+      timestamp: "2026-12-25T08:03:01.000Z",
+    });
+    expect(codingTurn.eventKind).toBe("turn_completed");
+
+    const mindTurn = apnsTurnNotificationPayloadSchema.parse({
+      action: "notify",
+      eventKind: "turn_failed",
+      sessionKind: "mind",
+      sessionId: "mind-sess-1",
+      turnId: "mind-turn-1",
+      title: "助理",
+      body: "执行失败",
+      deepLink: "koto://mind/mind-sess-1",
+      updatedAt: "2026-12-25T08:04:00.000Z",
+      timestamp: "2026-12-25T08:04:01.000Z",
+    });
+    expect(mindTurn.sessionKind).toBe("mind");
+    expect(mindTurn.machineId).toBeUndefined();
   });
 });

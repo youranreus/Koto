@@ -1,17 +1,32 @@
 import {
   APNS_CATEGORY_DISPATCH_PROPOSAL,
   APNS_CATEGORY_RUNTIME_REQUEST,
+  APNS_CATEGORY_TURN_NOTIFICATION,
+  APNS_TERMINAL_NOTIFICATION_FRESHNESS_MS,
   type ApnsDeviceRegistration,
   type ApprovalKind,
   type ApprovalSnapshotStatus,
   apnsApprovalNotificationPayloadSchema,
+  apnsTurnNotificationPayloadSchema,
+  DEFAULT_APNS_NOTIFICATION_PREFERENCES,
   type DispatchProposal,
   type DispatchProposalAction,
 } from "@koto/protocol";
 import type { ResolvedHubApnsConfig } from "../config.ts";
-import type { HubStore, IndexedRuntimeRequestRecord } from "../store.ts";
+import type {
+  HubStore,
+  IndexedRuntimeRequestRecord,
+  LiveSessionTurnTerminalEvent,
+} from "../store.ts";
+import {
+  buildMindSessionDeepLink,
+  buildSessionDeepLink,
+  isManualStopReason,
+} from "./activity-state.ts";
 import { ApnsHttp2Client, type ApnsSendRequest } from "./client.ts";
-import { buildApnsCollapseId } from "./collapse-id.ts";
+import { buildApnsCollapseId, buildApnsTurnCollapseId } from "./collapse-id.ts";
+
+export const TERMINAL_NOTIFICATION_FRESHNESS_MS = APNS_TERMINAL_NOTIFICATION_FRESHNESS_MS;
 
 export interface ApnsPushServiceOptions {
   readonly config: ResolvedHubApnsConfig;
@@ -31,6 +46,17 @@ export interface ApnsWithdrawApprovalInput {
   readonly turnId?: string;
   readonly force?: boolean;
 }
+
+export interface ApnsMindTurnNotificationInput {
+  readonly eventKind: "turn_completed" | "turn_failed";
+  readonly sessionId: string;
+  readonly turnId?: string;
+  readonly sessionTitle?: string;
+  readonly assistantDisplayName?: string;
+  readonly updatedAt?: string;
+}
+
+const GENERIC_MIND_TITLES = new Set(["mind", "mind session"]);
 
 export function normalizeKnownProjectId(projectId: string | undefined): string | undefined {
   return projectId !== undefined && projectId !== "unknown" ? projectId : undefined;
@@ -127,6 +153,41 @@ export class ApnsPushService {
   }
 
   /**
+   * Fires a privacy-safe APNs alert push when a live Coding Session turn finishes with
+   * a visible non-empty main assistant reply or fails, enforcing freshness, settled,
+   * manual-stop, subagent, and per-device notification preference filters.
+   */
+  notifyCodingSessionTurnEnded(event: LiveSessionTurnTerminalEvent): void {
+    if (this.client === null || event.isSubagent) {
+      return;
+    }
+    if (event.eventKind === "turn_completed") {
+      if (
+        event.status === "cancelled" ||
+        event.status === "interrupted" ||
+        isManualStopReason(event.stopReason) ||
+        !event.hasVisibleAssistantReply
+      ) {
+        return;
+      }
+    }
+    const collapseId = buildApnsTurnCollapseId("coding", event.sessionId, event.turnId);
+    this.enqueueByCollapseId(collapseId, () => this.sendCodingSessionTurnEnded(event, collapseId));
+  }
+
+  /**
+   * Fires a privacy-safe APNs alert push for Mind Session turn completion/failure
+   * using the dynamic assistant display name (defaulting to "助理", never exposing "Mind").
+   */
+  notifyMindSessionTurnEnded(input: ApnsMindTurnNotificationInput): void {
+    if (this.client === null) {
+      return;
+    }
+    const collapseId = buildApnsTurnCollapseId("mind", input.sessionId, input.turnId);
+    this.enqueueByCollapseId(collapseId, () => this.sendMindSessionTurnEnded(input, collapseId));
+  }
+
+  /**
    * Fires a silent background push carrying the exact same `apns-collapse-id` so iOS
    * collapses and removes the lock-screen approval banner across devices.
    */
@@ -179,7 +240,7 @@ export class ApnsPushService {
     proposal: DispatchProposal,
     collapseId: string,
   ): Promise<void> {
-    const tokens = this.listActiveTokensSafe();
+    const tokens = this.filterAlertTokens(this.listActiveTokensSafe(), "approval");
     if (tokens.length === 0) {
       return;
     }
@@ -254,7 +315,7 @@ export class ApnsPushService {
     record: IndexedRuntimeRequestRecord,
     collapseId: string,
   ): Promise<void> {
-    const tokens = this.listActiveTokensSafe();
+    const tokens = this.filterAlertTokens(this.listActiveTokensSafe(), "approval");
     if (tokens.length === 0) {
       return;
     }
@@ -407,6 +468,182 @@ export class ApnsPushService {
         }
       }),
     );
+  }
+
+  private async sendCodingSessionTurnEnded(
+    event: LiveSessionTurnTerminalEvent,
+    collapseId: string,
+  ): Promise<void> {
+    const nowMs = this.now();
+    if (!this.isWithinTerminalFreshness(event.completedAt, nowMs)) {
+      return;
+    }
+
+    const session = this.getSessionSafe(event.sessionId);
+    if (session === undefined || session.status === "settled" || session.status === "archived") {
+      return;
+    }
+
+    const tokens = this.filterAlertTokens(this.listActiveTokensSafe(), event.eventKind);
+    if (tokens.length === 0) {
+      return;
+    }
+
+    const machine = this.getMachineSafe(event.machineId);
+    const knownProjectId = normalizeKnownProjectId(event.projectId);
+    const project = knownProjectId !== undefined ? this.getProjectSafe(knownProjectId) : undefined;
+    const machineName = machine?.name;
+    const projectName = project?.name;
+
+    const sessionTitle = session.title.trim();
+    const title = sessionTitle.length > 0 ? sessionTitle : (projectName ?? "会话");
+    const statusText = event.eventKind === "turn_completed" ? "已完成" : "执行失败";
+    const bodyText =
+      projectName !== undefined && projectName.trim().length > 0
+        ? `${statusText} · ${projectName.trim()}`
+        : statusText;
+    const deepLink = buildSessionDeepLink(event.sessionId);
+    const updatedAt = Number.isFinite(Date.parse(event.completedAt))
+      ? event.completedAt
+      : new Date(nowMs).toISOString();
+
+    const kotoPayload = apnsTurnNotificationPayloadSchema.parse({
+      action: "notify",
+      eventKind: event.eventKind,
+      sessionKind: "coding",
+      machineId: event.machineId,
+      ...(machineName !== undefined ? { machineName } : {}),
+      ...(knownProjectId !== undefined ? { projectId: knownProjectId } : {}),
+      ...(projectName !== undefined ? { projectName } : {}),
+      sessionId: event.sessionId,
+      turnId: event.turnId,
+      title,
+      body: bodyText,
+      deepLink,
+      updatedAt,
+      timestamp: new Date(nowMs).toISOString(),
+    });
+
+    const payload: Record<string, unknown> = {
+      aps: {
+        alert: {
+          title,
+          body: bodyText,
+        },
+        sound: "default",
+        category: APNS_CATEGORY_TURN_NOTIFICATION,
+        "interruption-level": "active",
+        "thread-id": `koto-session-${event.sessionId}`,
+      },
+      koto: kotoPayload,
+    };
+
+    await this.deliverToTokens(tokens, {
+      pushType: "alert",
+      priority: 10,
+      collapseId,
+      payload,
+    });
+  }
+
+  private async sendMindSessionTurnEnded(
+    input: ApnsMindTurnNotificationInput,
+    collapseId: string,
+  ): Promise<void> {
+    const nowMs = this.now();
+    if (!this.isWithinTerminalFreshness(input.updatedAt, nowMs)) {
+      return;
+    }
+
+    const tokens = this.filterAlertTokens(this.listActiveTokensSafe(), input.eventKind);
+    if (tokens.length === 0) {
+      return;
+    }
+
+    const assistantName =
+      input.assistantDisplayName !== undefined && input.assistantDisplayName.trim().length > 0
+        ? input.assistantDisplayName.trim()
+        : "助理";
+    const rawSessionTitle = input.sessionTitle?.trim() ?? "";
+    const title =
+      rawSessionTitle.length > 0 && !GENERIC_MIND_TITLES.has(rawSessionTitle.toLowerCase())
+        ? rawSessionTitle
+        : assistantName;
+    const bodyText = input.eventKind === "turn_completed" ? "已完成" : "执行失败";
+    const deepLink = buildMindSessionDeepLink(input.sessionId);
+    const updatedAt =
+      input.updatedAt !== undefined && Number.isFinite(Date.parse(input.updatedAt))
+        ? input.updatedAt
+        : new Date(nowMs).toISOString();
+
+    const kotoPayload = apnsTurnNotificationPayloadSchema.parse({
+      action: "notify",
+      eventKind: input.eventKind,
+      sessionKind: "mind",
+      sessionId: input.sessionId,
+      ...(input.turnId !== undefined && input.turnId.length > 0 ? { turnId: input.turnId } : {}),
+      title,
+      body: bodyText,
+      deepLink,
+      updatedAt,
+      timestamp: new Date(nowMs).toISOString(),
+    });
+
+    const payload: Record<string, unknown> = {
+      aps: {
+        alert: {
+          title,
+          body: bodyText,
+        },
+        sound: "default",
+        category: APNS_CATEGORY_TURN_NOTIFICATION,
+        "interruption-level": "active",
+        "thread-id": `koto-mind-${input.sessionId}`,
+      },
+      koto: kotoPayload,
+    };
+
+    await this.deliverToTokens(tokens, {
+      pushType: "alert",
+      priority: 10,
+      collapseId,
+      payload,
+    });
+  }
+
+  private isWithinTerminalFreshness(timestampIso: string | undefined, nowMs: number): boolean {
+    if (timestampIso === undefined) {
+      return true;
+    }
+    const parsedMs = Date.parse(timestampIso);
+    if (!Number.isFinite(parsedMs)) {
+      return true;
+    }
+    return nowMs - parsedMs <= TERMINAL_NOTIFICATION_FRESHNESS_MS;
+  }
+
+  private filterAlertTokens(
+    tokens: readonly ApnsDeviceRegistration[],
+    alertKind: "approval" | "turn_completed" | "turn_failed",
+  ): ApnsDeviceRegistration[] {
+    return tokens.filter((reg) => {
+      const prefs = reg.preferences ?? DEFAULT_APNS_NOTIFICATION_PREFERENCES;
+      if (!prefs.notificationsEnabled) {
+        return false;
+      }
+      if (alertKind === "turn_completed" && prefs.onlyWhenNeeded) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  private getSessionSafe(sessionId: string) {
+    try {
+      return this.store.getSession(sessionId);
+    } catch {
+      return undefined;
+    }
   }
 
   private listActiveTokensSafe(): ApnsDeviceRegistration[] {

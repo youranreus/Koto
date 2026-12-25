@@ -3,16 +3,28 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  APNS_LIVE_ACTIVITY_MAX_ROWS,
+  type ApnsActivityAggregateState,
+  type ApnsActivityPhase,
+  type ApnsActivityRow,
   type ApnsDeviceRegistration,
   type ApnsEnvironment,
+  type ApnsNotificationPreferences,
   type ApprovalKind,
   type AttachmentKind,
   type AttachmentMetadata,
   type AttachmentSource,
+  apnsActivityAggregateStateSchema,
+  apnsActivityPhaseSchema,
+  apnsActivityRowKindSchema,
+  apnsActivityRowSchema,
   apnsDeviceRegistrationSchema,
+  apnsEnvironmentSchema,
+  apnsNotificationPreferencesSchema,
   attachmentMetadataSchema,
   type CodingSession,
   codingSessionSchema,
+  DEFAULT_APNS_NOTIFICATION_PREFERENCES,
   type DeviceStatus,
   type DispatchProposal,
   type DispatchProposalListParams,
@@ -79,6 +91,7 @@ import {
   type RuntimeRequest,
   runtimeRequestSchema,
   sessionDiffUpdatedPayloadSchema,
+  sessionTurnEndedPayloadSchema,
 } from "@koto/protocol";
 import {
   createKotoError,
@@ -88,8 +101,21 @@ import {
   KotoTransportError,
   parseLogicalChannel,
 } from "@koto/transport";
+import {
+  ACTIVITY_RUNNING_TTL_MS,
+  ACTIVITY_TERMINAL_TTL_MS,
+  ACTIVITY_WAITING_TTL_MS,
+  activityPhaseStatusLabel,
+  buildApprovalDeepLink,
+  buildSessionDeepLink,
+  compareActivityRows,
+  formatDispatchProposalActivityTitle,
+  isActiveActivityPhase,
+  isManualStopReason,
+  isSubagentPayload,
+} from "./apns/activity-state.ts";
 
-export const HUB_DB_SCHEMA_VERSION = 14;
+export const HUB_DB_SCHEMA_VERSION = 15;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -337,8 +363,71 @@ interface ApnsDeviceTokenRow {
   environment: string;
   bundle_id: string | null;
   app_version: string | null;
+  push_to_start_token: string | null;
+  notifications_enabled: number;
+  only_when_needed: number;
+  live_activities_enabled: number;
   registered_at: string;
   updated_at: string;
+}
+
+export interface ApnsLiveActivityRecord {
+  readonly deviceId: string;
+  readonly activityPushToken?: string;
+  readonly activityId?: string;
+  readonly environment: ApnsEnvironment;
+  readonly bundleId?: string;
+  readonly remoteStartQueuedAtMs?: number;
+  readonly remoteStartedAtMs?: number;
+  readonly lastAggregateJson?: string;
+  readonly lastDeliveryAtMs?: number;
+  readonly endedAtMs?: number;
+  readonly endedBaselineJson?: string;
+  readonly updatedAt: string;
+}
+
+interface ApnsLiveActivityRow {
+  device_id: string;
+  activity_push_token: string | null;
+  activity_id: string | null;
+  environment: string;
+  bundle_id: string | null;
+  remote_start_queued_at_ms: number | null;
+  remote_started_at_ms: number | null;
+  last_aggregate_json: string | null;
+  last_delivery_at_ms: number | null;
+  ended_at_ms: number | null;
+  ended_baseline_json: string | null;
+  updated_at: string;
+}
+
+interface SessionActivityStateRow {
+  row_key: string;
+  kind: string;
+  machine_id: string;
+  project_id: string | null;
+  session_id: string | null;
+  approval_id: string | null;
+  phase: string;
+  title: string;
+  subtitle: string | null;
+  deep_link: string;
+  updated_at: string;
+  updated_at_ms: number;
+  expires_at_ms: number;
+}
+
+export interface LiveSessionTurnTerminalEvent {
+  readonly eventKind: "turn_completed" | "turn_failed";
+  readonly machineId: string;
+  readonly projectId: string;
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly status: string;
+  readonly stopReason?: string;
+  readonly completedAt: string;
+  readonly hasVisibleAssistantReply: boolean;
+  readonly isSubagent: boolean;
 }
 
 interface IndexedRuntimeRequestRow {
@@ -366,6 +455,7 @@ export interface MachineSyncBatchOutcome {
   readonly liveRuntimeRequestsCreated: readonly IndexedRuntimeRequestRecord[];
   readonly runtimeRequestsResolved: readonly IndexedRuntimeRequestRecord[];
   readonly deletedPendingRuntimeRequests: readonly IndexedRuntimeRequestRecord[];
+  readonly liveTurnTerminalEvents: readonly LiveSessionTurnTerminalEvent[];
 }
 
 interface MachineCursorRow {
@@ -1124,6 +1214,54 @@ export class HubStore {
             parent_id TEXT, event TEXT, payload TEXT);
           CREATE INDEX IF NOT EXISTS mind_child_thread ON mind_child_events(session_id,thread_id,id);
         `);
+        if (currentVersion < 15) {
+          this.db.exec(`
+            ALTER TABLE apns_device_tokens ADD COLUMN push_to_start_token TEXT;
+            ALTER TABLE apns_device_tokens ADD COLUMN notifications_enabled INTEGER NOT NULL DEFAULT 1;
+            ALTER TABLE apns_device_tokens ADD COLUMN only_when_needed INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE apns_device_tokens ADD COLUMN live_activities_enabled INTEGER NOT NULL DEFAULT 1;
+
+            CREATE TABLE IF NOT EXISTS apns_live_activities (
+              device_id TEXT PRIMARY KEY,
+              activity_push_token TEXT,
+              activity_id TEXT,
+              environment TEXT NOT NULL,
+              bundle_id TEXT,
+              remote_start_queued_at_ms INTEGER,
+              remote_started_at_ms INTEGER,
+              last_aggregate_json TEXT,
+              last_delivery_at_ms INTEGER,
+              ended_at_ms INTEGER,
+              ended_baseline_json TEXT,
+              updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_apns_live_activities_token
+              ON apns_live_activities (activity_push_token);
+
+            CREATE TABLE IF NOT EXISTS session_activity_states (
+              row_key TEXT PRIMARY KEY,
+              kind TEXT NOT NULL,
+              machine_id TEXT NOT NULL,
+              project_id TEXT,
+              session_id TEXT,
+              approval_id TEXT,
+              phase TEXT NOT NULL,
+              title TEXT NOT NULL,
+              subtitle TEXT,
+              deep_link TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              updated_at_ms INTEGER NOT NULL,
+              expires_at_ms INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_session_activity_states_phase_updated
+              ON session_activity_states (phase, updated_at_ms DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_session_activity_states_expires
+              ON session_activity_states (expires_at_ms);
+          `);
+        }
         this.db.exec(`PRAGMA user_version = ${HUB_DB_SCHEMA_VERSION};`);
       });
     }
@@ -1689,8 +1827,9 @@ export class HubStore {
       const res = this.db
         .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE device_id = ?")
         .run(nowIso, deviceId);
-      // Automatically clean up all APNs device tokens bound to the revoked credential (#55)
+      // Automatically clean up all APNs device tokens & Live Activities bound to the revoked credential (#55, #180)
       this.db.prepare("DELETE FROM apns_device_tokens WHERE device_id = ?").run(deviceId);
+      this.db.prepare("DELETE FROM apns_live_activities WHERE device_id = ?").run(deviceId);
       return Number(res.changes) > 0;
     });
     if (revoked) this.onDeviceRevoked?.(deviceId);
@@ -2118,6 +2257,7 @@ export class HubStore {
       const liveCreatedById = new Map<string, IndexedRuntimeRequestRecord>();
       const resolvedById = new Map<string, IndexedRuntimeRequestRecord>();
       const deletedPendingById = new Map<string, IndexedRuntimeRequestRecord>();
+      const rawLiveTurnTerminalEvents: LiveSessionTurnTerminalEvent[] = [];
       let acceptedCount = 0;
       let duplicateCount = 0;
 
@@ -2280,6 +2420,147 @@ export class HubStore {
                 broadcastEvents.push(this.insertEventInTx("read.updated", progress, nowMs));
             }
           }
+
+          if (frame.event === "session.turn.started" && !isSubagentPayload(frame.payload)) {
+            const sess = this.getSession(sessionId);
+            if (sess !== undefined && sess.status !== "settled" && sess.status !== "archived") {
+              const proj = this.getProject(sess.projectId);
+              const startedAt =
+                typeof frame.payload.startedAt === "string"
+                  ? frame.payload.startedAt
+                  : frame.timestamp;
+              const startedAtMs = Date.parse(startedAt);
+              const tsMs = Number.isFinite(startedAtMs) ? startedAtMs : nowMs;
+              this.upsertSessionActivityStateInTx({
+                rowKey: `session:${sessionId}`,
+                kind: "coding_session",
+                machineId,
+                projectId: sess.projectId,
+                sessionId,
+                phase: "running",
+                title: sess.title,
+                ...(proj?.name !== undefined ? { subtitle: proj.name } : {}),
+                deepLink: buildSessionDeepLink(sessionId),
+                updatedAt: new Date(tsMs).toISOString(),
+                updatedAtMs: tsMs,
+                expiresAtMs: tsMs + ACTIVITY_RUNNING_TTL_MS,
+              });
+            }
+          } else if (
+            frame.event === "session.turn.cancelled" ||
+            frame.event === "session.turn.interrupted"
+          ) {
+            this.db
+              .prepare("DELETE FROM session_activity_states WHERE row_key = ?")
+              .run(`session:${sessionId}`);
+          } else if (
+            frame.event === "session.turn.completed" ||
+            frame.event === "session.turn.failed"
+          ) {
+            const parsedEnded = sessionTurnEndedPayloadSchema.safeParse(frame.payload);
+            const turnId = parsedEnded.success
+              ? parsedEnded.data.turnId
+              : typeof frame.payload.turnId === "string"
+                ? frame.payload.turnId
+                : undefined;
+            if (turnId !== undefined && turnId.length > 0) {
+              const isSubagent = isSubagentPayload(frame.payload);
+              const status = parsedEnded.success
+                ? parsedEnded.data.status
+                : typeof frame.payload.status === "string"
+                  ? frame.payload.status
+                  : frame.event === "session.turn.failed"
+                    ? "failed"
+                    : "completed";
+              const stopReason = parsedEnded.success
+                ? parsedEnded.data.stopReason
+                : typeof frame.payload.stopReason === "string"
+                  ? frame.payload.stopReason
+                  : undefined;
+              const completedAt = parsedEnded.success
+                ? parsedEnded.data.completedAt
+                : typeof frame.payload.completedAt === "string"
+                  ? frame.payload.completedAt
+                  : frame.timestamp;
+              const hasVisibleAssistantReply =
+                frame.event === "session.turn.completed"
+                  ? this.hasVisibleMainAssistantReplyInTx(
+                      machineId,
+                      sessionId,
+                      frame.epochId,
+                      turnId,
+                    )
+                  : false;
+
+              const sess = this.getSession(sessionId);
+              const projectId =
+                sess?.projectId ??
+                (typeof frame.payload.projectId === "string" ? frame.payload.projectId : "unknown");
+
+              if (
+                !isSubagent &&
+                sess !== undefined &&
+                sess.status !== "settled" &&
+                sess.status !== "archived"
+              ) {
+                const completedAtMs = Date.parse(completedAt);
+                const tsMs = Number.isFinite(completedAtMs) ? completedAtMs : nowMs;
+                const proj = projectId !== "unknown" ? this.getProject(projectId) : undefined;
+                if (frame.event === "session.turn.failed") {
+                  this.upsertSessionActivityStateInTx({
+                    rowKey: `session:${sessionId}`,
+                    kind: "coding_session",
+                    machineId,
+                    projectId,
+                    sessionId,
+                    phase: "failed",
+                    title: sess.title,
+                    ...(proj?.name !== undefined ? { subtitle: proj.name } : {}),
+                    deepLink: buildSessionDeepLink(sessionId),
+                    updatedAt: new Date(tsMs).toISOString(),
+                    updatedAtMs: tsMs,
+                    expiresAtMs: tsMs + ACTIVITY_TERMINAL_TTL_MS,
+                  });
+                } else if (
+                  status !== "cancelled" &&
+                  status !== "interrupted" &&
+                  !isManualStopReason(stopReason) &&
+                  hasVisibleAssistantReply
+                ) {
+                  this.upsertSessionActivityStateInTx({
+                    rowKey: `session:${sessionId}`,
+                    kind: "coding_session",
+                    machineId,
+                    projectId,
+                    sessionId,
+                    phase: "completed",
+                    title: sess.title,
+                    ...(proj?.name !== undefined ? { subtitle: proj.name } : {}),
+                    deepLink: buildSessionDeepLink(sessionId),
+                    updatedAt: new Date(tsMs).toISOString(),
+                    updatedAtMs: tsMs,
+                    expiresAtMs: tsMs + ACTIVITY_TERMINAL_TTL_MS,
+                  });
+                }
+              }
+
+              if (input.priority === "live") {
+                rawLiveTurnTerminalEvents.push({
+                  eventKind:
+                    frame.event === "session.turn.failed" ? "turn_failed" : "turn_completed",
+                  machineId,
+                  projectId,
+                  sessionId,
+                  turnId,
+                  status,
+                  ...(stopReason !== undefined ? { stopReason } : {}),
+                  completedAt,
+                  hasVisibleAssistantReply,
+                  isSubagent,
+                });
+              }
+            }
+          }
           if (applyOutcome.runtimeRequestEvent !== undefined) {
             const rrEvent = applyOutcome.runtimeRequestEvent;
             if (rrEvent.kind === "created" && rrEvent.record.request.status === "pending") {
@@ -2324,12 +2605,21 @@ export class HubStore {
         hubSeq: latestHubSeq,
       });
 
+      const liveTurnTerminalEvents = rawLiveTurnTerminalEvents.filter((ev) => {
+        const currentSession = this.getSession(ev.sessionId);
+        if (currentSession === undefined) {
+          return false;
+        }
+        return currentSession.status !== "settled" && currentSession.status !== "archived";
+      });
+
       return {
         result,
         broadcastEvents,
         liveRuntimeRequestsCreated: [...liveCreatedById.values()],
         runtimeRequestsResolved: [...resolvedById.values()],
         deletedPendingRuntimeRequests: [...deletedPendingById.values()],
+        liveTurnTerminalEvents,
       };
     });
 
@@ -2966,6 +3256,11 @@ export class HubStore {
         parsed.updatedAt,
         truncateForIndex(searchableContent),
       );
+    if (parsed.status === "settled" || parsed.status === "archived") {
+      this.db
+        .prepare("DELETE FROM session_activity_states WHERE session_id = ?")
+        .run(parsed.sessionId);
+    }
     return true;
   }
 
@@ -3009,6 +3304,9 @@ export class HubStore {
       .run(sessionId, machineId);
     this.db
       .prepare("DELETE FROM indexed_runtime_requests WHERE session_id = ? AND machine_id = ?")
+      .run(sessionId, machineId);
+    this.db
+      .prepare("DELETE FROM session_activity_states WHERE session_id = ? AND machine_id = ?")
       .run(sessionId, machineId);
     return (
       Number(sessDel.changes) > 0 ||
@@ -4922,23 +5220,73 @@ export class HubStore {
     readonly environment: ApnsEnvironment;
     readonly bundleId?: string;
     readonly appVersion?: string;
+    readonly pushToStartToken?: string;
+    readonly preferences?: ApnsNotificationPreferences;
     readonly nowMs?: number;
   }): ApnsDeviceRegistration {
     this.assertOpen();
     const normalizedToken = input.deviceToken.trim().toLowerCase();
+    const normalizedPushToStart =
+      input.pushToStartToken !== undefined
+        ? input.pushToStartToken.trim().toLowerCase()
+        : undefined;
     const nowIso = new Date(input.nowMs ?? Date.now()).toISOString();
 
     return this.withTransaction(() => {
-      const existing = this.db
-        .prepare("SELECT registered_at FROM apns_device_tokens WHERE device_token = ?")
-        .get(normalizedToken) as { registered_at: string } | undefined;
-      const registeredAt = existing?.registered_at ?? nowIso;
+      const existingByToken = this.db
+        .prepare(
+          `SELECT registered_at, push_to_start_token, notifications_enabled, only_when_needed, live_activities_enabled
+           FROM apns_device_tokens WHERE device_token = ?`,
+        )
+        .get(normalizedToken) as
+        | {
+            registered_at: string;
+            push_to_start_token: string | null;
+            notifications_enabled: number;
+            only_when_needed: number;
+            live_activities_enabled: number;
+          }
+        | undefined;
+      const existingByDevice =
+        existingByToken === undefined
+          ? (this.db
+              .prepare(
+                `SELECT push_to_start_token, notifications_enabled, only_when_needed, live_activities_enabled
+                 FROM apns_device_tokens
+                 WHERE device_id = ?
+                 ORDER BY updated_at DESC
+                 LIMIT 1`,
+              )
+              .get(input.deviceId) as
+              | {
+                  push_to_start_token: string | null;
+                  notifications_enabled: number;
+                  only_when_needed: number;
+                  live_activities_enabled: number;
+                }
+              | undefined)
+          : undefined;
+      const inherited = existingByToken ?? existingByDevice;
+      const registeredAt = existingByToken?.registered_at ?? nowIso;
+      const pushToStartToken = normalizedPushToStart ?? inherited?.push_to_start_token ?? undefined;
+      const preferences: ApnsNotificationPreferences =
+        input.preferences !== undefined
+          ? apnsNotificationPreferencesSchema.parse(input.preferences)
+          : inherited !== undefined
+            ? {
+                notificationsEnabled: inherited.notifications_enabled === 1,
+                onlyWhenNeeded: inherited.only_when_needed === 1,
+                liveActivitiesEnabled: inherited.live_activities_enabled === 1,
+              }
+            : DEFAULT_APNS_NOTIFICATION_PREFERENCES;
 
       this.db
         .prepare(
           `INSERT OR REPLACE INTO apns_device_tokens (
-            device_token, device_id, environment, bundle_id, app_version, registered_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            device_token, device_id, environment, bundle_id, app_version,
+            push_to_start_token, notifications_enabled, only_when_needed, live_activities_enabled,
+            registered_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           normalizedToken,
@@ -4946,9 +5294,35 @@ export class HubStore {
           input.environment,
           input.bundleId ?? null,
           input.appVersion ?? null,
+          pushToStartToken ?? null,
+          preferences.notificationsEnabled ? 1 : 0,
+          preferences.onlyWhenNeeded ? 1 : 0,
+          preferences.liveActivitiesEnabled ? 1 : 0,
           registeredAt,
           nowIso,
         );
+
+      if (input.preferences !== undefined || normalizedPushToStart !== undefined) {
+        this.db
+          .prepare(
+            `UPDATE apns_device_tokens
+             SET push_to_start_token = ?,
+                 notifications_enabled = ?,
+                 only_when_needed = ?,
+                 live_activities_enabled = ?,
+                 updated_at = ?
+             WHERE device_id = ? AND device_token <> ?`,
+          )
+          .run(
+            pushToStartToken ?? null,
+            preferences.notificationsEnabled ? 1 : 0,
+            preferences.onlyWhenNeeded ? 1 : 0,
+            preferences.liveActivitiesEnabled ? 1 : 0,
+            nowIso,
+            input.deviceId,
+            normalizedToken,
+          );
+      }
 
       return apnsDeviceRegistrationSchema.parse({
         deviceId: input.deviceId,
@@ -4956,6 +5330,8 @@ export class HubStore {
         environment: input.environment,
         ...(input.bundleId !== undefined ? { bundleId: input.bundleId } : {}),
         ...(input.appVersion !== undefined ? { appVersion: input.appVersion } : {}),
+        ...(pushToStartToken !== undefined ? { pushToStartToken } : {}),
+        preferences,
         registeredAt,
         updatedAt: nowIso,
       });
@@ -4989,12 +5365,25 @@ export class HubStore {
     return Number(res.changes) > 0;
   }
 
+  clearApnsPushToStartToken(pushToStartToken: string): boolean {
+    this.assertOpen();
+    const normalized = pushToStartToken.trim().toLowerCase();
+    const res = this.db
+      .prepare(
+        "UPDATE apns_device_tokens SET push_to_start_token = NULL WHERE push_to_start_token = ?",
+      )
+      .run(normalized);
+    return Number(res.changes) > 0;
+  }
+
   listActiveApnsDeviceTokens(deviceId?: string): ApnsDeviceRegistration[] {
     this.assertOpen();
     const rows = (deviceId !== undefined
       ? this.db
           .prepare(
-            `SELECT t.device_token, t.device_id, t.environment, t.bundle_id, t.app_version, t.registered_at, t.updated_at
+            `SELECT t.device_token, t.device_id, t.environment, t.bundle_id, t.app_version,
+                    t.push_to_start_token, t.notifications_enabled, t.only_when_needed, t.live_activities_enabled,
+                    t.registered_at, t.updated_at
                FROM apns_device_tokens t
                INNER JOIN devices d ON d.device_id = t.device_id
                WHERE d.status = 'active' AND d.role = 'client' AND t.device_id = ?
@@ -5003,7 +5392,9 @@ export class HubStore {
           .all(deviceId)
       : this.db
           .prepare(
-            `SELECT t.device_token, t.device_id, t.environment, t.bundle_id, t.app_version, t.registered_at, t.updated_at
+            `SELECT t.device_token, t.device_id, t.environment, t.bundle_id, t.app_version,
+                    t.push_to_start_token, t.notifications_enabled, t.only_when_needed, t.live_activities_enabled,
+                    t.registered_at, t.updated_at
                FROM apns_device_tokens t
                INNER JOIN devices d ON d.device_id = t.device_id
                WHERE d.status = 'active' AND d.role = 'client'
@@ -5018,10 +5409,504 @@ export class HubStore {
         environment: row.environment,
         ...(row.bundle_id !== null ? { bundleId: row.bundle_id } : {}),
         ...(row.app_version !== null ? { appVersion: row.app_version } : {}),
+        ...(row.push_to_start_token !== null ? { pushToStartToken: row.push_to_start_token } : {}),
+        preferences: {
+          notificationsEnabled: row.notifications_enabled === 1,
+          onlyWhenNeeded: row.only_when_needed === 1,
+          liveActivitiesEnabled: row.live_activities_enabled === 1,
+        },
         registeredAt: row.registered_at,
         updatedAt: row.updated_at,
       }),
     );
+  }
+
+  registerApnsLiveActivity(input: {
+    readonly deviceId: string;
+    readonly activityPushToken: string;
+    readonly activityId?: string;
+    readonly environment: ApnsEnvironment;
+    readonly bundleId?: string;
+    readonly nowMs?: number;
+  }): ApnsLiveActivityRecord {
+    this.assertOpen();
+    const normalizedToken = input.activityPushToken.trim().toLowerCase();
+    const nowIso = new Date(input.nowMs ?? Date.now()).toISOString();
+
+    return this.withTransaction(() => {
+      const existing = this.db
+        .prepare("SELECT * FROM apns_live_activities WHERE device_id = ?")
+        .get(input.deviceId) as unknown as ApnsLiveActivityRow | undefined;
+
+      this.db
+        .prepare(
+          `INSERT INTO apns_live_activities (
+            device_id, activity_push_token, activity_id, environment, bundle_id,
+            remote_start_queued_at_ms, remote_started_at_ms, last_aggregate_json,
+            last_delivery_at_ms, ended_at_ms, ended_baseline_json, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+          ON CONFLICT(device_id) DO UPDATE SET
+            activity_push_token = excluded.activity_push_token,
+            activity_id = excluded.activity_id,
+            environment = excluded.environment,
+            bundle_id = excluded.bundle_id,
+            ended_at_ms = NULL,
+            updated_at = excluded.updated_at`,
+        )
+        .run(
+          input.deviceId,
+          normalizedToken,
+          input.activityId ?? existing?.activity_id ?? null,
+          input.environment,
+          input.bundleId ?? existing?.bundle_id ?? null,
+          existing?.remote_start_queued_at_ms ?? null,
+          existing?.remote_started_at_ms ?? null,
+          existing?.last_aggregate_json ?? null,
+          existing?.last_delivery_at_ms ?? null,
+          existing?.ended_baseline_json ?? null,
+          nowIso,
+        );
+
+      const updated = this.db
+        .prepare("SELECT * FROM apns_live_activities WHERE device_id = ?")
+        .get(input.deviceId) as unknown as ApnsLiveActivityRow;
+      return this.rowToApnsLiveActivity(updated);
+    });
+  }
+
+  unregisterApnsLiveActivity(input: {
+    readonly deviceId: string;
+    readonly activityPushToken?: string;
+    readonly activityId?: string;
+  }): number {
+    this.assertOpen();
+    const token = input.activityPushToken?.trim().toLowerCase();
+    const activityId = input.activityId?.trim();
+    if (
+      token !== undefined &&
+      token.length > 0 &&
+      activityId !== undefined &&
+      activityId.length > 0
+    ) {
+      const res = this.db
+        .prepare(
+          `DELETE FROM apns_live_activities
+           WHERE device_id = ? AND activity_push_token = ? AND activity_id = ?`,
+        )
+        .run(input.deviceId, token, activityId);
+      return Number(res.changes);
+    }
+    if (token !== undefined && token.length > 0) {
+      const res = this.db
+        .prepare("DELETE FROM apns_live_activities WHERE device_id = ? AND activity_push_token = ?")
+        .run(input.deviceId, token);
+      return Number(res.changes);
+    }
+    if (activityId !== undefined && activityId.length > 0) {
+      const res = this.db
+        .prepare("DELETE FROM apns_live_activities WHERE device_id = ? AND activity_id = ?")
+        .run(input.deviceId, activityId);
+      return Number(res.changes);
+    }
+    const res = this.db
+      .prepare("DELETE FROM apns_live_activities WHERE device_id = ?")
+      .run(input.deviceId);
+    return Number(res.changes);
+  }
+
+  clearApnsLiveActivityPushToken(activityPushToken: string, nowMs: number = Date.now()): boolean {
+    this.assertOpen();
+    const normalized = activityPushToken.trim().toLowerCase();
+    const nowIso = new Date(nowMs).toISOString();
+    const res = this.db
+      .prepare(
+        `UPDATE apns_live_activities
+         SET activity_push_token = NULL, updated_at = ?
+         WHERE activity_push_token = ?`,
+      )
+      .run(nowIso, normalized);
+    return Number(res.changes) > 0;
+  }
+
+  getApnsLiveActivity(deviceId: string): ApnsLiveActivityRecord | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare("SELECT * FROM apns_live_activities WHERE device_id = ?")
+      .get(deviceId) as unknown as ApnsLiveActivityRow | undefined;
+    return row !== undefined ? this.rowToApnsLiveActivity(row) : undefined;
+  }
+
+  listActiveApnsLiveActivities(): ApnsLiveActivityRecord[] {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT la.*
+         FROM apns_live_activities la
+         INNER JOIN devices d ON d.device_id = la.device_id
+         WHERE d.status = 'active' AND d.role = 'client'
+         ORDER BY la.updated_at DESC, la.device_id ASC`,
+      )
+      .all() as unknown as ApnsLiveActivityRow[];
+    return rows.map((row) => this.rowToApnsLiveActivity(row));
+  }
+
+  updateApnsLiveActivityDeliveryState(input: {
+    readonly deviceId: string;
+    readonly environment: ApnsEnvironment;
+    readonly bundleId?: string;
+    readonly remoteStartQueuedAtMs?: number | null;
+    readonly remoteStartedAtMs?: number | null;
+    readonly lastAggregateJson?: string | null;
+    readonly lastDeliveryAtMs?: number | null;
+    readonly endedAtMs?: number | null;
+    readonly endedBaselineJson?: string | null;
+    readonly clearActivityPushToken?: boolean;
+    readonly nowMs?: number;
+  }): ApnsLiveActivityRecord {
+    this.assertOpen();
+    const nowIso = new Date(input.nowMs ?? Date.now()).toISOString();
+    return this.withTransaction(() => {
+      const existing = this.db
+        .prepare("SELECT * FROM apns_live_activities WHERE device_id = ?")
+        .get(input.deviceId) as unknown as ApnsLiveActivityRow | undefined;
+      const nextToken =
+        input.clearActivityPushToken === true ? null : (existing?.activity_push_token ?? null);
+      const nextRemoteStartQueued =
+        input.remoteStartQueuedAtMs !== undefined
+          ? input.remoteStartQueuedAtMs
+          : (existing?.remote_start_queued_at_ms ?? null);
+      const nextRemoteStarted =
+        input.remoteStartedAtMs !== undefined
+          ? input.remoteStartedAtMs
+          : (existing?.remote_started_at_ms ?? null);
+      const nextLastAggregate =
+        input.lastAggregateJson !== undefined
+          ? input.lastAggregateJson
+          : (existing?.last_aggregate_json ?? null);
+      const nextLastDelivery =
+        input.lastDeliveryAtMs !== undefined
+          ? input.lastDeliveryAtMs
+          : (existing?.last_delivery_at_ms ?? null);
+      const nextEndedAt =
+        input.endedAtMs !== undefined ? input.endedAtMs : (existing?.ended_at_ms ?? null);
+      const nextEndedBaseline =
+        input.endedBaselineJson !== undefined
+          ? input.endedBaselineJson
+          : (existing?.ended_baseline_json ?? null);
+
+      this.db
+        .prepare(
+          `INSERT INTO apns_live_activities (
+            device_id, activity_push_token, activity_id, environment, bundle_id,
+            remote_start_queued_at_ms, remote_started_at_ms, last_aggregate_json,
+            last_delivery_at_ms, ended_at_ms, ended_baseline_json, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(device_id) DO UPDATE SET
+            activity_push_token = excluded.activity_push_token,
+            environment = excluded.environment,
+            bundle_id = excluded.bundle_id,
+            remote_start_queued_at_ms = excluded.remote_start_queued_at_ms,
+            remote_started_at_ms = excluded.remote_started_at_ms,
+            last_aggregate_json = excluded.last_aggregate_json,
+            last_delivery_at_ms = excluded.last_delivery_at_ms,
+            ended_at_ms = excluded.ended_at_ms,
+            ended_baseline_json = excluded.ended_baseline_json,
+            updated_at = excluded.updated_at`,
+        )
+        .run(
+          input.deviceId,
+          nextToken,
+          existing?.activity_id ?? null,
+          input.environment,
+          input.bundleId ?? existing?.bundle_id ?? null,
+          nextRemoteStartQueued,
+          nextRemoteStarted,
+          nextLastAggregate,
+          nextLastDelivery,
+          nextEndedAt,
+          nextEndedBaseline,
+          nowIso,
+        );
+
+      const updated = this.db
+        .prepare("SELECT * FROM apns_live_activities WHERE device_id = ?")
+        .get(input.deviceId) as unknown as ApnsLiveActivityRow;
+      return this.rowToApnsLiveActivity(updated);
+    });
+  }
+
+  buildApnsActivityAggregateState(nowMs: number = Date.now()): ApnsActivityAggregateState {
+    this.assertOpen();
+    const nowIso = new Date(nowMs).toISOString();
+    this.db.prepare("DELETE FROM session_activity_states WHERE expires_at_ms <= ?").run(nowMs);
+
+    const rowsByKey = new Map<string, ApnsActivityRow>();
+
+    // 1. Pending Dispatch Proposals (highest priority: waiting_for_approval)
+    const pendingProposals = this.listDispatchProposals({
+      status: "pending",
+      limit: 100,
+    }).proposals;
+    for (const proposal of pendingProposals) {
+      const expiresAtMs = Date.parse(proposal.expiresAt);
+      if (Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs) {
+        continue;
+      }
+      const rowKey = `dispatch:${proposal.proposalId}`;
+      rowsByKey.set(
+        rowKey,
+        apnsActivityRowSchema.parse({
+          rowKey,
+          kind: "dispatch_proposal",
+          machineId: proposal.targetMachineId,
+          machineName: proposal.targetMachineName,
+          projectId: proposal.targetProjectId,
+          projectName: proposal.targetProjectName,
+          ...(proposal.targetSessionId !== undefined
+            ? { sessionId: proposal.targetSessionId }
+            : {}),
+          approvalId: proposal.proposalId,
+          title: formatDispatchProposalActivityTitle(proposal),
+          subtitle: proposal.targetProjectName,
+          phase: "waiting_for_approval",
+          statusLabel: activityPhaseStatusLabel("waiting_for_approval"),
+          updatedAt: proposal.createdAt,
+          deepLink: buildApprovalDeepLink("dispatch_proposal", proposal.proposalId),
+        }),
+      );
+    }
+
+    // 2. Indexed pending Runtime Requests grouped by session
+    const pendingRequestsBySession = new Map<string, IndexedRuntimeRequestRecord[]>();
+    const pendingReqRows = this.db
+      .prepare(
+        `SELECT * FROM indexed_runtime_requests
+         WHERE status = 'pending'
+         ORDER BY created_at DESC, request_id ASC`,
+      )
+      .all() as unknown as IndexedRuntimeRequestRow[];
+    for (const rawRow of pendingReqRows) {
+      const rec = this.rowToIndexedRuntimeRequest(rawRow);
+      const list = pendingRequestsBySession.get(rec.sessionId) ?? [];
+      list.push(rec);
+      pendingRequestsBySession.set(rec.sessionId, list);
+    }
+
+    // 3. Persisted session_activity_states (e.g., recent 15m completed/failed/running)
+    const persistedBySession = new Map<string, SessionActivityStateRow>();
+    const persistedRows = this.db
+      .prepare("SELECT * FROM session_activity_states WHERE expires_at_ms > ?")
+      .all(nowMs) as unknown as SessionActivityStateRow[];
+    for (const row of persistedRows) {
+      if (row.session_id !== null) {
+        persistedBySession.set(row.session_id, row);
+      }
+    }
+
+    // 4. Project non-settled, non-archived Coding Sessions
+    const sessionRows = this.db
+      .prepare(
+        `SELECT session_json
+         FROM coding_sessions
+         WHERE json_extract(session_json, '$.status') NOT IN ('settled', 'archived')`,
+      )
+      .all() as unknown as Array<{ session_json: string }>;
+
+    for (const { session_json } of sessionRows) {
+      const session = codingSessionSchema.parse(JSON.parse(session_json));
+      const pendingReqs = pendingRequestsBySession.get(session.sessionId) ?? [];
+      const persisted = persistedBySession.get(session.sessionId);
+      const machine = this.getMachine(session.machineId);
+      const project = this.getProject(session.projectId);
+      const sessionUpdatedMs = Date.parse(session.updatedAt);
+      const effectiveUpdatedMs = Number.isFinite(sessionUpdatedMs) ? sessionUpdatedMs : nowMs;
+
+      let phase: ApnsActivityPhase | null = null;
+      let approvalId: string | undefined;
+      let updatedAt = session.updatedAt;
+      let deepLink = buildSessionDeepLink(session.sessionId);
+
+      if (pendingReqs.length > 0) {
+        const permReq = pendingReqs.find((r) => r.request.kind === "permission");
+        const primaryReq = permReq ?? pendingReqs[0];
+        if (primaryReq !== undefined) {
+          const reqCreatedMs = Date.parse(primaryReq.request.createdAt);
+          if (!Number.isFinite(reqCreatedMs) || nowMs - reqCreatedMs <= ACTIVITY_WAITING_TTL_MS) {
+            phase =
+              primaryReq.request.kind === "elicitation"
+                ? "waiting_for_input"
+                : "waiting_for_approval";
+            approvalId = primaryReq.requestId;
+            updatedAt = primaryReq.request.createdAt;
+            deepLink = buildApprovalDeepLink("runtime_request", primaryReq.requestId);
+          }
+        }
+      } else if (session.status === "awaiting_approval") {
+        if (nowMs - effectiveUpdatedMs <= ACTIVITY_WAITING_TTL_MS) {
+          phase = "waiting_for_approval";
+        }
+      } else if (session.status === "running") {
+        if (nowMs - effectiveUpdatedMs <= ACTIVITY_RUNNING_TTL_MS) {
+          phase = "running";
+        }
+      } else if (session.status === "failed") {
+        if (
+          (persisted !== undefined && persisted.phase === "failed") ||
+          nowMs - effectiveUpdatedMs <= ACTIVITY_TERMINAL_TTL_MS
+        ) {
+          phase = "failed";
+          if (persisted !== undefined && persisted.phase === "failed") {
+            updatedAt = persisted.updated_at;
+          }
+        }
+      } else if (persisted !== undefined) {
+        const parsedPhase = apnsActivityPhaseSchema.safeParse(persisted.phase);
+        if (parsedPhase.success && parsedPhase.data !== "running") {
+          phase = parsedPhase.data;
+          updatedAt = persisted.updated_at;
+        }
+      }
+
+      if (phase === null) {
+        continue;
+      }
+
+      const rowKey = `session:${session.sessionId}`;
+      const projectName = project?.name;
+      const title =
+        session.title.trim().length > 0 ? session.title.trim() : (projectName ?? "会话");
+      rowsByKey.set(
+        rowKey,
+        apnsActivityRowSchema.parse({
+          rowKey,
+          kind: "coding_session",
+          machineId: session.machineId,
+          ...(machine?.name !== undefined ? { machineName: machine.name } : {}),
+          projectId: session.projectId,
+          ...(projectName !== undefined ? { projectName } : {}),
+          sessionId: session.sessionId,
+          ...(approvalId !== undefined ? { approvalId } : {}),
+          title,
+          ...(projectName !== undefined ? { subtitle: projectName } : {}),
+          phase,
+          statusLabel: activityPhaseStatusLabel(phase),
+          updatedAt,
+          deepLink,
+        }),
+      );
+    }
+
+    const sorted = [...rowsByKey.values()].sort(compareActivityRows);
+    const activeCount = sorted.filter((row) => isActiveActivityPhase(row.phase)).length;
+    const activities = sorted.slice(0, APNS_LIVE_ACTIVITY_MAX_ROWS);
+
+    return apnsActivityAggregateStateSchema.parse({
+      activeCount,
+      updatedAt: nowIso,
+      activities,
+    });
+  }
+
+  private hasVisibleMainAssistantReplyInTx(
+    machineId: string,
+    sessionId: string,
+    epochId: string,
+    turnId: string,
+  ): boolean {
+    const rows = this.db
+      .prepare(
+        `SELECT text_content, payload_json
+         FROM session_transcript_events
+         WHERE machine_id = ? AND session_id = ? AND epoch_id = ? AND turn_id = ?
+           AND event = 'session.assistant_message'`,
+      )
+      .all(machineId, sessionId, epochId, turnId) as unknown as Array<{
+      text_content: string | null;
+      payload_json: string;
+    }>;
+
+    for (const row of rows) {
+      let payload: Record<string, unknown> | null = null;
+      try {
+        const parsed = JSON.parse(row.payload_json) as unknown;
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          payload = parsed as Record<string, unknown>;
+        }
+      } catch {
+        payload = null;
+      }
+      if (payload !== null && isSubagentPayload(payload)) {
+        continue;
+      }
+      const trimmedText = (row.text_content ?? "").trim();
+      if (trimmedText.length > 0) {
+        return true;
+      }
+      if (payload !== null && payload.contentRef !== undefined && payload.contentRef !== null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private upsertSessionActivityStateInTx(input: {
+    readonly rowKey: string;
+    readonly kind: "coding_session" | "dispatch_proposal";
+    readonly machineId: string;
+    readonly projectId?: string;
+    readonly sessionId?: string;
+    readonly approvalId?: string;
+    readonly phase: ApnsActivityPhase;
+    readonly title: string;
+    readonly subtitle?: string;
+    readonly deepLink: string;
+    readonly updatedAt: string;
+    readonly updatedAtMs: number;
+    readonly expiresAtMs: number;
+  }): void {
+    apnsActivityRowKindSchema.parse(input.kind);
+    apnsActivityPhaseSchema.parse(input.phase);
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO session_activity_states (
+          row_key, kind, machine_id, project_id, session_id, approval_id,
+          phase, title, subtitle, deep_link, updated_at, updated_at_ms, expires_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.rowKey,
+        input.kind,
+        input.machineId,
+        input.projectId ?? null,
+        input.sessionId ?? null,
+        input.approvalId ?? null,
+        input.phase,
+        input.title,
+        input.subtitle ?? null,
+        input.deepLink,
+        input.updatedAt,
+        input.updatedAtMs,
+        input.expiresAtMs,
+      );
+  }
+
+  private rowToApnsLiveActivity(row: ApnsLiveActivityRow): ApnsLiveActivityRecord {
+    return {
+      deviceId: row.device_id,
+      ...(row.activity_push_token !== null ? { activityPushToken: row.activity_push_token } : {}),
+      ...(row.activity_id !== null ? { activityId: row.activity_id } : {}),
+      environment: apnsEnvironmentSchema.parse(row.environment),
+      ...(row.bundle_id !== null ? { bundleId: row.bundle_id } : {}),
+      ...(row.remote_start_queued_at_ms !== null
+        ? { remoteStartQueuedAtMs: row.remote_start_queued_at_ms }
+        : {}),
+      ...(row.remote_started_at_ms !== null ? { remoteStartedAtMs: row.remote_started_at_ms } : {}),
+      ...(row.last_aggregate_json !== null ? { lastAggregateJson: row.last_aggregate_json } : {}),
+      ...(row.last_delivery_at_ms !== null ? { lastDeliveryAtMs: row.last_delivery_at_ms } : {}),
+      ...(row.ended_at_ms !== null ? { endedAtMs: row.ended_at_ms } : {}),
+      ...(row.ended_baseline_json !== null ? { endedBaselineJson: row.ended_baseline_json } : {}),
+      updatedAt: row.updated_at,
+    };
   }
 
   upsertIndexedRuntimeRequest(input: {
