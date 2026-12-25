@@ -376,20 +376,75 @@ struct KotoIOSSettingsSheet: View {
         List {
             Section {
                 Toggle(
-                    "开启审批推送通知",
                     isOn: Binding(
-                        get: { model.apnsCoordinator.isPushEnabledByUser },
+                        get: { model.apnsCoordinator.notificationsEnabled },
                         set: { model.setPushNotificationsEnabled($0) }
                     )
-                )
+                ) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("设备通知")
+                        Text("审批、提问、失败与回复完成提醒")
+                            .font(.caption)
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    }
+                }
                 .disabled(!model.store.isHubConfigured || model.apnsCoordinator.isMutatingPushPreference)
 
+                Toggle(
+                    isOn: Binding(
+                        get: { model.apnsCoordinator.onlyWhenNeeded },
+                        set: { model.setOnlyWhenNeededEnabled($0) }
+                    )
+                ) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("仅在需要我时通知")
+                        Text("仅审批、提问与失败，单轮回复完成保持安静")
+                            .font(.caption)
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    }
+                }
+                .disabled(
+                    !model.store.isHubConfigured
+                        || !model.apnsCoordinator.notificationsEnabled
+                        || model.apnsCoordinator.isMutatingPushPreference
+                )
+
+                Toggle(
+                    isOn: Binding(
+                        get: { model.apnsCoordinator.liveActivitiesEnabled },
+                        set: { model.setLiveActivitiesEnabled($0) }
+                    )
+                ) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("灵动岛实时更新")
+                        Text("在锁屏和灵动岛实时展示进行中的会话与待审批项")
+                            .font(.caption)
+                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    }
+                }
+                .disabled(!model.store.isHubConfigured || model.apnsCoordinator.isMutatingPushPreference)
+            } header: {
+                Text("通知偏好")
+            }
+
+            Section {
                 HStack {
                     Text("系统通知权限")
                     Spacer()
                     Text(model.apnsCoordinator.authorizationStatus.displayLabel)
                         .foregroundStyle(
                             model.apnsCoordinator.authorizationStatus.isGranted
+                                ? KotoDesignTokens.Colors.statusOnline
+                                : KotoDesignTokens.Colors.textSecondary
+                        )
+                }
+
+                HStack {
+                    Text("灵动岛系统权限")
+                    Spacer()
+                    Text(model.apnsCoordinator.areLiveActivitiesSupportedBySystem ? "已开启" : "未开启或不可用")
+                        .foregroundStyle(
+                            model.apnsCoordinator.areLiveActivitiesSupportedBySystem
                                 ? KotoDesignTokens.Colors.statusOnline
                                 : KotoDesignTokens.Colors.textSecondary
                         )
@@ -404,12 +459,12 @@ struct KotoIOSSettingsSheet: View {
                         .multilineTextAlignment(.trailing)
                 }
 
-                if model.store.isHubConfigured && model.apnsCoordinator.isPushEnabledByUser {
+                if model.store.isHubConfigured && model.apnsCoordinator.notificationsEnabled {
                     if model.apnsCoordinator.authorizationStatus == .notDetermined {
                         Button {
                             model.requestPushNotificationPermission()
                         } label: {
-                            KotoIconLabel("申请远程通知权限", icon: .bellDot, size: KotoDesignTokens.Icon.Size.sm)
+                            KotoIconLabel("申请通知权限", icon: .bellDot, size: KotoDesignTokens.Icon.Size.sm)
                         }
                     } else if model.apnsCoordinator.authorizationStatus == .denied {
                         Button {
@@ -418,14 +473,21 @@ struct KotoIOSSettingsSheet: View {
                             KotoIconLabel("前往系统设置开启通知", icon: .settings, size: KotoDesignTokens.Icon.Size.sm)
                         }
                     }
+                } else if model.store.isHubConfigured
+                    && model.apnsCoordinator.liveActivitiesEnabled
+                    && !model.apnsCoordinator.areLiveActivitiesSupportedBySystem {
+                    Button {
+                        model.openSystemNotificationSettings()
+                    } label: {
+                        KotoIconLabel("前往系统设置开启灵动岛", icon: .settings, size: KotoDesignTokens.Icon.Size.sm)
+                    }
                 }
             } header: {
-                Text("审批通知")
+                Text("权限与状态")
             } footer: {
-                Text("仅推送待审批的派发请求与权限请求。锁屏通知仅提供「打开审阅」与「拒绝」，批准操作必须解锁进入应用确认；未开启权限或 Hub 未配置推送证书时自动降级为端内实时审批。")
+                Text("锁屏审批通知仅提供「打开审阅」与「拒绝」，批准操作必须解锁进入应用确认；回复完成与失败通知不显示正文内容。未开启权限或 Hub 未配置推送证书时自动降级，不影响端内实时审批与会话同步。")
                     .font(.system(size: 11.5))
             }
-
         }
         .modifier(SettingsSurface())
         .navigationTitle("推送通知")

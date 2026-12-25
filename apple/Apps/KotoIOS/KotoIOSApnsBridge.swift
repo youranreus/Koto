@@ -1,8 +1,186 @@
+#if canImport(ActivityKit)
+import ActivityKit
+#endif
 import Foundation
 import KotoCore
 import KotoProtocol
 import UIKit
 @preconcurrency import UserNotifications
+
+#if canImport(ActivityKit)
+/// Production `ActivityKit` adapter bridging `KotoCore`'s `LiveActivityControlling` seam to iOS 26.
+final class ActivityKitLiveActivityController: LiveActivityControlling, @unchecked Sendable {
+    private let lock = NSLock()
+    private var pushToStartTask: Task<Void, Never>?
+    private var activityUpdatesTask: Task<Void, Never>?
+    private var tokenTasksByActivityId: [String: Task<Void, Never>] = [:]
+    private var activityPushHandler: (@Sendable (String, String) -> Void)?
+
+    deinit {
+        lock.withLock {
+            pushToStartTask?.cancel()
+            activityUpdatesTask?.cancel()
+            for task in tokenTasksByActivityId.values {
+                task.cancel()
+            }
+            tokenTasksByActivityId.removeAll()
+        }
+    }
+
+    func areLiveActivitiesEnabled() -> Bool {
+        ActivityAuthorizationInfo().areActivitiesEnabled
+    }
+
+    func observePushToStartTokens(_ handler: @escaping @Sendable (String) -> Void) {
+        if let existingData = Activity<KotoAgentActivityAttributes>.pushToStartToken {
+            let hex = KotoApnsConstants.hexString(fromDeviceTokenData: existingData)
+            if !hex.isEmpty {
+                handler(hex)
+            }
+        }
+
+        let task = Task {
+            for await tokenData in Activity<KotoAgentActivityAttributes>.pushToStartTokenUpdates {
+                if Task.isCancelled { break }
+                let hex = KotoApnsConstants.hexString(fromDeviceTokenData: tokenData)
+                if !hex.isEmpty {
+                    handler(hex)
+                }
+            }
+        }
+        lock.withLock {
+            pushToStartTask?.cancel()
+            pushToStartTask = task
+        }
+    }
+
+    func observeActivityPushTokens(_ handler: @escaping @Sendable (String, String) -> Void) {
+        lock.withLock {
+            activityPushHandler = handler
+        }
+
+        for activity in Activity<KotoAgentActivityAttributes>.activities {
+            attachTokenObserver(for: activity)
+        }
+
+        let updatesTask = Task { [weak self] in
+            for await activity in Activity<KotoAgentActivityAttributes>.activityUpdates {
+                if Task.isCancelled { break }
+                self?.attachTokenObserver(for: activity)
+            }
+        }
+        lock.withLock {
+            activityUpdatesTask?.cancel()
+            activityUpdatesTask = updatesTask
+        }
+    }
+
+    func activeActivityIds() -> [String] {
+        Activity<KotoAgentActivityAttributes>.activities
+            .filter { $0.activityState == .active || $0.activityState == .stale }
+            .map(\.id)
+    }
+
+    func pushToken(for activityId: String) -> String? {
+        guard let activity = Activity<KotoAgentActivityAttributes>.activities.first(where: { $0.id == activityId }),
+              let tokenData = activity.pushToken else {
+            return nil
+        }
+        let hex = KotoApnsConstants.hexString(fromDeviceTokenData: tokenData)
+        return hex.isEmpty ? nil : hex
+    }
+
+    func startActivity(propsJson: String, staleDate: Date?) async -> String? {
+        guard areLiveActivitiesEnabled() else { return nil }
+        let attributes = KotoAgentActivityAttributes(url: KotoLiveActivityDefaults.defaultURL)
+        let content = ActivityContent(
+            state: KotoAgentActivityAttributes.ContentState(props: propsJson),
+            staleDate: staleDate
+        )
+        do {
+            let activity = try Activity<KotoAgentActivityAttributes>.request(
+                attributes: attributes,
+                content: content,
+                pushType: .token
+            )
+            attachTokenObserver(for: activity)
+            return activity.id
+        } catch {
+            return nil
+        }
+    }
+
+    func updateActivity(activityId: String, propsJson: String, staleDate: Date?) async {
+        guard let activity = Activity<KotoAgentActivityAttributes>.activities.first(where: { $0.id == activityId }) else {
+            return
+        }
+        let content = ActivityContent(
+            state: KotoAgentActivityAttributes.ContentState(props: propsJson),
+            staleDate: staleDate
+        )
+        await activity.update(content)
+    }
+
+    func endAllActivities() async {
+        for activity in Activity<KotoAgentActivityAttributes>.activities {
+            await activity.end(nil, dismissalPolicy: .immediate)
+            removeTokenObserver(for: activity.id)
+        }
+    }
+
+    func dismissEndedActivities() async {
+        for activity in Activity<KotoAgentActivityAttributes>.activities where activity.activityState == .ended {
+            await activity.end(nil, dismissalPolicy: .immediate)
+            removeTokenObserver(for: activity.id)
+        }
+    }
+
+    private func attachTokenObserver(for activity: Activity<KotoAgentActivityAttributes>) {
+        let activityId = activity.id
+        let existingData = activity.pushToken
+        let shouldStartTask: Bool = lock.withLock {
+            if tokenTasksByActivityId[activityId] != nil {
+                return false
+            }
+            return activityPushHandler != nil
+        }
+
+        if let existingData {
+            let hex = KotoApnsConstants.hexString(fromDeviceTokenData: existingData)
+            if !hex.isEmpty {
+                let currentHandler = lock.withLock { activityPushHandler }
+                currentHandler?(activityId, hex)
+            }
+        }
+
+        guard shouldStartTask else { return }
+
+        let task = Task { [weak self] in
+            guard let target = Activity<KotoAgentActivityAttributes>.activities.first(where: { $0.id == activityId }) else {
+                self?.removeTokenObserver(for: activityId)
+                return
+            }
+            for await tokenData in target.pushTokenUpdates {
+                if Task.isCancelled { break }
+                let hex = KotoApnsConstants.hexString(fromDeviceTokenData: tokenData)
+                guard !hex.isEmpty else { continue }
+                let currentHandler = self?.lock.withLock { self?.activityPushHandler }
+                currentHandler?(activityId, hex)
+            }
+            self?.removeTokenObserver(for: activityId)
+        }
+        lock.withLock {
+            tokenTasksByActivityId[activityId] = task
+        }
+    }
+
+    private func removeTokenObserver(for activityId: String) {
+        lock.withLock {
+            tokenTasksByActivityId.removeValue(forKey: activityId)?.cancel()
+        }
+    }
+}
+#endif
 
 /// Production `UNUserNotificationCenter` + `UIApplication.registerForRemoteNotifications()` adapter
 /// bridging `KotoCore`'s testable `ApnsNotificationCenterControlling` protocol to iOS 26.
@@ -124,7 +302,7 @@ final class KotoIOSApnsBridgeRegistry {
 
     private struct PendingAction {
         let actionIdentifier: String
-        let payload: KotoApnsApprovalNotificationPayload
+        let payload: KotoApnsNotificationPayload
         let completion: CheckedContinuation<Void, Never>?
     }
 
@@ -216,7 +394,7 @@ final class KotoIOSApnsBridgeRegistry {
 
     func deliverNotificationAction(
         actionIdentifier: String,
-        payload: KotoApnsApprovalNotificationPayload
+        payload: KotoApnsNotificationPayload
     ) async {
         if let coordinator {
             _ = await coordinator.handleNotificationAction(
@@ -236,14 +414,16 @@ final class KotoIOSApnsBridgeRegistry {
         }
     }
 
-    func shouldSuppressForegroundBanner(for payload: KotoApnsApprovalNotificationPayload) -> Bool {
-        if payload.action == .withdraw {
-            return true
+    func shouldSuppressForegroundBanner(for payload: KotoApnsNotificationPayload) -> Bool {
+        switch payload {
+        case .approval(let approval):
+            if approval.action == .withdraw {
+                return true
+            }
+            return coordinator?.shouldSuppressForegroundBanner(for: approval) ?? false
+        case .turn(let turn):
+            return coordinator?.shouldSuppressForegroundBanner(for: turn) ?? false
         }
-        guard let coordinator, let focused = coordinator.activeFocusedTarget else {
-            return false
-        }
-        return focused.kind == payload.kind && focused.approvalId == payload.approvalId
     }
 }
 
@@ -297,15 +477,22 @@ final class KotoIOSAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        guard let payload = KotoApnsPayloadParser.parse(userInfo: notification.request.content.userInfo) else {
+        guard let payload = KotoApnsPayloadParser.parseAny(userInfo: notification.request.content.userInfo) else {
             return [.banner, .list, .sound]
         }
-        if payload.action == .withdraw {
-            _ = await KotoIOSApnsBridgeRegistry.shared.deliverRemotePayload(payload)
-            return []
+        switch payload {
+        case .approval(let approval):
+            if approval.action == .withdraw {
+                _ = await KotoIOSApnsBridgeRegistry.shared.deliverRemotePayload(approval)
+                return []
+            }
+            let suppress = await KotoIOSApnsBridgeRegistry.shared.shouldSuppressForegroundBanner(for: payload)
+            return suppress ? [.list] : [.banner, .list, .sound]
+
+        case .turn:
+            let suppress = await KotoIOSApnsBridgeRegistry.shared.shouldSuppressForegroundBanner(for: payload)
+            return suppress ? [] : [.banner, .list, .sound]
         }
-        let suppress = await KotoIOSApnsBridgeRegistry.shared.shouldSuppressForegroundBanner(for: payload)
-        return suppress ? [.list] : [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(
@@ -313,7 +500,7 @@ final class KotoIOSAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         didReceive response: UNNotificationResponse
     ) async {
         let userInfo = response.notification.request.content.userInfo
-        guard let payload = KotoApnsPayloadParser.parse(userInfo: userInfo) else {
+        guard let payload = KotoApnsPayloadParser.parseAny(userInfo: userInfo) else {
             return
         }
         let actionIdentifier = response.actionIdentifier
