@@ -1301,7 +1301,7 @@ describe("CursorHarnessAdapter core execution, streaming, permissions & recovery
       interactionMode: "default",
     });
 
-    const timeline: Array<{ kind: string; itemId?: string; detail: string }> = [];
+    const timeline: Array<{ kind: string; itemId?: string | undefined; detail: string }> = [];
     await adapter.prompt(
       {
         sessionId: "s-interleaved-unit",
@@ -1348,7 +1348,7 @@ describe("CursorHarnessAdapter core execution, streaming, permissions & recovery
     ]);
 
     // Fallback result text (no streamed text-delta) also receives a segment itemId.
-    const fallbackTargets: Array<{ delta: string; itemId?: string }> = [];
+    const fallbackTargets: Array<{ delta: string; itemId: string | undefined }> = [];
     await adapter.prompt(
       {
         sessionId: "s-interleaved-unit",
@@ -1396,7 +1396,6 @@ describe("CursorHarnessAdapter core execution, streaming, permissions & recovery
       skillDiscoveryOptions: { getHomeDir: () => fakeHome },
       cursorOptions: {
         store: fakeCursor.store,
-        catalogClient: fakeCursor.catalogClient,
         workerClient: fakeCursor.workerClient,
         userHome: fakeHome,
       },

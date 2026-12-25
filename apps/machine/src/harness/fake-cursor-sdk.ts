@@ -546,8 +546,6 @@ export function createFakeCursorSdk(fakeOptions: FakeCursorSdkOptions = {}): Fak
                 result: {
                   status: "success",
                   value: {
-                    command: "git status",
-                    workingDirectory: ".",
                     exitCode: 0,
                     signal: "",
                     stdout: "clean\n",
