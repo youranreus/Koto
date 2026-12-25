@@ -86,10 +86,16 @@ struct KotoIOSApp: App {
             backgroundTaskAsserter: UIApplicationBackgroundTaskAsserter()
         )
         let approvalsHTTPClient = HubApprovalsHTTPClient(credentialStore: credentialStore)
+        #if canImport(ActivityKit)
+        let liveActivityController: any LiveActivityControlling = ActivityKitLiveActivityController()
+        #else
+        let liveActivityController: any LiveActivityControlling = NoOpLiveActivityController()
+        #endif
         let apnsCoordinator = ApnsNotificationCoordinator(
             store: store,
             httpClient: approvalsHTTPClient,
-            notificationCenter: UserNotificationCenterAdapter()
+            notificationCenter: UserNotificationCenterAdapter(),
+            liveActivityController: liveActivityController
         )
         let iosModel = KotoIOSModel(
             store: store,

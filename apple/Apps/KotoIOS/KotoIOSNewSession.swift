@@ -146,6 +146,18 @@ extension KotoIOSModel {
         case .accepted(let id), .retry(let id):
             activeNewCreationActionId = nil
             newCreationFailureMessage = nil
+            if case .accepted = result {
+                let sessionTitle = store.sessionsById[id]?.title ?? ""
+                let projectName = store.sessionsById[id].flatMap { store.projectsById[$0.projectId]?.name }
+                    ?? newDraft.target.flatMap { store.projectsById[$0.project]?.name }
+                Task {
+                    await apnsCoordinator.armLiveActivityForLocalWork(
+                        title: sessionTitle,
+                        projectName: projectName,
+                        sessionId: id
+                    )
+                }
+            }
             if visible {
                 openCodingSession(id, refreshDirectoryIfMissing: true, inPlace: true)
             } else if case .retry = result {

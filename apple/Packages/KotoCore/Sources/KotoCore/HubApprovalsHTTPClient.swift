@@ -11,6 +11,8 @@ public enum KotoApnsConstants: Sendable {
     public static let categoryDispatchProposal = "KOTO_APPROVAL_DISPATCH_PROPOSAL"
     /// Exact `aps.category` sent by Hub for pending Runtime Requests.
     public static let categoryRuntimeRequest = "KOTO_APPROVAL_RUNTIME_REQUEST"
+    /// Exact `aps.category` sent by Hub for turn completion / failure notifications.
+    public static let categoryTurnNotification = "KOTO_TURN_NOTIFICATION"
 
     /// Lock-screen action #1: unlocks device and opens the Approval Sheet focused on the target item.
     public static let actionOpenReview = "KOTO_ACTION_OPEN_REVIEW"
@@ -74,33 +76,74 @@ public enum KotoApnsConstants: Sendable {
 
 // MARK: - APNs Payload Parsing
 
+/// Discriminated union of all Koto APNs custom notification payloads carried under `userInfo["koto"]`.
+public enum KotoApnsNotificationPayload: Sendable, Equatable {
+    case approval(KotoApnsApprovalNotificationPayload)
+    case turn(KotoApnsTurnNotificationPayload)
+}
+
 /// Parses the `koto` custom payload dictionary carried in APNs remote notifications
 /// (`apps/hub/src/apns/service.ts`).
 public enum KotoApnsPayloadParser: Sendable {
     public static func parse(userInfo: [AnyHashable: Any]) -> KotoApnsApprovalNotificationPayload? {
         if let kotoObject = userInfo["koto"] {
-            return decodePayloadObject(kotoObject)
+            return decodePayloadObject(kotoObject, as: KotoApnsApprovalNotificationPayload.self)
         }
-        return decodePayloadObject(userInfo)
+        return decodePayloadObject(userInfo, as: KotoApnsApprovalNotificationPayload.self)
     }
 
     public static func parse(jsonData: Data) -> KotoApnsApprovalNotificationPayload? {
-        if let direct = try? JSONDecoder().decode(KotoApnsApprovalNotificationPayload.self, from: jsonData) {
+        decodePayloadData(jsonData, as: KotoApnsApprovalNotificationPayload.self)
+    }
+
+    public static func parseTurn(userInfo: [AnyHashable: Any]) -> KotoApnsTurnNotificationPayload? {
+        if let kotoObject = userInfo["koto"] {
+            return decodePayloadObject(kotoObject, as: KotoApnsTurnNotificationPayload.self)
+        }
+        return decodePayloadObject(userInfo, as: KotoApnsTurnNotificationPayload.self)
+    }
+
+    public static func parseTurn(jsonData: Data) -> KotoApnsTurnNotificationPayload? {
+        decodePayloadData(jsonData, as: KotoApnsTurnNotificationPayload.self)
+    }
+
+    public static func parseAny(userInfo: [AnyHashable: Any]) -> KotoApnsNotificationPayload? {
+        if let approval = parse(userInfo: userInfo) {
+            return .approval(approval)
+        }
+        if let turn = parseTurn(userInfo: userInfo) {
+            return .turn(turn)
+        }
+        return nil
+    }
+
+    public static func parseAny(jsonData: Data) -> KotoApnsNotificationPayload? {
+        if let approval = parse(jsonData: jsonData) {
+            return .approval(approval)
+        }
+        if let turn = parseTurn(jsonData: jsonData) {
+            return .turn(turn)
+        }
+        return nil
+    }
+
+    private static func decodePayloadData<T: Decodable>(_ jsonData: Data, as type: T.Type) -> T? {
+        if let direct = try? JSONDecoder().decode(type, from: jsonData) {
             return direct
         }
         guard let root = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
               let kotoObject = root["koto"] else {
             return nil
         }
-        return decodePayloadObject(kotoObject)
+        return decodePayloadObject(kotoObject, as: type)
     }
 
-    private static func decodePayloadObject(_ object: Any) -> KotoApnsApprovalNotificationPayload? {
+    private static func decodePayloadObject<T: Decodable>(_ object: Any, as type: T.Type) -> T? {
         guard JSONSerialization.isValidJSONObject(object),
               let data = try? JSONSerialization.data(withJSONObject: object) else {
             return nil
         }
-        return try? JSONDecoder().decode(KotoApnsApprovalNotificationPayload.self, from: data)
+        return try? JSONDecoder().decode(type, from: data)
     }
 }
 
@@ -138,14 +181,16 @@ public struct HubApprovalsHTTPClient: Sendable {
 
     // MARK: - APNs Device Token Registration / Unregistration
 
-    /// Registers or refreshes this iOS Client's APNs device token with the paired self-hosted Hub
-    /// via `POST /api/v1/apns/devices`.
+    /// Registers or refreshes this iOS Client's APNs device token, optional Push-to-Start token,
+    /// and notification preferences with the paired self-hosted Hub via `POST /api/v1/apns/devices`.
     @discardableResult
     public func registerDeviceToken(
         _ deviceToken: String,
         environment: KotoApnsEnvironment? = KotoApnsConstants.defaultEnvironment,
         bundleId: String? = Bundle.main.bundleIdentifier,
-        appVersion: String? = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        appVersion: String? = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+        pushToStartToken: String? = nil,
+        preferences: KotoApnsNotificationPreferences? = nil
     ) async throws -> KotoApnsDeviceRegisterResult {
         let trimmedToken = deviceToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedToken.isEmpty else {
@@ -153,11 +198,14 @@ public struct HubApprovalsHTTPClient: Sendable {
                 KotoError(code: .invalidRequest, message: "APNs deviceToken must not be empty", retryable: false)
             )
         }
+        let normalizedPushToStart = pushToStartToken?.trimmingCharacters(in: .whitespacesAndNewlines)
         let payload = KotoApnsDeviceRegisterParams(
             deviceToken: trimmedToken,
             environment: environment,
             bundleId: bundleId?.isEmpty == false ? bundleId : nil,
-            appVersion: appVersion?.isEmpty == false ? appVersion : nil
+            appVersion: appVersion?.isEmpty == false ? appVersion : nil,
+            pushToStartToken: normalizedPushToStart?.isEmpty == false ? normalizedPushToStart : nil,
+            preferences: preferences
         )
         let bodyData = try encodeJSON(payload)
         let request = try makeAuthorizedRequest(
@@ -186,6 +234,78 @@ public struct HubApprovalsHTTPClient: Sendable {
         let request = try makeAuthorizedRequest(method: "DELETE", relativePath: relativePath)
 
         return try await sendAndDecode(request, as: KotoApnsDeviceUnregisterResult.self)
+    }
+
+    // MARK: - APNs Live Activity Token Registration & Activity Snapshot
+
+    /// Registers or refreshes the active Live Activity's APNs update token via `POST /api/v1/apns/live-activity`.
+    @discardableResult
+    public func registerLiveActivityToken(
+        _ activityPushToken: String,
+        activityId: String? = nil,
+        environment: KotoApnsEnvironment? = KotoApnsConstants.defaultEnvironment,
+        bundleId: String? = Bundle.main.bundleIdentifier
+    ) async throws -> KotoApnsLiveActivityRegisterResult {
+        let trimmedToken = activityPushToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedToken.isEmpty else {
+            throw KotoCoreError.wire(
+                KotoError(code: .invalidRequest, message: "APNs activityPushToken must not be empty", retryable: false)
+            )
+        }
+        let normalizedActivityId = activityId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let payload = KotoApnsLiveActivityRegisterParams(
+            activityPushToken: trimmedToken,
+            activityId: normalizedActivityId?.isEmpty == false ? normalizedActivityId : nil,
+            environment: environment,
+            bundleId: bundleId?.isEmpty == false ? bundleId : nil
+        )
+        let bodyData = try encodeJSON(payload)
+        let request = try makeAuthorizedRequest(
+            method: "POST",
+            relativePath: "/api/v1/apns/live-activity",
+            body: bodyData
+        )
+        return try await sendAndDecode(request, as: KotoApnsLiveActivityRegisterResult.self)
+    }
+
+    /// Unregisters a Live Activity update token via `DELETE /api/v1/apns/live-activity/:token` or `DELETE /api/v1/apns/live-activity`.
+    @discardableResult
+    public func unregisterLiveActivityToken(
+        _ activityPushToken: String? = nil,
+        activityId: String? = nil
+    ) async throws -> KotoApnsLiveActivityUnregisterResult {
+        let trimmedToken = activityPushToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmedToken, !trimmedToken.isEmpty {
+            let encoded = encodePathSegment(trimmedToken)
+            let request = try makeAuthorizedRequest(
+                method: "DELETE",
+                relativePath: "/api/v1/apns/live-activity/\(encoded)"
+            )
+            return try await sendAndDecode(request, as: KotoApnsLiveActivityUnregisterResult.self)
+        }
+        let trimmedId = activityId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bodyData: Data?
+        if let trimmedId, !trimmedId.isEmpty {
+            bodyData = try encodeJSON(KotoApnsLiveActivityUnregisterParams(activityId: trimmedId))
+        } else {
+            bodyData = nil
+        }
+        let request = try makeAuthorizedRequest(
+            method: "DELETE",
+            relativePath: "/api/v1/apns/live-activity",
+            body: bodyData
+        )
+        return try await sendAndDecode(request, as: KotoApnsLiveActivityUnregisterResult.self)
+    }
+
+    /// Fetches the read-only Hub aggregate activity snapshot via `GET /api/v1/apns/activity`
+    /// for foreground local Live Activity fallback reconciliation.
+    public func fetchActivitySnapshot() async throws -> KotoApnsActivitySnapshotResult {
+        let request = try makeAuthorizedRequest(
+            method: "GET",
+            relativePath: "/api/v1/apns/activity"
+        )
+        return try await sendAndDecode(request, as: KotoApnsActivitySnapshotResult.self)
     }
 
     // MARK: - Lock-Screen 1-RTT Quick-Decline (ADR-0005 / Invariant 9)

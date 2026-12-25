@@ -291,6 +291,53 @@ final class KotoIOSModel {
         apnsCoordinator.onQuickDeclineFeedback = { [weak self] message in
             self?.showFeedback(message)
         }
+
+        apnsCoordinator.onOpenSessionForNotification = { [weak self] sessionKind, sessionId, _ in
+            guard let self else { return }
+            self.dismissTransientOverlaysForNavigation()
+            switch sessionKind {
+            case .coding:
+                self.openCodingSession(sessionId, refreshDirectoryIfMissing: true)
+            case .mind:
+                self.jumpToSourceMindSession(sessionId)
+            case .unknown:
+                self.selectedTab = .sessions
+            }
+        }
+    }
+
+    private func dismissTransientOverlaysForNavigation() {
+        isSettingsSheetPresented = false
+        isPanicSheetPresented = false
+        isApprovalSheetPresented = false
+        isSessionSettingsSheetPresented = false
+        isHandoffSheetPresented = false
+        isQRScannerPresented = false
+        isReferencePickerPresented = false
+        isMindSessionSwitcherPresented = false
+        pendingOpenHandoffAfterSettingsDismiss = false
+    }
+
+    func syncFocusedSessionForNotifications() {
+        if showsUnpairedOnboarding
+            || isSettingsSheetPresented
+            || isPanicSheetPresented
+            || isApprovalSheetPresented
+            || isSessionSettingsSheetPresented
+            || isHandoffSheetPresented
+            || isQRScannerPresented {
+            apnsCoordinator.setFocusedSession(kind: nil, sessionId: nil)
+            return
+        }
+        if let codingId = activeCodingSessionId, !codingPath.isEmpty {
+            apnsCoordinator.setFocusedSession(kind: .coding, sessionId: codingId)
+            return
+        }
+        if selectedTab == .mind && codingPath.isEmpty, let mindId = activeMindSessionId {
+            apnsCoordinator.setFocusedSession(kind: .mind, sessionId: mindId)
+            return
+        }
+        apnsCoordinator.setFocusedSession(kind: nil, sessionId: nil)
     }
 
     // MARK: - Lifecycle
@@ -311,12 +358,16 @@ final class KotoIOSModel {
         store.readTrackingSuspended = phase != .active
         lifecycleController.handleScenePhaseChange(phase)
         if phase == .active {
+            syncFocusedSessionForNotifications()
             Task {
                 await apnsCoordinator.refreshAuthorizationStatus()
+                await apnsCoordinator.reconcileLiveActivityOnForeground()
             }
             if store.isHubConnected {
                 refreshMindAndKanbanState()
             }
+        } else {
+            apnsCoordinator.setFocusedSession(kind: nil, sessionId: nil)
         }
     }
 
@@ -337,10 +388,32 @@ final class KotoIOSModel {
                 if apnsCoordinator.authorizationStatus == .denied {
                     showFeedback("通知权限已关闭，请前往系统设置开启（端内审批仍可用）")
                 } else {
-                    showFeedback("已开启审批推送通知")
+                    showFeedback("已开启设备通知")
                 }
             } else {
-                showFeedback("已关闭推送并向 Hub 注销本机 Token")
+                showFeedback("已关闭设备通知")
+            }
+        }
+    }
+
+    func setOnlyWhenNeededEnabled(_ enabled: Bool) {
+        Task {
+            await apnsCoordinator.setOnlyWhenNeeded(enabled)
+            showFeedback(enabled ? "已开启仅在需要我时通知" : "已恢复单轮回复完成提醒")
+        }
+    }
+
+    func setLiveActivitiesEnabled(_ enabled: Bool) {
+        Task {
+            await apnsCoordinator.setLiveActivitiesEnabled(enabled)
+            if enabled {
+                if !apnsCoordinator.areLiveActivitiesSupportedBySystem {
+                    showFeedback("系统灵动岛权限已关闭，请前往系统设置开启")
+                } else {
+                    showFeedback("已开启灵动岛实时更新")
+                }
+            } else {
+                showFeedback("已关闭灵动岛实时更新")
             }
         }
     }
@@ -543,9 +616,14 @@ final class KotoIOSModel {
         store.machines.filter { store.isMachineWritable($0.machineId) }.count
     }
 
-    // MARK: - Deep Link Handling (`koto://enroll`, `koto://kanban/...`, `koto://machine/...`)
+    // MARK: - Deep Link Handling (`koto://enroll`, `koto://session/...`, `koto://mind/...`, `koto://approvals/...`, `koto://kanban/...`, `koto://machine/...`)
 
     func handleIncomingURL(_ url: URL) {
+        if let notificationLink = KotoNotificationDeepLink.parse(url) {
+            handleNotificationDeepLink(notificationLink)
+            return
+        }
+
         do {
             let link = try KotoIOSDeepLink.parse(url)
             switch link {
@@ -560,6 +638,35 @@ final class KotoIOSModel {
         } catch {
             pairingErrorMessage = "链接无效，请检查后重试"
             showFeedback("链接无效，请检查后重试")
+        }
+    }
+
+    private func handleNotificationDeepLink(_ link: KotoNotificationDeepLink) {
+        switch link {
+        case .codingSession(let sessionId):
+            dismissTransientOverlaysForNavigation()
+            openCodingSession(sessionId, refreshDirectoryIfMissing: true)
+
+        case .mindSession(let sessionId):
+            dismissTransientOverlaysForNavigation()
+            jumpToSourceMindSession(sessionId)
+
+        case .sessionsList:
+            dismissTransientOverlaysForNavigation()
+            codingPath = []
+            selectedTab = .sessions
+            syncFocusedSessionForNotifications()
+
+        case .approval(let kind, let approvalId):
+            let target = KotoFocusedApprovalTarget(kind: kind, approvalId: approvalId)
+            Task {
+                await apnsCoordinator.wakeForApprovalReview(target: target)
+            }
+
+        case .approvalsList:
+            dismissTransientOverlaysForNavigation()
+            isApprovalSheetPresented = true
+            syncFocusedSessionForNotifications()
         }
     }
 
