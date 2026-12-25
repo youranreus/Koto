@@ -37,8 +37,35 @@ export type ApprovalSnapshotStatus = z.infer<typeof approvalSnapshotStatusSchema
 
 export const APNS_CATEGORY_DISPATCH_PROPOSAL = "KOTO_APPROVAL_DISPATCH_PROPOSAL" as const;
 export const APNS_CATEGORY_RUNTIME_REQUEST = "KOTO_APPROVAL_RUNTIME_REQUEST" as const;
+export const APNS_CATEGORY_TURN_NOTIFICATION = "KOTO_TURN_NOTIFICATION" as const;
 export const APNS_COLLAPSE_ID_MAX_BYTES = 64 as const;
 export const APNS_JWT_REFRESH_INTERVAL_MS = 50 * 60 * 1000; // 50 minutes (Apple expiry is 60m)
+export const APNS_LIVE_ACTIVITY_MAX_ROWS = 5 as const;
+export const APNS_TERMINAL_NOTIFICATION_FRESHNESS_MS = 2 * 60 * 1000; // 2 minutes
+
+export const APNS_ACTIVITY_PHASES = [
+  "starting",
+  "running",
+  "waiting_for_approval",
+  "waiting_for_input",
+  "completed",
+  "failed",
+  "stale",
+] as const;
+export const apnsActivityPhaseSchema = z.enum(APNS_ACTIVITY_PHASES);
+export type ApnsActivityPhase = z.infer<typeof apnsActivityPhaseSchema>;
+
+export const APNS_ACTIVITY_ROW_KINDS = ["coding_session", "dispatch_proposal"] as const;
+export const apnsActivityRowKindSchema = z.enum(APNS_ACTIVITY_ROW_KINDS);
+export type ApnsActivityRowKind = z.infer<typeof apnsActivityRowKindSchema>;
+
+export const APNS_TURN_NOTIFICATION_EVENT_KINDS = ["turn_completed", "turn_failed"] as const;
+export const apnsTurnNotificationEventKindSchema = z.enum(APNS_TURN_NOTIFICATION_EVENT_KINDS);
+export type ApnsTurnNotificationEventKind = z.infer<typeof apnsTurnNotificationEventKindSchema>;
+
+export const APNS_TURN_NOTIFICATION_SESSION_KINDS = ["coding", "mind"] as const;
+export const apnsTurnNotificationSessionKindSchema = z.enum(APNS_TURN_NOTIFICATION_SESSION_KINDS);
+export type ApnsTurnNotificationSessionKind = z.infer<typeof apnsTurnNotificationSessionKindSchema>;
 
 export const apnsDeviceTokenSchema = z
   .string()
@@ -46,11 +73,26 @@ export const apnsDeviceTokenSchema = z
   .max(512)
   .regex(/^[0-9a-fA-F]+$/, "APNs deviceToken must be a hexadecimal string");
 
+export const apnsNotificationPreferencesSchema = z.object({
+  notificationsEnabled: z.boolean(),
+  onlyWhenNeeded: z.boolean(),
+  liveActivitiesEnabled: z.boolean(),
+});
+export type ApnsNotificationPreferences = z.infer<typeof apnsNotificationPreferencesSchema>;
+
+export const DEFAULT_APNS_NOTIFICATION_PREFERENCES: ApnsNotificationPreferences = {
+  notificationsEnabled: true,
+  onlyWhenNeeded: false,
+  liveActivitiesEnabled: true,
+};
+
 export const apnsDeviceRegisterParamsSchema = z.object({
   deviceToken: apnsDeviceTokenSchema,
   environment: apnsEnvironmentSchema.optional(),
   bundleId: nonEmptyString.optional(),
   appVersion: nonEmptyString.optional(),
+  pushToStartToken: apnsDeviceTokenSchema.optional(),
+  preferences: apnsNotificationPreferencesSchema.optional(),
 });
 export type ApnsDeviceRegisterParams = z.infer<typeof apnsDeviceRegisterParamsSchema>;
 
@@ -60,6 +102,8 @@ export const apnsDeviceRegistrationSchema = z.object({
   environment: apnsEnvironmentSchema,
   bundleId: nonEmptyString.optional(),
   appVersion: nonEmptyString.optional(),
+  pushToStartToken: nonEmptyString.optional(),
+  preferences: apnsNotificationPreferencesSchema.optional(),
   registeredAt: isoTimestamp,
   updatedAt: isoTimestamp,
 });
@@ -82,6 +126,94 @@ export const apnsDeviceUnregisterResultSchema = z.object({
   removedCount: nonNegativeInt,
 });
 export type ApnsDeviceUnregisterResult = z.infer<typeof apnsDeviceUnregisterResultSchema>;
+
+export const apnsLiveActivityRegisterParamsSchema = z.object({
+  activityPushToken: apnsDeviceTokenSchema,
+  activityId: nonEmptyString.optional(),
+  environment: apnsEnvironmentSchema.optional(),
+  bundleId: nonEmptyString.optional(),
+});
+export type ApnsLiveActivityRegisterParams = z.infer<typeof apnsLiveActivityRegisterParamsSchema>;
+
+export const apnsLiveActivityRegisterResultSchema = z.object({
+  registered: z.boolean(),
+  apnsEnabled: z.boolean(),
+  deviceId: nonEmptyString,
+  activityPushToken: nonEmptyString,
+  activityId: nonEmptyString.optional(),
+  environment: apnsEnvironmentSchema,
+  bundleId: nonEmptyString.optional(),
+  updatedAt: isoTimestamp,
+});
+export type ApnsLiveActivityRegisterResult = z.infer<typeof apnsLiveActivityRegisterResultSchema>;
+
+export const apnsLiveActivityUnregisterParamsSchema = z.object({
+  activityPushToken: nonEmptyString.optional(),
+  activityId: nonEmptyString.optional(),
+});
+export type ApnsLiveActivityUnregisterParams = z.infer<
+  typeof apnsLiveActivityUnregisterParamsSchema
+>;
+
+export const apnsLiveActivityUnregisterResultSchema = z.object({
+  unregistered: z.boolean(),
+  removedCount: nonNegativeInt,
+});
+export type ApnsLiveActivityUnregisterResult = z.infer<
+  typeof apnsLiveActivityUnregisterResultSchema
+>;
+
+export const apnsActivityRowSchema = z.object({
+  rowKey: nonEmptyString,
+  kind: apnsActivityRowKindSchema,
+  machineId: nonEmptyString,
+  machineName: nonEmptyString.optional(),
+  projectId: nonEmptyString.optional(),
+  projectName: nonEmptyString.optional(),
+  sessionId: nonEmptyString.optional(),
+  approvalId: nonEmptyString.optional(),
+  title: nonEmptyString,
+  subtitle: nonEmptyString.optional(),
+  phase: apnsActivityPhaseSchema,
+  statusLabel: nonEmptyString,
+  updatedAt: isoTimestamp,
+  deepLink: nonEmptyString,
+});
+export type ApnsActivityRow = z.infer<typeof apnsActivityRowSchema>;
+
+export const apnsActivityAggregateStateSchema = z.object({
+  activeCount: nonNegativeInt,
+  updatedAt: isoTimestamp,
+  activities: z.array(apnsActivityRowSchema),
+});
+export type ApnsActivityAggregateState = z.infer<typeof apnsActivityAggregateStateSchema>;
+
+export const apnsActivitySnapshotResultSchema = z.object({
+  apnsEnabled: z.boolean(),
+  aggregate: apnsActivityAggregateStateSchema,
+  epochId: nonEmptyString,
+  hubSeq: nonNegativeInt,
+  fetchedAt: isoTimestamp,
+});
+export type ApnsActivitySnapshotResult = z.infer<typeof apnsActivitySnapshotResultSchema>;
+
+export const apnsTurnNotificationPayloadSchema = z.object({
+  action: z.literal("notify"),
+  eventKind: apnsTurnNotificationEventKindSchema,
+  sessionKind: apnsTurnNotificationSessionKindSchema,
+  machineId: nonEmptyString.optional(),
+  machineName: nonEmptyString.optional(),
+  projectId: nonEmptyString.optional(),
+  projectName: nonEmptyString.optional(),
+  sessionId: nonEmptyString,
+  turnId: nonEmptyString.optional(),
+  title: nonEmptyString,
+  body: nonEmptyString,
+  deepLink: nonEmptyString,
+  updatedAt: isoTimestamp,
+  timestamp: isoTimestamp,
+});
+export type ApnsTurnNotificationPayload = z.infer<typeof apnsTurnNotificationPayloadSchema>;
 
 export const apnsApprovalNotificationPayloadSchema = z.object({
   action: apnsPushActionSchema,

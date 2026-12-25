@@ -1263,4 +1263,224 @@ describe("HubStore (hub.db persistence, migrations, hubSeq, clientActionId, hash
 
     store.close();
   });
+
+  it("migrates v14 apns_device_tokens to v15, persists preferences/pushToStartToken/liveActivities, cleans up on revokeDevice, and builds sorted activity aggregate", () => {
+    const dbPath = join(makeTempDir("koto-hub-apns-v15-"), "hub.db");
+    const store = new HubStore({ dbPath });
+    expect(HUB_DB_SCHEMA_VERSION).toBeGreaterThanOrEqual(15);
+
+    const enrolled = store.consumeEnrollCode({
+      code: store.issueEnrollCode({ role: "client", issuedBy: "cli" }).code,
+      role: "client",
+      deviceName: "iPhone 17 Pro",
+      platform: "ios",
+      arch: "arm64",
+    });
+    const deviceId = enrolled.device.deviceId;
+
+    const deviceToken = "aa".repeat(32);
+    const pushToStartToken = "bb".repeat(32);
+    const activityPushToken = "cc".repeat(32);
+
+    const reg1 = store.registerApnsDeviceToken({
+      deviceId,
+      deviceToken,
+      environment: "sandbox",
+      bundleId: "dev.koto.ios",
+      pushToStartToken,
+      preferences: {
+        notificationsEnabled: true,
+        onlyWhenNeeded: true,
+        liveActivitiesEnabled: true,
+      },
+      nowMs: 1_700_000_000_000,
+    });
+    expect(reg1.pushToStartToken).toBe(pushToStartToken);
+    expect(reg1.preferences).toEqual({
+      notificationsEnabled: true,
+      onlyWhenNeeded: true,
+      liveActivitiesEnabled: true,
+    });
+
+    // Re-registering without pushToStartToken or preferences preserves stored values
+    const reg2 = store.registerApnsDeviceToken({
+      deviceId,
+      deviceToken,
+      environment: "sandbox",
+      bundleId: "dev.koto.ios",
+      appVersion: "1.1.0",
+      nowMs: 1_700_000_010_000,
+    });
+    expect(reg2.pushToStartToken).toBe(pushToStartToken);
+    expect(reg2.preferences?.onlyWhenNeeded).toBe(true);
+
+    // Live Activity token registration & retrieval
+    const la = store.registerApnsLiveActivity({
+      deviceId,
+      activityPushToken,
+      activityId: "act-1",
+      environment: "sandbox",
+      bundleId: "dev.koto.ios",
+      nowMs: 1_700_000_020_000,
+    });
+    expect(la.activityPushToken).toBe(activityPushToken);
+    expect(store.getApnsLiveActivity(deviceId)?.activityId).toBe("act-1");
+    expect(store.listActiveApnsLiveActivities()).toHaveLength(1);
+
+    // Revoking device cleans up both device tokens and live activities
+    expect(store.revokeDevice(deviceId)).toBe(true);
+    expect(store.listActiveApnsDeviceTokens(deviceId)).toHaveLength(0);
+    expect(store.getApnsLiveActivity(deviceId)).toBeUndefined();
+    expect(store.listActiveApnsLiveActivities()).toHaveLength(0);
+
+    // Activity snapshot priority ordering & settled exclusion
+    const baseMs = Date.parse("2026-12-25T08:00:00.000Z");
+    const baseIso = new Date(baseMs).toISOString();
+    const machine = {
+      machineId: "m-act",
+      name: "Mac Studio",
+      platform: "darwin",
+      arch: "arm64",
+      status: "online" as const,
+      epochId: "ep-1",
+      machineSeq: 1,
+      localCeiling: "approve-required" as const,
+      maxRuntimeMode: "auto-accept-edits" as const,
+      mindMaxRuntimeMode: "approval-required" as const,
+      allowRemoteTerminal: false,
+      startedAt: baseIso,
+    };
+    const project = {
+      projectId: "proj-1",
+      machineId: "m-act",
+      name: "Koto",
+      rootPath: "/Users/dev/Koto",
+      repoIdentity: "github.com/youranreus/Koto",
+      defaultBranch: "master",
+      authorizationLevel: "approve-required" as const,
+      createdAt: baseIso,
+      updatedAt: baseIso,
+    };
+    const makeSession = (
+      id: string,
+      title: string,
+      status: "running" | "failed" | "idle" | "settled",
+      offsetMs: number,
+    ) => ({
+      sessionId: id,
+      projectId: "proj-1",
+      machineId: "m-act",
+      harnessId: "codex" as const,
+      title,
+      cwd: "/Users/dev/Koto",
+      status,
+      runtimeMode: "approval-required" as const,
+      interactionMode: "default" as const,
+      origin: "user" as const,
+      capabilities: {
+        resumeSession: true,
+        loadSession: true,
+        listSessions: true,
+        cancelTurn: true,
+        steerTurn: true,
+        requestPermission: true,
+        thinkingStream: true,
+        planStream: true,
+        diffStream: true,
+        imageInput: true,
+        embeddedContext: true,
+        rewindCheckpoint: false,
+      },
+      sessionSeq: 1,
+      queuedTurnCount: 0,
+      pendingRuntimeRequestCount: 0,
+      harnessLoaded: true,
+      createdAt: baseIso,
+      updatedAt: new Date(baseMs + offsetMs).toISOString(),
+      lastActivityAt: new Date(baseMs + offsetMs).toISOString(),
+    });
+
+    store.applyMachineSyncHello(
+      {
+        machine,
+        epochId: "ep-1",
+        machineSeq: 1,
+        projects: [project],
+        sessions: [
+          makeSession("s-running", "运行会话", "running", 1_000),
+          makeSession("s-failed", "失败会话", "failed", 2_000),
+          makeSession("s-settled", "已归档完成", "settled", 3_000),
+        ],
+      },
+      baseMs + 5_000,
+    );
+
+    const aggregate = store.buildApnsActivityAggregateState(baseMs + 10_000);
+    expect(aggregate.activeCount).toBe(1);
+    // Priority: failed (1) before running (2); settled excluded
+    expect(aggregate.activities.map((r) => [r.sessionId, r.phase, r.statusLabel])).toEqual([
+      ["s-failed", "failed", "失败"],
+      ["s-running", "running", "运行中"],
+    ]);
+
+    store.close();
+  });
+
+  it("upgrades an existing v14 database with apns_device_tokens rows to v15 preserving tokens with default notification preferences", () => {
+    const dbPath = join(makeTempDir("koto-hub-v14-upgrade-"), "hub.db");
+    const initial = new HubStore({ dbPath });
+    const client = initial.consumeEnrollCode({
+      code: initial.issueEnrollCode({ role: "client", issuedBy: "cli" }).code,
+      role: "client",
+      deviceName: "Legacy iPhone",
+      platform: "ios",
+      arch: "arm64",
+    });
+    initial.close();
+
+    // Downgrade schema to simulate a pre-v15 database with a legacy apns_device_tokens row
+    const raw = new DatabaseSync(dbPath);
+    raw.exec(`
+      DROP TABLE IF EXISTS apns_live_activities;
+      DROP TABLE IF EXISTS session_activity_states;
+      DROP TABLE IF EXISTS apns_device_tokens;
+      CREATE TABLE apns_device_tokens (
+        device_token TEXT PRIMARY KEY,
+        device_id TEXT NOT NULL,
+        environment TEXT NOT NULL,
+        bundle_id TEXT,
+        app_version TEXT,
+        registered_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO apns_device_tokens (
+        device_token, device_id, environment, bundle_id, app_version, registered_at, updated_at
+      ) VALUES (
+        '${"ef".repeat(32)}',
+        '${client.device.deviceId}',
+        'sandbox',
+        'dev.koto.ios',
+        '1.0.2',
+        '2026-12-20T00:00:00.000Z',
+        '2026-12-20T00:00:00.000Z'
+      );
+      PRAGMA user_version = 14;
+    `);
+    raw.close();
+
+    const upgraded = new HubStore({ dbPath });
+    try {
+      const tokens = upgraded.listActiveApnsDeviceTokens(client.device.deviceId);
+      expect(tokens).toHaveLength(1);
+      expect(tokens[0]?.deviceToken).toBe("ef".repeat(32));
+      expect(tokens[0]?.pushToStartToken).toBeUndefined();
+      expect(tokens[0]?.preferences).toEqual({
+        notificationsEnabled: true,
+        onlyWhenNeeded: false,
+        liveActivitiesEnabled: true,
+      });
+    } finally {
+      upgraded.close();
+    }
+  });
 });
