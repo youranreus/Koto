@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Koto · 奶油笑脸动效</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f3ef;color:#222320;font:14px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+main{max-width:1140px;margin:auto;padding:34px 28px}
+header,.bar,nav,.actions,footer,.line,.head,.pill,.caption,.label{display:flex;align-items:center}
+header,.bar,footer,.pill,.caption{justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{border-bottom:1px solid #deddd8;padding-bottom:20px}
+.label{gap:10px;font-weight:650;font-size:18px}
+.logo{background:black;border-radius:11px;display:grid;place-items:center;width:36px;height:36px}
+.logo svg{width:29px}
+small,footer{font-size:12px;color:#6b6c69}
+button,a{border:0;cursor:pointer;color:inherit;text-decoration:none;background:none;font:inherit;padding:9px 14px;border-radius:10px}
+button:focus-visible,a:focus-visible{outline:3px solid #679ded}
+button:hover,a:hover{background:#e8e7e2}
+.bar{margin:22px 0 18px}
+h1{font-size:25px;margin:0;letter-spacing:-.6px}
+nav{background:#e6e5e0;padding:4px;border-radius:13px}
+nav [aria-pressed=true]{background:white;box-shadow:0 1px 4px #0001;font-weight:600}
+.hero{display:grid;grid-template-columns:44% 56%;border-radius:26px;overflow:hidden;background:#101112}
+.detail{padding:26px 30px;color:white;display:flex;flex-direction:column;align-items:flex-start}
+.caption{width:100%;color:#aaaeb3;font-size:12px}
+#big{width:136px;height:136px;align-self:center;margin:8px 0 18px}
+svg{display:block;width:100%}
+h2{margin:0;font-size:21px}
+p{margin:8px 0 0;line-height:1.7;color:#babbbf;font-size:13px}
+.actions{gap:8px;margin-top:auto;padding-top:22px}
+.actions button{background:#fff1d6;color:#201f1b;font-weight:600}
+.actions a{color:#efefef;border:1px solid #494a4d}
+.actions a:hover{background:#292a2d}
+.stage{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:20px;background:radial-gradient(ellipse at 90% 120%,#9fbbd2,transparent 65%),radial-gradient(ellipse at 0 0,#aac0df,transparent 80%),linear-gradient(130deg,#deebf9,#ffe7cb);padding:28px 0}
+.pill,.island{color:white;background:black;box-shadow:0 8px 18px #17213828}
+.pill{height:37px;border-radius:30px;padding:0 12px;gap:111px;font-size:11px;font-weight:600;flex-wrap:nowrap}
+.pill svg{width:18px}
+.island{width:368px;max-width:96%;border-radius:46px;padding:0 26px 22px}
+.head{height:49px;gap:7px;font-weight:650;font-size:13px}
+.head svg{width:21px}
+.line{gap:7px;white-space:nowrap;height:18px;font-size:13px}
+.line+.line{margin-top:10px}
+.line strong{font-weight:550;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.line span{font-size:11px;color:#a3a3a8}
+.line b{margin-left:auto;padding-left:8px;font-size:12px}
+.stage small{color:#425469}
+#choices{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
+#choices button{background:white;border-radius:17px;text-align:left;display:flex;align-items:center;gap:13px;padding:13px;border:2px solid transparent}
+#choices button:hover{border-color:#c0bfb9}
+#choices [aria-pressed=true]{border-color:#222;background:#fffbf2}
+#choices small{display:block;margin-top:4px}
+.tile{display:grid;place-items:center;width:49px;height:49px;background:#000;border-radius:15px;flex:none}
+.tile svg{width:36px}
+footer{line-height:1.8}
+footer a{padding:0;text-decoration:underline;text-underline-offset:4px}
+@media(max-width:920px){#choices{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:760px){main{padding:16px 12px}.hero{grid-template-columns:1fr}.detail{padding:16px 19px}#big{width:80px;height:80px;margin:0 0 6px}.stage{gap:12px;padding:18px 0}.actions{padding-top:12px}#choices{gap:7px;margin:10px 0}#choices button{padding:8px;gap:8px;font-size:13px}.tile{width:37px;height:37px;border-radius:10px}.tile svg{width:28px}.bar{margin:14px 0}header{padding-bottom:10px}h1{font-size:20px}nav button{padding:7px 11px}header small{display:none}}
+</style>
+<main>
+<header><div class="label"><span class="logo"></span>Koto　/　奶油笑脸</div><small>灵动岛　·　第三版留白布局</small></header>
+<div class="bar"><h1>机器人表情预览</h1><nav aria-label="播放方式"><button>切换时播放</button><button>网页循环</button><button>静态</button></nav></div>
+<div class="hero">
+<section class="detail"><div class="caption"><span id="number"></span><span id="time"></span></div><div id="big"></div><h2 id="name"></h2><p id="desc"></p><div class="actions"><button id="replay">重播一次</button><a id="save">下载 SVG</a></div></section>
+<div class="stage"><small>缩小态　18 pt</small><div class="pill"></div><small>展开态　21 pt</small><div class="island"></div></div>
+</div>
+<div id="choices" aria-label="选择表情"></div>
+<footer><span>选择表情即可预览，支持键盘左右键。网页循环仅供对比。真机动画最长 2 秒，常亮显示时保持静态。</span><a href="https://developer.apple.com/documentation/widgetkit/animating-data-updates-in-widgets-and-live-activities">Apple 动画说明</a></footer>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const cream='M2 14Q2 5 11 4Q16 3.4 21 4Q30 5 30 14V19Q30 28 21 28H11Q2 28 2 19Z';
+const blue='#64adff',gold='#ffc65a',green='#44d58b';
+const states=[
+ ['连接中','睁眼',blue,650,'短短的眼睛慢慢睁开，表示刚刚接到任务。','wake'],
+ ['进行中','眨眼',blue,850,'保持原来的笑脸，轻轻眨一次眼，随后恢复微笑。','blink'],
+ ['进行中','思考',blue,1350,'视线斜向上看，停一下再眨眼，最后保持思考的表情。','think'],
+ ['待审批','提醒',gold,800,'眼睛睁大，头部轻抬一下，提醒你查看请求。','alert'],
+ ['等待回复','侧头',gold,950,'微微歪头，嘴巴变成小圆圈，像在等你接话。','ask'],
+ ['已完成','笑弯眼',green,750,'双眼笑成弧线，轻轻点头一次，保持开心的表情。','happy'],
+ ['执行失败','皱眉','#ff817b',620,'眉毛向中间收拢，轻轻摇头一次，不持续闪烁。','sad'],
+ ['状态过期','休眠','#b0b0ba',900,'眼睛缓缓合上，脸色变暗，表示暂时没有新状态。','sleep']
+];
+const motion={
+ wake:'0%{transform:scaleY(.12)}65%{transform:scaleY(1.16)}',
+ blink:'0%,25%,66%,100%{transform:scaleY(1)}42%,49%{transform:scaleY(.1)}',
+ think:'0%{transform:translate(-2px,2px)}30%,64%,89%{transform:scaleY(1)}75%,78%{transform:scaleY(.1)}',
+ alert:'0%,100%{transform:translateY(0)}35%{transform:translateY(-2px)}65%{transform:translateY(.5px)}',
+ ask:'0%{transform:rotate(-9deg)}60%{transform:rotate(4deg)}',
+ happy:'0%,100%{transform:translateY(0)}35%{transform:translateY(2px)}65%{transform:translateY(-1px)}',
+ sad:'0%,100%{transform:translateX(0)}25%{transform:translateX(-1.6px)}60%{transform:translateX(1.6px)}',
+ sleep:'0%{transform:scaleY(3)}100%{transform:scaleY(1)}'
+};
+function mark(i,mode=2){
+ const [status,name,,ms,,type]=states[i];
+ const path=(d,w)=>'<path d="'+d+'" stroke-width="'+w+'"/>';
+ let eyes=path('M10 13v5m12-5v5',3.4),mouth=path('M13.5 20Q16 23 18.5 20',1.8);
+ if(type==='think'){eyes=path('M12 11v5m12-5v5',3.4);mouth=path('M15 21h3.5',1.9)}
+ if(type==='happy'){eyes=path('M6.8 16Q10 10 13 16M19 16Q22 10 25.2 16',2.5);mouth=path('M13 20Q16 24 19 20',2)}
+ if(type==='alert'){eyes=path('M10 11.5v6m12-6v6',4);mouth=path('M15 21h2',2)}
+ if(type==='ask')mouth='<circle cx="16" cy="21" r="1.65" stroke-width="1.5"/>';
+ if(type==='sad'){eyes=path('M10 14v3m12-3v3',3)+path('M7.5 11l4-2m9 0 4 2',1.7);mouth=path('M13 22q3-4 6 0',1.9)}
+ if(type==='sleep'){eyes=path('M7 16h5m8 0h5',2.5);mouth=path('M15 21h2',1.6)}
+ const animateEyes=['wake','blink','think','sleep'].includes(type);
+ const attr=mode===2?'':' class="koto-'+type+'"';
+ const duration=mode===1?ms+2200:ms;
+ const frames=motion[type].replace(/([\d.]+)%/g,(_,n)=>Number(n)*ms/duration+'%');
+ const css=mode===2?'':'<style>@media(prefers-reduced-motion:no-preference){.koto-'+type+'{transform-box:fill-box;transform-origin:center;animation:koto-'+type+' '+duration+'ms ease-in-out '+(mode===1?'infinite':'1')+'}}@keyframes koto-'+type+'{'+frames+(100*ms/duration)+'%{transform:none}100%{transform:none}}</style>';
+ return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="'+status+' '+name+'">'+css+
+ '<g transform="rotate('+(type==='ask'?9:0)+' 16 16)"><g'+(animateEyes?'':attr)+'><path d="'+cream+'" fill="'+(type==='sleep'?'#b9b4a9':'#fff1d6')+'"/><g fill="none" stroke="#191a20" stroke-linecap="round"><g'+(animateEyes?attr:'')+'>'+eyes+'</g>'+mouth+'</g></g></g></svg>';
+}
+let index=2,mode=matchMedia('(prefers-reduced-motion: reduce)').matches?2:0;
+const buttons=[...document.querySelectorAll('nav button')];
+$('.logo').innerHTML=mark(1);
+$('#choices').innerHTML=states.map(([status,name],i)=>'<button><span class="tile">'+mark(i)+'</span><span><strong>'+status+'</strong><small>0'+(i+1)+'　'+name+'</small></span></button>').join('');
+const choices=[...document.querySelectorAll('#choices button')];
+function render(){
+ const [status,name,color,ms,desc]=states[index],icon=mark(index,mode);
+ buttons.forEach((b,i)=>b.setAttribute('aria-pressed',mode===i));
+ choices.forEach((b,i)=>b.setAttribute('aria-pressed',index===i));
+ $('#number').textContent='0'+(index+1)+'　/　08';
+ $('#time').textContent=mode===2?'静态表情':ms/1000+' 秒';
+ $('#big').innerHTML=icon;
+ $('#name').textContent=status+' · '+name;
+ $('#desc').textContent=desc;
+ $('#save').href='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(icon);
+ $('#save').download='Koto-'+states[index][5]+'.svg';
+ $('.pill').innerHTML=icon+'<span style="color:'+color+'">'+status+'</span>';
+ const line=(title,label,tint)=>'<div class="line"><strong>'+title+'</strong><span>Koto</span><b style="color:'+tint+'">'+label+'</b></div>';
+ $('.island').innerHTML='<div class="head">'+icon+'</div>'+line('优化灵动岛的状态显示',status,color)+line('配置 iOS 推送与灵动岛环境变量','已完成',green);
+}
+choices.forEach((b,i)=>b.onclick=()=>{index=i;render()});
+buttons.forEach((b,i)=>b.onclick=()=>{mode=i;render()});
+$('#replay').onclick=()=>{mode=0;render()};
+document.onkeydown=e=>{if(['ArrowRight','ArrowLeft'].includes(e.key)){index=(index+(e.key==='ArrowRight'?1:7))%8;render()}};
+render();
+</script>
+</html>

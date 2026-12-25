@@ -998,16 +998,6 @@ public final class ApnsNotificationCoordinator {
             return
         }
 
-        let activeIds = liveActivityController.activeActivityIds()
-        if let existingId = activeIds.first {
-            activeLiveActivityId = existingId
-            if let token = liveActivityController.pushToken(for: existingId) {
-                activeLiveActivityPushTokenHex = token
-                await registerActivityPushTokenWithHub(activityId: existingId, hexToken: token)
-            }
-            return
-        }
-
         let nowIso = ISO8601DateFormatter().string(from: Date())
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedProject = projectName?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1036,16 +1026,40 @@ public final class ApnsNotificationCoordinator {
             updatedAt: nowIso,
             deepLink: "koto://session/\(encodedSessionId)"
         )
+        let existingId = liveActivityController.activeActivityIds().first
+        let previous = existingId.flatMap { liveActivityController.currentProps(for: $0) }
+            .flatMap(KotoLiveActivityPresentationModel.decodeProps)
+        let rows = previous?.activities ?? []
+        let sameSession = rows.first { $0.sessionId == sessionId }
+        let alreadyActive = sameSession.map {
+            [.running, .starting, .waitingForApproval, .waitingForInput].contains($0.phase)
+        } ?? false
+        // Keep attention and running rows intact when steering or queueing another prompt.
+        let merged = alreadyActive ? rows : [row] + rows.filter { $0.sessionId != sessionId }
         let aggregate = KotoApnsActivityAggregateState(
-            activeCount: 1,
+            activeCount: (previous?.activeCount ?? 0) + (alreadyActive ? 0 : 1),
             updatedAt: nowIso,
-            activities: [row]
+            activities: Array(merged.prefix(KotoLiveActivityDefaults.maxBannerRows))
         )
         guard let propsJson = KotoLiveActivityPresentationModel.encodeProps(aggregate) else {
             return
         }
 
         let staleDate = Date().addingTimeInterval(KotoLiveActivityDefaults.runningStaleIntervalSeconds)
+        if let existingId {
+            if !alreadyActive {
+                await liveActivityController.updateActivity(
+                    activityId: existingId, propsJson: propsJson, staleDate: staleDate
+                )
+            }
+            activeLiveActivityId = existingId
+            if let token = liveActivityController.pushToken(for: existingId) {
+                activeLiveActivityPushTokenHex = token
+                await registerActivityPushTokenWithHub(activityId: existingId, hexToken: token)
+            }
+            return
+        }
+
         if let startedId = await liveActivityController.startActivity(
             propsJson: propsJson,
             staleDate: staleDate

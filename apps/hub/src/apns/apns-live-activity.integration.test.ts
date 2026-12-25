@@ -495,7 +495,8 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
       projectId: proj.projectId,
       sessionId: "sess-2",
       title: "补充集成测试",
-      status: "running",
+      // The turn event can reach Hub before the running session snapshot.
+      status: "idle",
       nowIso: sess2Iso,
     });
     await machineWs.mux.request("hub.machine.sync.push", {
@@ -1194,6 +1195,10 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
     await daemon.getApnsService()?.flushPending();
     const countAfterStart = mock.pushes.length;
     expect(countAfterStart).toBe(2); // 1 replay + 1 activeCount change
+
+    const started = requireDefined(mock.pushes.at(-1), "started");
+    expect(started.apnsPriority).toBe("10");
+    expect(started.body.aps.alert).toBeUndefined();
 
     // T=+5s: routine title update while still running (same activeCount, same phase) -> THROTTLED!
     clockMs += 5_000;

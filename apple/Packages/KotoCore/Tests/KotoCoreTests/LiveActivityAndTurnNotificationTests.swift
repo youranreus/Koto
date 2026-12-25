@@ -98,7 +98,7 @@ struct LiveActivityAndTurnNotificationTests {
         #expect(model.activeCount == 4)
         #expect(model.headerSummary == "1 项待处理")
         #expect(model.mediumBannerSummary == "4 个会话运行中 · 1 项待处理")
-        #expect(model.expandedLeadingTerminalLabel == "失败")
+        #expect(model.hasFailed)
         #expect(model.minimalIcon == .approval)
         #expect(model.compactTrailing == .label("等待审批", tone: .attention))
         #expect(model.deepLink == "koto://approvals/dispatch_proposal/dp-1")
@@ -224,7 +224,6 @@ struct LiveActivityAndTurnNotificationTests {
         #expect(malformed.headerSummary == "会话已完成")
         #expect(malformed.mediumBannerSummary == "会话已完成")
         #expect(malformed.expandedStatusSummary == "会话已完成")
-        #expect(malformed.expandedLeadingTerminalLabel == "已完成")
         #expect(malformed.minimalIcon == .completed)
         #expect(malformed.compactTrailing == .label("已完成", tone: .completed))
         #expect(malformed.deepLinkURL == URL(string: "koto://sessions"))
@@ -232,7 +231,7 @@ struct LiveActivityAndTurnNotificationTests {
         let emptyStale = KotoLiveActivityPresentationModel(propsJSON: "", isStale: true)
         #expect(emptyStale.headerSummary == "状态已过期")
         #expect(emptyStale.mediumBannerSummary == "状态已过期")
-        #expect(emptyStale.expandedLeadingTerminalLabel == "状态过期")
+        #expect(emptyStale.expandedStatusSummary == "状态已过期")
         #expect(emptyStale.minimalIcon == .stale)
         #expect(emptyStale.compactTrailing == .label("状态过期", tone: .stale))
     }
@@ -913,6 +912,13 @@ struct LiveActivityAndTurnNotificationTests {
         )
         #expect(liveController.startedProps.count == 1)
 
+        let update = try #require(liveController.updatedProps.last)
+        #expect(update.0 == "act-local-1")
+        let current = KotoLiveActivityPresentationModel(propsJSON: update.1)
+        #expect(current.activeCount == 2)
+        #expect(current.rows.contains { $0.title == "编写单测" })
+        #expect(current.rows.contains { $0.title == "续写会话" && $0.phase == .starting })
+
         // 3. When no activity is active, armLiveActivityForLocalWork starts a local fallback immediately (with "会话" fallback title when empty)
         await liveController.endAllActivities()
         await coordinator.armLiveActivityForLocalWork(
@@ -1353,6 +1359,7 @@ private final class SpyLiveActivityController: LiveActivityControlling, @uncheck
         self._nextStartedPushToken = nextStartedPushToken
     }
 
+    var updatedProps: [(String, String)] { lock.withLock { _updatedProps } }
     var startedProps: [String] { lock.withLock { _startedProps } }
     var endAllCount: Int { lock.withLock { _endAllCount } }
     var dismissEndedCount: Int { lock.withLock { _dismissEndedCount } }
@@ -1387,6 +1394,10 @@ private final class SpyLiveActivityController: LiveActivityControlling, @uncheck
 
     func activeActivityIds() -> [String] {
         lock.withLock { _activeIds }
+    }
+
+    func currentProps(for activityId: String) -> String? {
+        lock.withLock { _updatedProps.last?.1 ?? _startedProps.last }
     }
 
     func pushToken(for activityId: String) -> String? {

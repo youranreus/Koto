@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Koto · 灵动岛标志选型</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f5f3;color:#1d2024;font:14px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+main{width:min(1380px,94%);margin:32px auto}
+header,.tools,.group,.info,.badge,.pill,.head,.line,footer,.actions{display:flex;align-items:center}
+header,.tools,footer,.actions{justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{border-bottom:1px solid #dedfdf;padding-bottom:21px}
+h1{font-size:23px;margin:0;letter-spacing:-.7px;display:flex;align-items:center;gap:12px}
+h1 img{width:34px}
+small,footer{color:#696d75;font-size:12px}
+.tools{margin:20px 0}
+.group{gap:6px;flex-wrap:wrap}
+button,a{border:0;background:none;color:inherit;cursor:pointer;font:inherit;text-decoration:none;border-radius:10px;padding:9px 15px}
+button[aria-pressed=true],.actions a{background:#202225;color:white}
+button:hover:not([aria-pressed=true]){background:#e7e8ea}
+#original{border:1px solid #cdd0d4}
+#grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+article{overflow:hidden;border-radius:22px;background:#fff;box-shadow:0 1px 4px #1722330a,0 0 0 1px #1926400a;cursor:zoom-in}
+article:hover{box-shadow:0 0 0 2px #7e91ab}
+.info{padding:15px 18px;gap:13px}
+.badge{background:#000;border-radius:15px;width:54px;height:54px;justify-content:center;flex:none}
+.badge svg,.badge img{width:39px}
+h2{font-size:16px;margin:0 0 4px;font-weight:650}
+h2 b{padding-right:9px;font:600 14px ui-monospace,monospace;color:#707580}
+.stage{display:grid;justify-items:center;gap:20px;padding:21px 0 26px;background:radial-gradient(ellipse at 105% 120%,#96aaca,transparent 62%),radial-gradient(ellipse at -10% 0,#abbfdc,transparent 75%),linear-gradient(150deg,#d7e2f3,#eee4d9)}
+.pill,.island{background:#000;color:white;box-shadow:0 7px 14px #17213825}
+.pill{height:37px;border-radius:24px;justify-content:space-between;padding:0 12px;gap:111px;font-weight:600;font-size:11px}
+.pill svg,.pill img{width:18px}
+.island{width:368px;border-radius:46px;padding:0 26px 22px;overflow:hidden}
+.head{height:49px;gap:7px;font:650 13px -apple-system,BlinkMacSystemFont,sans-serif}
+.head svg,.head img{width:21px}
+.line{height:18px;gap:7px;white-space:nowrap;font-size:13px}
+.line+.line{margin-top:10px}
+.line strong{font-weight:550;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.line span{color:#a3a3a8;font-size:11px}
+.line b{margin-left:auto;padding-left:8px;flex:none;font-size:12px;font-weight:600}
+.run{color:#64adff}.done{color:#44d58b}.wait{color:#ffc65a}
+footer{margin-top:22px;line-height:1.7}
+dialog{border:none;border-radius:25px;padding:0;width:min(480px,94vw);color:inherit}
+dialog::backdrop{background:#10162180;backdrop-filter:blur(7px)}
+dialog .badge{width:88px;height:88px;border-radius:23px}
+dialog .badge svg,dialog .badge img{width:68px}
+.actions{padding:14px;gap:5px;font-size:13px}
+.actions button{padding:9px}
+@media(max-width:1190px){#grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:790px){#grid{grid-template-columns:1fr}main{max-width:500px;margin:22px auto}.tools{margin:14px 0;gap:9px}.tools button{padding:8px 10px;font-size:13px}h1{font-size:20px}header{gap:8px}#original{margin-left:auto}.stage{gap:16px}.info{padding:13px}}
+</style>
+<main>
+<header><h1><img alt="" src="../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/onboarding-mascot.png">Koto　灵动岛标志</h1><small>第三版布局　 /　 缩小 18 pt　 ·　 展开 21 pt</small></header>
+<div class="tools"><div class="group"><button>双会话</button><button>待审批</button><button>已完成</button><button>长标题</button></div><button id="original" aria-pressed="false">对照原图标</button></div>
+<div id="grid"></div>
+<footer>点击任一方案放大或下载 SVG。每组上方为缩小态，下方为展开态。<span>浏览器模拟，实际间距以真机为准。</span></footer>
+</main>
+<dialog><div id="focus"></div><div class="actions"><button id="prev">上一款</button><button id="next">下一款</button><a id="save">下载 SVG</a><button id="close">关闭</button></div></dialog>
+<script>
+const $=s=>document.querySelector(s);
+const original=$('header img').getAttribute('src');
+const face='M2 14Q2 5 11 4Q16 3.4 21 4Q30 5 30 14V19Q30 28 21 28H11Q2 28 2 19Z';
+const eyes='<path d="M10 13v5m12-5v5" stroke-width="3.4" stroke-linecap="round"/>';
+const smile='<path d="M13.5 20Q16 23 18.5 20" fill="none" stroke-width="1.8" stroke-linecap="round"/>';
+const marks=[
+ ['奶油笑脸','保留原来的笑容，去掉黑色外壳。','<path fill="#fff1d6" d="'+face+'"/><g stroke="#191a20">'+eyes+smile+'</g>'],
+ ['白线面罩','用黑底做面屏，白线勾出轮廓。','<rect x="2" y="5" width="28" height="22" rx="9" stroke="#fff" stroke-width="2.6"/><g stroke="#fff">'+eyes+'</g>'],
+ ['蓝光双眸','只留下发光的眼睛和微笑。','<g stroke="#80dfff" stroke-linecap="round"><path d="M6 9v9m20-9v9" stroke-width="5.6"/><path d="M12 21q4 5 8 0" stroke-width="2.8"/></g>'],
+ ['耳机助手','一圈耳机，配上暖黄色的眼睛。','<path d="M4 18v-2a12 12 0 0 1 24 0v2" stroke="#fff1d6" stroke-width="3"/><g fill="#fff1d6"><rect x="1" y="15" width="6" height="11" rx="3"/><rect x="25" y="15" width="6" height="11" rx="3"/></g><path d="M12 14v5m8-5v5" stroke="#ffd381" stroke-linecap="round" stroke-width="3.5"/>'],
+ ['像素伙伴','方块触角和短脚，复古小机器人。','<path fill="#c6b2ff" fill-rule="evenodd" d="M7 3h4v4h10V3h4v4h-4v4h6v4h4v9h-5v-5h-2v6h-4v4h-4v-4h-4v4H8v-4H6v-6H5v5H1v-9h4v-4h6V7H7zM10 14v6h4v-6zm8 0v6h4v-6z"/>'],
+ ['薄荷气泡','让对话气泡变成机器人的脸。','<path fill="#98f1ce" d="M1 14Q1 4 12 4h8q11 0 11 10v2q0 10-11 10h-6l-7 4v-5q-6-2-6-9z"/><path d="M11 12v6m10-6v6" stroke="#082b26" stroke-width="3.8" stroke-linecap="round"/>']
+];
+const svg=i=>'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">'+marks[i][2]+'</svg>';
+const labels={run:'进行中',wait:'待审批',done:'已完成'};
+const first=['Greeting and conversation start','run'];
+const last=['配置 iOS 推送与灵动岛环境变量','done'];
+const scenes=[[first,last],[['确认部署权限','wait'],first,last],[[first[0],'done'],last],[['优化多设备同步时的灵动岛状态更新与通知展示','run'],last]];
+let scene=0,selected=0,compare=false;
+function card(i,old){
+ const [name,note]=marks[i],letter='ABCDEF'[i];
+ const icon=old?'<img src="'+original+'" alt="">':svg(i);
+ const rows=scenes[scene],status=rows[0][1];
+ return '<div class="info"><div class="badge">'+svg(i)+'</div><div><h2><b>'+letter+'</b>'+name+'</h2><small>'+note+'</small></div></div>'+
+ '<div class="stage"><div class="pill">'+icon+'<span class="'+status+'">'+labels[status]+'</span></div>'+
+ '<div class="island"><div class="head">'+icon+'</div>'+
+ rows.map(([title,state])=>'<div class="line"><strong>'+title+'</strong><span>Koto</span><b class="'+state+'">'+labels[state]+'</b></div>').join('')+'</div></div>';
+}
+function fit(){
+ document.querySelectorAll('.island').forEach(el=>{
+  el.style.zoom=Math.min(1,(el.parentNode.clientWidth-20)/368);
+  el.querySelectorAll('.line').forEach(line=>{
+   const title=line.firstChild;title.nextSibling.hidden=false;
+   title.nextSibling.hidden=title.scrollWidth>title.clientWidth+1;
+  });
+ });
+}
+const dialog=$('dialog');
+function focusMark(i){
+ selected=(i+marks.length)%marks.length;
+ $('#focus').innerHTML=card(selected,false);
+ $('#save').href='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg(selected));
+ $('#save').download='Koto-'+ 'ABCDEF'[selected]+'.svg';
+ if(!dialog.open)dialog.showModal();
+ fit();
+}
+function render(){
+ document.querySelectorAll('.group button').forEach((b,i)=>b.setAttribute('aria-pressed',i===scene));
+ $('#original').setAttribute('aria-pressed',compare);
+ $('#original').textContent=compare?'返回新图标':'对照原图标';
+ $('#grid').innerHTML=marks.map((m,i)=>'<article tabindex="0" role="button" aria-label="放大'+m[0]+'">'+card(i,compare)+'</article>').join('');
+ document.querySelectorAll('article').forEach((a,i)=>{
+  a.onclick=()=>focusMark(i);
+  a.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();focusMark(i)}};
+ });
+ fit();
+}
+document.querySelectorAll('.group button').forEach((b,i)=>b.onclick=()=>{scene=i;render()});
+$('#original').onclick=()=>{compare=!compare;render()};
+$('#prev').onclick=()=>focusMark(selected-1);
+$('#next').onclick=()=>focusMark(selected+1);
+$('#close').onclick=()=>dialog.close();
+dialog.onkeydown=e=>{if(e.key==='ArrowRight')focusMark(selected+1);if(e.key==='ArrowLeft')focusMark(selected-1)};
+window.onresize=fit;render();
+</script>
+</html>

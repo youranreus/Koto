@@ -25,24 +25,19 @@ struct KotoAgentActivityLiveActivity: Widget {
             )
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    KotoLiveActivityExpandedLeadingView(model: model)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    KotoLiveActivityExpandedTrailingView(model: model)
+                    KotoLiveActivityBrandMark(model: model, size: 21)
+                        .padding(.leading, KotoDesignTokens.Spacing.sm)
+                        .padding(.vertical, KotoDesignTokens.Spacing.xxs)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     KotoLiveActivityExpandedBottomView(model: model)
                 }
             } compactLeading: {
-                KotoLiveActivityBrandMark(
-                    tone: model.leadingTone,
-                    size: KotoDesignTokens.Icon.Size.sm,
-                    usesFullColor: true
-                )
+                KotoLiveActivityBrandMark(model: model, size: 18)
             } compactTrailing: {
                 KotoLiveActivityCompactTrailingView(model: model)
             } minimal: {
-                KotoLiveActivityMinimalView(model: model)
+                KotoLiveActivityBrandMark(model: model, size: 18)
             }
             .widgetURL(model.deepLinkURL)
             .keylineTint(KotoLiveActivityVisuals.toneTextColor(for: model.leadingTone))
@@ -99,11 +94,7 @@ private struct KotoLiveActivityLockScreenView: View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.sm) {
             ZStack {
                 HStack {
-                    KotoLiveActivityBrandMark(
-                        tone: model.leadingTone,
-                        size: KotoDesignTokens.Icon.Size.base,
-                        usesFullColor: usesFullColor
-                    )
+                    KotoLiveActivityBrandMark(model: model, size: 21)
                     Spacer()
                 }
 
@@ -142,11 +133,7 @@ private struct KotoLiveActivityLockScreenView: View {
     private var smallBanner: some View {
         VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
             HStack(spacing: KotoDesignTokens.Spacing.xs) {
-                KotoLiveActivityBrandMark(
-                    tone: model.leadingTone,
-                    size: KotoDesignTokens.Icon.Size.xs,
-                    usesFullColor: usesFullColor
-                )
+                KotoLiveActivityBrandMark(model: model, size: 16)
                 Text(model.headerSummary)
                     .font(.caption.weight(.semibold))
                     .monospacedDigit()
@@ -188,93 +175,52 @@ private struct KotoLiveActivityLockScreenView: View {
 
 // MARK: - Dynamic Island Regions
 
-private struct KotoLiveActivityExpandedLeadingView: View {
-    let model: KotoLiveActivityPresentationModel
-
-    var body: some View {
-        HStack(spacing: KotoDesignTokens.Spacing.xs) {
-            KotoLiveActivityBrandMark(
-                tone: model.leadingTone,
-                size: KotoDesignTokens.Icon.Size.base,
-                usesFullColor: true
-            )
-
-            if model.activeCount > 0 {
-                Text("\(model.activeCount)")
-                    .font(.headline.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
-            } else {
-                Text(model.expandedLeadingTerminalLabel)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(KotoLiveActivityVisuals.toneTextColor(for: model.leadingTone))
-                    .lineLimit(1)
-            }
-        }
-    }
-}
-
-private struct KotoLiveActivityExpandedTrailingView: View {
-    let model: KotoLiveActivityPresentationModel
-
-    var body: some View {
-        if model.attentionCount > 0 {
-            HStack(spacing: KotoDesignTokens.Spacing.xxs) {
-                KotoIcon(
-                    .shieldAlert,
-                    size: KotoDesignTokens.Icon.Size.xs,
-                    color: KotoDesignTokens.Colors.statusAttentionText,
-                    motion: .none
-                )
-                Text("\(model.attentionCount) 项待处理")
-                    .font(.caption.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(KotoDesignTokens.Colors.statusAttentionText)
-                    .lineLimit(1)
-            }
-        } else if model.activeCount > 0 {
-            Text("运行中")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(KotoDesignTokens.Colors.accentText)
-                .lineLimit(1)
-        } else {
-            EmptyView()
-        }
-    }
-}
-
 private struct KotoLiveActivityExpandedBottomView: View {
     let model: KotoLiveActivityPresentationModel
 
     var body: some View {
-        if model.expandedRows.isEmpty {
-            HStack {
-                Spacer()
+        VStack(alignment: .leading, spacing: 10) {
+            if model.expandedRows.isEmpty {
                 Text(model.expandedStatusSummary)
                     .font(.footnote.weight(.medium))
-                    .monospacedDigit()
                     .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                    .lineLimit(1)
-                Spacer()
             }
-            .padding(.top, KotoDesignTokens.Spacing.xxs)
-        } else {
-            VStack(alignment: .leading, spacing: KotoDesignTokens.Spacing.xs) {
-                ForEach(model.expandedRows) { row in
-                    KotoLiveActivityRowLink(row: row) {
-                        KotoLiveActivityRowView(
-                            row: row,
-                            primaryTextColor: KotoDesignTokens.Colors.textPrimary,
-                            secondaryTextColor: KotoDesignTokens.Colors.textSecondary,
-                            usesFullColor: true,
-                            isLuminanceReduced: false
-                        )
+            ForEach(model.expandedRows) { row in
+                KotoLiveActivityRowLink(row: row) {
+                    HStack(spacing: KotoDesignTokens.Spacing.sm) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: KotoDesignTokens.Spacing.xs) {
+                                title(row)
+                                if let project = KotoLiveActivityVisuals.secondaryMetadata(for: row) {
+                                    Text(project)
+                                        .font(.caption2)
+                                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                }
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                            title(row)
+                        }
+                        Spacer(minLength: 0)
+                        Text(row.phase == .running ? "进行中" : row.statusLabel)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(KotoLiveActivityVisuals.toneTextColor(for: row.tone))
+                            .fixedSize(horizontal: true, vertical: false)
                     }
+                    .lineLimit(1)
+                    .frame(minHeight: 18)
                 }
             }
-            .padding(.top, KotoDesignTokens.Spacing.xxs)
         }
+        // WidgetKit supplies the outer inset. Keep the final row clear of the curved corners.
+        .padding(.horizontal, KotoDesignTokens.Spacing.md)
+        .padding(.top, KotoDesignTokens.Spacing.xxs)
+        .padding(.bottom, KotoDesignTokens.Spacing.sm)
+    }
+
+    private func title(_ row: KotoLiveActivityRowPresentation) -> some View {
+        Text(row.title)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
     }
 }
 
@@ -284,11 +230,11 @@ private struct KotoLiveActivityCompactTrailingView: View {
     var body: some View {
         switch model.compactTrailing {
         case .runningIndicator:
-            ProgressView()
-                .progressViewStyle(.circular)
-                .controlSize(.mini)
-                .tint(KotoLiveActivityVisuals.toneGlyphColor(for: .running))
-                .accessibilityLabel("运行中")
+            Text("进行中")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(KotoLiveActivityVisuals.toneTextColor(for: .running))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         case .label(let text, let tone):
             Text(text)
                 .font(.caption2.weight(.semibold))
@@ -299,38 +245,29 @@ private struct KotoLiveActivityCompactTrailingView: View {
     }
 }
 
-private struct KotoLiveActivityMinimalView: View {
-    let model: KotoLiveActivityPresentationModel
-
-    var body: some View {
-        KotoIcon(
-            KotoLiveActivityVisuals.iconName(for: model.minimalIcon),
-            size: KotoDesignTokens.Icon.Size.sm,
-            color: KotoLiveActivityVisuals.toneGlyphColor(for: model.leadingTone),
-            motion: .none,
-            label: model.headerSummary
-        )
-    }
-}
-
 // MARK: - Shared Components
 
 private struct KotoLiveActivityBrandMark: View {
-    let tone: KotoLiveActivitySemanticTone
+    let model: KotoLiveActivityPresentationModel
     let size: CGFloat
-    let usesFullColor: Bool
+
+    @Environment(\.isLuminanceReduced) private var dimmed
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let color = KotoLiveActivityVisuals.toneGlyphColor(for: tone)
-        KotoIcon(
-            .sparkles,
-            size: size,
-            color: usesFullColor ? color : nil,
-            motion: .none,
-            label: "Koto"
-        )
-        .foregroundStyle(usesFullColor ? color : .primary)
-        .widgetAccentable(!usesFullColor)
+        let face = model.minimalIcon.rawValue
+        ZStack {
+            Image("KotoFace-\(face)")
+                .renderingMode(.original)
+                .resizable()
+                .scaledToFit()
+                .id(face)
+                .transition(.scale(scale: 0.86).combined(with: .opacity))
+        }
+        .frame(width: size, height: size)
+        .animation(dimmed || reduceMotion ? nil : .easeInOut(duration: 0.3), value: face)
+        .accessibilityLabel("Koto")
+        .accessibilityValue(Text(model.headerSummary))
     }
 }
 

@@ -6053,10 +6053,11 @@ export class HubStore {
       } else if (
         session.status === "idle" &&
         persisted !== undefined &&
-        persistedPhase === "starting" &&
+        (persistedPhase === "starting" || persistedPhase === "running") &&
         persisted.updated_at_ms >= effectiveUpdatedMs
       ) {
-        phase = "starting";
+        // A turn event can precede the corresponding session snapshot.
+        phase = persistedPhase;
         updatedAt = persisted.updated_at;
         rowExpiresAtMs = persisted.expires_at_ms;
       }

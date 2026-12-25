@@ -81,6 +81,10 @@ final class ActivityKitLiveActivityController: LiveActivityControlling, @uncheck
             .map(\.id)
     }
 
+    func currentProps(for activityId: String) -> String? {
+        Activity<KotoAgentActivityAttributes>.activities.first { $0.id == activityId }?.content.state.props
+    }
+
     func pushToken(for activityId: String) -> String? {
         guard let activity = Activity<KotoAgentActivityAttributes>.activities.first(where: { $0.id == activityId }),
               let tokenData = activity.pushToken else {

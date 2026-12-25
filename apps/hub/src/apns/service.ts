@@ -741,7 +741,18 @@ export class ApnsPushService {
         }
       }
 
+      // A new turn must replace the previous completion promptly, without ringing.
+      // Keep routine edits and approval updates on the low-priority path.
+      const workStarted = aggregate.activities.some(
+        (row) =>
+          (row.phase === "starting" || row.phase === "running") &&
+          !prevAggregate?.activities.some(
+            (old) =>
+              old.rowKey === row.rowKey && (old.phase === "starting" || old.phase === "running"),
+          ),
+      );
       const updateResult = await this.sendLiveActivityUpdate({
+        workStarted,
         device,
         activityPushToken: activeToken,
         aggregate,
@@ -1012,6 +1023,7 @@ export class ApnsPushService {
     readonly activityPushToken: string;
     readonly aggregate: ApnsActivityAggregateState;
     readonly maxExpiresAtMs: number | null;
+    readonly workStarted?: boolean;
     readonly alert?: LiveActivityAlertPayload;
     readonly nowMs: number;
     readonly nowSec: number;
@@ -1040,7 +1052,7 @@ export class ApnsPushService {
       bundleId,
       topic: buildLiveActivityTopic(bundleId),
       pushType: "liveactivity",
-      priority: alert !== undefined ? 10 : 5,
+      priority: alert !== undefined || input.workStarted === true ? 10 : 5,
       payload: fitted.payload,
     });
 

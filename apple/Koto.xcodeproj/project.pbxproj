@@ -30,6 +30,7 @@
 		100000010000000000000022 /* KotoCore in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000022 /* KotoCore */; };
 		100000010000000000000023 /* KotoDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000023 /* KotoDesign */; };
 		100000010000000000000024 /* KotoDiffWeb in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000024 /* KotoDiffWeb */; };
+		100000010000000000000095 /* Faces.xcassets */ = {isa = PBXBuildFile; fileRef = 200000010000000000000095 /* Faces.xcassets */; };
 		100000010000000000000080 /* KotoIOSWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000080 /* KotoIOSWidgetsBundle.swift */; };
 		100000010000000000000081 /* KotoAgentActivityLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000081 /* KotoAgentActivityLiveActivity.swift */; };
 		100000010000000000000082 /* KotoProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000031 /* KotoProtocol */; };
@@ -86,6 +87,7 @@
 		200000010000000000000068 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		200000010000000000000042 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		200000010000000000000004 /* KotoIOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KotoIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		200000010000000000000095 /* Faces.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Faces.xcassets; sourceTree = "<group>"; };
 		200000010000000000000080 /* KotoIOSWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSWidgetsBundle.swift; sourceTree = "<group>"; };
 		200000010000000000000081 /* KotoAgentActivityLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoAgentActivityLiveActivity.swift; sourceTree = "<group>"; };
 		200000010000000000000082 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -175,6 +177,7 @@
 		400000010000000000000006 /* KotoIOSWidgets */ = {
 			isa = PBXGroup;
 			children = (
+				200000010000000000000095 /* Faces.xcassets */,
 				200000010000000000000080 /* KotoIOSWidgetsBundle.swift */,
 				200000010000000000000081 /* KotoAgentActivityLiveActivity.swift */,
 				200000010000000000000082 /* Info.plist */,
@@ -281,6 +284,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				100000010000000000000095 /* Faces.xcassets */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Koto · 灵动岛展开预览</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f6f4;color:#202122;font:14px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+main{max-width:1440px;margin:auto;padding:44px 4vw}
+header,.bar,.title,.controls,nav,label,.head,.row,.brand,footer{display:flex;align-items:center}
+header,.bar,.title,footer{justify-content:space-between}
+.brand{gap:10px;font-weight:650;font-size:17px}
+.brand img{width:32px}
+small,.meta,footer{color:#727576;font-size:12px}
+h1{font-size:clamp(26px,3vw,40px);letter-spacing:-.04em;margin:42px 0 8px}
+p{line-height:1.75;margin:0;color:#666a6d}
+.controls{gap:24px;flex-wrap:wrap}
+.bar{margin:30px 0 22px;gap:15px;flex-wrap:wrap}
+nav{background:#e8e9e6;border-radius:12px;padding:4px}
+button{font:inherit;color:inherit;border:0;background:transparent;padding:8px 15px;border-radius:9px;cursor:pointer;white-space:nowrap}
+button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #0002;font-weight:600}
+label{gap:6px;cursor:pointer;font-size:13px}
+input{accent-color:#27292b}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+article{background:white;border-radius:22px;overflow:hidden;box-shadow:0 0 0 1px #161a2010}
+.title{padding:20px;font-size:17px;font-weight:600}
+.title span{font:12px ui-monospace,monospace;color:#888}
+.stage{height:260px;position:relative;overflow:hidden;background:radial-gradient(ellipse at 82% 120%,#35537e 0%,#7496ba 39%,transparent 39.5%),radial-gradient(ellipse at 5% 154%,#334975 25%,#849dbb 55%,transparent 55.5%),linear-gradient(155deg,#98b6dc,#d1dfec 52%,#f9debc)}
+.phone{position:absolute;top:29px;left:50%;transform:translateX(-50%);width:var(--w);border:5px solid #171819;border-radius:55px 55px 0 0;height:300px;background:linear-gradient(160deg,#acc7ef80,#ffefdb77);backdrop-filter:blur(15px);box-shadow:0 0 0 2px #ffffff88,0 14px 32px #20324c42;padding:10px}
+.island{background:#000;color:white;border-radius:46px;position:relative;overflow:hidden;box-shadow:0 6px 16px #08121e28;--pad:18px;--gap:5px;--bottom:17px;padding:0 var(--pad) var(--bottom)}
+.head{height:47px;gap:6px;padding:0 5px;font-weight:700;font-size:13px}
+.head img{width:18px;height:18px;object-fit:contain}
+.head b{margin-left:auto;font-size:12px}
+.list{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap)}
+.row{gap:7px;height:17px;white-space:nowrap;line-height:17px}
+.row strong,.row span{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row strong{font-size:13px;font-weight:600}
+.row span{color:#a3a3a8;font-size:11px;flex:none;max-width:24%}
+.row b{font-size:11px;font-weight:600;flex:none;margin-left:auto;padding-left:8px}
+.row svg{flex:none;width:14px}
+.run{color:#64adff}.done{color:#44d58b}.wait{color:#ffc65a}
+.old{--bottom:14px;--gap:4px;--pad:16px}
+.old .head{font-size:16px;padding:0}
+.old .row{gap:5px}
+.old .row strong{font-weight:700}
+.old .row span,.old .row b{font-size:12px}
+.t3 .head{color:#64adff;font-weight:700}
+.t3 em{letter-spacing:-1px;font:bold 15px Arial}
+.new{--pad:26px;--bottom:22px;--gap:10px}
+.new .head{height:49px;padding:0;gap:7px}
+.new .head img{width:21px;height:21px}
+.new .row{height:18px}
+.new .row b{font-size:12px}
+.new .row strong{font-weight:550}
+.guides .list{outline:1px dashed #ff99cb99;outline-offset:3px}
+.guides .island:before{content:"";position:absolute;top:6px;left:50%;transform:translateX(-50%);width:124px;height:33px;border-radius:30px;border:1px dashed #ff99cb99}
+.notes{padding:20px 22px 24px}
+.notes strong{font-size:15px}
+.notes p{font-size:13px;margin-top:7px}
+footer{margin-top:22px;line-height:1.8;flex-wrap:wrap;gap:12px}
+a{color:inherit;text-underline-offset:4px}
+@media(max-width:1050px){.grid{grid-template-columns:1fr}.stage{height:225px}.phone{top:20px}main{max-width:600px;padding:24px 16px}.controls{gap:14px}.notes,.title{padding:15px 18px}h1{margin-top:25px}button{padding:8px 11px}.bar{margin:18px 0}}
+</style>
+<main>
+<header><div class="brand"><img src="../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/onboarding-mascot.png" alt="">Koto</div><small>iOS　/　实时活动</small></header>
+<h1>灵动岛展开预览</h1>
+<p>同一组会话，比较标题能显示多少、状态离圆角有多远。</p>
+<div class="bar">
+<nav aria-label="会话场景"><button>单会话</button><button>双会话</button><button>三会话</button><button>长标题</button></nav>
+<div class="controls"><label><input id="narrow" type="checkbox">窄屏</label><label><input id="guides" type="checkbox">显示边界</label><label><input id="finished" type="checkbox">全部完成</label></div>
+</div>
+<div class="grid">
+<article><div class="title">当前 Koto<span>01</span></div><div class="stage"></div><div class="notes"><strong>两侧都有状态信息</strong><p>保留截图里的行首图标和顶部状态。第二行靠近底部圆角，长标题与项目名争用空间。</p></div></article>
+<article><div class="title">T3 Code 布局参考<span>02</span></div><div class="stage"></div><div class="notes"><strong>去掉重复标记</strong><p>左上角仅放标志和数量。标题 13 pt，项目和状态 11 pt，行间距 5 pt，优先保留状态。</p></div></article>
+<article><div class="title">Koto 留白版<span>03</span></div><div class="stage"></div><div class="notes"><strong>让第二行远离圆角</strong><p>保留小机器人，行间距增至 10 pt，底部留出 22 pt。标题过长时先隐藏项目名，再截断标题。</p></div></article>
+</div>
+<footer><span>按截图与源码模拟，最多显示三行。虚线标记摄像头区域和列表边界，实际尺寸以真机为准。</span><a href="https://github.com/pingdotgg/t3code/blob/739704f19f2800bba80974f4b0fb28f8ecee43d6/apps/mobile-nitro/ios/ReactNitroWidgets/AgentActivityLiveActivity.swift#L10-L36">查看 T3 Code 源码 ↗</a></footer>
+</main>
+<script>
+const $=s=>document.querySelector(s), buttons=[...document.querySelectorAll('button')];
+const mascot=$('.brand img').getAttribute('src');
+const icons={"run":"<g data-l=\"all\"><g data-l=\"bolt\"><path d=\"M13.25 6.905C13.452 4.405 13.528 3.469 12.832 3.2C12.135 2.931 11.562 3.675 10.031 5.66L5.836 11.101C4.913 12.298 4.462 12.882 4.736 13.441C5.011 14 5.75 14 7.261 14L11 14L10.75 17.095C10.548 19.595 10.472 20.531 11.168 20.8C11.865 21.069 12.438 20.325 13.969 18.34L18.164 12.899C19.087 11.702 19.538 11.118 19.264 10.559C18.989 10 18.25 10 16.739 10L13 10Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"1\"/></g></g>","done":"<g data-l=\"all\"><g data-l=\"ring\"><path d=\"M3 12A9 9 0 1 1 21 12A9 9 0 1 1 3 12Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"1\"/></g><g data-l=\"check\"><path d=\"M7.652 12.385L10.705 15.438L16.348 9.24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"1\"/></g></g>","wait":"<g data-l=\"all\"><g data-l=\"shield\"><path d=\"M5 6A3 3 0 0 1 8 3H16A3 3 0 0 1 19 6V11.5A9.946 9.946 0 0 1 12 21A9.946 9.946 0 0 1 5 11.5Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"1\"/></g><g data-l=\"bar\"><path d=\"M12 7.5L12 10.5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" pathLength=\"1\"/></g><g data-l=\"dot\"><path d=\"M10.64 14.75A1.36 1.36 0 1 1 13.36 14.75A1.36 1.36 0 1 1 10.64 14.75Z\" fill=\"currentColor\"/></g></g>"};
+const running=['Greeting and conversation start','Koto','run'];
+const done=['配置 iOS 推送与灵动岛环境变量','Koto','done'];
+const scenes=[[running],[running,done],[['确认部署权限','Hub','wait'],running,done],[['优化多设备同步时的灵动岛状态更新与通知展示','Koto iOS','run'],['Investigate session lifecycle and notification delivery','Workspace','done']]];
+let index=1;
+function render(){
+ const width=$('#narrow').checked?344:398;
+ document.body.classList.toggle('guides',$('#guides').checked);
+ buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===index));
+ const rows=scenes[index].map(([name,project,state])=>[name,project,$('#finished').checked?'done':state]);
+ const active=rows.filter(r=>r[2]!=='done').length;
+ const waiting=rows.some(r=>r[2]==='wait');
+ document.querySelectorAll('.stage').forEach((stage,i)=>{
+ const type=['old','t3','new'][i];
+ const brand=i===1?'<em>T3</em>':'<img src="'+mascot+'" alt="Koto">';
+ const heading=i===2?'':active||'已完成';
+ const trailing=i===0&&active?waiting?'<b class="wait">1 项待处理</b>':'<b class="run">运行中</b>':'';
+ const list=rows.map(([title,project,state])=>{
+ const label={run:i===2?'进行中':'运行中',done:'已完成',wait:'等待审批'}[state];
+ const icon=i===0?'<svg viewBox="0 0 24 24" class="'+state+'">'+icons[state]+'</svg>':'';
+ return '<div class="row">'+icon+'<strong>'+title+'</strong><span>'+project+'</span><b class="'+state+'">'+label+'</b></div>';
+ }).join('');
+ stage.innerHTML='<div class="phone"><div class="island '+type+'"><div class="head">'+brand+heading+trailing+'</div><div class="list">'+list+'</div></div></div>';
+ const phone=stage.firstChild;
+ phone.style.width=width+'px';
+ phone.style.zoom=Math.min(1,(stage.clientWidth-24)/width);
+ if(i===2)phone.querySelectorAll('.row').forEach(row=>{
+ const title=row.querySelector('strong');
+ if(title.scrollWidth>title.clientWidth+1)row.querySelector('span').hidden=true;
+ });
+ });
+}
+buttons.forEach((button,i)=>button.onclick=()=>{index=i;render()});
+document.querySelectorAll('input').forEach(input=>input.onchange=render);
+window.onresize=render;render();
+</script>
+</html>

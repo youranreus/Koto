@@ -219,7 +219,6 @@ public struct KotoLiveActivityPresentationModel: Sendable, Equatable {
     public let leadingTone: KotoLiveActivitySemanticTone
     public let headerSummary: String
     public let mediumBannerSummary: String
-    public let expandedLeadingTerminalLabel: String
     public let expandedStatusSummary: String
     public let minimalIcon: KotoLiveActivitySemanticIcon
     public let compactTrailing: KotoLiveActivityCompactTrailing
@@ -340,16 +339,8 @@ public struct KotoLiveActivityPresentationModel: Sendable, Equatable {
             self.mediumBannerSummary = "会话已完成"
         }
 
-        if computedHasFailed {
-            self.expandedLeadingTerminalLabel = "失败"
-        } else if isStale {
-            self.expandedLeadingTerminalLabel = "状态过期"
-        } else {
-            self.expandedLeadingTerminalLabel = "已完成"
-        }
-
         if effectiveActiveCount > 0 {
-            self.expandedStatusSummary = "\(effectiveActiveCount) 个会话运行中"
+            self.expandedStatusSummary = "进行中"
         } else if computedHasFailed {
             self.expandedStatusSummary = "执行失败"
         } else if isStale {
@@ -524,6 +515,7 @@ public protocol LiveActivityControlling: Sendable {
     func observePushToStartTokens(_ handler: @escaping @Sendable (String) -> Void)
     func observeActivityPushTokens(_ handler: @escaping @Sendable (String, String) -> Void)
     func activeActivityIds() -> [String]
+    func currentProps(for activityId: String) -> String?
     func pushToken(for activityId: String) -> String?
     func startActivity(propsJson: String, staleDate: Date?) async -> String?
     func updateActivity(activityId: String, propsJson: String, staleDate: Date?) async
@@ -539,6 +531,7 @@ public struct NoOpLiveActivityController: LiveActivityControlling, Sendable {
     public func observePushToStartTokens(_ handler: @escaping @Sendable (String) -> Void) {}
     public func observeActivityPushTokens(_ handler: @escaping @Sendable (String, String) -> Void) {}
     public func activeActivityIds() -> [String] { [] }
+    public func currentProps(for activityId: String) -> String? { nil }
     public func pushToken(for activityId: String) -> String? { nil }
     public func startActivity(propsJson: String, staleDate: Date?) async -> String? { nil }
     public func updateActivity(activityId: String, propsJson: String, staleDate: Date?) async {}
