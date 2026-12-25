@@ -218,7 +218,10 @@ public struct KotoLiveActivityPresentationModel: Sendable, Equatable {
     public let rows: [KotoLiveActivityRowPresentation]
     public let leadingTone: KotoLiveActivitySemanticTone
     public let headerSummary: String
+    public let mediumBannerSummary: String
+    public let expandedLeadingTerminalLabel: String
     public let expandedStatusSummary: String
+    public let minimalIcon: KotoLiveActivitySemanticIcon
     public let compactTrailing: KotoLiveActivityCompactTrailing
     public let deepLink: String
     public let deepLinkURL: URL?
@@ -320,7 +323,29 @@ public struct KotoLiveActivityPresentationModel: Sendable, Equatable {
         } else if isStale {
             self.headerSummary = "状态已过期"
         } else {
-            self.headerSummary = "任务已完成"
+            self.headerSummary = "会话已完成"
+        }
+
+        if effectiveActiveCount > 0 && computedAttention > 0 {
+            self.mediumBannerSummary = "\(effectiveActiveCount) 个会话运行中 · \(computedAttention) 项待处理"
+        } else if effectiveActiveCount > 0 {
+            self.mediumBannerSummary = "\(effectiveActiveCount) 个会话运行中"
+        } else if computedAttention > 0 {
+            self.mediumBannerSummary = "\(computedAttention) 项待处理"
+        } else if computedHasFailed {
+            self.mediumBannerSummary = "执行失败"
+        } else if isStale {
+            self.mediumBannerSummary = "状态已过期"
+        } else {
+            self.mediumBannerSummary = "会话已完成"
+        }
+
+        if computedHasFailed {
+            self.expandedLeadingTerminalLabel = "失败"
+        } else if isStale {
+            self.expandedLeadingTerminalLabel = "状态过期"
+        } else {
+            self.expandedLeadingTerminalLabel = "已完成"
         }
 
         if effectiveActiveCount > 0 {
@@ -330,7 +355,17 @@ public struct KotoLiveActivityPresentationModel: Sendable, Equatable {
         } else if isStale {
             self.expandedStatusSummary = "状态已过期"
         } else {
-            self.expandedStatusSummary = "任务已完成"
+            self.expandedStatusSummary = "会话已完成"
+        }
+
+        if let rowIcon = boundedRows.first?.icon {
+            self.minimalIcon = rowIcon
+        } else if isStale {
+            self.minimalIcon = .stale
+        } else if effectiveActiveCount > 0 {
+            self.minimalIcon = .running
+        } else {
+            self.minimalIcon = .completed
         }
 
         if let top = boundedRows.first {

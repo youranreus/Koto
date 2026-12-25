@@ -113,7 +113,7 @@ export function buildApprovalDeepLink(kind: ApprovalKind, approvalId: string): s
   return `koto://approvals/${kind}/${encodeURIComponent(approvalId)}`;
 }
 
-function formatDispatchActionUserLabel(action: DispatchProposalAction): string {
+export function formatDispatchActionLabel(action: DispatchProposalAction): string {
   switch (action) {
     case "create_coding_session":
       return "新建会话";
@@ -133,7 +133,7 @@ export function formatDispatchProposalActivityTitle(proposal: DispatchProposal):
   if (title !== undefined && title.length > 0) {
     return title;
   }
-  return formatDispatchActionUserLabel(proposal.action);
+  return formatDispatchActionLabel(proposal.action);
 }
 
 export function compareActivityRows(a: ApnsActivityRow, b: ApnsActivityRow): number {

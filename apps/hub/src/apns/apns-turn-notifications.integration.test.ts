@@ -1095,4 +1095,202 @@ describe("APNs preferences, Live Activity tokens, activity snapshot, and turn no
     expect(snap.aggregate.activeCount).toBe(0);
     expect(snap.aggregate.activities).toHaveLength(0);
   });
+
+  it("coalesces multiple turn_completed events in the same sync batch into one regular Push alert while keeping turn_failed alerts intact", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "koto-apns-turn-coalesce-"));
+    cleanups.push(async () => {
+      rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    const mock = await startMockApnsServer(tempDir);
+    cleanups.push(() => mock.close());
+
+    let clockMs = Date.parse("2026-12-25T11:00:00.000Z");
+    const daemon = new HubDaemon({
+      dataDir: join(tempDir, "hub-data"),
+      host: "127.0.0.1",
+      port: 0,
+      hermesEnabled: false,
+      now: () => clockMs,
+      apns: {
+        enabled: true,
+        teamId: "TEAM123456",
+        keyId: "KEY1234567",
+        bundleId: "dev.koto.ios",
+        environment: "sandbox",
+        privateKeyPem: mock.privateKeyPem,
+        endpoint: mock.endpoint,
+        ca: mock.ca,
+        rejectUnauthorized: true,
+      },
+    });
+    const listen = await daemon.start();
+    cleanups.push(async () => {
+      await daemon.shutdown({ drainTimeoutMs: 500 });
+    });
+
+    const machine = await enrollDevice(listen.httpUrl, daemon, "machine", "Mac Studio");
+    const client = await enrollDevice(listen.httpUrl, daemon, "client", "iPhone Regular Push");
+
+    // Register regular deviceToken with NO active Live Activity
+    const deviceToken = "71".repeat(32);
+    const regRes = await fetch(`${listen.httpUrl}/api/v1/apns/devices`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        deviceToken,
+        preferences: {
+          notificationsEnabled: true,
+          onlyWhenNeeded: false,
+          liveActivitiesEnabled: false,
+        },
+      }),
+    });
+    expect(regRes.status).toBe(200);
+
+    const machineWs = await connectWsPeer({
+      wsUrl: listen.wsUrl,
+      role: "machine",
+      deviceId: machine.deviceId,
+      credential: machine.credential,
+    });
+    cleanups.push(() => machineWs.adapter.close());
+
+    const t0Iso = new Date(clockMs).toISOString();
+    const f1 = makeFixtures(machine.deviceId, t0Iso, {
+      sessionId: "sess-multi-1",
+      title: "优化增量同步",
+      status: "running",
+    });
+    const f2 = makeFixtures(machine.deviceId, t0Iso, {
+      sessionId: "sess-multi-2",
+      title: "构建发布脚本",
+      status: "running",
+    });
+    const f3 = makeFixtures(machine.deviceId, t0Iso, {
+      sessionId: "sess-multi-fail",
+      title: "修复类型检查",
+      status: "running",
+    });
+
+    await machineWs.mux.request("hub.machine.sync.hello", {
+      machine: f1.machine as unknown as JsonObject,
+      epochId: f1.machine.epochId,
+      machineSeq: 1,
+      projects: [f1.project as unknown as JsonObject],
+      sessions: [
+        f1.session as unknown as JsonObject,
+        f2.session as unknown as JsonObject,
+        f3.session as unknown as JsonObject,
+      ],
+    });
+    await daemon.getApnsService()?.flushPending();
+
+    // Two sessions complete AND one fails in the SAME live sync batch without any Live Activity
+    clockMs += 5_000;
+    const endIso = new Date(clockMs).toISOString();
+    await machineWs.mux.request("hub.machine.sync.push", {
+      machineId: machine.deviceId,
+      epochId: f1.machine.epochId,
+      priority: "live",
+      batchId: "b-multi-regular",
+      events: [
+        {
+          type: "event",
+          channel: sessionChannel("sess-multi-1"),
+          event: "session.assistant_message",
+          seq: 1,
+          epochId: f1.machine.epochId,
+          timestamp: endIso,
+          payload: { sessionId: "sess-multi-1", turnId: "t-m1", text: "完成1" },
+        },
+        {
+          type: "event",
+          channel: sessionChannel("sess-multi-1"),
+          event: "session.turn.completed",
+          seq: 2,
+          epochId: f1.machine.epochId,
+          timestamp: endIso,
+          payload: {
+            sessionId: "sess-multi-1",
+            turnId: "t-m1",
+            status: "completed",
+            stopReason: "end_turn",
+            completedAt: endIso,
+          },
+        },
+        {
+          type: "event",
+          channel: sessionChannel("sess-multi-2"),
+          event: "session.assistant_message",
+          seq: 1,
+          epochId: f1.machine.epochId,
+          timestamp: endIso,
+          payload: { sessionId: "sess-multi-2", turnId: "t-m2", text: "完成2" },
+        },
+        {
+          type: "event",
+          channel: sessionChannel("sess-multi-2"),
+          event: "session.turn.completed",
+          seq: 2,
+          epochId: f1.machine.epochId,
+          timestamp: endIso,
+          payload: {
+            sessionId: "sess-multi-2",
+            turnId: "t-m2",
+            status: "completed",
+            stopReason: "end_turn",
+            completedAt: endIso,
+          },
+        },
+        {
+          type: "event",
+          channel: sessionChannel("sess-multi-fail"),
+          event: "session.turn.failed",
+          seq: 1,
+          epochId: f1.machine.epochId,
+          timestamp: endIso,
+          payload: {
+            sessionId: "sess-multi-fail",
+            turnId: "t-mf",
+            status: "failed",
+            completedAt: endIso,
+          },
+        },
+      ],
+    });
+    await daemon.getApnsService()?.flushPending();
+
+    // Expect EXACTLY 2 pushes total: 1 coalesced completion push + 1 clear failure push
+    expect(mock.pushes).toHaveLength(2);
+    const coalesced = mock.pushes.find((p) => p.body.koto.eventKind === "turn_completed");
+    const failed = mock.pushes.find((p) => p.body.koto.eventKind === "turn_failed");
+    expect(coalesced?.body.aps).toMatchObject({
+      alert: {
+        title: "2 个会话已完成",
+        body: "优化增量同步，构建发布脚本",
+      },
+      category: APNS_CATEGORY_TURN_NOTIFICATION,
+    });
+    expect(coalesced?.body.koto).toMatchObject({
+      eventKind: "turn_completed",
+      deepLink: "koto://sessions",
+    });
+
+    expect(failed?.body.aps).toMatchObject({
+      alert: {
+        title: "修复类型检查",
+        body: "执行失败 · Koto",
+      },
+      category: APNS_CATEGORY_TURN_NOTIFICATION,
+    });
+    expect(failed?.body.koto).toMatchObject({
+      eventKind: "turn_failed",
+      sessionId: "sess-multi-fail",
+      deepLink: "koto://session/sess-multi-fail",
+    });
+  });
 });

@@ -2487,52 +2487,38 @@ export class HubStore {
                 existingState.phase === "failed" ||
                 existingState.phase === "starting"
               ) {
-                const proj = this.getProject(sess.projectId);
                 const queuedAt =
                   typeof frame.payload.queuedAt === "string"
                     ? frame.payload.queuedAt
                     : frame.timestamp;
-                const queuedAtMs = Date.parse(queuedAt);
-                const tsMs = Number.isFinite(queuedAtMs) ? queuedAtMs : nowMs;
-                this.upsertSessionActivityStateInTx({
-                  rowKey: `session:${sessionId}`,
-                  kind: "coding_session",
+                this.upsertCodingSessionActivityStateInTx({
                   machineId,
-                  projectId: sess.projectId,
                   sessionId,
-                  phase: "starting",
+                  projectId: sess.projectId,
                   title: sess.title,
-                  ...(proj?.name !== undefined ? { subtitle: proj.name } : {}),
-                  deepLink: buildSessionDeepLink(sessionId),
-                  updatedAt: new Date(tsMs).toISOString(),
-                  updatedAtMs: tsMs,
-                  expiresAtMs: tsMs + ACTIVITY_RUNNING_TTL_MS,
+                  phase: "starting",
+                  timestampIso: queuedAt,
+                  ttlMs: ACTIVITY_RUNNING_TTL_MS,
+                  nowMs,
                 });
               }
             }
           } else if (frame.event === "session.turn.started" && !isSubagentPayload(frame.payload)) {
             const sess = this.getSession(sessionId);
             if (sess !== undefined && sess.status !== "settled" && sess.status !== "archived") {
-              const proj = this.getProject(sess.projectId);
               const startedAt =
                 typeof frame.payload.startedAt === "string"
                   ? frame.payload.startedAt
                   : frame.timestamp;
-              const startedAtMs = Date.parse(startedAt);
-              const tsMs = Number.isFinite(startedAtMs) ? startedAtMs : nowMs;
-              this.upsertSessionActivityStateInTx({
-                rowKey: `session:${sessionId}`,
-                kind: "coding_session",
+              this.upsertCodingSessionActivityStateInTx({
                 machineId,
-                projectId: sess.projectId,
                 sessionId,
-                phase: "running",
+                projectId: sess.projectId,
                 title: sess.title,
-                ...(proj?.name !== undefined ? { subtitle: proj.name } : {}),
-                deepLink: buildSessionDeepLink(sessionId),
-                updatedAt: new Date(tsMs).toISOString(),
-                updatedAtMs: tsMs,
-                expiresAtMs: tsMs + ACTIVITY_RUNNING_TTL_MS,
+                phase: "running",
+                timestampIso: startedAt,
+                ttlMs: ACTIVITY_RUNNING_TTL_MS,
+                nowMs,
               });
             }
           } else if (
@@ -2592,23 +2578,16 @@ export class HubStore {
                 sess.status !== "settled" &&
                 sess.status !== "archived"
               ) {
-                const completedAtMs = Date.parse(completedAt);
-                const tsMs = Number.isFinite(completedAtMs) ? completedAtMs : nowMs;
-                const proj = projectId !== "unknown" ? this.getProject(projectId) : undefined;
                 if (frame.event === "session.turn.failed") {
-                  this.upsertSessionActivityStateInTx({
-                    rowKey: `session:${sessionId}`,
-                    kind: "coding_session",
+                  this.upsertCodingSessionActivityStateInTx({
                     machineId,
-                    projectId,
                     sessionId,
-                    phase: "failed",
+                    projectId,
                     title: sess.title,
-                    ...(proj?.name !== undefined ? { subtitle: proj.name } : {}),
-                    deepLink: buildSessionDeepLink(sessionId),
-                    updatedAt: new Date(tsMs).toISOString(),
-                    updatedAtMs: tsMs,
-                    expiresAtMs: tsMs + this.activityTerminalTtlMs,
+                    phase: "failed",
+                    timestampIso: completedAt,
+                    ttlMs: this.activityTerminalTtlMs,
+                    nowMs,
                   });
                 } else if (
                   status !== "cancelled" &&
@@ -2616,19 +2595,15 @@ export class HubStore {
                   !isManualStopReason(stopReason) &&
                   hasVisibleAssistantReply
                 ) {
-                  this.upsertSessionActivityStateInTx({
-                    rowKey: `session:${sessionId}`,
-                    kind: "coding_session",
+                  this.upsertCodingSessionActivityStateInTx({
                     machineId,
-                    projectId,
                     sessionId,
-                    phase: "completed",
+                    projectId,
                     title: sess.title,
-                    ...(proj?.name !== undefined ? { subtitle: proj.name } : {}),
-                    deepLink: buildSessionDeepLink(sessionId),
-                    updatedAt: new Date(tsMs).toISOString(),
-                    updatedAtMs: tsMs,
-                    expiresAtMs: tsMs + this.activityTerminalTtlMs,
+                    phase: "completed",
+                    timestampIso: completedAt,
+                    ttlMs: this.activityTerminalTtlMs,
+                    nowMs,
                   });
                 } else {
                   this.db
@@ -5312,7 +5287,7 @@ export class HubStore {
 
   registerApnsDeviceToken(input: {
     readonly deviceId: string;
-    readonly deviceToken: string;
+    readonly deviceToken?: string;
     readonly environment: ApnsEnvironment;
     readonly bundleId?: string;
     readonly appVersion?: string;
@@ -5321,40 +5296,24 @@ export class HubStore {
     readonly nowMs?: number;
   }): ApnsDeviceRegistration {
     this.assertOpen();
-    const normalizedToken = input.deviceToken.trim().toLowerCase();
+    const rawToken = input.deviceToken?.trim().toLowerCase();
+    const normalizedToken = rawToken !== undefined && rawToken.length > 0 ? rawToken : undefined;
+    const rawPushToStart = input.pushToStartToken?.trim().toLowerCase();
     const normalizedPushToStart =
-      input.pushToStartToken !== undefined
-        ? input.pushToStartToken.trim().toLowerCase()
-        : undefined;
+      rawPushToStart !== undefined && rawPushToStart.length > 0 ? rawPushToStart : undefined;
     const nowIso = new Date(input.nowMs ?? Date.now()).toISOString();
 
     return this.withTransaction(() => {
-      const existingByToken = this.db
-        .prepare(
-          `SELECT registered_at, push_to_start_token, notifications_enabled, only_when_needed, live_activities_enabled
-           FROM apns_device_tokens WHERE device_token = ?`,
-        )
-        .get(normalizedToken) as
-        | {
-            registered_at: string;
-            push_to_start_token: string | null;
-            notifications_enabled: number;
-            only_when_needed: number;
-            live_activities_enabled: number;
-          }
-        | undefined;
-      const existingByDevice =
-        existingByToken === undefined
+      const existingByToken =
+        normalizedToken !== undefined
           ? (this.db
               .prepare(
-                `SELECT push_to_start_token, notifications_enabled, only_when_needed, live_activities_enabled
-                 FROM apns_device_tokens
-                 WHERE device_id = ?
-                 ORDER BY updated_at DESC
-                 LIMIT 1`,
+                `SELECT registered_at, push_to_start_token, notifications_enabled, only_when_needed, live_activities_enabled
+                 FROM apns_device_tokens WHERE device_token = ?`,
               )
-              .get(input.deviceId) as
+              .get(normalizedToken) as
               | {
+                  registered_at: string;
                   push_to_start_token: string | null;
                   notifications_enabled: number;
                   only_when_needed: number;
@@ -5364,20 +5323,47 @@ export class HubStore {
           : undefined;
       const existingProfile = this.db
         .prepare(
-          `SELECT push_to_start_token, notifications_enabled, only_when_needed, live_activities_enabled
+          `SELECT bundle_id, push_to_start_token, notifications_enabled, only_when_needed, live_activities_enabled, updated_at
            FROM apns_device_push_profiles
            WHERE device_id = ?`,
         )
         .get(input.deviceId) as
         | {
+            bundle_id: string | null;
             push_to_start_token: string | null;
             notifications_enabled: number;
             only_when_needed: number;
             live_activities_enabled: number;
+            updated_at: string;
           }
         | undefined;
-      const inherited = existingByToken ?? existingByDevice ?? existingProfile;
-      const registeredAt = existingByToken?.registered_at ?? nowIso;
+      const existingByDevice =
+        existingByToken === undefined
+          ? (this.db
+              .prepare(
+                `SELECT registered_at, push_to_start_token, notifications_enabled, only_when_needed, live_activities_enabled
+                 FROM apns_device_tokens
+                 WHERE device_id = ?
+                 ORDER BY updated_at DESC
+                 LIMIT 1`,
+              )
+              .get(input.deviceId) as
+              | {
+                  registered_at: string;
+                  push_to_start_token: string | null;
+                  notifications_enabled: number;
+                  only_when_needed: number;
+                  live_activities_enabled: number;
+                }
+              | undefined)
+          : undefined;
+      const inherited = existingByToken ?? existingProfile ?? existingByDevice;
+      const registeredAt =
+        existingByToken?.registered_at ??
+        existingByDevice?.registered_at ??
+        existingProfile?.updated_at ??
+        nowIso;
+      const resolvedBundleId = input.bundleId ?? existingProfile?.bundle_id ?? undefined;
       const pushToStartToken = normalizedPushToStart ?? inherited?.push_to_start_token ?? undefined;
       const preferences: ApnsNotificationPreferences =
         input.preferences !== undefined
@@ -5390,27 +5376,29 @@ export class HubStore {
               }
             : DEFAULT_APNS_NOTIFICATION_PREFERENCES;
 
-      this.db
-        .prepare(
-          `INSERT OR REPLACE INTO apns_device_tokens (
-            device_token, device_id, environment, bundle_id, app_version,
-            push_to_start_token, notifications_enabled, only_when_needed, live_activities_enabled,
-            registered_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          normalizedToken,
-          input.deviceId,
-          input.environment,
-          input.bundleId ?? null,
-          input.appVersion ?? null,
-          pushToStartToken ?? null,
-          preferences.notificationsEnabled ? 1 : 0,
-          preferences.onlyWhenNeeded ? 1 : 0,
-          preferences.liveActivitiesEnabled ? 1 : 0,
-          registeredAt,
-          nowIso,
-        );
+      if (normalizedToken !== undefined) {
+        this.db
+          .prepare(
+            `INSERT OR REPLACE INTO apns_device_tokens (
+              device_token, device_id, environment, bundle_id, app_version,
+              push_to_start_token, notifications_enabled, only_when_needed, live_activities_enabled,
+              registered_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            normalizedToken,
+            input.deviceId,
+            input.environment,
+            resolvedBundleId ?? null,
+            input.appVersion ?? null,
+            pushToStartToken ?? null,
+            preferences.notificationsEnabled ? 1 : 0,
+            preferences.onlyWhenNeeded ? 1 : 0,
+            preferences.liveActivitiesEnabled ? 1 : 0,
+            registeredAt,
+            nowIso,
+          );
+      }
 
       this.db
         .prepare(
@@ -5430,7 +5418,7 @@ export class HubStore {
         .run(
           input.deviceId,
           input.environment,
-          input.bundleId ?? null,
+          resolvedBundleId ?? null,
           pushToStartToken ?? null,
           preferences.notificationsEnabled ? 1 : 0,
           preferences.onlyWhenNeeded ? 1 : 0,
@@ -5438,7 +5426,26 @@ export class HubStore {
           nowIso,
         );
 
-      if (input.preferences !== undefined || normalizedPushToStart !== undefined) {
+      if (normalizedToken === undefined) {
+        this.db
+          .prepare(
+            `UPDATE apns_device_tokens
+             SET push_to_start_token = ?,
+                 notifications_enabled = ?,
+                 only_when_needed = ?,
+                 live_activities_enabled = ?,
+                 updated_at = ?
+             WHERE device_id = ?`,
+          )
+          .run(
+            pushToStartToken ?? null,
+            preferences.notificationsEnabled ? 1 : 0,
+            preferences.onlyWhenNeeded ? 1 : 0,
+            preferences.liveActivitiesEnabled ? 1 : 0,
+            nowIso,
+            input.deviceId,
+          );
+      } else if (input.preferences !== undefined || normalizedPushToStart !== undefined) {
         this.db
           .prepare(
             `UPDATE apns_device_tokens
@@ -5462,9 +5469,9 @@ export class HubStore {
 
       return apnsDeviceRegistrationSchema.parse({
         deviceId: input.deviceId,
-        deviceToken: normalizedToken,
+        ...(normalizedToken !== undefined ? { deviceToken: normalizedToken } : {}),
         environment: input.environment,
-        ...(input.bundleId !== undefined ? { bundleId: input.bundleId } : {}),
+        ...(resolvedBundleId !== undefined ? { bundleId: resolvedBundleId } : {}),
         ...(input.appVersion !== undefined ? { appVersion: input.appVersion } : {}),
         ...(pushToStartToken !== undefined ? { pushToStartToken } : {}),
         preferences,
@@ -5486,13 +5493,20 @@ export class HubStore {
         .run(input.deviceId, normalizedToken);
       return Number(res.changes);
     }
-    const res = this.db
-      .prepare("DELETE FROM apns_device_tokens WHERE device_id = ?")
-      .run(input.deviceId);
-    this.db
-      .prepare("DELETE FROM apns_device_push_profiles WHERE device_id = ?")
-      .run(input.deviceId);
-    return Number(res.changes);
+    return this.withTransaction(() => {
+      const resTokens = this.db
+        .prepare("DELETE FROM apns_device_tokens WHERE device_id = ?")
+        .run(input.deviceId);
+      const resProfiles = this.db
+        .prepare("DELETE FROM apns_device_push_profiles WHERE device_id = ?")
+        .run(input.deviceId);
+      const resLiveActivities = this.db
+        .prepare("DELETE FROM apns_live_activities WHERE device_id = ?")
+        .run(input.deviceId);
+      return (
+        Number(resTokens.changes) + Number(resProfiles.changes) + Number(resLiveActivities.changes)
+      );
+    });
   }
 
   deleteApnsDeviceToken(deviceToken: string): boolean {
@@ -5532,21 +5546,7 @@ export class HubStore {
          WHERE d.status = 'active' AND d.role = 'client' AND p.device_id = ?`,
       )
       .get(deviceId) as unknown as ApnsDevicePushProfileRow | undefined;
-    if (row === undefined) {
-      return undefined;
-    }
-    return {
-      deviceId: row.device_id,
-      environment: apnsEnvironmentSchema.parse(row.environment),
-      ...(row.bundle_id !== null ? { bundleId: row.bundle_id } : {}),
-      ...(row.push_to_start_token !== null ? { pushToStartToken: row.push_to_start_token } : {}),
-      preferences: {
-        notificationsEnabled: row.notifications_enabled === 1,
-        onlyWhenNeeded: row.only_when_needed === 1,
-        liveActivitiesEnabled: row.live_activities_enabled === 1,
-      },
-      updatedAt: row.updated_at,
-    };
+    return row !== undefined ? this.mapApnsDevicePushProfileRow(row) : undefined;
   }
 
   listActiveApnsDevicePushProfiles(): ApnsDevicePushProfile[] {
@@ -5560,7 +5560,11 @@ export class HubStore {
          ORDER BY p.updated_at DESC, p.device_id ASC`,
       )
       .all() as unknown as ApnsDevicePushProfileRow[];
-    return rows.map((row) => ({
+    return rows.map((row) => this.mapApnsDevicePushProfileRow(row));
+  }
+
+  private mapApnsDevicePushProfileRow(row: ApnsDevicePushProfileRow): ApnsDevicePushProfile {
+    return {
       deviceId: row.device_id,
       environment: apnsEnvironmentSchema.parse(row.environment),
       ...(row.bundle_id !== null ? { bundleId: row.bundle_id } : {}),
@@ -5571,7 +5575,7 @@ export class HubStore {
         liveActivitiesEnabled: row.live_activities_enabled === 1,
       },
       updatedAt: row.updated_at,
-    }));
+    };
   }
 
   pruneExpiredEndedLiveActivityBaselines(cutoffMs: number, nowMs: number = Date.now()): number {
@@ -6134,6 +6138,35 @@ export class HubStore {
       }
     }
     return false;
+  }
+
+  private upsertCodingSessionActivityStateInTx(input: {
+    readonly machineId: string;
+    readonly sessionId: string;
+    readonly projectId: string;
+    readonly title: string;
+    readonly phase: ApnsActivityPhase;
+    readonly timestampIso: string;
+    readonly ttlMs: number;
+    readonly nowMs: number;
+  }): void {
+    const parsedMs = Date.parse(input.timestampIso);
+    const tsMs = Number.isFinite(parsedMs) ? parsedMs : input.nowMs;
+    const proj = input.projectId !== "unknown" ? this.getProject(input.projectId) : undefined;
+    this.upsertSessionActivityStateInTx({
+      rowKey: `session:${input.sessionId}`,
+      kind: "coding_session",
+      machineId: input.machineId,
+      projectId: input.projectId,
+      sessionId: input.sessionId,
+      phase: input.phase,
+      title: input.title,
+      ...(proj?.name !== undefined ? { subtitle: proj.name } : {}),
+      deepLink: buildSessionDeepLink(input.sessionId),
+      updatedAt: new Date(tsMs).toISOString(),
+      updatedAtMs: tsMs,
+      expiresAtMs: tsMs + input.ttlMs,
+    });
   }
 
   private upsertSessionActivityStateInTx(input: {

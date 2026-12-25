@@ -4033,7 +4033,7 @@ public struct KotoApnsApprovalNotificationPayload: Codable, Sendable, Equatable 
 }
 
 public struct KotoApnsDeviceRegisterParams: Codable, Sendable, Equatable {
-    public let deviceToken: String
+    public let deviceToken: String?
     public let environment: KotoApnsEnvironment?
     public let bundleId: String?
     public let appVersion: String?
@@ -4041,7 +4041,7 @@ public struct KotoApnsDeviceRegisterParams: Codable, Sendable, Equatable {
     public let preferences: KotoApnsNotificationPreferences?
 
     public init(
-        deviceToken: String,
+        deviceToken: String? = nil,
         environment: KotoApnsEnvironment? = nil,
         bundleId: String? = nil,
         appVersion: String? = nil,
@@ -4075,7 +4075,7 @@ public struct KotoApnsDeviceRegisterResult: Codable, Sendable, Equatable {
 
 public struct KotoApnsDeviceRegistration: Codable, Sendable, Equatable {
     public let deviceId: String
-    public let deviceToken: String
+    public let deviceToken: String?
     public let environment: KotoApnsEnvironment
     public let bundleId: String?
     public let appVersion: String?
@@ -4086,7 +4086,7 @@ public struct KotoApnsDeviceRegistration: Codable, Sendable, Equatable {
 
     public init(
         deviceId: String,
-        deviceToken: String,
+        deviceToken: String? = nil,
         environment: KotoApnsEnvironment,
         bundleId: String? = nil,
         appVersion: String? = nil,

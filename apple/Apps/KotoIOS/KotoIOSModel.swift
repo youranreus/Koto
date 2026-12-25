@@ -318,7 +318,12 @@ final class KotoIOSModel {
         pendingOpenHandoffAfterSettingsDismiss = false
     }
 
-    func syncFocusedSessionForNotifications() {
+    struct FocusedNotificationSession: Equatable {
+        let kind: KotoApnsTurnNotificationSessionKind?
+        let sessionId: String?
+    }
+
+    var focusedNotificationSession: FocusedNotificationSession {
         if showsUnpairedOnboarding
             || isSettingsSheetPresented
             || isPanicSheetPresented
@@ -326,18 +331,20 @@ final class KotoIOSModel {
             || isSessionSettingsSheetPresented
             || isHandoffSheetPresented
             || isQRScannerPresented {
-            apnsCoordinator.setFocusedSession(kind: nil, sessionId: nil)
-            return
+            return FocusedNotificationSession(kind: nil, sessionId: nil)
         }
         if let codingId = activeCodingSessionId, !codingPath.isEmpty {
-            apnsCoordinator.setFocusedSession(kind: .coding, sessionId: codingId)
-            return
+            return FocusedNotificationSession(kind: .coding, sessionId: codingId)
         }
         if selectedTab == .mind && codingPath.isEmpty, let mindId = activeMindSessionId {
-            apnsCoordinator.setFocusedSession(kind: .mind, sessionId: mindId)
-            return
+            return FocusedNotificationSession(kind: .mind, sessionId: mindId)
         }
-        apnsCoordinator.setFocusedSession(kind: nil, sessionId: nil)
+        return FocusedNotificationSession(kind: nil, sessionId: nil)
+    }
+
+    func syncFocusedSessionForNotifications() {
+        let focused = focusedNotificationSession
+        apnsCoordinator.setFocusedSession(kind: focused.kind, sessionId: focused.sessionId)
     }
 
     // MARK: - Lifecycle
@@ -384,6 +391,7 @@ final class KotoIOSModel {
     func setPushNotificationsEnabled(_ enabled: Bool) {
         Task {
             await apnsCoordinator.setPushEnabled(enabled)
+            guard apnsCoordinator.notificationsEnabled == enabled else { return }
             if enabled {
                 if apnsCoordinator.authorizationStatus == .denied {
                     showFeedback("通知权限已关闭，请前往系统设置开启（端内审批仍可用）")
@@ -399,6 +407,7 @@ final class KotoIOSModel {
     func setOnlyWhenNeededEnabled(_ enabled: Bool) {
         Task {
             await apnsCoordinator.setOnlyWhenNeeded(enabled)
+            guard apnsCoordinator.onlyWhenNeeded == enabled else { return }
             showFeedback(enabled ? "已开启仅在需要我时通知" : "已恢复单轮回复完成提醒")
         }
     }
@@ -406,6 +415,7 @@ final class KotoIOSModel {
     func setLiveActivitiesEnabled(_ enabled: Bool) {
         Task {
             await apnsCoordinator.setLiveActivitiesEnabled(enabled)
+            guard apnsCoordinator.liveActivitiesEnabled == enabled else { return }
             if enabled {
                 if !apnsCoordinator.areLiveActivitiesSupportedBySystem {
                     showFeedback("系统灵动岛权限已关闭，请前往系统设置开启")

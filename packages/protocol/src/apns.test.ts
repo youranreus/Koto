@@ -176,6 +176,37 @@ describe("APNs & 1-RTT Approval Protocol Schemas", () => {
     expect(regParams.pushToStartToken).toBe(pushToStartToken);
     expect(regParams.preferences?.onlyWhenNeeded).toBe(true);
 
+    // Live-Activity-only / preference-only registration without deviceToken
+    const profileOnlyParams = apnsDeviceRegisterParamsSchema.parse({
+      pushToStartToken,
+      preferences: {
+        notificationsEnabled: false,
+        onlyWhenNeeded: false,
+        liveActivitiesEnabled: true,
+      },
+    });
+    expect(profileOnlyParams.deviceToken).toBeUndefined();
+    expect(profileOnlyParams.pushToStartToken).toBe(pushToStartToken);
+
+    const profileOnlyRes = apnsDeviceRegisterResultSchema.parse({
+      registered: true,
+      apnsEnabled: true,
+      registration: {
+        deviceId: "client-ios-la-only",
+        environment: "sandbox",
+        pushToStartToken,
+        preferences: {
+          notificationsEnabled: false,
+          onlyWhenNeeded: false,
+          liveActivitiesEnabled: true,
+        },
+        registeredAt: "2026-12-25T08:00:00.000Z",
+        updatedAt: "2026-12-25T08:00:00.000Z",
+      },
+    });
+    expect(profileOnlyRes.registration.deviceToken).toBeUndefined();
+    expect(profileOnlyRes.registration.pushToStartToken).toBe(pushToStartToken);
+
     expect(() =>
       apnsDeviceRegisterParamsSchema.parse({
         deviceToken,

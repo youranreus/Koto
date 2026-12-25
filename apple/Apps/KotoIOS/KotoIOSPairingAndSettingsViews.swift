@@ -388,7 +388,7 @@ struct KotoIOSSettingsSheet: View {
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     }
                 }
-                .disabled(!model.store.isHubConfigured || model.apnsCoordinator.isMutatingPushPreference)
+                .disabled(!model.store.isHubConfigured)
 
                 Toggle(
                     isOn: Binding(
@@ -406,7 +406,6 @@ struct KotoIOSSettingsSheet: View {
                 .disabled(
                     !model.store.isHubConfigured
                         || !model.apnsCoordinator.notificationsEnabled
-                        || model.apnsCoordinator.isMutatingPushPreference
                 )
 
                 Toggle(
@@ -422,7 +421,7 @@ struct KotoIOSSettingsSheet: View {
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     }
                 }
-                .disabled(!model.store.isHubConfigured || model.apnsCoordinator.isMutatingPushPreference)
+                .disabled(!model.store.isHubConfigured)
             } header: {
                 Text("通知偏好")
             }

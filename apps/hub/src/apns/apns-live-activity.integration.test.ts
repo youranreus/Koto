@@ -2398,4 +2398,356 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
     expect(store.listActiveApnsDeviceTokens(clientC.deviceId)[0]?.pushToStartToken).toBeUndefined();
     expect(store.listActiveApnsDeviceTokens(clientC.deviceId)[0]?.deviceToken).toBe(dtC);
   });
+
+  it("supports Live-Activity-only registration and preference sync without deviceToken, and clears profiles on full unregister", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "koto-la-only-reg-"));
+    cleanups.push(async () => {
+      rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    const mock = await startMockApnsServer(tempDir);
+    cleanups.push(() => mock.close());
+
+    let clockMs = Date.parse("2026-12-25T12:00:00.000Z");
+    const daemon = new HubDaemon({
+      dataDir: join(tempDir, "hub-data"),
+      host: "127.0.0.1",
+      port: 0,
+      hermesEnabled: false,
+      now: () => clockMs,
+      apns: {
+        enabled: true,
+        teamId: "TEAM123456",
+        keyId: "KEY1234567",
+        bundleId: "dev.koto.ios",
+        environment: "sandbox",
+        privateKeyPem: mock.privateKeyPem,
+        endpoint: mock.endpoint,
+        ca: mock.ca,
+        rejectUnauthorized: true,
+      },
+    });
+    const listen = await daemon.start();
+    cleanups.push(async () => {
+      await daemon.shutdown({ drainTimeoutMs: 500 });
+    });
+
+    const machine = await enrollDevice(listen.httpUrl, daemon, "machine", "Mac Studio");
+    const client = await enrollDevice(listen.httpUrl, daemon, "client", "iPhone LA-Only");
+
+    // Empty registration (no deviceToken, no pushToStartToken, no preferences) -> 400 invalid_request
+    const emptyRes = await fetch(`${listen.httpUrl}/api/v1/apns/devices`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ environment: "sandbox" }),
+    });
+    expect(emptyRes.status).toBe(400);
+
+    // (i) Register with ONLY pushToStartToken + preferences (NO deviceToken!)
+    const ptsToken = "51".repeat(32);
+    const laToken = "52".repeat(32);
+    const regRes = await fetch(`${listen.httpUrl}/api/v1/apns/devices`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        pushToStartToken: ptsToken,
+        preferences: {
+          notificationsEnabled: false,
+          onlyWhenNeeded: false,
+          liveActivitiesEnabled: true,
+        },
+      }),
+    });
+    expect(regRes.status).toBe(200);
+    const regBody = (await regRes.json()) as {
+      registered: boolean;
+      registration: { deviceToken?: string; pushToStartToken?: string };
+    };
+    expect(regBody.registered).toBe(true);
+    expect(regBody.registration.deviceToken).toBeUndefined();
+    expect(regBody.registration.pushToStartToken).toBe(ptsToken);
+    expect(daemon.getStore().listActiveApnsDeviceTokens(client.deviceId)).toHaveLength(0);
+    expect(daemon.getStore().getApnsDevicePushProfile(client.deviceId)?.pushToStartToken).toBe(
+      ptsToken,
+    );
+
+    // Connect machine and start a Coding Session -> Push-to-Start MUST fire to ptsToken!
+    const machineWs = await connectWsPeer({
+      wsUrl: listen.wsUrl,
+      role: "machine",
+      deviceId: machine.deviceId,
+      credential: machine.credential,
+    });
+    cleanups.push(() => machineWs.adapter.close());
+
+    const startIso = new Date(clockMs).toISOString();
+    const mState = makeMachine(machine.deviceId, "Mac Studio", startIso);
+    const proj = makeProject(machine.deviceId, "proj-la-only", "Koto", startIso);
+    const sess1 = makeSession({
+      machineId: machine.deviceId,
+      projectId: proj.projectId,
+      sessionId: "sess-la-only-1",
+      title: "仅灵动岛模式任务",
+      status: "running",
+      nowIso: startIso,
+    });
+
+    await machineWs.mux.request("hub.machine.sync.hello", {
+      machine: mState as unknown as JsonObject,
+      epochId: mState.epochId,
+      machineSeq: 1,
+      projects: [proj as unknown as JsonObject],
+      sessions: [sess1 as unknown as JsonObject],
+    });
+    await daemon.getApnsService()?.flushPending();
+
+    const startPush = requireDefined(
+      mock.pushes.find((p) => p.deviceToken === ptsToken),
+      "Push-to-Start for LA-only device",
+    );
+    expect(startPush.apnsPushType).toBe("liveactivity");
+    expect(startPush.body.aps.event).toBe("start");
+    expect(parseLiveActivityProps(startPush).activeCount).toBe(1);
+
+    // Arm activityPushToken so active Live Activity exists
+    const laRes = await fetch(`${listen.httpUrl}/api/v1/apns/live-activity`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ activityPushToken: laToken, activityId: "act-la-only-1" }),
+    });
+    expect(laRes.status).toBe(200);
+    await daemon.getApnsService()?.flushPending();
+
+    // (ii) Update preferences to liveActivitiesEnabled: false WITHOUT deviceToken ->
+    //      ends active Live Activity (contentless, +15s) and prevents future Push-to-Start!
+    clockMs += 10_000;
+    const disableSec = Math.floor(clockMs / 1000);
+    let cursor = mock.pushes.length;
+    const disableRes = await fetch(`${listen.httpUrl}/api/v1/apns/devices`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        preferences: {
+          notificationsEnabled: false,
+          onlyWhenNeeded: false,
+          liveActivitiesEnabled: false,
+        },
+      }),
+    });
+    expect(disableRes.status).toBe(200);
+    await daemon.getApnsService()?.flushPending();
+
+    const endPush = requireDefined(
+      mock.pushes.slice(cursor).find((p) => p.deviceToken === laToken),
+      "contentless end after disabling liveActivitiesEnabled without deviceToken",
+    );
+    expect(endPush.body.aps.event).toBe("end");
+    expect(endPush.body.aps["content-state"]).toBeUndefined();
+    expect(endPush.body.aps["dismissal-date"]).toBe(disableSec + 15);
+
+    // Starting another Coding Session must NOT trigger Push-to-Start while liveActivitiesEnabled=false
+    clockMs += 70_000;
+    cursor = mock.pushes.length;
+    const sess2 = makeSession({
+      machineId: machine.deviceId,
+      projectId: proj.projectId,
+      sessionId: "sess-la-only-2",
+      title: "关闭后不应触发",
+      status: "running",
+      nowIso: new Date(clockMs).toISOString(),
+    });
+    await machineWs.mux.request("hub.machine.sync.push", {
+      machineId: machine.deviceId,
+      epochId: mState.epochId,
+      priority: "live",
+      batchId: "b-la-only-2",
+      sessions: [sess2 as unknown as JsonObject],
+      events: [],
+    });
+    await daemon.getApnsService()?.flushPending();
+    expect(mock.pushes.slice(cursor)).toHaveLength(0);
+
+    // (iii) Full device unregister (DELETE /api/v1/apns/devices without token path) clears profile & live activity rows
+    const unregRes = await fetch(`${listen.httpUrl}/api/v1/apns/devices`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${client.credential}` },
+    });
+    expect(unregRes.status).toBe(200);
+    const unregBody = (await unregRes.json()) as { unregistered: boolean; removedCount: number };
+    expect(unregBody.unregistered).toBe(true);
+    expect(unregBody.removedCount).toBeGreaterThanOrEqual(1);
+    expect(daemon.getStore().getApnsDevicePushProfile(client.deviceId)).toBeUndefined();
+    expect(daemon.getStore().getApnsLiveActivity(client.deviceId)).toBeUndefined();
+  });
+
+  it("sends a contentless event: end (dismissal +15s) when the last completed session is marked Settled past the grace window", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "koto-la-settle-end-"));
+    cleanups.push(async () => {
+      rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    const mock = await startMockApnsServer(tempDir);
+    cleanups.push(() => mock.close());
+
+    let clockMs = Date.parse("2026-12-25T13:00:00.000Z");
+    const daemon = new HubDaemon({
+      dataDir: join(tempDir, "hub-data"),
+      host: "127.0.0.1",
+      port: 0,
+      hermesEnabled: false,
+      now: () => clockMs,
+      apns: {
+        enabled: true,
+        teamId: "TEAM123456",
+        keyId: "KEY1234567",
+        bundleId: "dev.koto.ios",
+        environment: "sandbox",
+        privateKeyPem: mock.privateKeyPem,
+        endpoint: mock.endpoint,
+        ca: mock.ca,
+        rejectUnauthorized: true,
+      },
+    });
+    const listen = await daemon.start();
+    cleanups.push(async () => {
+      await daemon.shutdown({ drainTimeoutMs: 500 });
+    });
+
+    const machine = await enrollDevice(listen.httpUrl, daemon, "machine", "Mac Studio");
+    const client = await enrollDevice(listen.httpUrl, daemon, "client", "iPhone Settled");
+
+    const dt = "61".repeat(32);
+    const la = "62".repeat(32);
+    await fetch(`${listen.httpUrl}/api/v1/apns/devices`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        deviceToken: dt,
+        preferences: {
+          notificationsEnabled: true,
+          onlyWhenNeeded: false,
+          liveActivitiesEnabled: true,
+        },
+      }),
+    });
+    await fetch(`${listen.httpUrl}/api/v1/apns/live-activity`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${client.credential}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ activityPushToken: la, activityId: "act-settle-1" }),
+    });
+    await daemon.getApnsService()?.flushPending();
+
+    const machineWs = await connectWsPeer({
+      wsUrl: listen.wsUrl,
+      role: "machine",
+      deviceId: machine.deviceId,
+      credential: machine.credential,
+    });
+    cleanups.push(() => machineWs.adapter.close());
+
+    const t0Iso = new Date(clockMs).toISOString();
+    const mState = makeMachine(machine.deviceId, "Mac Studio", t0Iso);
+    const proj = makeProject(machine.deviceId, "proj-settle", "Koto", t0Iso);
+    const sess = makeSession({
+      machineId: machine.deviceId,
+      projectId: proj.projectId,
+      sessionId: "sess-last-done",
+      title: "收尾验证会话",
+      status: "running",
+      nowIso: t0Iso,
+    });
+
+    await machineWs.mux.request("hub.machine.sync.hello", {
+      machine: mState as unknown as JsonObject,
+      epochId: mState.epochId,
+      machineSeq: 1,
+      projects: [proj as unknown as JsonObject],
+      sessions: [sess as unknown as JsonObject],
+    });
+    await daemon.getApnsService()?.flushPending();
+
+    // Advance past 2-minute freshly-armed grace window and complete the session (so prevAggregate has completed terminal content)
+    clockMs += 150_000;
+    const compIso = new Date(clockMs).toISOString();
+    await machineWs.mux.request("hub.machine.sync.push", {
+      machineId: machine.deviceId,
+      epochId: mState.epochId,
+      priority: "live",
+      batchId: "b-settle-comp",
+      sessions: [{ ...sess, status: "idle", updatedAt: compIso } as unknown as JsonObject],
+      events: [
+        {
+          type: "event",
+          channel: sessionChannel("sess-last-done"),
+          event: "session.assistant_message",
+          seq: 1,
+          epochId: mState.epochId,
+          timestamp: compIso,
+          payload: { sessionId: "sess-last-done", turnId: "t-done-1", text: "已完成" },
+        },
+        {
+          type: "event",
+          channel: sessionChannel("sess-last-done"),
+          event: "session.turn.completed",
+          seq: 2,
+          epochId: mState.epochId,
+          timestamp: compIso,
+          payload: {
+            sessionId: "sess-last-done",
+            turnId: "t-done-1",
+            status: "completed",
+            stopReason: "end_turn",
+            completedAt: compIso,
+          },
+        },
+      ],
+    });
+    await daemon.getApnsService()?.flushPending();
+
+    // Now mark the last completed session as Settled -> MUST send contentless event: "end" (NO content-state, dismissal-date = now + 15s)
+    clockMs += 10_000;
+    const settleIso = new Date(clockMs).toISOString();
+    const settleSec = Math.floor(clockMs / 1000);
+    const cursor = mock.pushes.length;
+    await machineWs.mux.request("hub.machine.sync.push", {
+      machineId: machine.deviceId,
+      epochId: mState.epochId,
+      priority: "live",
+      batchId: "b-settle-mark",
+      sessions: [{ ...sess, status: "settled", updatedAt: settleIso } as unknown as JsonObject],
+      events: [],
+    });
+    await daemon.getApnsService()?.flushPending();
+
+    const endPush = requireDefined(
+      mock.pushes.slice(cursor).find((p) => p.deviceToken === la),
+      "contentless end after settling last completed session",
+    );
+    expect(endPush.apnsPushType).toBe("liveactivity");
+    expect(endPush.apnsPriority).toBe("10");
+    expect(endPush.body.aps).toEqual({
+      timestamp: settleSec,
+      event: "end",
+      "dismissal-date": settleSec + 15,
+    });
+    expect(endPush.body.aps["content-state"]).toBeUndefined();
+  });
 });

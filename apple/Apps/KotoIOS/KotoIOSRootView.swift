@@ -50,31 +50,7 @@ struct KotoIOSRootView: View {
         .onAppear {
             model.syncFocusedSessionForNotifications()
         }
-        .onChange(of: model.selectedTab) { _, _ in
-            model.syncFocusedSessionForNotifications()
-        }
-        .onChange(of: model.codingPath) { _, _ in
-            model.syncFocusedSessionForNotifications()
-        }
-        .onChange(of: model.activeCodingSessionId) { _, _ in
-            model.syncFocusedSessionForNotifications()
-        }
-        .onChange(of: model.activeMindSessionId) { _, _ in
-            model.syncFocusedSessionForNotifications()
-        }
-        .onChange(of: model.isApprovalSheetPresented) { _, _ in
-            model.syncFocusedSessionForNotifications()
-        }
-        .onChange(of: model.isSettingsSheetPresented) { _, _ in
-            model.syncFocusedSessionForNotifications()
-        }
-        .onChange(of: model.isPanicSheetPresented) { _, _ in
-            model.syncFocusedSessionForNotifications()
-        }
-        .onChange(of: model.isSessionSettingsSheetPresented) { _, _ in
-            model.syncFocusedSessionForNotifications()
-        }
-        .onChange(of: model.isHandoffSheetPresented) { _, _ in
+        .onChange(of: model.focusedNotificationSession) { _, _ in
             model.syncFocusedSessionForNotifications()
         }
         .sheet(isPresented: $model.isSettingsSheetPresented, onDismiss: {

@@ -97,6 +97,9 @@ struct LiveActivityAndTurnNotificationTests {
         #expect(model.attentionCount == 1)
         #expect(model.activeCount == 4)
         #expect(model.headerSummary == "1 项待处理")
+        #expect(model.mediumBannerSummary == "4 个会话运行中 · 1 项待处理")
+        #expect(model.expandedLeadingTerminalLabel == "失败")
+        #expect(model.minimalIcon == .approval)
         #expect(model.compactTrailing == .label("等待审批", tone: .attention))
         #expect(model.deepLink == "koto://approvals/dispatch_proposal/dp-1")
         #expect(model.deepLinkURL == URL(string: "koto://approvals/dispatch_proposal/dp-1"))
@@ -218,12 +221,19 @@ struct LiveActivityAndTurnNotificationTests {
         )
         #expect(malformed.rows.isEmpty)
         #expect(malformed.activeCount == 0)
-        #expect(malformed.headerSummary == "任务已完成")
+        #expect(malformed.headerSummary == "会话已完成")
+        #expect(malformed.mediumBannerSummary == "会话已完成")
+        #expect(malformed.expandedStatusSummary == "会话已完成")
+        #expect(malformed.expandedLeadingTerminalLabel == "已完成")
+        #expect(malformed.minimalIcon == .completed)
         #expect(malformed.compactTrailing == .label("已完成", tone: .completed))
         #expect(malformed.deepLinkURL == URL(string: "koto://sessions"))
 
         let emptyStale = KotoLiveActivityPresentationModel(propsJSON: "", isStale: true)
         #expect(emptyStale.headerSummary == "状态已过期")
+        #expect(emptyStale.mediumBannerSummary == "状态已过期")
+        #expect(emptyStale.expandedLeadingTerminalLabel == "状态过期")
+        #expect(emptyStale.minimalIcon == .stale)
         #expect(emptyStale.compactTrailing == .label("状态过期", tone: .stale))
     }
 
@@ -903,17 +913,17 @@ struct LiveActivityAndTurnNotificationTests {
         )
         #expect(liveController.startedProps.count == 1)
 
-        // 3. When no activity is active, armLiveActivityForLocalWork starts a local fallback immediately
+        // 3. When no activity is active, armLiveActivityForLocalWork starts a local fallback immediately (with "会话" fallback title when empty)
         await liveController.endAllActivities()
         await coordinator.armLiveActivityForLocalWork(
-            title: "新编码会话",
-            projectName: "Koto",
+            title: "   ",
+            projectName: nil,
             sessionId: "sess-3"
         )
         #expect(liveController.startedProps.count == 2)
         let decodedModel = KotoLiveActivityPresentationModel(propsJSON: try #require(liveController.startedProps.last))
         #expect(decodedModel.activeCount == 1)
-        #expect(decodedModel.rows.first?.title == "新编码会话")
+        #expect(decodedModel.rows.first?.title == "会话")
         #expect(decodedModel.rows.first?.deepLink == "koto://session/sess-3")
     }
 
@@ -1002,6 +1012,222 @@ struct LiveActivityAndTurnNotificationTests {
         #expect(routed[0].2 == "koto://session/sess-2")
     }
 
+    @Test("Live-Activity-only Push-to-Start registers without deviceToken, disabling Live Activity syncs preferences, and unpair sends full unregister")
+    @MainActor
+    func liveActivityOnlyRegistrationWithoutDeviceTokenAndDisableSync() async throws {
+        let cred = Self.makeCredential()
+        let credStore = InMemoryHubCredentialStore(initialCredential: cred)
+        let store = KotoStore(credentialStore: credStore)
+        let recorded = RecordedRequestsBox()
+        let deviceRegistrations = DeviceRegisterPayloadsBox()
+
+        let transport = ClosureHTTPTransport { request in
+            recorded.append(request)
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+            if method == "POST", path == "/api/v1/apns/devices" {
+                let params = try JSONDecoder().decode(KotoApnsDeviceRegisterParams.self, from: request.httpBody ?? Data())
+                deviceRegistrations.append(params)
+                return try ClosureHTTPTransport.json(
+                    request: request,
+                    body: KotoApnsDeviceRegisterResult(
+                        registered: true,
+                        apnsEnabled: true,
+                        registration: KotoApnsDeviceRegistration(
+                            deviceId: cred.deviceId,
+                            deviceToken: params.deviceToken,
+                            environment: params.environment ?? .sandbox,
+                            bundleId: params.bundleId,
+                            appVersion: params.appVersion,
+                            pushToStartToken: params.pushToStartToken,
+                            preferences: params.preferences,
+                            registeredAt: "2026-12-25T10:00:00Z",
+                            updatedAt: "2026-12-25T10:00:00Z"
+                        )
+                    )
+                )
+            }
+            if method == "DELETE", path.hasPrefix("/api/v1/apns/live-activity") {
+                return try ClosureHTTPTransport.json(
+                    request: request,
+                    body: KotoApnsLiveActivityUnregisterResult(unregistered: true, removedCount: 1)
+                )
+            }
+            if method == "DELETE", path.hasPrefix("/api/v1/apns/devices") {
+                return try ClosureHTTPTransport.json(
+                    request: request,
+                    body: KotoApnsDeviceUnregisterResult(unregistered: true, removedCount: 1)
+                )
+            }
+            if method == "GET", path == "/api/v1/apns/activity" {
+                return try ClosureHTTPTransport.json(
+                    request: request,
+                    body: KotoApnsActivitySnapshotResult(
+                        apnsEnabled: true,
+                        aggregate: KotoApnsActivityAggregateState(
+                            activeCount: 0,
+                            updatedAt: "2026-12-25T10:00:00Z",
+                            activities: []
+                        ),
+                        epochId: "epoch-1",
+                        hubSeq: 1,
+                        fetchedAt: "2026-12-25T10:00:00Z"
+                    )
+                )
+            }
+            throw KotoCoreError.transportClosed("Unexpected \(method) \(path)")
+        }
+
+        // Case 1: User has notifications disabled (isPushEnabledByUser == false) and NO deviceToken,
+        //         while Live Activities are enabled -> pushToStartToken MUST upload to Hub!
+        let liveController = SpyLiveActivityController(
+            isEnabled: true,
+            initialActiveIds: ["act-la-only"],
+            tokensById: ["act-la-only": String(repeating: "cc", count: 32)]
+        )
+        let prefs = InMemoryApnsPreferenceStore(
+            isPushEnabled: false,
+            onlyWhenNeeded: false,
+            liveActivitiesEnabled: true
+        )
+        let coordinator = ApnsNotificationCoordinator(
+            store: store,
+            httpClient: HubApprovalsHTTPClient(credentialStore: credStore, transport: transport),
+            notificationCenter: StubDeniedNotificationCenter(),
+            liveActivityController: liveController,
+            preferenceStore: prefs,
+            environment: .sandbox,
+            bundleId: "dev.koto.ios",
+            appVersion: "1.0.2"
+        )
+
+        let ptsToken = String(repeating: "77", count: 32)
+        await coordinator.bootstrap()
+        liveController.emitPushToStartToken(ptsToken)
+        #expect(await waitForCondition { deviceRegistrations.count == 1 })
+        #expect(deviceRegistrations.last?.deviceToken == nil)
+        #expect(deviceRegistrations.last?.pushToStartToken == ptsToken)
+        #expect(deviceRegistrations.last?.preferences == KotoApnsNotificationPreferences(
+            notificationsEnabled: false,
+            onlyWhenNeeded: false,
+            liveActivitiesEnabled: true
+        ))
+
+        // Case 2: Disable Live Activities while 设备通知 is OFF ->
+        //         MUST unregister live-activity token AND sync preferences (liveActivitiesEnabled: false) to Hub!
+        await coordinator.setLiveActivitiesEnabled(false)
+        #expect(coordinator.liveActivitiesEnabled == false)
+        #expect(liveController.endAllCount == 1)
+        #expect(recorded.paths.contains { $0.hasPrefix("DELETE /api/v1/apns/live-activity") })
+        #expect(deviceRegistrations.count == 2)
+        #expect(deviceRegistrations.last?.deviceToken == nil)
+        #expect(deviceRegistrations.last?.preferences == KotoApnsNotificationPreferences(
+            notificationsEnabled: false,
+            onlyWhenNeeded: false,
+            liveActivitiesEnabled: false
+        ))
+
+        // Case 3: prepareForHubUnpair calls full DELETE /api/v1/apns/devices (without token path)
+        await coordinator.prepareForHubUnpair()
+        #expect(recorded.paths.last == "DELETE /api/v1/apns/devices")
+    }
+
+    @Test("Rapid optimistic toggle flips update UI immediately and serialize Hub sync to converge on the latest state")
+    @MainActor
+    func rapidOptimisticToggleFlipsSerializeAndConverge() async throws {
+        let cred = Self.makeCredential()
+        let credStore = InMemoryHubCredentialStore(initialCredential: cred)
+        let store = KotoStore(credentialStore: credStore)
+        let deviceRegistrations = DeviceRegisterPayloadsBox()
+        let gate = AsyncGate()
+        let isFirstPost = AtomicFlag(true)
+
+        let transport = ClosureHTTPTransport { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+            if method == "POST", path == "/api/v1/apns/devices" {
+                let params = try JSONDecoder().decode(KotoApnsDeviceRegisterParams.self, from: request.httpBody ?? Data())
+                if isFirstPost.takeIfTrue() {
+                    await gate.wait()
+                }
+                deviceRegistrations.append(params)
+                return try ClosureHTTPTransport.json(
+                    request: request,
+                    body: KotoApnsDeviceRegisterResult(
+                        registered: true,
+                        apnsEnabled: true,
+                        registration: KotoApnsDeviceRegistration(
+                            deviceId: cred.deviceId,
+                            deviceToken: params.deviceToken,
+                            environment: .sandbox,
+                            pushToStartToken: params.pushToStartToken,
+                            preferences: params.preferences,
+                            registeredAt: "2026-12-25T10:00:00Z",
+                            updatedAt: "2026-12-25T10:00:00Z"
+                        )
+                    )
+                )
+            }
+            if method == "DELETE", path.hasPrefix("/api/v1/apns/live-activity") {
+                return try ClosureHTTPTransport.json(
+                    request: request,
+                    body: KotoApnsLiveActivityUnregisterResult(unregistered: true, removedCount: 1)
+                )
+            }
+            if method == "GET", path == "/api/v1/apns/activity" {
+                return try ClosureHTTPTransport.json(
+                    request: request,
+                    body: KotoApnsActivitySnapshotResult(
+                        apnsEnabled: true,
+                        aggregate: KotoApnsActivityAggregateState(
+                            activeCount: 0,
+                            updatedAt: "2026-12-25T10:00:00Z",
+                            activities: []
+                        ),
+                        epochId: "epoch-1",
+                        hubSeq: 1,
+                        fetchedAt: "2026-12-25T10:00:00Z"
+                    )
+                )
+            }
+            throw KotoCoreError.transportClosed("Unexpected \(method) \(path)")
+        }
+
+        let coordinator = ApnsNotificationCoordinator(
+            store: store,
+            httpClient: HubApprovalsHTTPClient(credentialStore: credStore, transport: transport),
+            notificationCenter: StubAuthorizedNotificationCenter(),
+            liveActivityController: SpyLiveActivityController(isEnabled: true),
+            preferenceStore: InMemoryApnsPreferenceStore(
+                isPushEnabled: true,
+                onlyWhenNeeded: false,
+                liveActivitiesEnabled: true,
+                cachedDeviceToken: String(repeating: "aa", count: 32)
+            )
+        )
+
+        // Flip OFF then immediately flip ON while first Hub POST is in-flight
+        let flipOff = Task { @MainActor in
+            await coordinator.setOnlyWhenNeeded(true)
+        }
+        await Task.yield()
+        #expect(coordinator.onlyWhenNeeded == true)
+
+        let flipBackOff = Task { @MainActor in
+            await coordinator.setOnlyWhenNeeded(false)
+        }
+        await Task.yield()
+        // Optimistic state updates immediately without waiting for first network call!
+        #expect(coordinator.onlyWhenNeeded == false)
+
+        await gate.open()
+        await flipOff.value
+        await flipBackOff.value
+
+        #expect(coordinator.onlyWhenNeeded == false)
+        #expect(deviceRegistrations.last?.preferences?.onlyWhenNeeded == false)
+    }
+
     private static func makeCredential() -> HubCredential {
         HubCredential(
             hubId: "hub-1",
@@ -1058,6 +1284,36 @@ private final class DeviceRegisterPayloadsBox: @unchecked Sendable {
     func append(_ item: KotoApnsDeviceRegisterParams) { lock.withLock { _items.append(item) } }
     var count: Int { lock.withLock { _items.count } }
     var last: KotoApnsDeviceRegisterParams? { lock.withLock { _items.last } }
+}
+
+private struct StubDeniedNotificationCenter: ApnsNotificationCenterControlling, Sendable {
+    func registerCategories(_ categories: [KotoApnsNotificationCategorySpec]) async {}
+    func authorizationStatus() async -> ApnsAuthorizationStatus { .denied }
+    func requestAuthorization() async throws -> Bool { false }
+    func registerForRemoteNotifications() async {}
+    func deliveredNotifications() async -> [ApnsDeliveredNotificationRecord] { [] }
+    func removeDeliveredNotifications(withIdentifiers identifiers: [String]) async {}
+}
+
+private actor AsyncGate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func open() {
+        isOpen = true
+        let toResume = waiters
+        waiters.removeAll()
+        for waiter in toResume {
+            waiter.resume()
+        }
+    }
 }
 
 private struct StubAuthorizedNotificationCenter: ApnsNotificationCenterControlling, Sendable {

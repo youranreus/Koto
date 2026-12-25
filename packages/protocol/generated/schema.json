@@ -261,9 +261,6 @@
           "type": "string"
         }
       },
-      "required": [
-        "deviceToken"
-      ],
       "type": "object"
     },
     "ApnsDeviceRegisterResult": {
@@ -330,7 +327,6 @@
       },
       "required": [
         "deviceId",
-        "deviceToken",
         "environment",
         "registeredAt",
         "updatedAt"
