@@ -317,6 +317,31 @@ interface CursorLoadedSession {
   activeTurn: ActiveCursorTurnState | null;
 }
 
+interface CursorStreamSegmentState {
+  currentItemId: string | null;
+  nextSegment: number;
+}
+
+function openCursorStreamSegment(
+  stream: CursorStreamSegmentState,
+  kind: "text" | "thinking",
+): string {
+  if (stream.currentItemId === null) {
+    stream.nextSegment += 1;
+    stream.currentItemId = `cursor:${kind}:${stream.nextSegment}`;
+  }
+  return stream.currentItemId;
+}
+
+function closeCursorStreamSegment(stream: CursorStreamSegmentState): void {
+  stream.currentItemId = null;
+}
+
+function closeCursorStreams(state: ActiveCursorTurnState): void {
+  closeCursorStreamSegment(state.textStream);
+  closeCursorStreamSegment(state.thinkingStream);
+}
+
 interface ActiveCursorTurnState {
   sendId: number | null;
   runId: string | null;
@@ -329,6 +354,8 @@ interface ActiveCursorTurnState {
   answerPasses: number;
   emittedText: boolean;
   usage: CursorAccumulatedUsage | undefined;
+  readonly textStream: CursorStreamSegmentState;
+  readonly thinkingStream: CursorStreamSegmentState;
   readonly startedTools: Map<string, { toolCall: ToolCall; streamedOutput: string }>;
   readonly subagentCallIds: Set<string>;
 }
@@ -1125,22 +1152,38 @@ export class CursorHarnessAdapter implements HarnessAdapter {
     switch (update.type) {
       case "text-delta":
         if (update.text.length > 0) {
+          closeCursorStreamSegment(state.thinkingStream);
+          const itemId = openCursorStreamSegment(state.textStream, "text");
           state.emittedText = true;
-          callbacks.onTextDelta(update.text);
+          callbacks.onTextDelta(update.text, { itemId });
         }
         return;
 
       case "thinking-delta":
         if (update.text.length > 0) {
-          callbacks.onThinkingDelta(update.text);
+          closeCursorStreamSegment(state.textStream);
+          const itemId = openCursorStreamSegment(state.thinkingStream, "thinking");
+          callbacks.onThinkingDelta(update.text, { itemId });
         }
         return;
 
+      case "thinking-completed":
+        closeCursorStreamSegment(state.thinkingStream);
+        return;
+
+      case "step-completed":
+      case "turn-ended":
+      case "user-message-appended":
+        closeCursorStreams(state);
+        return;
+
       case "summary-started":
+        closeCursorStreams(state);
         callbacks.onContextCompaction?.({ status: "running", trigger: "auto" });
         return;
 
       case "summary-completed":
+        closeCursorStreams(state);
         if (update.failed === true) {
           callbacks.onContextCompaction?.({ status: "failed", trigger: "auto" });
         } else {
@@ -1189,6 +1232,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
       case "tool-call-started":
       case "partial-tool-call":
       case "tool-call-completed": {
+        closeCursorStreams(state);
         const { callId, toolCall } = update;
         const completed = update.type === "tool-call-completed";
 
@@ -1366,6 +1410,8 @@ export class CursorHarnessAdapter implements HarnessAdapter {
       answerPasses: 0,
       emittedText: false,
       usage: undefined,
+      textStream: { currentItemId: null, nextSegment: 0 },
+      thinkingStream: { currentItemId: null, nextSegment: 0 },
       startedTools: new Map(),
       subagentCallIds: new Set(),
     };
@@ -1588,7 +1634,8 @@ export class CursorHarnessAdapter implements HarnessAdapter {
         result.result.length > 0
       ) {
         state.emittedText = true;
-        callbacks.onTextDelta(result.result);
+        const itemId = openCursorStreamSegment(state.textStream, "text");
+        callbacks.onTextDelta(result.result, { itemId });
       }
 
       // Emit token telemetry

@@ -1292,6 +1292,208 @@ describe("CursorHarnessAdapter core execution, streaming, permissions & recovery
     expect(fakeCursor.textGenerateCalls.length).toBeGreaterThanOrEqual(1);
   });
 
+  it("assigns distinct segment itemIds across interleaved thinking, text, tools, plans, and compaction while keeping contiguous deltas together", async () => {
+    const { adapter, dir } = createAdapterWithFake();
+    const handle = await adapter.createSession({
+      sessionId: "s-interleaved-unit",
+      cwd: dir,
+      runtimeMode: "auto",
+      interactionMode: "default",
+    });
+
+    const timeline: Array<{ kind: string; itemId?: string; detail: string }> = [];
+    await adapter.prompt(
+      {
+        sessionId: "s-interleaved-unit",
+        harnessSessionId: handle.harnessSessionId,
+        prompt: "INTERLEAVED_TIMELINE",
+        runtimeMode: "auto",
+        interactionMode: "default",
+      },
+      {
+        onThinkingDelta: (delta, target) =>
+          timeline.push({ kind: "thinking", itemId: target?.itemId, detail: delta }),
+        onTextDelta: (delta, target) =>
+          timeline.push({ kind: "text", itemId: target?.itemId, detail: delta }),
+        onToolCall: (tool) =>
+          timeline.push({ kind: "tool", itemId: tool.toolCallId, detail: tool.status }),
+        onToolCallUpdate: (tool) =>
+          timeline.push({
+            kind: "tool-update",
+            itemId: tool.toolCallId,
+            detail: tool.status ?? "",
+          }),
+        onPlanUpdate: (plan) =>
+          timeline.push({ kind: "plan", detail: plan.steps.map((s) => s.step).join(",") }),
+        onContextCompaction: (update) =>
+          timeline.push({ kind: "compaction", detail: update.status }),
+      },
+    );
+
+    const thinkingEntries = timeline.filter((e) => e.kind === "thinking");
+    expect(thinkingEntries).toEqual([
+      { kind: "thinking", itemId: "cursor:thinking:1", detail: "think-1a" },
+      { kind: "thinking", itemId: "cursor:thinking:1", detail: "think-1b" },
+      { kind: "thinking", itemId: "cursor:thinking:2", detail: "think-2" },
+    ]);
+
+    const textEntries = timeline.filter((e) => e.kind === "text");
+    expect(textEntries).toEqual([
+      { kind: "text", itemId: "cursor:text:1", detail: "Checking repo" },
+      { kind: "text", itemId: "cursor:text:1", detail: " first." },
+      { kind: "text", itemId: "cursor:text:2", detail: "Found build flow." },
+      { kind: "text", itemId: "cursor:text:3", detail: "Building now." },
+      { kind: "text", itemId: "cursor:text:4", detail: "Final summary" },
+      { kind: "text", itemId: "cursor:text:4", detail: " complete." },
+    ]);
+
+    // Fallback result text (no streamed text-delta) also receives a segment itemId.
+    const fallbackTargets: Array<{ delta: string; itemId?: string }> = [];
+    await adapter.prompt(
+      {
+        sessionId: "s-interleaved-unit",
+        harnessSessionId: handle.harnessSessionId,
+        prompt: "FALLBACK_ONLY_RESULT",
+        runtimeMode: "auto",
+        interactionMode: "default",
+      },
+      {
+        onTextDelta: (delta, target) => fallbackTargets.push({ delta, itemId: target?.itemId }),
+        onThinkingDelta: () => {},
+        onToolCall: () => {},
+        onToolCallUpdate: () => {},
+      },
+    );
+    expect(fallbackTargets).toEqual([{ delta: "Fallback text only", itemId: "cursor:text:1" }]);
+  });
+
+  it("preserves interleaved thinking, prose, tool calls, plan, and compaction order in Session Timeline persistence", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "koto-cursor-interleaved-e2e-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const baseDir = join(dir, "koto-home");
+    const fakeHome = join(dir, "fake-home");
+    const projectDir = join(dir, "project");
+    mkdirSync(baseDir, { recursive: true });
+    mkdirSync(fakeHome, { recursive: true });
+    mkdirSync(projectDir, { recursive: true });
+
+    const paths = resolveMachinePaths(baseDir);
+    ensureMachineDirectories(paths);
+    saveMachineConfig(
+      paths.configPath,
+      createDefaultMachineConfig({
+        name: "cursor-interleaved-machine",
+        maxRuntimeMode: "full-access",
+      }),
+    );
+
+    const fakeCursor = createFakeCursorSdk();
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shellCapturer: async () => ({ HOME: fakeHome }),
+      autoProbeHarnessesOnStart: false,
+      skillDiscoveryOptions: { getHomeDir: () => fakeHome },
+      cursorOptions: {
+        store: fakeCursor.store,
+        catalogClient: fakeCursor.catalogClient,
+        workerClient: fakeCursor.workerClient,
+        userHome: fakeHome,
+      },
+    });
+    const discovery = await daemon.start();
+    const loopback = new LocalLoopbackAdapter({
+      url: discovery.wsUrl,
+      token: discovery.loopbackToken,
+    });
+    const conn = await loopback.connect();
+    const mux = conn.createStreamMux();
+    cleanups.push(async () => {
+      await conn.close();
+      await daemon.shutdown({ drainTimeoutMs: 2_000 });
+    });
+
+    await mux.request("harness.catalog.refresh", { harnessIds: ["cursor"] });
+
+    const projectRes = (await mux.request(
+      "project.register",
+      { rootPath: projectDir, name: "InterleavedDemo" },
+      { clientActionId: "interleaved-reg" },
+    )) as { project: { projectId: string } };
+    const created = sessionCreateResultSchema.parse(
+      await mux.request(
+        "session.create",
+        { projectId: projectRes.project.projectId, harnessId: "cursor" },
+        { clientActionId: "interleaved-create" },
+      ),
+    );
+    const sessionId = created.session.sessionId;
+
+    const events: EventFrame[] = [];
+    mux.onEvent((ev) => {
+      if (ev.channel === sessionChannel(sessionId)) events.push(ev);
+    });
+    await mux.subscribe({
+      id: "sub-interleaved",
+      channel: sessionChannel(sessionId),
+      epochId: discovery.epochId,
+      afterSeq: 0,
+    });
+
+    await mux.request(
+      "session.prompt",
+      { sessionId, prompt: "INTERLEAVED_TIMELINE" },
+      { clientActionId: "interleaved-prompt" },
+    );
+    await waitFor(() => events.find((e) => e.event === "session.turn.completed"));
+
+    const snap = sessionSnapshotSchema.parse(await mux.request("session.snapshot", { sessionId }));
+    const anchor = (ev: EventFrame) => Number(ev.payload.afterSeq ?? ev.seq);
+    const ordered = [...snap.recentEvents].sort(
+      (a, b) =>
+        anchor(a) - anchor(b) ||
+        Number(a.payload.firstChunk ?? 0) - Number(b.payload.firstChunk ?? 0),
+    );
+
+    const visibleSummary: string[] = [];
+    const seenTools = new Set<string>();
+    const seenCompactions = new Set<string>();
+    for (const ev of ordered) {
+      if (ev.event === "session.thinking") {
+        visibleSummary.push(`thinking:${String(ev.payload.text)}`);
+      } else if (ev.event === "session.assistant_message") {
+        visibleSummary.push(`text:${String(ev.payload.text)}`);
+      } else if (ev.event === "session.tool_call" || ev.event === "session.tool_call.updated") {
+        const call = ev.payload.toolCall as { toolCallId?: string } | undefined;
+        if (call?.toolCallId && !seenTools.has(call.toolCallId)) {
+          seenTools.add(call.toolCallId);
+          visibleSummary.push(`tool:${call.toolCallId}`);
+        }
+      } else if (ev.event === "session.plan.updated") {
+        visibleSummary.push("plan");
+      } else if (ev.event === "session.context_compaction") {
+        const id = String(ev.payload.itemId ?? "");
+        if (!seenCompactions.has(id)) {
+          seenCompactions.add(id);
+          visibleSummary.push("compaction");
+        }
+      }
+    }
+
+    expect(visibleSummary).toEqual([
+      "thinking:think-1athink-1b",
+      "text:Checking repo first.",
+      "tool:shell-1",
+      "thinking:think-2",
+      "text:Found build flow.",
+      "tool:read-1",
+      "plan",
+      "text:Building now.",
+      "compaction",
+      "text:Final summary complete.",
+    ]);
+  });
+
   it("uses Chinese RuntimeMode labels in deriveCursorAgentPolicy errors and propagates custom backendUrl to worker open", async () => {
     expect(() => deriveCursorAgentPolicy("approval-required")).toThrow("需审批");
     expect(() => deriveCursorAgentPolicy("approval-required")).not.toThrow("approval-required");

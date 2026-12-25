@@ -516,6 +516,112 @@ export function createFakeCursorSdk(fakeOptions: FakeCursorSdkOptions = {}): Fak
             return;
           }
 
+          if (promptText.includes("INTERLEAVED_TIMELINE")) {
+            emit({ type: "step-started", stepId: 1 });
+            emit({ type: "thinking-delta", text: "think-1a" });
+            emit({ type: "thinking-delta", text: "think-1b" });
+            emit({ type: "thinking-completed", thinkingDurationMs: 120 });
+            emit({ type: "text-delta", text: "Checking repo" });
+            emit({ type: "text-delta", text: " first." });
+            emit({
+              type: "tool-call-started",
+              callId: "shell-1",
+              modelCallId: "mc-1",
+              toolCall: { type: "shell", args: { command: "git status" } },
+            });
+            emit({
+              type: "shell-tool-call-delta",
+              callId: "shell-1",
+              modelCallId: "mc-1",
+              stream: "stdout",
+              content: "clean\n",
+            });
+            emit({
+              type: "tool-call-completed",
+              callId: "shell-1",
+              modelCallId: "mc-1",
+              toolCall: {
+                type: "shell",
+                args: { command: "git status" },
+                result: {
+                  status: "success",
+                  value: {
+                    command: "git status",
+                    workingDirectory: ".",
+                    exitCode: 0,
+                    signal: "",
+                    stdout: "clean\n",
+                    stderr: "",
+                    executionTime: 10,
+                  },
+                },
+              },
+            });
+            emit({ type: "step-completed", stepId: 1, stepDurationMs: 50 });
+
+            emit({ type: "step-started", stepId: 2 });
+            emit({ type: "thinking-delta", text: "think-2" });
+            emit({ type: "text-delta", text: "Found build flow." });
+            emit({
+              type: "tool-call-started",
+              callId: "read-1",
+              modelCallId: "mc-2",
+              toolCall: { type: "read", args: { path: "README.md" } },
+            });
+            emit({
+              type: "tool-call-completed",
+              callId: "read-1",
+              modelCallId: "mc-2",
+              toolCall: {
+                type: "read",
+                args: { path: "README.md" },
+                result: {
+                  status: "success",
+                  value: { content: "# Koto", totalLines: 1, fileSize: 6 },
+                },
+              },
+            });
+            emit({
+              type: "tool-call-completed",
+              callId: "todo-1",
+              modelCallId: "mc-2",
+              toolCall: {
+                type: "updateTodos",
+                args: { todos: [{ content: "Build iOS", status: "inProgress" }] },
+                result: {
+                  status: "success",
+                  value: {
+                    todos: [{ content: "Build iOS", status: "inProgress" }],
+                    totalCount: 1,
+                  },
+                },
+              },
+            });
+            emit({ type: "text-delta", text: "Building now." });
+            emit({ type: "summary-started" });
+            emit({ type: "summary-completed" });
+            emit({ type: "text-delta", text: "Final summary" });
+            // Subagent nested events must NOT split the main assistant text segment.
+            emit({
+              type: "tool-call-delta",
+              callId: "task-bg",
+              modelCallId: "mc-2",
+              taskUpdate: { type: "text-delta", text: "isolated child text" },
+            });
+            emit({ type: "text-delta", text: " complete." });
+            emit({ type: "turn-ended" });
+            activeRuns.delete(sendId);
+            resolveRun({ id: runId, status: "finished", result: "Final summary complete." });
+            return;
+          }
+
+          if (promptText.includes("FALLBACK_ONLY_RESULT")) {
+            emit({ type: "turn-ended" });
+            activeRuns.delete(sendId);
+            resolveRun({ id: runId, status: "finished", result: "Fallback text only" });
+            return;
+          }
+
           if (promptText.includes("SUBAGENT_TASK")) {
             emit({
               type: "tool-call-started",
