@@ -15,6 +15,7 @@ import {
   type AssistantWaitingVariant,
   computeAssistantBubbleLayout,
   type FailedUserDelivery,
+  formatAbsoluteTime,
   formatDayDivider,
   formatRelativeTime,
   formatTimeHm,
@@ -82,11 +83,6 @@ export interface CodingTurn {
   errorMessage?: string | undefined;
   failedDelivery?: FailedUserDelivery | undefined;
   completedAtMs?: number | undefined;
-}
-
-function formatAbsoluteTime(timestampMs: number): string {
-  const d = new Date(timestampMs);
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${formatTimeHm(timestampMs)}`;
 }
 
 function TimestampWithTooltip({

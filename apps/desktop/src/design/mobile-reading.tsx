@@ -176,8 +176,6 @@ export function MobileRow({ row }: { row: ReaderRow }) {
     return (
       <UserMessageBubble
         text={text}
-        steered={row.steered}
-        timestampMs={timestampMs}
         attachments={attachments}
         skillLabels={new Map(row.skills?.map((name) => [name, name]))}
         onCopyRecord={callbacks.onCopyRecord}

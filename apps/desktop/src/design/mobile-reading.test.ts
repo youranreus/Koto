@@ -363,7 +363,7 @@ test("移动端编程行透传启动态、停止中、重连中、思考中、�
     steered: true,
     text: "顺便补上单测",
   });
-  expect(steeredUser.querySelector(".steerBadge")?.textContent).toBe("引导");
+  expect(steeredUser.querySelector(".userMeta")).toBeNull();
 });
 
 test("移动端助理行支持直接渲染共享三点加载气泡", () => {
@@ -426,6 +426,7 @@ test("移动端助理行透传连续气泡贴合圆角（含紧贴三点等待�
       },
     }),
   );
+  expect(userGrouped.querySelector(".userMeta")).toBeNull();
   expect(userGrouped.querySelector(".userBubble.contPrev")).toBeTruthy();
   expect(userGrouped.querySelector(".userBubble.contNext")).toBeNull();
 });

@@ -69,6 +69,11 @@ export function formatTimeHm(timestampMs: number): string {
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+export function formatAbsoluteTime(timestampMs: number): string {
+  const d = new Date(timestampMs);
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${formatTimeHm(timestampMs)}`;
+}
+
 export function formatDayDivider(timestampMs: number, nowMs = Date.now()): string {
   const d = new Date(timestampMs);
   const now = new Date(nowMs);

@@ -325,3 +325,70 @@ test("离线重开后助理双方、思考与文件预览遵守同一排版和�
     }
   }
 });
+
+test.describe("iOS 用户消息时间", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("长按查看时间和引导标记，轻触与滑动不触发", async ({ page }) => {
+    await page.goto(
+      pathToFileURL(resolve("../../apple/Packages/KotoDiffWeb/Reader/reader.html")).href,
+    );
+    await page.evaluate(() => {
+      const timestamp = new Date(2026, 11, 25, 9, 7).getTime();
+      Reflect.get(window, "renderRows")(
+        [
+          { top: 80, row: { id: "a", user: true, mode: "assistant", text: "助理消息", timestamp } },
+          {
+            top: 190,
+            row: {
+              id: "c",
+              user: true,
+              mode: "coding",
+              text: "引导消息",
+              steered: true,
+              timestamp,
+            },
+          },
+        ],
+        "light",
+        1,
+      );
+    });
+    const bubbles = page.locator(".userBubble");
+    await expect(bubbles).toHaveCount(2);
+    await expect(page.locator(".userMeta")).toHaveCount(0);
+    const hint = page.locator(".readerTimestamp");
+    const session = await page.context().newCDPSession(page);
+    const end = () =>
+      session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    for (const [index, label] of [
+      "2026年12月25日 09:07",
+      "引导 · 2026年12月25日 09:07",
+    ].entries()) {
+      const bubble = bubbles.nth(index);
+      const box = await bubble.boundingBox();
+      if (!box) throw Error("消息未显示");
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      const start = () =>
+        session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await bubble.tap();
+      await page.waitForTimeout(450);
+      await expect(hint).toHaveCount(0);
+      await start();
+      await session.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x, y: y + 30 }],
+      });
+      await page.waitForTimeout(450);
+      await expect(hint).toHaveCount(0);
+      await end();
+      await start();
+      await expect(hint).toHaveText(label);
+      await expect(hint).toBeVisible();
+      await end();
+      expect(await bubble.boundingBox()).toEqual(box);
+    }
+    await expect(hint).toHaveCount(0);
+  });
+});

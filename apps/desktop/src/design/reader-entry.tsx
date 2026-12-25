@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
+import { formatAbsoluteTime } from "./assistant-bubble.ts";
 import { MobileRow, post, type ReaderRow } from "./mobile-reading.tsx";
 import "./style.css";
 import "./reader-ios.css";
@@ -24,6 +25,66 @@ const Row = memo(function Row({ row }: { row: ReaderRow }) {
   );
 });
 
+// Observe touches without consuming WebKit selection or UIKit scrolling.
+let press: { x: number; y: number; timer: number } | undefined;
+let hint: HTMLElement | undefined;
+let dismissTimer: number | undefined;
+function cancelPress() {
+  window.clearTimeout(press?.timer);
+  press = undefined;
+}
+function dismissHint() {
+  window.clearTimeout(dismissTimer);
+  hint?.remove();
+  hint = undefined;
+}
+document.addEventListener(
+  "touchstart",
+  (event) => {
+    cancelPress();
+    dismissHint();
+    const target = event.target;
+    const touch = event.touches[0];
+    if (event.touches.length !== 1 || !touch || !(target instanceof Element)) return;
+    if (target.closest("button, a, input, [role=button], img")) return;
+    const node = target.closest(".userBubble")?.closest<HTMLElement>("[data-user-row]");
+    const row = visible.get(node?.dataset.userRow ?? "");
+    if (!node || !row?.user) return;
+    const date = row.timestamp;
+    const label = date !== undefined && Number.isFinite(date) ? formatAbsoluteTime(date) : "";
+    const text = [row.steered && "引导", label].filter(Boolean).join(" · ");
+    if (!text) return;
+    const { clientX: x, clientY: y } = touch;
+    const timer = window.setTimeout(() => {
+      press = undefined;
+      if (!node.isConnected || node.style.visibility === "hidden") return;
+      const zoom = Number(document.body.style.zoom) || 1;
+      const top = (y - node.getBoundingClientRect().top) / zoom;
+      // Keep the hint outside the measured row body so it never changes scroll position.
+      hint = document.createElement("div");
+      hint.className = "timestampTooltipCard timestampTooltipDate readerTimestamp";
+      hint.setAttribute("role", "status");
+      hint.textContent = text;
+      hint.style.top = `${Math.max(-node.offsetTop + 4, top - 64)}px`;
+      node.append(hint);
+      dismissTimer = window.setTimeout(dismissHint, 2500);
+    }, 400);
+    press = { x, y, timer };
+  },
+  { passive: true },
+);
+document.addEventListener(
+  "touchmove",
+  (event) => {
+    const touch = event.touches[0];
+    if (press && (!touch || Math.hypot(touch.clientX - press.x, touch.clientY - press.y) > 10))
+      cancelPress();
+  },
+  { passive: true },
+);
+document.addEventListener("touchend", cancelPress);
+document.addEventListener("touchcancel", cancelPress);
+
 const root = createRoot(document.querySelector("main") as HTMLElement);
 Object.assign(window, {
   renderRows(placements: Placement[], theme: string, scale: number) {
@@ -44,6 +105,7 @@ Object.assign(window, {
           <div
             className="readerRow"
             key={row.id}
+            data-user-row={row.user ? row.id : undefined}
             style={{
               top: placement.top / scale,
               visibility: placement.hidden ? "hidden" : undefined,

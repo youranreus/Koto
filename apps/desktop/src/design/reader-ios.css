@@ -48,3 +48,11 @@ body {
   width: max-content;
   min-width: 100%;
 }
+.readerRow .readerTimestamp {
+  left: auto;
+  right: 4px;
+  bottom: auto;
+  opacity: 1;
+  transform: none;
+  user-select: none;
+}
