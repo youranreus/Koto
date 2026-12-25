@@ -227,6 +227,111 @@ struct LiveActivityAndTurnNotificationTests {
         #expect(emptyStale.compactTrailing == .label("状态过期", tone: .stale))
     }
 
+    @Test("Presentation model caps banner to 5 rows, expanded to 3 rows, and maps all 7 phases to semantic icons and tones")
+    func presentationModelRowCapsAndSemanticMappings() throws {
+        let aggregate = KotoApnsActivityAggregateState(
+            activeCount: 5,
+            updatedAt: "2026-12-25T10:10:00Z",
+            activities: [
+                KotoApnsActivityRow(
+                    rowKey: "session:s-6",
+                    kind: .codingSession,
+                    machineId: "m-1",
+                    projectName: "Repo6",
+                    sessionId: "s-6",
+                    title: "第六条完成",
+                    phase: .completed,
+                    statusLabel: "已完成",
+                    updatedAt: "2026-12-25T10:01:00Z",
+                    deepLink: "koto://session/s-6"
+                ),
+                KotoApnsActivityRow(
+                    rowKey: "session:s-5",
+                    kind: .codingSession,
+                    machineId: "m-1",
+                    projectName: "Repo5",
+                    sessionId: "s-5",
+                    title: "第五条完成",
+                    phase: .completed,
+                    statusLabel: "已完成",
+                    updatedAt: "2026-12-25T10:02:00Z",
+                    deepLink: "koto://session/s-5"
+                ),
+                KotoApnsActivityRow(
+                    rowKey: "session:s-4",
+                    kind: .codingSession,
+                    machineId: "m-1",
+                    projectName: "Repo4",
+                    sessionId: "s-4",
+                    title: "运行任务",
+                    phase: .running,
+                    statusLabel: "运行中",
+                    updatedAt: "2026-12-25T10:03:00Z",
+                    deepLink: "koto://session/s-4"
+                ),
+                KotoApnsActivityRow(
+                    rowKey: "session:s-3",
+                    kind: .codingSession,
+                    machineId: "m-1",
+                    projectName: "Repo3",
+                    sessionId: "s-3",
+                    title: "启动中任务",
+                    phase: .starting,
+                    statusLabel: "连接中",
+                    updatedAt: "2026-12-25T10:04:00Z",
+                    deepLink: "koto://session/s-3"
+                ),
+                KotoApnsActivityRow(
+                    rowKey: "session:s-2",
+                    kind: .codingSession,
+                    machineId: "m-1",
+                    projectName: "Repo2",
+                    sessionId: "s-2",
+                    title: "失败任务",
+                    phase: .failed,
+                    statusLabel: "失败",
+                    updatedAt: "2026-12-25T10:05:00Z",
+                    deepLink: "koto://session/s-2"
+                ),
+                KotoApnsActivityRow(
+                    rowKey: "session:s-1",
+                    kind: .codingSession,
+                    machineId: "m-1",
+                    projectName: "Repo1",
+                    sessionId: "s-1",
+                    title: "等待补充回复",
+                    phase: .waitingForInput,
+                    statusLabel: "等待回复",
+                    updatedAt: "2026-12-25T10:06:00Z",
+                    deepLink: "koto://session/s-1"
+                ),
+            ]
+        )
+
+        let propsJSON = try #require(KotoLiveActivityPresentationModel.encodeProps(aggregate))
+        let model = KotoLiveActivityPresentationModel(propsJSON: propsJSON, isStale: false)
+
+        #expect(model.bannerRows.count == 5)
+        #expect(model.expandedRows.count == 3)
+        #expect(model.bannerRows.map(\.id) == [
+            "session:s-1",
+            "session:s-2",
+            "session:s-3",
+            "session:s-4",
+            "session:s-5",
+        ])
+        #expect(model.compactTrailing == .label("等待回复", tone: .attention))
+        #expect(model.leadingTone == .attention)
+        #expect(model.primaryRow?.icon == .question)
+        #expect(model.bannerRows[1].icon == .failed)
+        #expect(model.bannerRows[2].icon == .starting)
+        #expect(model.bannerRows[3].icon == .running)
+        #expect(model.bannerRows[4].icon == .completed)
+        #expect(KotoLiveActivityPresentationModel.icon(for: .waitingForApproval) == .approval)
+        #expect(KotoLiveActivityPresentationModel.icon(for: .stale) == .stale)
+        #expect(KotoLiveActivityPresentationModel.tone(for: .stale) == .stale)
+    }
+
     @Test("KotoNotificationDeepLink parses session, mind, sessions, and approval deep links")
     func notificationDeepLinkParsing() {
         #expect(

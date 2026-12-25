@@ -9,10 +9,11 @@
 #   APPLE_TEAM_ID="TEAMID1234" \
 #   bash deploy/scripts/archive-ios-testflight.sh [--upload] [--output-dir ./dist/ios]
 #
-#   # Manual signing with an explicit provisioning profile name:
+#   # Manual signing with explicit provisioning profile names:
 #   APPLE_TEAM_ID="TEAMID1234" \
 #   KOTO_SIGNING_STYLE="Manual" \
 #   IOS_PROVISIONING_PROFILE_NAME="KotoIOS AppStore" \
+#   IOS_WIDGETS_PROVISIONING_PROFILE_NAME="KotoIOSWidgets AppStore" \
 #   bash deploy/scripts/archive-ios-testflight.sh [--upload] [--output-dir ./dist/ios]
 #
 # Credentials (signing certificates, provisioning profiles, App Store Connect API keys) are injected
@@ -43,8 +44,9 @@ Usage: archive-ios-testflight.sh [options]
 
 Options:
   --dry-run             Build unsigned Release iOS .xcarchive (generic/platform=iOS) and validate
-                        Info.plist (koto:// URL scheme, remote-notification, non-exempt encryption,
-                        AppIcon), Debug/Release APNs entitlements, and ExportOptions template.
+                        Info.plist (koto:// URL scheme, remote-notification, NSSupportsLiveActivities,
+                        non-exempt encryption, AppIcon), embedded KotoIOSWidgets.appex, Debug/Release
+                        APNs entitlements, and ExportOptions template.
   --upload              Set ExportOptions destination=upload to submit directly to TestFlight.
   --output-dir <dir>    Directory for archive/IPA artifacts.
                         Defaults to a temp dir in --dry-run, or ./dist/ios in release mode.
@@ -135,11 +137,13 @@ render_export_options() {
   local signing_style="$2"
   local destination="$3"
   local provisioning_profile="${4:-}"
-  python3 - "${EXPORT_TEMPLATE}" "${RENDERED_EXPORT_PLIST}" "${team_id}" "${signing_style}" "${destination}" "${provisioning_profile}" <<'PY'
+  local widgets_provisioning_profile="${5:-}"
+  local output_plist="${6:-${RENDERED_EXPORT_PLIST}}"
+  python3 - "${EXPORT_TEMPLATE}" "${output_plist}" "${team_id}" "${signing_style}" "${destination}" "${provisioning_profile}" "${widgets_provisioning_profile}" <<'PY'
 import plistlib
 import sys
 
-template_path, output_path, team_id, signing_style, destination, profile_name = sys.argv[1:7]
+template_path, output_path, team_id, signing_style, destination, profile_name, widgets_profile_name = sys.argv[1:8]
 with open(template_path, "rb") as f:
     data = plistlib.load(f)
 
@@ -147,14 +151,17 @@ data["teamID"] = team_id
 data["signingStyle"] = signing_style
 data["destination"] = destination
 if signing_style == "manual" and profile_name:
-    data["provisioningProfiles"] = {"dev.koto.ios": profile_name}
+    profiles = {"dev.koto.ios": profile_name}
+    if widgets_profile_name:
+        profiles["dev.koto.ios.widgets"] = widgets_profile_name
+    data["provisioningProfiles"] = profiles
 else:
     data.pop("provisioningProfiles", None)
 
 with open(output_path, "wb") as f:
     plistlib.dump(data, f, fmt=plistlib.FMT_XML, sort_keys=False)
 PY
-  plutil -lint "${RENDERED_EXPORT_PLIST}" >/dev/null
+  plutil -lint "${output_plist}" >/dev/null
 }
 
 ASC_AUTH_ARGS=()
@@ -203,13 +210,14 @@ verify_archive_bundle() {
   fi
   plutil -lint "${info_plist}" >/dev/null
 
-  local bundle_id version url_scheme bg_mode non_exempt icon_name
+  local bundle_id version url_scheme bg_mode non_exempt icon_name supports_live_activities
   bundle_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${info_plist}")"
   version="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${info_plist}")"
   url_scheme="$(/usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes:0:CFBundleURLSchemes:0" "${info_plist}")"
   bg_mode="$(/usr/libexec/PlistBuddy -c "Print :UIBackgroundModes:0" "${info_plist}")"
   non_exempt="$(/usr/libexec/PlistBuddy -c "Print :ITSAppUsesNonExemptEncryption" "${info_plist}")"
   icon_name="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName" "${info_plist}" 2>/dev/null || true)"
+  supports_live_activities="$(/usr/libexec/PlistBuddy -c "Print :NSSupportsLiveActivities" "${info_plist}" 2>/dev/null || true)"
 
   if [[ "${bundle_id}" != "dev.koto.ios" ]]; then
     echo "ERROR: Unexpected CFBundleIdentifier: ${bundle_id}" >&2
@@ -231,6 +239,10 @@ verify_archive_bundle() {
     echo "ERROR: Expected ITSAppUsesNonExemptEncryption=false in KotoIOS Info.plist (got: '${non_exempt}')" >&2
     exit 1
   fi
+  if [[ "${supports_live_activities}" != "true" ]]; then
+    echo "ERROR: Expected NSSupportsLiveActivities=true in KotoIOS Info.plist (got: '${supports_live_activities}')" >&2
+    exit 1
+  fi
   if [[ -z "${icon_name}" ]]; then
     echo "ERROR: Primary AppIcon metadata missing from KotoIOS Info.plist" >&2
     exit 1
@@ -240,14 +252,63 @@ verify_archive_bundle() {
     exit 1
   fi
 
-  echo "Verified KotoIOS.app: id=${bundle_id}, version=${version}, scheme=${url_scheme}://, bg=${bg_mode}, icon=${icon_name}"
+  local widgets_appex_path="${app_path}/PlugIns/KotoIOSWidgets.appex"
+  local widgets_info_plist="${widgets_appex_path}/Info.plist"
+  if [[ ! -d "${widgets_appex_path}" ]]; then
+    echo "ERROR: Embedded KotoIOSWidgets.appex missing at ${widgets_appex_path}" >&2
+    exit 1
+  fi
+  if [[ ! -f "${widgets_info_plist}" ]]; then
+    echo "ERROR: KotoIOSWidgets Info.plist missing at ${widgets_info_plist}" >&2
+    exit 1
+  fi
+  plutil -lint "${widgets_info_plist}" >/dev/null
+
+  local widgets_bundle_id widgets_ext_point widgets_version
+  widgets_bundle_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${widgets_info_plist}" 2>/dev/null || true)"
+  widgets_ext_point="$(/usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "${widgets_info_plist}" 2>/dev/null || true)"
+  widgets_version="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "${widgets_info_plist}" 2>/dev/null || true)"
+
+  if [[ "${widgets_bundle_id}" != "dev.koto.ios.widgets" ]]; then
+    echo "ERROR: Unexpected KotoIOSWidgets CFBundleIdentifier: '${widgets_bundle_id}'" >&2
+    exit 1
+  fi
+  if [[ "${widgets_ext_point}" != "com.apple.widgetkit-extension" ]]; then
+    echo "ERROR: Expected KotoIOSWidgets NSExtensionPointIdentifier=com.apple.widgetkit-extension (got: '${widgets_ext_point}')" >&2
+    exit 1
+  fi
+  if [[ "${widgets_version}" != "${version}" ]]; then
+    echo "ERROR: KotoIOSWidgets CFBundleShortVersionString ('${widgets_version}') must match KotoIOS ('${version}')" >&2
+    exit 1
+  fi
+  if [[ ! -x "${widgets_appex_path}/KotoIOSWidgets" ]]; then
+    echo "ERROR: KotoIOSWidgets executable missing at ${widgets_appex_path}/KotoIOSWidgets" >&2
+    exit 1
+  fi
+
+  echo "Verified KotoIOS.app: id=${bundle_id}, version=${version}, scheme=${url_scheme}://, bg=${bg_mode}, liveActivities=${supports_live_activities}, icon=${icon_name}"
+  echo "Verified KotoIOSWidgets.appex: id=${widgets_bundle_id}, version=${widgets_version}, extensionPoint=${widgets_ext_point}"
+}
+
+verify_manual_export_options_rendering() {
+  local manual_check_plist="${OUTPUT_DIR}/ExportOptions-iOS-TestFlight.manual-check.plist"
+  render_export_options "DRYRUNTEAM" "manual" "export" "KotoIOS AppStore" "KotoIOSWidgets AppStore" "${manual_check_plist}"
+  local main_profile widgets_profile
+  main_profile="$(/usr/libexec/PlistBuddy -c "Print :provisioningProfiles:dev.koto.ios" "${manual_check_plist}" 2>/dev/null || true)"
+  widgets_profile="$(/usr/libexec/PlistBuddy -c "Print :provisioningProfiles:dev.koto.ios.widgets" "${manual_check_plist}" 2>/dev/null || true)"
+  rm -f "${manual_check_plist}"
+  if [[ "${main_profile}" != "KotoIOS AppStore" || "${widgets_profile}" != "KotoIOSWidgets AppStore" ]]; then
+    echo "ERROR: Manual ExportOptions provisioningProfiles mapping mismatch (main='${main_profile}', widgets='${widgets_profile}')" >&2
+    exit 1
+  fi
 }
 
 verify_ios_entitlements
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then
   echo "=== [DRY RUN] Archiving KotoIOS (${CONFIGURATION}, generic/platform=iOS, unsigned) ==="
-  render_export_options "DRYRUNTEAM" "automatic" "export" ""
+  render_export_options "DRYRUNTEAM" "automatic" "export" "" ""
+  verify_manual_export_options_rendering
   rm -rf "${ARCHIVE_PATH}"
   xcodebuild \
     -workspace "${WORKSPACE}" \
@@ -274,10 +335,11 @@ if [[ "${UPLOAD_TO_TESTFLIGHT}" -eq 1 ]]; then
   EXPORT_DESTINATION="upload"
 fi
 PROVISIONING_PROFILE_NAME="${IOS_PROVISIONING_PROFILE_NAME:-}"
+WIDGETS_PROVISIONING_PROFILE_NAME="${IOS_WIDGETS_PROVISIONING_PROFILE_NAME:-}"
 build_asc_auth_args
 
 echo "=== Archiving signed KotoIOS (${CONFIGURATION}, team=${APPLE_TEAM_ID}, style=${XCODE_CODE_SIGN_STYLE}) ==="
-render_export_options "${APPLE_TEAM_ID}" "${EXPORT_SIGNING_STYLE}" "${EXPORT_DESTINATION}" "${PROVISIONING_PROFILE_NAME}"
+render_export_options "${APPLE_TEAM_ID}" "${EXPORT_SIGNING_STYLE}" "${EXPORT_DESTINATION}" "${PROVISIONING_PROFILE_NAME}" "${WIDGETS_PROVISIONING_PROFILE_NAME}"
 rm -rf "${ARCHIVE_PATH}" "${EXPORT_DIR}"
 
 ARCHIVE_ARGS=(
@@ -291,7 +353,7 @@ ARCHIVE_ARGS=(
   CODE_SIGN_STYLE="${XCODE_CODE_SIGN_STYLE}"
 )
 
-if [[ "${EXPORT_SIGNING_STYLE}" == "manual" && -n "${PROVISIONING_PROFILE_NAME}" ]]; then
+if [[ "${EXPORT_SIGNING_STYLE}" == "manual" && -n "${PROVISIONING_PROFILE_NAME}" && -z "${WIDGETS_PROVISIONING_PROFILE_NAME}" ]]; then
   ARCHIVE_ARGS+=(PROVISIONING_PROFILE_SPECIFIER="${PROVISIONING_PROFILE_NAME}")
 fi
 
