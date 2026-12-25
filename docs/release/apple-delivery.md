@@ -12,14 +12,15 @@ Xcode 工作区只交付 SwiftUI iOS 客户端。macOS 的同名应用包 `KotoM
 
 | 目标端 | Bundle ID | 权限配置（Entitlements） | 关键 `Info.plist` 元数据 |
 |---|---|---|---|
-| `KotoIOS` | `dev.koto.ios` | Debug：[`KotoIOS.entitlements`](../../apple/Apps/KotoIOS/KotoIOS.entitlements)（`aps-environment = development`）<br>Release / TestFlight：[`KotoIOS.Release.entitlements`](../../apple/Apps/KotoIOS/KotoIOS.Release.entitlements)（`aps-environment = production`） | `koto://` URL Scheme（`dev.koto.ios.url`）、`UIBackgroundModes = [remote-notification]`、`NSCameraUsageDescription`、`ITSAppUsesNonExemptEncryption = false`、`AppIcon` |
+| `KotoIOS` | `dev.koto.ios` | Debug：[`KotoIOS.entitlements`](../../apple/Apps/KotoIOS/KotoIOS.entitlements)（`aps-environment = development`）<br>Release / TestFlight：[`KotoIOS.Release.entitlements`](../../apple/Apps/KotoIOS/KotoIOS.Release.entitlements)（`aps-environment = production`） | `koto://` URL Scheme（`dev.koto.ios.url`）、`UIBackgroundModes = [remote-notification]`、`NSSupportsLiveActivities = true`、`NSCameraUsageDescription`、`ITSAppUsesNonExemptEncryption = false`、`AppIcon` |
+| `KotoIOSWidgets` | `dev.koto.ios.widgets` | 嵌入 `KotoIOS.app/PlugIns/KotoIOSWidgets.appex`（无额外 App Group 权限，`APPLICATION_EXTENSION_API_ONLY = YES`） | `NSExtension.NSExtensionPointIdentifier = com.apple.widgetkit-extension`、`CFBundleShortVersionString` 与主应用一致 |
 
 ## 3. 无证书本地 / CI 归档干跑验证（Dry Run）
 
 无需任何 Apple Developer 证书即可端到端验证 Release `.xcarchive` 构建、签名模板渲染与产物元数据完整性：
 
 ```bash
-# iOS Release 无签名归档干跑 + Debug/Release APNs entitlement / koto:// / ExportOptions 校验
+# iOS Release 无签名归档干跑 + Debug/Release APNs entitlement / NSSupportsLiveActivities / KotoIOSWidgets.appex / ExportOptions 校验
 bash deploy/scripts/archive-ios-testflight.sh --dry-run
 ```
 
@@ -46,8 +47,8 @@ bash deploy/scripts/archive-ios-testflight.sh --upload --output-dir ./dist/ios
 
 脚本自动完成：
 1. 校验 `KotoIOS.entitlements`（`development`）与 `KotoIOS.Release.entitlements`（`production`）；
-2. 通过 `python3` `plistlib` 从 [`deploy/apple/ExportOptions-iOS-TestFlight.plist.template`](../../deploy/apple/ExportOptions-iOS-TestFlight.plist.template) 安全渲染 `method=app-store-connect` 导出配置（`KOTO_SIGNING_STYLE=Manual` 时支持可选 `IOS_PROVISIONING_PROFILE_NAME` 绑定 `dev.koto.ios` 描述文件）；
-3. 以 `Release` 配置归档 `generic/platform=iOS`，自动绑定生产 APNs entitlement；
+2. 通过 `python3` `plistlib` 从 [`deploy/apple/ExportOptions-iOS-TestFlight.plist.template`](../../deploy/apple/ExportOptions-iOS-TestFlight.plist.template) 安全渲染 `method=app-store-connect` 导出配置（`KOTO_SIGNING_STYLE=Manual` 时支持可选 `IOS_PROVISIONING_PROFILE_NAME` 绑定 `dev.koto.ios`，以及可选 `IOS_WIDGETS_PROVISIONING_PROFILE_NAME` 绑定 `dev.koto.ios.widgets` 描述文件）；
+3. 以 `Release` 配置归档 `generic/platform=iOS`，自动构建并嵌入 `KotoIOSWidgets.appex` 与生产 APNs entitlement，同时校验主应用 `NSSupportsLiveActivities = true` 及扩展 `Info.plist` / 可执行文件完整性；
 4. 执行 `xcodebuild -exportArchive` 导出 IPA 或直传 TestFlight。
 
 > **APNs 服务端联动提醒**：在自建 **Hub** 容器中挂载 Apple Push Notifications `.p8` 密钥并配置 `KOTO_APNS_KEY_ID`、`KOTO_APNS_TEAM_ID`、`KOTO_APNS_BUNDLE_ID=dev.koto.ios` 与 `KOTO_APNS_ENVIRONMENT=production`（TestFlight / App Store 构建默认使用生产 APNs 网关 `api.push.apple.com`；本地 Xcode Debug 真机调试使用 `sandbox`）。

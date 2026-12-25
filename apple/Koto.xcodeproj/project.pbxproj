@@ -30,7 +30,37 @@
 		100000010000000000000022 /* KotoCore in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000022 /* KotoCore */; };
 		100000010000000000000023 /* KotoDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000023 /* KotoDesign */; };
 		100000010000000000000024 /* KotoDiffWeb in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000024 /* KotoDiffWeb */; };
+		100000010000000000000080 /* KotoIOSWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000080 /* KotoIOSWidgetsBundle.swift */; };
+		100000010000000000000081 /* KotoAgentActivityLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000081 /* KotoAgentActivityLiveActivity.swift */; };
+		100000010000000000000082 /* KotoProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000031 /* KotoProtocol */; };
+		100000010000000000000083 /* KotoCore in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000032 /* KotoCore */; };
+		100000010000000000000084 /* KotoDesign in Frameworks */ = {isa = PBXBuildFile; productRef = 700000010000000000000033 /* KotoDesign */; };
+		100000010000000000000085 /* KotoIOSWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 200000010000000000000083 /* KotoIOSWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		720000010000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 800000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 500000010000000000000003;
+			remoteInfo = KotoIOSWidgets;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		630000010000000000000002 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				100000010000000000000085 /* KotoIOSWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		200000010000000000000002 /* KotoIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSApp.swift; sourceTree = "<group>"; };
@@ -56,6 +86,10 @@
 		200000010000000000000068 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		200000010000000000000042 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		200000010000000000000004 /* KotoIOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KotoIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		200000010000000000000080 /* KotoIOSWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSWidgetsBundle.swift; sourceTree = "<group>"; };
+		200000010000000000000081 /* KotoAgentActivityLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoAgentActivityLiveActivity.swift; sourceTree = "<group>"; };
+		200000010000000000000082 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		200000010000000000000083 /* KotoIOSWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KotoIOSWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -67,6 +101,16 @@
 				100000010000000000000022 /* KotoCore in Frameworks */,
 				100000010000000000000023 /* KotoDesign in Frameworks */,
 				100000010000000000000024 /* KotoDiffWeb in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		300000010000000000000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000010000000000000082 /* KotoProtocol in Frameworks */,
+				100000010000000000000083 /* KotoCore in Frameworks */,
+				100000010000000000000084 /* KotoDesign in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -85,6 +129,7 @@
 			isa = PBXGroup;
 			children = (
 				400000010000000000000004 /* KotoIOS */,
+				400000010000000000000006 /* KotoIOSWidgets */,
 			);
 			path = Apps;
 			sourceTree = "<group>";
@@ -122,8 +167,19 @@
 			isa = PBXGroup;
 			children = (
 				200000010000000000000004 /* KotoIOS.app */,
+				200000010000000000000083 /* KotoIOSWidgets.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		400000010000000000000006 /* KotoIOSWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				200000010000000000000080 /* KotoIOSWidgetsBundle.swift */,
+				200000010000000000000081 /* KotoAgentActivityLiveActivity.swift */,
+				200000010000000000000082 /* Info.plist */,
+			);
+			path = KotoIOSWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -137,10 +193,12 @@
 				300000010000000000000002 /* Frameworks */,
 				610000010000000000000002 /* Resources */,
 				620000010000000000000002 /* Build revision */,
+				630000010000000000000002 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				730000010000000000000001 /* PBXTargetDependency */,
 			);
 			name = KotoIOS;
 			packageProductDependencies = (
@@ -152,6 +210,28 @@
 			productName = KotoIOS;
 			productReference = 200000010000000000000004 /* KotoIOS.app */;
 			productType = "com.apple.product-type.application";
+		};
+		500000010000000000000003 /* KotoIOSWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 900000010000000000000004 /* Build configuration list for PBXNativeTarget "KotoIOSWidgets" */;
+			buildPhases = (
+				600000010000000000000003 /* Sources */,
+				300000010000000000000003 /* Frameworks */,
+				610000010000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KotoIOSWidgets;
+			packageProductDependencies = (
+				700000010000000000000031 /* KotoProtocol */,
+				700000010000000000000032 /* KotoCore */,
+				700000010000000000000033 /* KotoDesign */,
+			);
+			productName = KotoIOSWidgets;
+			productReference = 200000010000000000000083 /* KotoIOSWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -183,6 +263,7 @@
 			projectRoot = "";
 			targets = (
 				500000010000000000000002 /* KotoIOS */,
+				500000010000000000000003 /* KotoIOSWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -193,6 +274,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				100000010000000000000042 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		610000010000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -239,7 +327,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		600000010000000000000003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				100000010000000000000080 /* KotoIOSWidgetsBundle.swift in Sources */,
+				100000010000000000000081 /* KotoAgentActivityLiveActivity.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		730000010000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 500000010000000000000003 /* KotoIOSWidgets */;
+			targetProxy = 720000010000000000000001 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A00000010000000000000001 /* Debug */ = {
@@ -320,6 +425,56 @@
 			};
 			name = Release;
 		};
+		A00000010000000000000031 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Apps/KotoIOSWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.ios.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A00000010000000000000032 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Apps/KotoIOSWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.2;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.ios.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -337,6 +492,15 @@
 			buildConfigurations = (
 				A00000010000000000000021 /* Debug */,
 				A00000010000000000000022 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		900000010000000000000004 /* Build configuration list for PBXNativeTarget "KotoIOSWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000010000000000000031 /* Debug */,
+				A00000010000000000000032 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -382,6 +546,21 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 710000010000000000000004 /* XCLocalSwiftPackageReference "Packages/KotoDiffWeb" */;
 			productName = KotoDiffWeb;
+		};
+		700000010000000000000031 /* KotoProtocol */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 710000010000000000000001 /* XCLocalSwiftPackageReference "Packages/KotoProtocol" */;
+			productName = KotoProtocol;
+		};
+		700000010000000000000032 /* KotoCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 710000010000000000000002 /* XCLocalSwiftPackageReference "Packages/KotoCore" */;
+			productName = KotoCore;
+		};
+		700000010000000000000033 /* KotoDesign */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 710000010000000000000003 /* XCLocalSwiftPackageReference "Packages/KotoDesign" */;
+			productName = KotoDesign;
 		};
 /* End XCSwiftPackageProductDependency section */
 
