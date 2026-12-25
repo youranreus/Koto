@@ -491,37 +491,79 @@ aside > .wbShell {
   overflow: hidden;
 }
 
+.wbFileToolbar .wbToolbarGroup,
+.wbDiffToolbar .wbToolbarGroup:last-child,
+.wbTerminalToolbar .wbToolbarGroup:last-child,
+.wbTabStripArea > [data-wb-add-trigger] {
+  flex: none;
+}
+
+.wbFileToolbar {
+  position: relative;
+}
+
+.wbFileToolbar [data-folded],
+.wbFileToolbar [data-filename] {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: max-content;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.wbFileToolbar [data-filename]::before {
+  content: attr(data-filename);
+}
+
 .wbBreadcrumb {
-  display: inline-flex;
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
   align-items: center;
-  gap: 3px;
   min-width: 0;
   overflow: hidden;
   margin-left: 4px;
   font-size: var(--koto-font-size-sm);
+  white-space: nowrap;
+}
+
+.wbPathSegment {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  padding-right: 3px;
+  color: var(--koto-icon-tertiary);
 }
 
 .wbBreadcrumbParent {
   color: var(--koto-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.wbBreadcrumbSep {
-  display: inline-flex;
-  align-items: center;
-  color: var(--koto-icon-tertiary);
-  flex: none;
 }
 
 .wbBreadcrumbCurrent {
+  display: inline-flex;
   color: var(--koto-text-primary);
   font-weight: 500;
-  white-space: nowrap;
+  min-width: 0;
   overflow: hidden;
+}
+
+.wbFilenameStart,
+.wbAncestorMenu [role="menuitem"] > span,
+.wbDiffBranchBtn > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
-  flex-shrink: 0;
+}
+
+.wbBreadcrumbCurrent > :last-child {
+  flex: none;
+}
+
+.wbAncestorMenu {
+  max-width: min(360px, 90vw);
 }
 
 .wbFileOptionsMenu {
@@ -885,7 +927,20 @@ button.wbMenuSwitch[role="switch"][data-state="checked"] > span {
   overflow: hidden;
 }
 
+.wbDiffToolbar .wbToolbarGroup:first-child,
+.wbDiffToolbar .wbDiffBranchBtn,
+.wbTerminalRenameForm,
+.wbTerminalToolbar .wbTerminalRenameInput {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.wbDiffToolbar .wbDiffToolbarStats {
+  flex: none;
+}
+
 .wbDiffScopeBtn {
+  min-width: 0;
   font-weight: 500;
   gap: 6px;
   padding: 0 6px;

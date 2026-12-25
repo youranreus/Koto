@@ -622,6 +622,39 @@ export function LiveWorkbenchDiff({
     });
   }
 
+  const branchItems = (
+    <>
+      <DropdownMenu.Item
+        className="wbScopeMenuItem"
+        onSelect={() => {
+          if (baseRef) void refresh("");
+        }}
+      >
+        <span>{branch ? `${branch}（工作区）` : "当前工作区"}</span>
+        {!baseRef && (
+          <span className="wbScopeMenuCheck">
+            <Icon name="check" size="xs" />
+          </span>
+        )}
+      </DropdownMenu.Item>
+      <DropdownMenu.Separator />
+      {availableBranches.map((candidate) => (
+        <DropdownMenu.Item
+          key={candidate}
+          className="wbScopeMenuItem"
+          onSelect={() => void refresh(candidate)}
+        >
+          <span>{shortRef(candidate)}</span>
+          {baseRef === candidate && (
+            <span className="wbScopeMenuCheck">
+              <Icon name="check" size="xs" />
+            </span>
+          )}
+        </DropdownMenu.Item>
+      ))}
+    </>
+  );
+
   return (
     <div
       className="wbDiffRoot"
@@ -684,6 +717,17 @@ export function LiveWorkbenchDiff({
                   )}
                 </DropdownMenu.Item>
               ))}
+              {!layout.showBaselineAndJump && availableBranches.length > 0 && (
+                <>
+                  <DropdownMenu.Separator />
+                  <DropdownMenu.Sub>
+                    <DropdownMenu.SubTrigger>比较分支</DropdownMenu.SubTrigger>
+                    <DropdownMenu.SubContent className="wbDiffBranchMenu">
+                      {branchItems}
+                    </DropdownMenu.SubContent>
+                  </DropdownMenu.Sub>
+                </>
+              )}
             </DropdownMenu.Content>
           </DropdownMenu.Root>
 
@@ -702,34 +746,7 @@ export function LiveWorkbenchDiff({
                 </Button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Content align="start" className="wbDiffBranchMenu">
-                <DropdownMenu.Item
-                  className="wbScopeMenuItem"
-                  onSelect={() => {
-                    if (baseRef) void refresh("");
-                  }}
-                >
-                  <span>{branch ? `${branch}（工作区）` : "当前工作区"}</span>
-                  {!baseRef && (
-                    <span className="wbScopeMenuCheck">
-                      <Icon name="check" size="xs" />
-                    </span>
-                  )}
-                </DropdownMenu.Item>
-                <DropdownMenu.Separator />
-                {availableBranches.map((candidate) => (
-                  <DropdownMenu.Item
-                    key={candidate}
-                    className="wbScopeMenuItem"
-                    onSelect={() => void refresh(candidate)}
-                  >
-                    <span>{shortRef(candidate)}</span>
-                    {baseRef === candidate && (
-                      <span className="wbScopeMenuCheck">
-                        <Icon name="check" size="xs" />
-                      </span>
-                    )}
-                  </DropdownMenu.Item>
-                ))}
+                {branchItems}
               </DropdownMenu.Content>
             </DropdownMenu.Root>
           )}

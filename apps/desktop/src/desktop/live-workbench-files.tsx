@@ -1,5 +1,5 @@
 import { Button, ContextMenu, DropdownMenu, FileIcon, Icon, Input, Switch } from "@koto/design";
-import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { DesktopBridge } from "../access.ts";
 import { copyPathWithNotice } from "../clipboard.ts";
 import { ResizeSash } from "../design/resize-sash.tsx";
@@ -28,6 +28,7 @@ import {
 } from "../file-reader.tsx";
 import type { FileTab } from "../layout.ts";
 import { type Editor, editors } from "../settings-access.ts";
+import { useFileToolbarLayout } from "./file-toolbar-layout.ts";
 import { revealWorkspacePath } from "./reveal-file.ts";
 
 export interface LiveWorkbenchFilesProps {
@@ -251,6 +252,21 @@ function LiveDirectoryBranch({
   );
 }
 
+// Keep the extension and the end of compound filenames visible when the prefix shrinks.
+function FileName({ label }: { label: string }) {
+  const chars = Array.from(label);
+  const tail = Math.min(
+    chars.slice(-10).some((char) => char.charCodeAt(0) > 127) ? 6 : 10,
+    Math.ceil(chars.length / 2),
+  );
+  return (
+    <>
+      <span className="wbFilenameStart">{chars.slice(0, -tail).join("")}</span>
+      <span>{chars.slice(-tail).join("")}</span>
+    </>
+  );
+}
+
 export function LiveWorkbenchFiles({
   workspaceTick = 0,
   bridge,
@@ -284,6 +300,7 @@ export function LiveWorkbenchFiles({
 
   const [showLineNumbers, setShowLineNumbers] = useState(true);
   const [wordWrap, setWordWrap] = useState(false);
+  const focusFindAfterMenu = useRef(false);
   const [findOpen, setFindOpen] = useState(false);
   const [gotoOpen, setGotoOpen] = useState(false);
   const [gotoValue, setGotoValue] = useState("");
@@ -513,7 +530,6 @@ export function LiveWorkbenchFiles({
   const treeLayout = computeFileTreeLayout(workbenchWidth, treeWidth, treeOpen);
   const maxDockedTreeWidth = Math.max(FILE_TREE_MIN_WIDTH, workbenchWidth - FILE_BODY_MIN_WIDTH);
   const isBlank = !tab || !currentPath;
-  const narrowToolbar = workbenchWidth < 440;
   const canBack = Boolean(tab && tab.index > 0);
   const canForward = Boolean(tab && tab.index < tab.history.length - 1);
   const isHtmlText = Boolean(
@@ -580,7 +596,23 @@ export function LiveWorkbenchFiles({
     updateCurrentLocation({ line: parsed, mode: "source" }, false);
   }
 
-  const segments = currentPath ? currentPath.split("/").filter(Boolean) : [];
+  const { toolbar, hidden, foldPreview, foldFind } = useFileToolbarLayout(
+    currentPath ?? "",
+    previewable || isHtmlText,
+  );
+  const segments = currentPath?.split("/").filter(Boolean) ?? [];
+  if (currentPath?.startsWith("/") && segments.length) segments[0] = "/" + segments[0];
+  const filename = segments.pop() ?? "";
+  const outside = currentPath ? isOutsideWorkspacePath(currentPath) : false;
+  const folders = segments.map((label, i) => ({ label, path: segments.slice(0, i + 1).join("/") }));
+  function openFolder(path: string) {
+    onExpandDir(path);
+    if (!treeOpen) onToggleTree();
+  }
+  function previewHtml() {
+    if (currentPath && loadedDoc?.kind === "text")
+      onOpenHtmlPreview({ title: basename(currentPath), html: loadedDoc.text });
+  }
 
   return (
     <div
@@ -591,7 +623,7 @@ export function LiveWorkbenchFiles({
       data-tree-open={treeOpen ? "true" : "false"}
     >
       {/* 44px Grok Build Clean File Toolbar: [←] [→] [src > app.ts]  ...  [...] [🔍] [sidebar] */}
-      <div className="wbToolbar wbFileToolbar" role="toolbar" aria-label="文件工具栏">
+      <div ref={toolbar} className="wbToolbar wbFileToolbar" role="toolbar" aria-label="文件工具栏">
         <div className="wbToolbarGroup">
           <Button
             variant="ghost"
@@ -617,63 +649,83 @@ export function LiveWorkbenchFiles({
           </Button>
         </div>
 
-        {!isBlank && currentPath && (
+        {currentPath ? (
           <div className="wbBreadcrumb" title={fullPath(directory, currentPath)}>
-            {segments.map((seg, idx) => {
-              const isLast = idx === segments.length - 1;
-              const outside = isOutsideWorkspacePath(currentPath);
-              const segPath = segments.slice(0, idx + 1).join("/");
-              const label = idx === 0 && currentPath.startsWith("/") ? `/${seg}` : seg;
-              return (
-                <Fragment key={segPath}>
-                  {idx > 0 && (
-                    <span className="wbBreadcrumbSep" aria-hidden="true">
-                      <Icon name="chevron-right" size="xs" />
-                    </span>
-                  )}
-                  {isLast ? (
-                    <span className="wbBreadcrumbCurrent">{label}</span>
-                  ) : outside ? (
-                    <span className="wbBreadcrumbParent">{label}</span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="wbBreadcrumbParent wbBreadcrumbLink"
-                      onClick={() => {
-                        onExpandDir(segPath);
-                        if (!treeOpen) onToggleTree();
-                      }}
-                    >
-                      {label}
-                    </button>
-                  )}
-                </Fragment>
-              );
-            })}
+            {folders.length > 0 && (
+              <span className="wbPathSegment" data-ancestors="" data-folded={!hidden || undefined}>
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger asChild>
+                    <Button variant="ghost" size="sm" shape="square" aria-label="上级目录">
+                      <Icon name="more-horizontal" size="sm" />
+                    </Button>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Content align="start" className="wbAncestorMenu">
+                    {folders.slice(0, hidden).map(({ label, path }) => (
+                      <DropdownMenu.Item
+                        key={path}
+                        disabled={outside}
+                        title={path}
+                        onSelect={() => openFolder(path)}
+                      >
+                        <span>{label}</span>
+                      </DropdownMenu.Item>
+                    ))}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Root>
+                <Icon name="chevron-right" size="xs" />
+              </span>
+            )}
+            {folders.map(({ label, path }, i) => (
+              <span
+                key={path}
+                className="wbPathSegment"
+                data-folder=""
+                data-folded={i < hidden || undefined}
+              >
+                {outside ? (
+                  <span className="wbBreadcrumbParent">{label}</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="wbBreadcrumbParent wbBreadcrumbLink"
+                    onClick={() => openFolder(path)}
+                  >
+                    {label}
+                  </button>
+                )}
+                <Icon name="chevron-right" size="xs" />
+              </span>
+            ))}
+            <span className="wbBreadcrumbCurrent">
+              <span data-filename={filename} aria-hidden="true" />
+              <FileName label={filename} />
+            </span>
           </div>
+        ) : (
+          <div className="wbToolbarSpacer" />
         )}
 
-        <div className="wbToolbarSpacer" />
-
         <div className="wbToolbarGroup">
-          {!isBlank && isHtmlText && loadedDoc?.kind === "text" && (
+          {isHtmlText && (
             <Button
               size="sm"
               variant="secondary"
-              onClick={() =>
-                onOpenHtmlPreview({
-                  title: basename(currentPath ?? "HTML 预览"),
-                  html: loadedDoc.text,
-                })
-              }
+              data-preview-action=""
+              data-folded={foldPreview || undefined}
+              onClick={previewHtml}
             >
               <Icon name="layout-template" size="xs" />
               预览 HTML
             </Button>
           )}
 
-          {!isBlank && previewable && !narrowToolbar && (
-            <fieldset className="wbModePill" aria-label="显示模式">
+          {!isBlank && previewable && (
+            <fieldset
+              className="wbModePill"
+              data-preview-action=""
+              data-folded={foldPreview || undefined}
+              aria-label="显示模式"
+            >
               <button
                 type="button"
                 className={activeMode === "preview" ? "isSelected" : ""}
@@ -707,8 +759,32 @@ export function LiveWorkbenchFiles({
                 <Icon name="more-horizontal" size="base" />
               </Button>
             </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end" className="wbFileOptionsMenu">
-              {previewable && narrowToolbar && (
+            <DropdownMenu.Content
+              align="end"
+              className="wbFileOptionsMenu"
+              onCloseAutoFocus={(event) => {
+                if (focusFindAfterMenu.current) {
+                  event.preventDefault();
+                  focusFindAfterMenu.current = false;
+                  setFindOpen(true);
+                }
+              }}
+            >
+              {foldFind && (
+                <DropdownMenu.Item
+                  onSelect={() => {
+                    if (findOpen) setFindOpen(false);
+                    else focusFindAfterMenu.current = true;
+                  }}
+                >
+                  <span>{findOpen ? "关闭查找" : "在文件中查找"}</span>
+                  <span className="wbMenuShortcut">⌘F</span>
+                </DropdownMenu.Item>
+              )}
+              {isHtmlText && foldPreview && (
+                <DropdownMenu.Item onSelect={previewHtml}>预览 HTML</DropdownMenu.Item>
+              )}
+              {previewable && foldPreview && (
                 <>
                   <DropdownMenu.Item
                     onSelect={() =>
@@ -819,6 +895,8 @@ export function LiveWorkbenchFiles({
             variant="ghost"
             size="sm"
             shape="square"
+            data-find-action=""
+            data-folded={foldFind || undefined}
             aria-label="查找"
             title={isBlank ? "搜索文件与内容" : "在文件中查找（⌘F）"}
             aria-pressed={!isBlank && findOpen}

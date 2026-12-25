@@ -1,5 +1,5 @@
 import { Button, ContextMenu, Icon, MachineIcon } from "@koto/design";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AssistantAvatar } from "../desktop/assistant-avatar.tsx";
 import { HarnessMark } from "./harness-meta.tsx";
 import type { Session } from "./scenes.ts";
@@ -36,6 +36,36 @@ function formatWorkingElapsed(elapsedMs: number): string {
   if (minutes < 60) return `工作中 ${minutes} 分钟`;
   const hours = Math.floor(minutes / 60);
   return `工作中 ${hours} 小时`;
+}
+
+function bindHistoryFade(list: HTMLDivElement | null) {
+  const rows = list?.firstElementChild;
+  if (!list || !rows) return;
+  const update = () => {
+    const { scrollTop, scrollHeight, clientHeight } = list;
+    const max = Math.max(0, scrollHeight - clientHeight);
+    const top = Math.min(max, Math.max(0, scrollTop));
+    const depth = Math.min(20, clientHeight / 4);
+    list.style.setProperty("--history-fade-top", `${Math.min(depth, top)}px`);
+    list.style.setProperty("--history-fade-bottom", `${Math.min(depth, max - top)}px`);
+  };
+  update();
+  const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
+  observer?.observe(list);
+  observer?.observe(rows);
+  list.addEventListener("scroll", update, { passive: true });
+  return () => {
+    observer?.disconnect();
+    list.removeEventListener("scroll", update);
+  };
+}
+
+function HistoryList({ className, children }: { className: string; children: ReactNode }) {
+  return (
+    <div ref={bindHistoryFade} className={`${className} koto-scroll-area`}>
+      <div className="historyRows">{children}</div>
+    </div>
+  );
 }
 
 export function Navigation({
@@ -583,16 +613,16 @@ export function Navigation({
           lastPointerRef.current = null;
         }}
       >
-        <div className="history koto-scroll-area">
+        <div className="history">
           {attentionRows.length > 0 && (
             <section data-session-group="需要关注">
               <h4 className="historyGroupHead">
                 <span>需要关注</span>
                 <span className="historyGroupCount">{attentionRows.length}</span>
               </h4>
-              <div className="historyGroupList">
+              <HistoryList className="historyGroupList">
                 {attentionRows.map((s) => renderSessionRow(s))}
-              </div>
+              </HistoryList>
             </section>
           )}
           {activeRows.length > 0 && (
@@ -601,7 +631,9 @@ export function Navigation({
                 <span>进行中</span>
                 <span className="historyGroupCount">{activeRows.length}</span>
               </h4>
-              <div className="historyGroupList">{activeRows.map((s) => renderSessionRow(s))}</div>
+              <HistoryList className="historyGroupList">
+                {activeRows.map((s) => renderSessionRow(s))}
+              </HistoryList>
             </section>
           )}
           {!sessions.length && (
@@ -632,9 +664,9 @@ export function Navigation({
                   </span>
                 </button>
                 {visibleWorkingRows.length > 0 && (
-                  <div className="historyDockList koto-scroll-area">
+                  <HistoryList className="historyDockList">
                     {visibleWorkingRows.map((s) => renderSessionRow(s))}
-                  </div>
+                  </HistoryList>
                 )}
               </section>
             )}
@@ -654,9 +686,9 @@ export function Navigation({
                   </span>
                 </button>
                 {visibleSettledRows.length > 0 && (
-                  <div className="historyDockList historyDockListSettled koto-scroll-area">
+                  <HistoryList className="historyDockList historyDockListSettled">
                     {visibleSettledRows.map((s) => renderSessionRow(s, true))}
-                  </div>
+                  </HistoryList>
                 )}
               </section>
             )}

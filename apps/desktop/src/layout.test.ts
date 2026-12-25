@@ -46,6 +46,15 @@ test("restores pinned tabs and split sizes only for the verified session, machin
   const request = { kind: "layout", targetKey: "device", scope: initial.scope, layout };
   expect(parseIntent(request)).toEqual(request);
   store.save(target, "hub", initial.scope, layout);
+  // Follow-up prompts resubscribe to the same session before the next ready snapshot.
+  const loading = { ...target, detail: "loading" as const };
+  expect(store.open(loading, "hub")).toEqual({ scope: initial.scope, layout });
+  expect(store.open({ ...loading, sessionId: "other" }, "hub")).toBeUndefined();
+  expect(
+    store.open({ ...loading, session: { title: "工作", cwd: "/other" } }, "hub"),
+  ).toBeUndefined();
+  expect(new LayoutStore(root).open(loading, "hub")).toBeUndefined();
+  expect(() => store.save(loading, "hub", initial.scope, layout)).toThrow();
   const offline = { ...target, connected: false };
   expect(store.open(offline, "hub")).toEqual({ scope: initial.scope, layout });
   expect(store.open({ ...offline, machineId: "other" }, "hub")).toBeUndefined();

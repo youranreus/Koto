@@ -40,9 +40,10 @@ export class LayoutStore {
   open(view: View, pairing?: string) {
     const scope = workspaceScope(view, pairing);
     if (!scope) return;
-    // Preserve the mounted reader across a disconnect only for the last
-    // verified route. No disk lookup and no new workspace privileges offline.
-    if (!view.connected) return this.current?.scope === scope ? this.current : undefined;
+    // Follow-up prompts briefly resubscribe. Dropping this scope would dispose
+    // the terminal screen while its PTY keeps running. Never load a new route here.
+    if (!view.connected || view.detail === "loading")
+      return this.current?.scope === scope ? this.current : undefined;
     if (view.detail !== "ready") return;
     if (this.current?.scope !== scope)
       this.current = { scope, layout: this.file(scope).load() ?? defaultLayout() };

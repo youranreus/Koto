@@ -261,7 +261,7 @@ export function UserMessageBubble({
   onEditFailed,
 }: {
   text: string;
-  timestampMs: number;
+  timestampMs?: number;
   attachments?: readonly BubbleAttachment[] | undefined;
   references?: readonly string[] | undefined;
   skillLabels?: ReadonlyMap<string, string> | undefined;
@@ -599,12 +599,14 @@ export function UserMessageBubble({
             )}
           </div>
         </div>
-      ) : (
+      ) : steered || timestampMs !== undefined ? (
         <div className="userMeta">
           {steered && <span className="steerBadge">引导</span>}
-          <TimestampWithTooltip timestampMs={timestampMs} className="userTimestamp" />
+          {timestampMs !== undefined && (
+            <TimestampWithTooltip timestampMs={timestampMs} className="userTimestamp" />
+          )}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -652,7 +654,6 @@ export function AssistantTranscriptView({
               )}
               <UserMessageBubble
                 text={msg.text}
-                timestampMs={msg.timestampMs}
                 attachments={msg.attachments}
                 references={msg.references}
                 failedDelivery={msg.failedDelivery}

@@ -1004,7 +1004,10 @@ test("单行文件标签的悬停底色不会从气泡内复制按钮上方漏�
   const bubble = page.locator(".userBubble");
   const file = bubble.getByRole("button", { name: "《羊脂球》读后感.md" });
   const copy = bubble.getByRole("button", { name: "复制用户消息" });
+  const time = page.locator(".userMeta .timestampTooltipAnchor");
+  await expect(time).toHaveCSS("opacity", "0");
   await file.hover();
+  await expect(time).toHaveCSS("opacity", "1");
   await expect(copy).toBeVisible();
   const body = bubble.locator(".userBubbleBody");
   await expect(body).toHaveAttribute("data-single-line", "true");
@@ -1031,6 +1034,8 @@ test("单行文件标签的悬停底色不会从气泡内复制按钮上方漏�
     el.style.opacity = "0";
   });
   expect(actual.equals(await shot())).toBe(true);
+  await page.mouse.move(0, 0);
+  await expect(time).toHaveCSS("opacity", "0");
 });
 
 test("新建和首发时输入框高度平滑变化，图标和文字保持原始尺寸", async ({ page }) => {
@@ -4307,7 +4312,10 @@ test("M5：编码工作台文件树、检索、全文阅读、HTML 隔离预览�
         { name: "chart", directory: true },
         { name: "cache", directory: true },
       ],
-      "src/chart": [{ name: "index.ts", directory: false }],
+      "src/chart": [
+        { name: "index.ts", directory: false },
+        { name: "control-socket.vectors.json", directory: false },
+      ],
       "src/cache": [{ name: "index.ts", directory: false }],
       docs: [{ name: "guide.md", directory: false }],
     };
@@ -4316,6 +4324,7 @@ test("M5：编码工作台文件树、检索、全文阅读、HTML 隔离预览�
         { length: 30 },
         (_, i) => `export const line${i + 1} = ${i + 1};`,
       ).join("\n"),
+      "src/chart/control-socket.vectors.json": "{}",
       "src/chart/index.ts": "export function renderChart() {\n  return 'ChartNeedle';\n}\n",
       "src/cache/index.ts": "export function readCache() {\n  return 'cache-ok';\n}\n",
       "docs/guide.md": "# 工作台指南\n\n这是 Markdown 预览正文。\n",
@@ -4512,6 +4521,28 @@ test("M5：编码工作台文件树、检索、全文阅读、HTML 隔离预览�
   await page.locator("[data-wb-tree-path='src/cache/index.ts']").dblclick();
   await expect(page.locator(".wbTabLabelSecondary", { hasText: "chart" })).toBeVisible();
   await expect(page.locator(".wbTabLabelSecondary", { hasText: "cache" })).toBeVisible();
+
+  // A deep path must leave the tree toggle reachable even at the minimum width.
+  await page.locator("[data-wb-tree-path='src/chart/control-socket.vectors.json']").click();
+  const toolbar = page.getByRole("toolbar", { name: "文件工具栏" });
+  await toolbar.evaluate((node) => {
+    node.style.width = "340px";
+  });
+  await expect(toolbar.getByRole("button", { name: "查找" })).toBeHidden();
+  await expect(toolbar.locator(".wbBreadcrumbCurrent")).toHaveText("control-socket.vectors.json");
+  expect(await toolbar.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await toolbar.getByRole("button", { name: "上级目录" }).click();
+  await expect(page.getByRole("menuitem", { name: "chart" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await toolbar.getByRole("button", { name: "文件选项" }).click();
+  await page.getByRole("menuitem", { name: /在文件中查找/ }).click();
+  const find = page.getByRole("searchbox", { name: "在文件中查找" });
+  await expect(find).toBeFocused();
+  await find.press("Escape");
+  await toolbar.evaluate((node) => {
+    node.style.removeProperty("width");
+  });
+  await expect(toolbar.getByRole("button", { name: "查找" })).toBeVisible();
 
   // 3. Case-sensitive content search in file launcher jumps to src/chart/index.ts (right tree stays clean without a search header)
   await expect(
@@ -6010,6 +6041,9 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   // Switch to Assistant via sidebar click
   await mindBtn.click();
   await expect(page.locator("[data-transcript-kind='assistant']")).toBeVisible();
+  const userMessage = page.locator(".assistantTranscript .userMessageWrap").first();
+  await expect(userMessage).toBeVisible();
+  await expect(userMessage.locator(".userMeta")).toHaveCount(0);
   await expect(page.locator("[data-transcript-kind='assistant']")).toContainText(
     "已整理排查步骤并提交派发请求",
   );

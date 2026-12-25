@@ -1,5 +1,5 @@
 import { Button, ContextMenu, DropdownMenu, FileIcon, Icon } from "@koto/design";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopBridge, View } from "../access.ts";
 import { copyPathWithNotice } from "../clipboard.ts";
 import { SandboxedHtmlPreview } from "../design/html-sandbox.tsx";
@@ -127,6 +127,25 @@ export function LiveWorkbenchPanel({
 
   const { tabs, activeTabId, labels } = resolveLiveWorkbenchTabs(layout, view.terminals, transient);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null;
+  const stripRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!tabs.length || !activeTab?.id) return;
+    const strip = stripRef.current;
+    const tab = strip?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!strip || !tab) return;
+    const reveal = () => {
+      const bounds = strip.getBoundingClientRect();
+      const selected = tab.getBoundingClientRect();
+      if (selected.left < bounds.left) strip.scrollLeft += selected.left - bounds.left;
+      else if (selected.right > bounds.right) strip.scrollLeft += selected.right - bounds.right;
+    };
+    reveal();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    observer.observe(tab);
+    return () => observer.disconnect();
+  }, [activeTab?.id, tabs.length]);
   const [workspaceTick, setWorkspaceTick] = useState(0);
   const observing = view.connected && ["files", "file", "diff"].includes(activeTab?.kind ?? "");
   const { targetKey, scope, sessionId } = target;
@@ -209,7 +228,12 @@ export function LiveWorkbenchPanel({
       <div className={`wbTabBar ${hasTabs ? "hasTabs" : "isEmpty"}`} data-workbench-tabbar="true">
         <div className="wbTabStripArea">
           {hasTabs && (
-            <div className="wbTabStrip koto-scroll-area" role="tablist" aria-label="工作台页签">
+            <div
+              ref={stripRef}
+              className="wbTabStrip koto-scroll-area"
+              role="tablist"
+              aria-label="工作台页签"
+            >
               {tabs.map((tab) => {
                 const isActive = activeTab?.id === tab.id;
                 const isPreview = tab.kind === "file" && tab.preview;
