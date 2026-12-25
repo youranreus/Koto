@@ -115,7 +115,7 @@ import {
   isSubagentPayload,
 } from "./apns/activity-state.ts";
 
-export const HUB_DB_SCHEMA_VERSION = 15;
+export const HUB_DB_SCHEMA_VERSION = 16;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 const SCRYPT_KEYLEN = 32;
@@ -129,6 +129,7 @@ export interface HubStoreOptions {
   readonly retentionMaxCount?: number;
   readonly retentionMaxAgeMs?: number;
   readonly clientActionTtlMs?: number;
+  readonly activityTerminalTtlMs?: number;
 }
 
 export interface IssueEnrollCodeInput {
@@ -369,6 +370,31 @@ interface ApnsDeviceTokenRow {
   live_activities_enabled: number;
   registered_at: string;
   updated_at: string;
+}
+
+export interface ApnsDevicePushProfile {
+  readonly deviceId: string;
+  readonly environment: ApnsEnvironment;
+  readonly bundleId?: string;
+  readonly pushToStartToken?: string;
+  readonly preferences: ApnsNotificationPreferences;
+  readonly updatedAt: string;
+}
+
+interface ApnsDevicePushProfileRow {
+  device_id: string;
+  environment: string;
+  bundle_id: string | null;
+  push_to_start_token: string | null;
+  notifications_enabled: number;
+  only_when_needed: number;
+  live_activities_enabled: number;
+  updated_at: string;
+}
+
+export interface ApnsActivityProjection {
+  readonly aggregate: ApnsActivityAggregateState;
+  readonly maxExpiresAtMs: number | null;
 }
 
 export interface ApnsLiveActivityRecord {
@@ -656,6 +682,7 @@ export class HubStore {
   private readonly retentionMaxCount: number;
   private readonly retentionMaxAgeMs: number;
   private readonly clientActionTtlMs: number;
+  private readonly activityTerminalTtlMs: number;
   private hubId: string;
   private epochId: string;
   private latestSeq: number;
@@ -669,6 +696,7 @@ export class HubStore {
     this.retentionMaxCount = options.retentionMaxCount ?? GLOBAL_EVENT_RETENTION_MAX_COUNT;
     this.retentionMaxAgeMs = options.retentionMaxAgeMs ?? GLOBAL_EVENT_RETENTION_MAX_AGE_MS;
     this.clientActionTtlMs = options.clientActionTtlMs ?? HUB_CLIENT_ACTION_TTL_MS;
+    this.activityTerminalTtlMs = options.activityTerminalTtlMs ?? ACTIVITY_TERMINAL_TTL_MS;
 
     mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
 
@@ -1262,6 +1290,31 @@ export class HubStore {
               ON session_activity_states (expires_at_ms);
           `);
         }
+        if (currentVersion < 16) {
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS apns_device_push_profiles (
+              device_id TEXT PRIMARY KEY,
+              environment TEXT NOT NULL,
+              bundle_id TEXT,
+              push_to_start_token TEXT,
+              notifications_enabled INTEGER NOT NULL DEFAULT 1,
+              only_when_needed INTEGER NOT NULL DEFAULT 0,
+              live_activities_enabled INTEGER NOT NULL DEFAULT 1,
+              updated_at TEXT NOT NULL
+            );
+
+            INSERT OR IGNORE INTO apns_device_push_profiles (
+              device_id, environment, bundle_id, push_to_start_token,
+              notifications_enabled, only_when_needed, live_activities_enabled, updated_at
+            )
+            SELECT t.device_id, t.environment, t.bundle_id, t.push_to_start_token,
+                   t.notifications_enabled, t.only_when_needed, t.live_activities_enabled, t.updated_at
+            FROM apns_device_tokens t
+            WHERE t.updated_at = (
+              SELECT MAX(t2.updated_at) FROM apns_device_tokens t2 WHERE t2.device_id = t.device_id
+            );
+          `);
+        }
         this.db.exec(`PRAGMA user_version = ${HUB_DB_SCHEMA_VERSION};`);
       });
     }
@@ -1827,8 +1880,9 @@ export class HubStore {
       const res = this.db
         .prepare("UPDATE devices SET status = 'revoked', revoked_at = ? WHERE device_id = ?")
         .run(nowIso, deviceId);
-      // Automatically clean up all APNs device tokens & Live Activities bound to the revoked credential (#55, #180)
+      // Automatically clean up all APNs device tokens, push profiles & Live Activities bound to the revoked credential (#55, #180, #181)
       this.db.prepare("DELETE FROM apns_device_tokens WHERE device_id = ?").run(deviceId);
+      this.db.prepare("DELETE FROM apns_device_push_profiles WHERE device_id = ?").run(deviceId);
       this.db.prepare("DELETE FROM apns_live_activities WHERE device_id = ?").run(deviceId);
       return Number(res.changes) > 0;
     });
@@ -2421,7 +2475,42 @@ export class HubStore {
             }
           }
 
-          if (frame.event === "session.turn.started" && !isSubagentPayload(frame.payload)) {
+          if (frame.event === "session.turn.queued" && !isSubagentPayload(frame.payload)) {
+            const sess = this.getSession(sessionId);
+            if (sess !== undefined && sess.status !== "settled" && sess.status !== "archived") {
+              const existingState = this.db
+                .prepare("SELECT phase FROM session_activity_states WHERE row_key = ?")
+                .get(`session:${sessionId}`) as { phase: string } | undefined;
+              if (
+                existingState === undefined ||
+                existingState.phase === "completed" ||
+                existingState.phase === "failed" ||
+                existingState.phase === "starting"
+              ) {
+                const proj = this.getProject(sess.projectId);
+                const queuedAt =
+                  typeof frame.payload.queuedAt === "string"
+                    ? frame.payload.queuedAt
+                    : frame.timestamp;
+                const queuedAtMs = Date.parse(queuedAt);
+                const tsMs = Number.isFinite(queuedAtMs) ? queuedAtMs : nowMs;
+                this.upsertSessionActivityStateInTx({
+                  rowKey: `session:${sessionId}`,
+                  kind: "coding_session",
+                  machineId,
+                  projectId: sess.projectId,
+                  sessionId,
+                  phase: "starting",
+                  title: sess.title,
+                  ...(proj?.name !== undefined ? { subtitle: proj.name } : {}),
+                  deepLink: buildSessionDeepLink(sessionId),
+                  updatedAt: new Date(tsMs).toISOString(),
+                  updatedAtMs: tsMs,
+                  expiresAtMs: tsMs + ACTIVITY_RUNNING_TTL_MS,
+                });
+              }
+            }
+          } else if (frame.event === "session.turn.started" && !isSubagentPayload(frame.payload)) {
             const sess = this.getSession(sessionId);
             if (sess !== undefined && sess.status !== "settled" && sess.status !== "archived") {
               const proj = this.getProject(sess.projectId);
@@ -2519,7 +2608,7 @@ export class HubStore {
                     deepLink: buildSessionDeepLink(sessionId),
                     updatedAt: new Date(tsMs).toISOString(),
                     updatedAtMs: tsMs,
-                    expiresAtMs: tsMs + ACTIVITY_TERMINAL_TTL_MS,
+                    expiresAtMs: tsMs + this.activityTerminalTtlMs,
                   });
                 } else if (
                   status !== "cancelled" &&
@@ -2539,8 +2628,15 @@ export class HubStore {
                     deepLink: buildSessionDeepLink(sessionId),
                     updatedAt: new Date(tsMs).toISOString(),
                     updatedAtMs: tsMs,
-                    expiresAtMs: tsMs + ACTIVITY_TERMINAL_TTL_MS,
+                    expiresAtMs: tsMs + this.activityTerminalTtlMs,
                   });
+                } else {
+                  this.db
+                    .prepare(
+                      `DELETE FROM session_activity_states
+                       WHERE row_key = ? AND phase IN ('running', 'starting')`,
+                    )
+                    .run(`session:${sessionId}`);
                 }
               }
 
@@ -5266,7 +5362,21 @@ export class HubStore {
                 }
               | undefined)
           : undefined;
-      const inherited = existingByToken ?? existingByDevice;
+      const existingProfile = this.db
+        .prepare(
+          `SELECT push_to_start_token, notifications_enabled, only_when_needed, live_activities_enabled
+           FROM apns_device_push_profiles
+           WHERE device_id = ?`,
+        )
+        .get(input.deviceId) as
+        | {
+            push_to_start_token: string | null;
+            notifications_enabled: number;
+            only_when_needed: number;
+            live_activities_enabled: number;
+          }
+        | undefined;
+      const inherited = existingByToken ?? existingByDevice ?? existingProfile;
       const registeredAt = existingByToken?.registered_at ?? nowIso;
       const pushToStartToken = normalizedPushToStart ?? inherited?.push_to_start_token ?? undefined;
       const preferences: ApnsNotificationPreferences =
@@ -5299,6 +5409,32 @@ export class HubStore {
           preferences.onlyWhenNeeded ? 1 : 0,
           preferences.liveActivitiesEnabled ? 1 : 0,
           registeredAt,
+          nowIso,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO apns_device_push_profiles (
+            device_id, environment, bundle_id, push_to_start_token,
+            notifications_enabled, only_when_needed, live_activities_enabled, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(device_id) DO UPDATE SET
+            environment = excluded.environment,
+            bundle_id = COALESCE(excluded.bundle_id, apns_device_push_profiles.bundle_id),
+            push_to_start_token = excluded.push_to_start_token,
+            notifications_enabled = excluded.notifications_enabled,
+            only_when_needed = excluded.only_when_needed,
+            live_activities_enabled = excluded.live_activities_enabled,
+            updated_at = excluded.updated_at`,
+        )
+        .run(
+          input.deviceId,
+          input.environment,
+          input.bundleId ?? null,
+          pushToStartToken ?? null,
+          preferences.notificationsEnabled ? 1 : 0,
+          preferences.onlyWhenNeeded ? 1 : 0,
+          preferences.liveActivitiesEnabled ? 1 : 0,
           nowIso,
         );
 
@@ -5353,6 +5489,9 @@ export class HubStore {
     const res = this.db
       .prepare("DELETE FROM apns_device_tokens WHERE device_id = ?")
       .run(input.deviceId);
+    this.db
+      .prepare("DELETE FROM apns_device_push_profiles WHERE device_id = ?")
+      .run(input.deviceId);
     return Number(res.changes);
   }
 
@@ -5368,12 +5507,89 @@ export class HubStore {
   clearApnsPushToStartToken(pushToStartToken: string): boolean {
     this.assertOpen();
     const normalized = pushToStartToken.trim().toLowerCase();
+    return this.withTransaction(() => {
+      const resTokens = this.db
+        .prepare(
+          "UPDATE apns_device_tokens SET push_to_start_token = NULL WHERE push_to_start_token = ?",
+        )
+        .run(normalized);
+      const resProfiles = this.db
+        .prepare(
+          "UPDATE apns_device_push_profiles SET push_to_start_token = NULL WHERE push_to_start_token = ?",
+        )
+        .run(normalized);
+      return Number(resTokens.changes) > 0 || Number(resProfiles.changes) > 0;
+    });
+  }
+
+  getApnsDevicePushProfile(deviceId: string): ApnsDevicePushProfile | undefined {
+    this.assertOpen();
+    const row = this.db
+      .prepare(
+        `SELECT p.*
+         FROM apns_device_push_profiles p
+         INNER JOIN devices d ON d.device_id = p.device_id
+         WHERE d.status = 'active' AND d.role = 'client' AND p.device_id = ?`,
+      )
+      .get(deviceId) as unknown as ApnsDevicePushProfileRow | undefined;
+    if (row === undefined) {
+      return undefined;
+    }
+    return {
+      deviceId: row.device_id,
+      environment: apnsEnvironmentSchema.parse(row.environment),
+      ...(row.bundle_id !== null ? { bundleId: row.bundle_id } : {}),
+      ...(row.push_to_start_token !== null ? { pushToStartToken: row.push_to_start_token } : {}),
+      preferences: {
+        notificationsEnabled: row.notifications_enabled === 1,
+        onlyWhenNeeded: row.only_when_needed === 1,
+        liveActivitiesEnabled: row.live_activities_enabled === 1,
+      },
+      updatedAt: row.updated_at,
+    };
+  }
+
+  listActiveApnsDevicePushProfiles(): ApnsDevicePushProfile[] {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(
+        `SELECT p.*
+         FROM apns_device_push_profiles p
+         INNER JOIN devices d ON d.device_id = p.device_id
+         WHERE d.status = 'active' AND d.role = 'client'
+         ORDER BY p.updated_at DESC, p.device_id ASC`,
+      )
+      .all() as unknown as ApnsDevicePushProfileRow[];
+    return rows.map((row) => ({
+      deviceId: row.device_id,
+      environment: apnsEnvironmentSchema.parse(row.environment),
+      ...(row.bundle_id !== null ? { bundleId: row.bundle_id } : {}),
+      ...(row.push_to_start_token !== null ? { pushToStartToken: row.push_to_start_token } : {}),
+      preferences: {
+        notificationsEnabled: row.notifications_enabled === 1,
+        onlyWhenNeeded: row.only_when_needed === 1,
+        liveActivitiesEnabled: row.live_activities_enabled === 1,
+      },
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  pruneExpiredEndedLiveActivityBaselines(cutoffMs: number, nowMs: number = Date.now()): number {
+    this.assertOpen();
+    const nowIso = new Date(nowMs).toISOString();
     const res = this.db
       .prepare(
-        "UPDATE apns_device_tokens SET push_to_start_token = NULL WHERE push_to_start_token = ?",
+        `UPDATE apns_live_activities
+         SET ended_baseline_json = NULL,
+             last_aggregate_json = NULL,
+             updated_at = ?
+         WHERE activity_push_token IS NULL
+           AND ended_at_ms IS NOT NULL
+           AND ended_at_ms <= ?
+           AND (ended_baseline_json IS NOT NULL OR last_aggregate_json IS NOT NULL)`,
       )
-      .run(normalized);
-    return Number(res.changes) > 0;
+      .run(nowIso, cutoffMs);
+    return Number(res.changes);
   }
 
   listActiveApnsDeviceTokens(deviceId?: string): ApnsDeviceRegistration[] {
@@ -5444,12 +5660,14 @@ export class HubStore {
             device_id, activity_push_token, activity_id, environment, bundle_id,
             remote_start_queued_at_ms, remote_started_at_ms, last_aggregate_json,
             last_delivery_at_ms, ended_at_ms, ended_baseline_json, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, NULL, ?, ?)
           ON CONFLICT(device_id) DO UPDATE SET
             activity_push_token = excluded.activity_push_token,
             activity_id = excluded.activity_id,
             environment = excluded.environment,
             bundle_id = excluded.bundle_id,
+            remote_start_queued_at_ms = NULL,
+            remote_started_at_ms = NULL,
             ended_at_ms = NULL,
             updated_at = excluded.updated_at`,
         )
@@ -5459,8 +5677,6 @@ export class HubStore {
           input.activityId ?? existing?.activity_id ?? null,
           input.environment,
           input.bundleId ?? existing?.bundle_id ?? null,
-          existing?.remote_start_queued_at_ms ?? null,
-          existing?.remote_started_at_ms ?? null,
           existing?.last_aggregate_json ?? null,
           existing?.last_delivery_at_ms ?? null,
           existing?.ended_baseline_json ?? null,
@@ -5635,12 +5851,13 @@ export class HubStore {
     });
   }
 
-  buildApnsActivityAggregateState(nowMs: number = Date.now()): ApnsActivityAggregateState {
+  buildApnsActivityProjection(nowMs: number = Date.now()): ApnsActivityProjection {
     this.assertOpen();
     const nowIso = new Date(nowMs).toISOString();
     this.db.prepare("DELETE FROM session_activity_states WHERE expires_at_ms <= ?").run(nowMs);
 
     const rowsByKey = new Map<string, ApnsActivityRow>();
+    const expiresAtMsByKey = new Map<string, number>();
 
     // 1. Pending Dispatch Proposals (highest priority: waiting_for_approval)
     const pendingProposals = this.listDispatchProposals({
@@ -5652,7 +5869,12 @@ export class HubStore {
       if (Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs) {
         continue;
       }
+      const createdAtMs = Date.parse(proposal.createdAt);
+      const effectiveExpiresAtMs = Number.isFinite(expiresAtMs)
+        ? expiresAtMs
+        : (Number.isFinite(createdAtMs) ? createdAtMs : nowMs) + ACTIVITY_WAITING_TTL_MS;
       const rowKey = `dispatch:${proposal.proposalId}`;
+      expiresAtMsByKey.set(rowKey, effectiveExpiresAtMs);
       rowsByKey.set(
         rowKey,
         apnsActivityRowSchema.parse({
@@ -5692,7 +5914,7 @@ export class HubStore {
       pendingRequestsBySession.set(rec.sessionId, list);
     }
 
-    // 3. Persisted session_activity_states (e.g., recent 15m completed/failed/running)
+    // 3. Persisted session_activity_states (e.g., recent 15m completed/failed or active starting/running)
     const persistedBySession = new Map<string, SessionActivityStateRow>();
     const persistedRows = this.db
       .prepare("SELECT * FROM session_activity_states WHERE expires_at_ms > ?")
@@ -5716,6 +5938,9 @@ export class HubStore {
       const session = codingSessionSchema.parse(JSON.parse(session_json));
       const pendingReqs = pendingRequestsBySession.get(session.sessionId) ?? [];
       const persisted = persistedBySession.get(session.sessionId);
+      const parsedPersistedPhase =
+        persisted !== undefined ? apnsActivityPhaseSchema.safeParse(persisted.phase) : undefined;
+      const persistedPhase = parsedPersistedPhase?.success ? parsedPersistedPhase.data : undefined;
       const machine = this.getMachine(session.machineId);
       const project = this.getProject(session.projectId);
       const sessionUpdatedMs = Date.parse(session.updatedAt);
@@ -5725,13 +5950,15 @@ export class HubStore {
       let approvalId: string | undefined;
       let updatedAt = session.updatedAt;
       let deepLink = buildSessionDeepLink(session.sessionId);
+      let rowExpiresAtMs: number | undefined;
 
       if (pendingReqs.length > 0) {
         const permReq = pendingReqs.find((r) => r.request.kind === "permission");
         const primaryReq = permReq ?? pendingReqs[0];
         if (primaryReq !== undefined) {
           const reqCreatedMs = Date.parse(primaryReq.request.createdAt);
-          if (!Number.isFinite(reqCreatedMs) || nowMs - reqCreatedMs <= ACTIVITY_WAITING_TTL_MS) {
+          const effectiveReqMs = Number.isFinite(reqCreatedMs) ? reqCreatedMs : nowMs;
+          if (nowMs - effectiveReqMs <= ACTIVITY_WAITING_TTL_MS) {
             phase =
               primaryReq.request.kind === "elicitation"
                 ? "waiting_for_input"
@@ -5739,32 +5966,75 @@ export class HubStore {
             approvalId = primaryReq.requestId;
             updatedAt = primaryReq.request.createdAt;
             deepLink = buildApprovalDeepLink("runtime_request", primaryReq.requestId);
+            rowExpiresAtMs = effectiveReqMs + ACTIVITY_WAITING_TTL_MS;
           }
         }
       } else if (session.status === "awaiting_approval") {
         if (nowMs - effectiveUpdatedMs <= ACTIVITY_WAITING_TTL_MS) {
           phase = "waiting_for_approval";
+          rowExpiresAtMs = effectiveUpdatedMs + ACTIVITY_WAITING_TTL_MS;
         }
+      } else if (
+        persisted !== undefined &&
+        persistedPhase !== undefined &&
+        persisted.updated_at_ms >= effectiveUpdatedMs &&
+        (persistedPhase === "completed" || persistedPhase === "failed")
+      ) {
+        // Recent turn terminal event takes precedence over stale session.status === "running"
+        phase = persistedPhase;
+        updatedAt = persisted.updated_at;
+        rowExpiresAtMs = persisted.expires_at_ms;
       } else if (session.status === "running") {
-        if (nowMs - effectiveUpdatedMs <= ACTIVITY_RUNNING_TTL_MS) {
-          phase = "running";
+        if (
+          persisted !== undefined &&
+          (persistedPhase === "running" || persistedPhase === "starting") &&
+          persisted.updated_at_ms >= effectiveUpdatedMs
+        ) {
+          phase = persistedPhase;
+          updatedAt = persisted.updated_at;
+          rowExpiresAtMs = persisted.expires_at_ms;
+        } else if (nowMs - effectiveUpdatedMs <= ACTIVITY_RUNNING_TTL_MS) {
+          phase = session.harnessLoaded ? "running" : "starting";
+          rowExpiresAtMs = effectiveUpdatedMs + ACTIVITY_RUNNING_TTL_MS;
         }
       } else if (session.status === "failed") {
-        if (
-          (persisted !== undefined && persisted.phase === "failed") ||
-          nowMs - effectiveUpdatedMs <= ACTIVITY_TERMINAL_TTL_MS
+        if (persisted !== undefined && persistedPhase === "failed") {
+          phase = "failed";
+          updatedAt = persisted.updated_at;
+          rowExpiresAtMs = persisted.expires_at_ms;
+        } else if (
+          this.activityTerminalTtlMs > 0 &&
+          nowMs - effectiveUpdatedMs <= this.activityTerminalTtlMs
         ) {
           phase = "failed";
-          if (persisted !== undefined && persisted.phase === "failed") {
-            updatedAt = persisted.updated_at;
-          }
+          rowExpiresAtMs = effectiveUpdatedMs + this.activityTerminalTtlMs;
         }
-      } else if (persisted !== undefined) {
-        const parsedPhase = apnsActivityPhaseSchema.safeParse(persisted.phase);
-        if (parsedPhase.success && parsedPhase.data !== "running") {
-          phase = parsedPhase.data;
-          updatedAt = persisted.updated_at;
-        }
+      } else if (
+        persisted !== undefined &&
+        (persistedPhase === "completed" || persistedPhase === "failed")
+      ) {
+        // Keep recent 15m completed/failed rows visible even after session.status transitions to "idle"
+        phase = persistedPhase;
+        updatedAt = persisted.updated_at;
+        rowExpiresAtMs = persisted.expires_at_ms;
+      } else if (
+        session.status !== "interrupted" &&
+        session.status !== "idle" &&
+        persisted !== undefined &&
+        persistedPhase === "starting"
+      ) {
+        phase = "starting";
+        updatedAt = persisted.updated_at;
+        rowExpiresAtMs = persisted.expires_at_ms;
+      } else if (
+        session.status === "idle" &&
+        persisted !== undefined &&
+        persistedPhase === "starting" &&
+        persisted.updated_at_ms >= effectiveUpdatedMs
+      ) {
+        phase = "starting";
+        updatedAt = persisted.updated_at;
+        rowExpiresAtMs = persisted.expires_at_ms;
       }
 
       if (phase === null) {
@@ -5775,6 +6045,9 @@ export class HubStore {
       const projectName = project?.name;
       const title =
         session.title.trim().length > 0 ? session.title.trim() : (projectName ?? "会话");
+      if (rowExpiresAtMs !== undefined) {
+        expiresAtMsByKey.set(rowKey, rowExpiresAtMs);
+      }
       rowsByKey.set(
         rowKey,
         apnsActivityRowSchema.parse({
@@ -5800,11 +6073,25 @@ export class HubStore {
     const activeCount = sorted.filter((row) => isActiveActivityPhase(row.phase)).length;
     const activities = sorted.slice(0, APNS_LIVE_ACTIVITY_MAX_ROWS);
 
-    return apnsActivityAggregateStateSchema.parse({
+    let maxExpiresAtMs: number | null = null;
+    for (const row of activities) {
+      const exp = expiresAtMsByKey.get(row.rowKey);
+      if (exp !== undefined && (maxExpiresAtMs === null || exp > maxExpiresAtMs)) {
+        maxExpiresAtMs = exp;
+      }
+    }
+
+    const aggregate = apnsActivityAggregateStateSchema.parse({
       activeCount,
       updatedAt: nowIso,
       activities,
     });
+
+    return { aggregate, maxExpiresAtMs };
+  }
+
+  buildApnsActivityAggregateState(nowMs: number = Date.now()): ApnsActivityAggregateState {
+    return this.buildApnsActivityProjection(nowMs).aggregate;
   }
 
   private hasVisibleMainAssistantReplyInTx(

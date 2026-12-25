@@ -1479,6 +1479,20 @@ describe("HubStore (hub.db persistence, migrations, hubSeq, clientActionId, hash
         onlyWhenNeeded: false,
         liveActivitiesEnabled: true,
       });
+      // v16 migration backfills apns_device_push_profiles and preserves it even if deviceToken is deleted
+      expect(upgraded.getApnsDevicePushProfile(client.device.deviceId)).toMatchObject({
+        deviceId: client.device.deviceId,
+        environment: "sandbox",
+        bundleId: "dev.koto.ios",
+        preferences: {
+          notificationsEnabled: true,
+          onlyWhenNeeded: false,
+          liveActivitiesEnabled: true,
+        },
+      });
+      expect(upgraded.deleteApnsDeviceToken("ef".repeat(32))).toBe(true);
+      expect(upgraded.listActiveApnsDeviceTokens(client.device.deviceId)).toHaveLength(0);
+      expect(upgraded.getApnsDevicePushProfile(client.device.deviceId)).toBeDefined();
     } finally {
       upgraded.close();
     }
