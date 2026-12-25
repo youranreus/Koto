@@ -15,7 +15,6 @@ import {
   apnsTurnNotificationPayloadSchema,
   DEFAULT_APNS_NOTIFICATION_PREFERENCES,
   type DispatchProposal,
-  type DispatchProposalAction,
 } from "@koto/protocol";
 import type { ResolvedHubApnsConfig } from "../config.ts";
 import type {
@@ -29,6 +28,7 @@ import {
   activityPhaseStatusLabel,
   buildMindSessionDeepLink,
   buildSessionDeepLink,
+  formatDispatchActionLabel,
   isManualStopReason,
 } from "./activity-state.ts";
 import { ApnsHttp2Client, type ApnsSendRequest } from "./client.ts";
@@ -108,21 +108,6 @@ function truncateText(value: string, maxChars: number): string {
     return normalized;
   }
   return `${normalized.slice(0, Math.max(1, maxChars - 1))}…`;
-}
-
-function formatDispatchActionLabel(action: DispatchProposalAction): string {
-  switch (action) {
-    case "create_coding_session":
-      return "新建会话";
-    case "continue_coding_session":
-      return "续写会话";
-    case "handoff_coding_session":
-      return "跨机 Handoff";
-    case "interrupt_coding_session":
-      return "中断会话";
-    default:
-      return "跨机派发";
-  }
 }
 
 function parseAggregateJsonSafe(raw: string | undefined): ApnsActivityAggregateState | null {
@@ -702,13 +687,13 @@ export class ApnsPushService {
           return;
         }
 
-        // Outside freshly-armed grace window -> transition Live Activity to event: "end"
+        // Outside freshly-armed grace window -> transition Live Activity to event: "end".
+        // Do NOT fall back to prevAggregate when aggregate is empty (e.g. last completed session
+        // was marked Settled or terminal rows expired): send a contentless end (dismissal +15s).
         const terminalEndAggregate =
           terminalItems.length > 0
             ? this.buildTerminalAggregateForEnd(terminalItems, nowMs)
-            : hasTerminalDisplayContent(prevAggregate)
-              ? (prevAggregate ?? undefined)
-              : undefined;
+            : undefined;
 
         const alertPayload =
           !hasRegularPush && terminalItems.length > 0
@@ -894,9 +879,19 @@ export class ApnsPushService {
     }
 
     const prevAggregate = parseAggregateJsonSafe(latestDevice.liveActivity?.lastAggregateJson);
-    const endAggregate = hasTerminalDisplayContent(prevAggregate)
-      ? (prevAggregate ?? undefined)
-      : undefined;
+    const prevHasUnsettledTerminal =
+      hasTerminalDisplayContent(prevAggregate) &&
+      prevAggregate !== null &&
+      prevAggregate.activities.every((row) => {
+        if (row.kind !== "coding_session" || row.sessionId === undefined) {
+          return true;
+        }
+        const session = this.getSessionSafe(row.sessionId);
+        return (
+          session !== undefined && session.status !== "settled" && session.status !== "archived"
+        );
+      });
+    const endAggregate = prevHasUnsettledTerminal ? (prevAggregate ?? undefined) : undefined;
 
     await this.sendLiveActivityEnd({
       device: latestDevice,
@@ -1272,7 +1267,63 @@ export class ApnsPushService {
     items: readonly ResolvedTerminalAlertItem[],
     nowMs: number,
   ): Promise<void> {
-    for (const item of items) {
+    const failedItems = items.filter((item) => item.event.eventKind === "turn_failed");
+    const completedItems = items.filter((item) => item.event.eventKind === "turn_completed");
+
+    // Coalesce multiple turn_completed items in the same sync batch into a single alert
+    // matching buildLiveActivityAlertPayload, while keeping turn_failed alerts clear & intact.
+    if (completedItems.length > 1) {
+      const firstCompleted = completedItems[0];
+      if (firstCompleted !== undefined) {
+        const title = `${completedItems.length} 个会话已完成`;
+        const bodyText = completedItems.map((item) => item.title).join("，");
+        const deepLink = "koto://sessions";
+        const sortedSessionIds = completedItems
+          .map((item) => item.event.sessionId)
+          .sort()
+          .join(",");
+        const sortedTurnIds = completedItems
+          .map((item) => item.event.turnId)
+          .sort()
+          .join(",");
+        const collapseId = buildApnsTurnCollapseId("coding", sortedSessionIds, sortedTurnIds);
+        const kotoPayload = apnsTurnNotificationPayloadSchema.parse({
+          action: "notify",
+          eventKind: "turn_completed",
+          sessionKind: "coding",
+          sessionId: firstCompleted.event.sessionId,
+          title,
+          body: bodyText,
+          deepLink,
+          updatedAt: firstCompleted.updatedAt,
+          timestamp: new Date(nowMs).toISOString(),
+        });
+
+        await this.deliverToTokens(device.deviceTokens, {
+          pushType: "alert",
+          priority: 10,
+          collapseId,
+          payload: {
+            aps: {
+              alert: {
+                title,
+                body: bodyText,
+              },
+              sound: "default",
+              category: APNS_CATEGORY_TURN_NOTIFICATION,
+              "interruption-level": "active",
+              "thread-id": "koto-sessions-completed",
+            },
+            koto: kotoPayload,
+          },
+        });
+      }
+    }
+
+    const singleItems =
+      completedItems.length === 1 ? [...failedItems, ...completedItems] : failedItems;
+
+    for (const item of singleItems) {
       const event = item.event;
       const collapseId = buildApnsTurnCollapseId("coding", event.sessionId, event.turnId);
       const machine = this.getMachineSafe(event.machineId);
@@ -1544,6 +1595,9 @@ export class ApnsPushService {
     const client = this.client;
     await Promise.allSettled(
       tokens.map(async (reg) => {
+        if (reg.deviceToken === undefined) {
+          return;
+        }
         const res = await client.send({
           ...template,
           deviceToken: reg.deviceToken,

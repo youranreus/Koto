@@ -503,7 +503,7 @@ public final class ApnsNotificationCoordinator {
     @ObservationIgnored public var onOpenSessionForNotification: (@MainActor (KotoApnsTurnNotificationSessionKind, String, String) -> Void)?
 
     private struct DeviceSyncSignature: Equatable {
-        let deviceToken: String
+        let deviceToken: String?
         let pushToStartToken: String?
         let preferences: KotoApnsNotificationPreferences
     }
@@ -523,6 +523,8 @@ public final class ApnsNotificationCoordinator {
     @ObservationIgnored private var hasStartedLiveActivityObservation: Bool = false
     @ObservationIgnored private var lastSyncedDeviceSignature: DeviceSyncSignature?
     @ObservationIgnored private var lastSyncedActivityTokenSignature: ActivityTokenSyncSignature?
+    @ObservationIgnored private var preferenceSyncTail: Task<Void, Never>?
+    @ObservationIgnored private var preferenceSyncSequence: UInt64 = 0
     @ObservationIgnored private var wakeGeneration: UInt64 = 0
 
     public init(
@@ -591,7 +593,10 @@ public final class ApnsNotificationCoordinator {
 
         if isPushEnabledByUser {
             await requestPermissionIfNeededAndRegister()
-        } else if deviceTokenHex != nil {
+            if deviceTokenHex == nil && liveActivitiesEnabled && areLiveActivitiesSupportedBySystem && pushToStartTokenHex != nil {
+                await registerCachedTokenWithHub()
+            }
+        } else if deviceTokenHex != nil || pushToStartTokenHex != nil {
             await registerCachedTokenWithHub()
         }
     }
@@ -742,7 +747,11 @@ public final class ApnsNotificationCoordinator {
         pushToStartTokenHex = normalized
         preferenceStore.saveCachedPushToStartToken(normalized)
 
-        guard store.isHubConfigured, shouldMaintainHubDeviceRegistration, deviceTokenHex != nil else {
+        guard store.isHubConfigured else {
+            return
+        }
+        areLiveActivitiesSupportedBySystem = liveActivityController.areLiveActivitiesEnabled()
+        guard liveActivitiesEnabled || isPushEnabledByUser else {
             return
         }
         await registerCachedTokenWithHub()
@@ -790,21 +799,18 @@ public final class ApnsNotificationCoordinator {
         }
         if isPushEnabledByUser {
             await requestPermissionIfNeededAndRegister()
-        } else if deviceTokenHex != nil {
+            if deviceTokenHex == nil && liveActivitiesEnabled && areLiveActivitiesSupportedBySystem && pushToStartTokenHex != nil {
+                await registerCachedTokenWithHub()
+            }
+        } else if deviceTokenHex != nil || pushToStartTokenHex != nil {
             await registerCachedTokenWithHub()
         }
         await reconcileLiveActivityOnForeground()
     }
 
     /// Toggles device notifications (`notificationsEnabled`).
-    /// When Live Activities are also disabled/unavailable, unregisters the device token from Hub;
-    /// when Live Activities remain active, preserves the device row & Push-to-Start token while syncing
-    /// `notificationsEnabled = false`.
+    /// Updates state optimistically and serializes Hub sync requests so rapid flips converge cleanly.
     public func setPushEnabled(_ enabled: Bool) async {
-        guard !isMutatingPushPreference else { return }
-        isMutatingPushPreference = true
-        defer { isMutatingPushPreference = false }
-
         isPushEnabledByUser = enabled
         preferenceStore.savePushEnabled(enabled)
         areLiveActivitiesSupportedBySystem = liveActivityController.areLiveActivitiesEnabled()
@@ -814,83 +820,91 @@ public final class ApnsNotificationCoordinator {
             return
         }
 
-        if enabled {
-            await requestPermissionIfNeededAndRegister()
-            if deviceTokenHex != nil {
-                await registerCachedTokenWithHub()
-            }
-        } else if liveActivitiesEnabled && areLiveActivitiesSupportedBySystem {
-            if deviceTokenHex != nil {
-                await registerCachedTokenWithHub(force: true)
+        await enqueueSerializedPreferenceSync { [weak self] in
+            guard let self, self.store.isHubConfigured else { return }
+            self.areLiveActivitiesSupportedBySystem = self.liveActivityController.areLiveActivitiesEnabled()
+
+            if self.isPushEnabledByUser {
+                await self.requestPermissionIfNeededAndRegister()
+                if self.deviceTokenHex != nil {
+                    await self.registerCachedTokenWithHub()
+                } else if self.liveActivitiesEnabled && self.areLiveActivitiesSupportedBySystem && self.pushToStartTokenHex != nil {
+                    await self.registerCachedTokenWithHub(force: true)
+                }
+            } else if self.liveActivitiesEnabled && self.areLiveActivitiesSupportedBySystem {
+                await self.registerCachedTokenWithHub(force: true)
             } else {
-                registrationStatus = .disabledByUser
+                if self.pushToStartTokenHex != nil {
+                    await self.registerCachedTokenWithHub(force: true, allowPreferencesOnly: true)
+                }
+                if self.deviceTokenHex != nil {
+                    await self.unregisterSpecificDeviceTokenBestEffort()
+                }
+                self.lastSyncedDeviceSignature = nil
+                self.hubApnsEnabled = nil
+                self.registrationStatus = .disabledByUser
             }
-        } else {
-            await unregisterFromHubBestEffort()
-            lastSyncedDeviceSignature = nil
-            hubApnsEnabled = nil
-            registrationStatus = .disabledByUser
         }
     }
 
     /// Toggles `onlyWhenNeeded` (silences routine turn completion pushes while keeping approvals, questions, and failures).
     public func setOnlyWhenNeeded(_ enabled: Bool) async {
-        guard !isMutatingPushPreference else { return }
-        isMutatingPushPreference = true
-        defer { isMutatingPushPreference = false }
-
         onlyWhenNeeded = enabled
         preferenceStore.saveOnlyWhenNeeded(enabled)
 
-        guard store.isHubConfigured, shouldMaintainHubDeviceRegistration, deviceTokenHex != nil else {
+        guard store.isHubConfigured else {
             return
         }
-        await registerCachedTokenWithHub(force: true)
+
+        await enqueueSerializedPreferenceSync { [weak self] in
+            guard let self, self.store.isHubConfigured else { return }
+            guard self.shouldMaintainHubDeviceRegistration,
+                  self.deviceTokenHex != nil || self.pushToStartTokenHex != nil else {
+                return
+            }
+            await self.registerCachedTokenWithHub(force: true)
+        }
     }
 
-    /// Toggles `liveActivitiesEnabled`. Turning OFF immediately ends all local Live Activities,
-    /// unregisters the active Live Activity push token from Hub, and syncs the updated preference.
+    /// Toggles `liveActivitiesEnabled`. Turning OFF immediately updates state optimistically,
+    /// ends all local Live Activities, unregisters the active Live Activity push token from Hub,
+    /// and syncs `liveActivitiesEnabled: false` to Hub even when `deviceToken` is absent or `设备通知` is off.
     public func setLiveActivitiesEnabled(_ enabled: Bool) async {
-        guard !isMutatingPushPreference else { return }
-        isMutatingPushPreference = true
-        defer { isMutatingPushPreference = false }
-
         liveActivitiesEnabled = enabled
         preferenceStore.saveLiveActivitiesEnabled(enabled)
         areLiveActivitiesSupportedBySystem = liveActivityController.areLiveActivitiesEnabled()
 
-        if !enabled {
-            let previousToken = activeLiveActivityPushTokenHex
-            let previousId = activeLiveActivityId
-            await liveActivityController.endAllActivities()
-            activeLiveActivityId = nil
-            activeLiveActivityPushTokenHex = nil
-            lastSyncedActivityTokenSignature = nil
+        await enqueueSerializedPreferenceSync { [weak self] in
+            guard let self else { return }
+            self.areLiveActivitiesSupportedBySystem = self.liveActivityController.areLiveActivitiesEnabled()
 
-            if store.isHubConfigured {
-                _ = try? await httpClient.unregisterLiveActivityToken(previousToken, activityId: previousId)
-                if isPushEnabledByUser {
-                    if deviceTokenHex != nil {
-                        await registerCachedTokenWithHub(force: true)
+            if !self.liveActivitiesEnabled {
+                let previousToken = self.activeLiveActivityPushTokenHex
+                let previousId = self.activeLiveActivityId
+                await self.liveActivityController.endAllActivities()
+                self.activeLiveActivityId = nil
+                self.activeLiveActivityPushTokenHex = nil
+                self.lastSyncedActivityTokenSignature = nil
+
+                if self.store.isHubConfigured {
+                    _ = try? await self.httpClient.unregisterLiveActivityToken(previousToken, activityId: previousId)
+                    await self.registerCachedTokenWithHub(force: true, allowPreferencesOnly: true)
+                    if !self.isPushEnabledByUser {
+                        self.registrationStatus = .disabledByUser
                     }
                 } else {
-                    await unregisterFromHubBestEffort()
-                    lastSyncedDeviceSignature = nil
-                    hubApnsEnabled = nil
-                    registrationStatus = .disabledByUser
+                    self.registrationStatus = .unpaired
                 }
+                return
             }
-            return
-        }
 
-        guard store.isHubConfigured else {
-            registrationStatus = .unpaired
-            return
+            guard self.store.isHubConfigured else {
+                self.registrationStatus = .unpaired
+                return
+            }
+            await self.registerCachedTokenWithHub(force: true, allowPreferencesOnly: true)
+            await self.reconcileLiveActivityOnForeground()
         }
-        if deviceTokenHex != nil {
-            await registerCachedTokenWithHub(force: true)
-        }
-        await reconcileLiveActivityOnForeground()
     }
 
     /// Reconciles Live Activity state and retries unsynced tokens when the app enters foreground `.active`.
@@ -904,7 +918,8 @@ public final class ApnsNotificationCoordinator {
         }
 
         // Retry device / push-to-start / preference registration if previously failed or stale
-        if shouldMaintainHubDeviceRegistration, deviceTokenHex != nil {
+        if shouldMaintainHubDeviceRegistration,
+           deviceTokenHex != nil || pushToStartTokenHex != nil {
             await registerCachedTokenWithHub()
         }
 
@@ -1002,7 +1017,7 @@ public final class ApnsNotificationCoordinator {
         } else if let trimmedProject, !trimmedProject.isEmpty {
             displayTitle = trimmedProject
         } else {
-            displayTitle = "编码会话"
+            displayTitle = "会话"
         }
 
         let encodedSessionId = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
@@ -1065,7 +1080,7 @@ public final class ApnsNotificationCoordinator {
                     activityId: previousActivityId
                 )
             }
-            await unregisterFromHubBestEffort()
+            await unregisterAllDeviceRegistrationsBestEffort()
         }
         hubApnsEnabled = nil
         registrationStatus = .unpaired
@@ -1138,10 +1153,41 @@ public final class ApnsNotificationCoordinator {
         onOpenSessionForNotification?(payload.sessionKind, payload.sessionId, payload.deepLink)
     }
 
-    private func registerCachedTokenWithHub(force: Bool = false) async {
-        guard store.isHubConfigured, shouldMaintainHubDeviceRegistration, let token = deviceTokenHex else {
+    private func enqueueSerializedPreferenceSync(
+        _ operation: @escaping @MainActor () async -> Void
+    ) async {
+        preferenceSyncSequence &+= 1
+        let sequence = preferenceSyncSequence
+        let previous = preferenceSyncTail
+        isMutatingPushPreference = true
+
+        let task = Task { @MainActor in
+            await previous?.value
+            await operation()
+        }
+        preferenceSyncTail = task
+        await task.value
+
+        if preferenceSyncSequence == sequence {
+            preferenceSyncTail = nil
+            isMutatingPushPreference = false
+        }
+    }
+
+    private func registerCachedTokenWithHub(
+        force: Bool = false,
+        allowPreferencesOnly: Bool = false
+    ) async {
+        guard store.isHubConfigured else {
             return
         }
+        if !allowPreferencesOnly {
+            guard shouldMaintainHubDeviceRegistration,
+                  deviceTokenHex != nil || pushToStartTokenHex != nil else {
+                return
+            }
+        }
+        let token = deviceTokenHex
         let signature = DeviceSyncSignature(
             deviceToken: token,
             pushToStartToken: pushToStartTokenHex,
@@ -1151,7 +1197,9 @@ public final class ApnsNotificationCoordinator {
             return
         }
 
-        registrationStatus = .registering
+        if token != nil && isPushEnabledByUser {
+            registrationStatus = .registering
+        }
         do {
             let result = try await httpClient.registerDeviceToken(
                 token,
@@ -1163,14 +1211,20 @@ public final class ApnsNotificationCoordinator {
             )
             lastSyncedDeviceSignature = signature
             hubApnsEnabled = result.apnsEnabled
-            registrationStatus = .registered(
-                apnsEnabledOnHub: result.apnsEnabled,
-                environment: result.registration.environment,
-                deviceTokenPrefix: String(token.prefix(12))
-            )
+            if let token, isPushEnabledByUser {
+                registrationStatus = .registered(
+                    apnsEnabledOnHub: result.apnsEnabled,
+                    environment: result.registration.environment,
+                    deviceTokenPrefix: String(token.prefix(12))
+                )
+            } else if !isPushEnabledByUser {
+                registrationStatus = .disabledByUser
+            }
         } catch {
             // Graceful degradation: leave lastSyncedDeviceSignature nil/stale so next foreground retries
-            registrationStatus = .degraded(reason: error.localizedDescription)
+            if token != nil && isPushEnabledByUser {
+                registrationStatus = .degraded(reason: error.localizedDescription)
+            }
         }
     }
 
@@ -1215,8 +1269,12 @@ public final class ApnsNotificationCoordinator {
         return Date().addingTimeInterval(interval)
     }
 
-    private func unregisterFromHubBestEffort() async {
+    private func unregisterSpecificDeviceTokenBestEffort() async {
         _ = try? await httpClient.unregisterDeviceToken(deviceTokenHex)
+    }
+
+    private func unregisterAllDeviceRegistrationsBestEffort() async {
+        _ = try? await httpClient.unregisterDeviceToken(nil)
     }
 
     // MARK: - Silent Withdrawal Push Handling (`action == "withdraw"`)

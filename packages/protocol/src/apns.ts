@@ -87,7 +87,7 @@ export const DEFAULT_APNS_NOTIFICATION_PREFERENCES: ApnsNotificationPreferences 
 };
 
 export const apnsDeviceRegisterParamsSchema = z.object({
-  deviceToken: apnsDeviceTokenSchema,
+  deviceToken: apnsDeviceTokenSchema.optional(),
   environment: apnsEnvironmentSchema.optional(),
   bundleId: nonEmptyString.optional(),
   appVersion: nonEmptyString.optional(),
@@ -98,7 +98,7 @@ export type ApnsDeviceRegisterParams = z.infer<typeof apnsDeviceRegisterParamsSc
 
 export const apnsDeviceRegistrationSchema = z.object({
   deviceId: nonEmptyString,
-  deviceToken: nonEmptyString,
+  deviceToken: nonEmptyString.optional(),
   environment: apnsEnvironmentSchema,
   bundleId: nonEmptyString.optional(),
   appVersion: nonEmptyString.optional(),

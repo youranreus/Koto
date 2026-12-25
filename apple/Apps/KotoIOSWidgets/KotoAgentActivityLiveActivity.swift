@@ -107,7 +107,7 @@ private struct KotoLiveActivityLockScreenView: View {
                     Spacer()
                 }
 
-                Text(KotoLiveActivityVisuals.mediumBannerSummary(for: model))
+                Text(model.mediumBannerSummary)
                     .font(.subheadline.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(primaryTextColor)
@@ -206,7 +206,7 @@ private struct KotoLiveActivityExpandedLeadingView: View {
                     .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                     .lineLimit(1)
             } else {
-                Text(KotoLiveActivityVisuals.expandedLeadingTerminalLabel(for: model))
+                Text(model.expandedLeadingTerminalLabel)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(KotoLiveActivityVisuals.toneTextColor(for: model.leadingTone))
                     .lineLimit(1)
@@ -284,14 +284,11 @@ private struct KotoLiveActivityCompactTrailingView: View {
     var body: some View {
         switch model.compactTrailing {
         case .runningIndicator:
-            let iconName = KotoLiveActivityVisuals.iconName(for: model.primaryRow?.icon ?? .running)
-            KotoIcon(
-                iconName,
-                size: KotoDesignTokens.Icon.Size.sm,
-                color: KotoLiveActivityVisuals.toneGlyphColor(for: .running),
-                motion: .none,
-                label: "运行中"
-            )
+            ProgressView()
+                .progressViewStyle(.circular)
+                .controlSize(.mini)
+                .tint(KotoLiveActivityVisuals.toneGlyphColor(for: .running))
+                .accessibilityLabel("运行中")
         case .label(let text, let tone):
             Text(text)
                 .font(.caption2.weight(.semibold))
@@ -306,18 +303,8 @@ private struct KotoLiveActivityMinimalView: View {
     let model: KotoLiveActivityPresentationModel
 
     var body: some View {
-        let semanticIcon: KotoLiveActivitySemanticIcon = if let rowIcon = model.primaryRow?.icon {
-            rowIcon
-        } else if model.isStale {
-            .stale
-        } else if model.activeCount > 0 {
-            .running
-        } else {
-            .completed
-        }
-
         KotoIcon(
-            KotoLiveActivityVisuals.iconName(for: semanticIcon),
+            KotoLiveActivityVisuals.iconName(for: model.minimalIcon),
             size: KotoDesignTokens.Icon.Size.sm,
             color: KotoLiveActivityVisuals.toneGlyphColor(for: model.leadingTone),
             motion: .none,
@@ -425,35 +412,6 @@ private struct KotoLiveActivityRowView: View {
 // MARK: - Token & Icon Mapping
 
 private enum KotoLiveActivityVisuals {
-    static func mediumBannerSummary(for model: KotoLiveActivityPresentationModel) -> String {
-        if model.activeCount > 0 && model.attentionCount > 0 {
-            return "\(model.activeCount) 个会话运行中 · \(model.attentionCount) 项待处理"
-        }
-        if model.activeCount > 0 {
-            return "\(model.activeCount) 个会话运行中"
-        }
-        if model.attentionCount > 0 {
-            return "\(model.attentionCount) 项待处理"
-        }
-        if model.hasFailed {
-            return "执行失败"
-        }
-        if model.isStale {
-            return "状态已过期"
-        }
-        return "任务已完成"
-    }
-
-    static func expandedLeadingTerminalLabel(for model: KotoLiveActivityPresentationModel) -> String {
-        if model.hasFailed {
-            return "失败"
-        }
-        if model.isStale {
-            return "状态过期"
-        }
-        return "已完成"
-    }
-
     static func secondaryMetadata(for row: KotoLiveActivityRowPresentation) -> String? {
         if let projectName = row.projectName?.trimmingCharacters(in: .whitespacesAndNewlines),
            !projectName.isEmpty,

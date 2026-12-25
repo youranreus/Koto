@@ -185,26 +185,42 @@ public struct HubApprovalsHTTPClient: Sendable {
     /// and notification preferences with the paired self-hosted Hub via `POST /api/v1/apns/devices`.
     @discardableResult
     public func registerDeviceToken(
-        _ deviceToken: String,
+        _ deviceToken: String? = nil,
         environment: KotoApnsEnvironment? = KotoApnsConstants.defaultEnvironment,
         bundleId: String? = Bundle.main.bundleIdentifier,
         appVersion: String? = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
         pushToStartToken: String? = nil,
         preferences: KotoApnsNotificationPreferences? = nil
     ) async throws -> KotoApnsDeviceRegisterResult {
-        let trimmedToken = deviceToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedToken.isEmpty else {
-            throw KotoCoreError.wire(
-                KotoError(code: .invalidRequest, message: "APNs deviceToken must not be empty", retryable: false)
-            )
+        let normalizedDeviceToken: String?
+        if let deviceToken {
+            let trimmed = deviceToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw KotoCoreError.wire(
+                    KotoError(code: .invalidRequest, message: "APNs deviceToken must not be empty", retryable: false)
+                )
+            }
+            normalizedDeviceToken = trimmed
+        } else {
+            normalizedDeviceToken = nil
         }
         let normalizedPushToStart = pushToStartToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validPushToStart = normalizedPushToStart?.isEmpty == false ? normalizedPushToStart : nil
+        guard normalizedDeviceToken != nil || validPushToStart != nil || preferences != nil else {
+            throw KotoCoreError.wire(
+                KotoError(
+                    code: .invalidRequest,
+                    message: "At least one of deviceToken, pushToStartToken, or preferences must be provided",
+                    retryable: false
+                )
+            )
+        }
         let payload = KotoApnsDeviceRegisterParams(
-            deviceToken: trimmedToken,
+            deviceToken: normalizedDeviceToken,
             environment: environment,
             bundleId: bundleId?.isEmpty == false ? bundleId : nil,
             appVersion: appVersion?.isEmpty == false ? appVersion : nil,
-            pushToStartToken: normalizedPushToStart?.isEmpty == false ? normalizedPushToStart : nil,
+            pushToStartToken: validPushToStart,
             preferences: preferences
         )
         let bodyData = try encodeJSON(payload)

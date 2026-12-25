@@ -1391,12 +1391,25 @@ export class HubDaemon {
   }
 
   private registerApnsDevice(device: HubDeviceSummary, params: ApnsDeviceRegisterParams) {
+    if (
+      params.deviceToken === undefined &&
+      params.pushToStartToken === undefined &&
+      params.preferences === undefined
+    ) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          "At least one of deviceToken, pushToStartToken, or preferences must be provided",
+          false,
+        ),
+      );
+    }
     const store = this.getStore();
     const environment = params.environment ?? this.config.apns.environment;
     const bundleId = params.bundleId ?? this.config.apns.bundleId;
     const registration = store.registerApnsDeviceToken({
       deviceId: device.deviceId,
-      deviceToken: params.deviceToken,
+      ...(params.deviceToken !== undefined ? { deviceToken: params.deviceToken } : {}),
       environment,
       ...(bundleId !== undefined ? { bundleId } : {}),
       ...(params.appVersion !== undefined ? { appVersion: params.appVersion } : {}),
@@ -1420,6 +1433,9 @@ export class HubDaemon {
       deviceId: device.deviceId,
       ...(params.deviceToken !== undefined ? { deviceToken: params.deviceToken } : {}),
     });
+    if (params.deviceToken === undefined) {
+      this.apnsService?.handleLiveActivityUnregistered(device.deviceId);
+    }
     return apnsDeviceUnregisterResultSchema.parse({
       unregistered: removedCount > 0,
       removedCount,
