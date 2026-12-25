@@ -880,8 +880,8 @@ export class ApnsPushService {
 
     const prevAggregate = parseAggregateJsonSafe(latestDevice.liveActivity?.lastAggregateJson);
     const prevHasUnsettledTerminal =
-      hasTerminalDisplayContent(prevAggregate) &&
       prevAggregate !== null &&
+      hasTerminalDisplayContent(prevAggregate) &&
       prevAggregate.activities.every((row) => {
         if (row.kind !== "coding_session" || row.sessionId === undefined) {
           return true;
@@ -891,7 +891,7 @@ export class ApnsPushService {
           session !== undefined && session.status !== "settled" && session.status !== "archived"
         );
       });
-    const endAggregate = prevHasUnsettledTerminal ? (prevAggregate ?? undefined) : undefined;
+    const endAggregate = prevHasUnsettledTerminal ? prevAggregate : undefined;
 
     await this.sendLiveActivityEnd({
       device: latestDevice,
