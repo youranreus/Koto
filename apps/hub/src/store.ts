@@ -1243,12 +1243,32 @@ export class HubStore {
           CREATE INDEX IF NOT EXISTS mind_child_thread ON mind_child_events(session_id,thread_id,id);
         `);
         if (currentVersion < 15) {
+          const existingApnsTokenCols = new Set(
+            (
+              this.db.prepare("PRAGMA table_info(apns_device_tokens)").all() as Array<{
+                name?: unknown;
+              }>
+            ).map((row) => String(row.name ?? "")),
+          );
+          if (!existingApnsTokenCols.has("push_to_start_token")) {
+            this.db.exec("ALTER TABLE apns_device_tokens ADD COLUMN push_to_start_token TEXT;");
+          }
+          if (!existingApnsTokenCols.has("notifications_enabled")) {
+            this.db.exec(
+              "ALTER TABLE apns_device_tokens ADD COLUMN notifications_enabled INTEGER NOT NULL DEFAULT 1;",
+            );
+          }
+          if (!existingApnsTokenCols.has("only_when_needed")) {
+            this.db.exec(
+              "ALTER TABLE apns_device_tokens ADD COLUMN only_when_needed INTEGER NOT NULL DEFAULT 0;",
+            );
+          }
+          if (!existingApnsTokenCols.has("live_activities_enabled")) {
+            this.db.exec(
+              "ALTER TABLE apns_device_tokens ADD COLUMN live_activities_enabled INTEGER NOT NULL DEFAULT 1;",
+            );
+          }
           this.db.exec(`
-            ALTER TABLE apns_device_tokens ADD COLUMN push_to_start_token TEXT;
-            ALTER TABLE apns_device_tokens ADD COLUMN notifications_enabled INTEGER NOT NULL DEFAULT 1;
-            ALTER TABLE apns_device_tokens ADD COLUMN only_when_needed INTEGER NOT NULL DEFAULT 0;
-            ALTER TABLE apns_device_tokens ADD COLUMN live_activities_enabled INTEGER NOT NULL DEFAULT 1;
-
             CREATE TABLE IF NOT EXISTS apns_live_activities (
               device_id TEXT PRIMARY KEY,
               activity_push_token TEXT,
