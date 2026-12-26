@@ -233,6 +233,8 @@ app.once("browser-window-created", (_event, window) => {
           }
           throw Error("Missing system settings");
         };
+        await waitFor(() => document.getElementById("settings-高级"));
+        document.getElementById("settings-高级").click();
         await waitFor(() =>
           Array.from(document.querySelectorAll('[role="dialog"] button')).some(
             b => b.textContent === "重新检查" && !b.disabled,
@@ -240,6 +242,14 @@ app.once("browser-window-created", (_event, window) => {
         );
       })()`);
       await checkStatusRefresh(content);
+      await content.executeJavaScript(`(async()=>{
+        document.getElementById("settings-常规").click();
+        for (let i = 0; i < 100; i++) {
+          if (document.querySelector('[data-setting-id="general-mode"]')) return;
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        throw Error("Missing mode settings");
+      })()`);
       await checkRemoteMode(content);
       const notified = once(app, "second-instance");
       const second = spawn(process.execPath, process.argv.slice(1), { stdio: "inherit" });
