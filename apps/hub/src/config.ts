@@ -17,7 +17,9 @@ import {
 export const DEFAULT_HUB_DATA_DIR = "/data/hub";
 export const DEFAULT_HUB_HOST = "127.0.0.1";
 export const DEFAULT_HUB_PORT = 8787;
-export const DEFAULT_HUB_VERSION = "0.1.0";
+export const DEFAULT_HUB_VERSION: string = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+).version;
 export const DEFAULT_HERMES_BIN = "hermes";
 export const DEFAULT_HERMES_HOME = "/data/hermes";
 export const DEFAULT_HERMES_MANAGED_DIR = "/opt/koto/hermes-managed";
