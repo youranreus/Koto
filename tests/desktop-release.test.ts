@@ -80,7 +80,7 @@ test.each(["source", "signed"])(
   },
 );
 
-test("build-machine-payload keeps platform optionalDependencies and sign-desktop signs unsigned/ad-hoc Mach-O binaries while preserving vendor-signed ones", () => {
+test("payload keeps optional dependencies, verifies and re-signs Cursor helpers, and preserves Claude", () => {
   const buildScript = readFileSync("deploy/scripts/build-machine-payload.sh", "utf8");
   expect(buildScript).toContain(
     "pnpm install --frozen-lockfile --prod --ignore-scripts --filter @koto/machine...",
@@ -93,7 +93,9 @@ test("build-machine-payload keeps platform optionalDependencies and sign-desktop
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, "macho-stub", { mode: 0o755 });
   };
-  // 1. Vendor-signed binary (e.g. cursorsandbox / claude)
+  // Only Claude is exempt from the updater’s team requirement.
+  putBin("payload/app/node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude");
+  putBin("payload/app/node_modules/@cursor/sdk-darwin-arm64/bin/rg");
   putBin("payload/app/node_modules/@cursor/sdk-darwin-arm64/bin/cursorsandbox");
   // 2. Ad-hoc signed Mach-O executable
   putBin("payload/app/node_modules/@cursor/sdk-darwin-arm64/bin/adhoc-helper");
@@ -107,7 +109,7 @@ test("build-machine-payload keeps platform optionalDependencies and sign-desktop
     join(root, "tools/file"),
     `#!/bin/bash
 case "$2" in
-  *cursorsandbox|*adhoc-helper|*unsigned-helper|*binding.node) echo "Mach-O 64-bit executable arm64" ;;
+  *cursorsandbox|*/rg|*/claude|*adhoc-helper|*unsigned-helper|*binding.node) echo "Mach-O 64-bit executable arm64" ;;
   *) echo "POSIX shell script text executable" ;;
 esac
 `,
@@ -129,7 +131,22 @@ esac
   const log = run("payload");
   const signedLines = log.filter((line) => line.startsWith("codesign --force"));
 
-  expect(signedLines.some((l) => l.endsWith("/bin/cursorsandbox"))).toBe(false);
+  expect(signedLines.some((line) => line.endsWith("/claude"))).toBe(false);
+  for (const helper of ["cursorsandbox", "rg"]) {
+    const verify = log.findIndex(
+      (line) =>
+        line.startsWith("codesign --verify --strict") &&
+        line.includes(`identifier "${helper}"`) &&
+        line.includes("DCNK4UB866") &&
+        line.endsWith(`/bin/${helper}`),
+    );
+    expect(verify).toBeGreaterThanOrEqual(0);
+    expect(
+      log.findIndex(
+        (line) => line.startsWith("codesign --force") && line.endsWith(`/bin/${helper}`),
+      ),
+    ).toBeGreaterThan(verify);
+  }
   expect(signedLines.some((l) => l.endsWith("/bin/adhoc-helper"))).toBe(true);
   expect(signedLines.some((l) => l.endsWith("/bin/unsigned-helper"))).toBe(true);
   expect(signedLines.some((l) => l.endsWith("/vendor/tree-sitter/binding.node"))).toBe(true);
