@@ -501,16 +501,22 @@ final class KotoIOSAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        let userInfo = response.notification.request.content.userInfo
-        guard let payload = KotoApnsPayloadParser.parseAny(userInfo: userInfo) else {
-            return
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    ) {
+        let payload = KotoApnsPayloadParser.parseAny(userInfo: response.notification.request.content.userInfo)
+        let action = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+            ? KotoApnsConstants.defaultNotificationTapActionIdentifier
+            : response.actionIdentifier
+        // UIKit updates the scene snapshot in this completion. The async delegate
+        // thunk can resume on a cooperative worker and crash during restoration.
+        Task { @MainActor in
+            defer { completionHandler() }
+            guard let payload else { return }
+            await KotoIOSApnsBridgeRegistry.shared.deliverNotificationAction(
+                actionIdentifier: action,
+                payload: payload
+            )
         }
-        let actionIdentifier = response.actionIdentifier
-        await KotoIOSApnsBridgeRegistry.shared.deliverNotificationAction(
-            actionIdentifier: actionIdentifier,
-            payload: payload
-        )
     }
 }

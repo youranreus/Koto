@@ -38,6 +38,7 @@ struct KotoIOSMindTabView: View {
         mindTimelineScrollView
             .sheet(isPresented: $model.isMindSessionSwitcherPresented) {
                 KotoIOSMindSessionSwitcherSheet(model: model)
+                    .overlay(alignment: .top) { KotoTopFeedback(model: model) }
             }
             .sheet(isPresented: $model.isReferencePickerPresented, onDismiss: model.referencePickerDidDismiss) {
                 KotoIOSReferencePickerSheet(model: model)
@@ -205,6 +206,9 @@ struct KotoIOSMindTabView: View {
         }
         .overlay {
             if isEmpty { mindEmptyHero.allowsHitTesting(false) }
+        }
+        .onChange(of: model.notificationScrollToken) { _, _ in
+            scrollToBottomToken += 1
         }
         .onChange(of: model.isMindSubmitting) { _, sending in
             if sending { scrollToBottomToken += 1 }

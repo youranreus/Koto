@@ -10,6 +10,7 @@ export const LIVE_ACTIVITY_END_DISMISSAL_EMPTY_SECONDS = 15; // 15 seconds
 const MIN_SHRINK_CHARS = 8;
 
 export interface LiveActivityAlertPayload {
+  readonly alertURL?: string;
   readonly title: string;
   readonly body: string;
   readonly sound: "default";
@@ -155,6 +156,7 @@ function shrinkAlert(alert: LiveActivityAlertPayload): {
   return {
     changed: true,
     alert: {
+      ...alert,
       title: titleRes.next,
       body: bodyRes.next,
       sound: alert.sound,
@@ -167,6 +169,13 @@ function assemblePayload(
   aggregate: ApnsActivityAggregateState | undefined,
   alert: LiveActivityAlertPayload | undefined,
 ): Readonly<Record<string, unknown>> {
+  const contentState = {
+    props: JSON.stringify(aggregate),
+    ...(alert?.alertURL ? { alertURL: alert.alertURL } : {}),
+  };
+  const notification = alert
+    ? { alert: { title: alert.title, body: alert.body, sound: alert.sound } }
+    : {};
   if (input.event === "start") {
     return {
       aps: {
@@ -174,9 +183,9 @@ function assemblePayload(
         event: "start",
         "attributes-type": LIVE_ACTIVITY_ATTRIBUTES_TYPE,
         attributes: { url: LIVE_ACTIVITY_ATTRIBUTES_URL },
-        "content-state": { props: JSON.stringify(aggregate) },
+        "content-state": contentState,
         "stale-date": input.staleDateSec,
-        ...(alert !== undefined ? { alert } : {}),
+        ...notification,
       },
     };
   }
@@ -185,9 +194,9 @@ function assemblePayload(
       aps: {
         timestamp: input.timestampSec,
         event: "update",
-        "content-state": { props: JSON.stringify(aggregate) },
+        "content-state": contentState,
         "stale-date": input.staleDateSec,
-        ...(alert !== undefined ? { alert } : {}),
+        ...notification,
       },
     };
   }
@@ -195,8 +204,8 @@ function assemblePayload(
     aps: {
       timestamp: input.timestampSec,
       event: "end",
-      ...(aggregate !== undefined ? { "content-state": { props: JSON.stringify(aggregate) } } : {}),
-      ...(alert !== undefined ? { alert } : {}),
+      ...(aggregate !== undefined ? { "content-state": contentState } : {}),
+      ...notification,
       "dismissal-date": input.dismissalDateSec,
     },
   };

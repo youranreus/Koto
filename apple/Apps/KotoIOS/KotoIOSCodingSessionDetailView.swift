@@ -184,6 +184,9 @@ struct KotoIOSCodingSessionDetailView: View {
                 }
             }
         }
+        .onChange(of: model.notificationScrollToken) { _, _ in
+            scrollToBottomToken += 1
+        }
         .onChange(of: model.activeCodingSessionDetail?.latestDiff?.diffHash) { _, _ in
             Task {
                 await model.refreshActiveCodingDiffSummary()

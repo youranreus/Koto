@@ -20,6 +20,7 @@ public struct KotoAgentActivityAttributes: ActivityAttributes, Sendable {
     public struct ContentState: Codable, Hashable, Sendable {
         /// JSON-encoded `KotoApnsActivityAggregateState`.
         public var props: String
+        public var alertURL: String?
 
         public init(props: String) {
             self.props = props
@@ -240,15 +241,17 @@ public struct KotoLiveActivityPresentationModel: Sendable, Equatable {
     public init(
         propsJSON: String,
         isStale: Bool = false,
+        alertURL: String? = nil,
         fallbackURL: String? = KotoLiveActivityDefaults.defaultURL
     ) {
         let aggregate = Self.decodeProps(propsJSON)
-        self.init(aggregate: aggregate, isStale: isStale, fallbackURL: fallbackURL)
+        self.init(aggregate: aggregate, isStale: isStale, alertURL: alertURL, fallbackURL: fallbackURL)
     }
 
     public init(
         aggregate: KotoApnsActivityAggregateState?,
         isStale: Bool = false,
+        alertURL: String? = nil,
         fallbackURL: String? = KotoLiveActivityDefaults.defaultURL
     ) {
         self.isStale = isStale
@@ -387,7 +390,9 @@ public struct KotoLiveActivityPresentationModel: Sendable, Equatable {
         let normalizedFallback = fallbackURL?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedLink: String
-        if let firstLink = boundedRows.first?.deepLink.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let alertURL, KotoNotificationDeepLink.parse(alertURL) != nil {
+            resolvedLink = alertURL
+        } else if let firstLink = boundedRows.first?.deepLink.trimmingCharacters(in: .whitespacesAndNewlines),
            !firstLink.isEmpty {
             resolvedLink = firstLink
         } else if let normalizedFallback, !normalizedFallback.isEmpty {

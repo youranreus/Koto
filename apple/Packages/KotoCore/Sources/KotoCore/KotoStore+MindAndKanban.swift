@@ -32,6 +32,25 @@ extension KotoStore {
         return result.sessions
     }
 
+    public func resolveMindSession(_ sessionId: String) async throws -> Bool {
+        let limit = 200
+        let sessions = try await refreshMindSessions(limit: limit)
+        if sessions.contains(where: { $0.sessionId == sessionId }) { return true }
+        // A full directory cannot establish that an older session was deleted.
+        guard sessions.count == limit else { return false }
+        try Task.checkCancellation()
+        let hub = try requireConnectedHubRouter()
+        do {
+            let result = try await hub.getMindSession(KotoMindSessionGetParams(sessionId: sessionId))
+            try Task.checkCancellation()
+            guard result.session.sessionId == sessionId else { return false }
+            applyMindSessionDetail(result)
+            return true
+        } catch let error as KotoCoreError where error.kotoError?.code == .notFound {
+            return false
+        }
+    }
+
     @discardableResult
     public func openMindSession(
         _ sessionId: String,

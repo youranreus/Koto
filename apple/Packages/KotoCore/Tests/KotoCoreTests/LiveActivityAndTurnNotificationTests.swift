@@ -103,6 +103,13 @@ struct LiveActivityAndTurnNotificationTests {
         #expect(model.compactTrailing == .label("等待审批", tone: .attention))
         #expect(model.deepLink == "koto://approvals/dispatch_proposal/dp-1")
         #expect(model.deepLinkURL == URL(string: "koto://approvals/dispatch_proposal/dp-1"))
+
+        // The ringing session can be outside the visible rows.
+        for url in ["koto://session/s-other", "koto://sessions"] {
+            let alert = KotoLiveActivityPresentationModel(propsJSON: propsJSON, alertURL: url)
+            #expect(alert.deepLinkURL == URL(string: url))
+            #expect(alert.rows == model.rows)
+        }
     }
 
     @Test("Presentation model dims unfinished rows to 状态过期 when isStale while keeping completed and failed intact")
@@ -998,10 +1005,8 @@ struct LiveActivityAndTurnNotificationTests {
         #expect(coordinator.shouldSuppressForegroundBanner(for: codingPayload) == false)
 
         // Tap routing invokes onOpenSessionForNotification
-        var routed: [(KotoApnsTurnNotificationSessionKind, String, String)] = []
-        coordinator.onOpenSessionForNotification = { kind, sessionId, deepLink in
-            routed.append((kind, sessionId, deepLink))
-        }
+        var routed: [KotoNotificationDeepLink] = []
+        coordinator.onOpenSessionForNotification = { routed.append($0) }
 
         let outcome = await coordinator.handleNotificationAction(
             actionIdentifier: KotoApnsConstants.defaultNotificationTapActionIdentifier,
@@ -1012,10 +1017,26 @@ struct LiveActivityAndTurnNotificationTests {
             sessionId: "sess-2",
             deepLink: "koto://session/sess-2"
         ))
-        #expect(routed.count == 1)
-        #expect(routed[0].0 == .coding)
-        #expect(routed[0].1 == "sess-2")
-        #expect(routed[0].2 == "koto://session/sess-2")
+        #expect(routed == [.codingSession(sessionId: "sess-2")])
+        _ = await coordinator.handleNotificationAction(
+            actionIdentifier: KotoApnsConstants.defaultNotificationTapActionIdentifier,
+            payload: .turn(mindSameIdPayload)
+        )
+        #expect(routed.last == .mindSession(sessionId: "sess-1"))
+
+        let grouped = KotoApnsTurnNotificationPayload(
+            eventKind: .turnCompleted, sessionKind: .coding, sessionId: "sess-1",
+            title: "2 个会话已完成", body: "会话一，会话二", deepLink: "koto://sessions",
+            updatedAt: codingPayload.updatedAt, timestamp: codingPayload.timestamp
+        )
+        coordinator.setFocusedSession(kind: .coding, sessionId: "sess-1")
+        #expect(!coordinator.shouldSuppressForegroundBanner(for: grouped))
+        let groupedOutcome = await coordinator.handleNotificationAction(
+            actionIdentifier: KotoApnsConstants.defaultNotificationTapActionIdentifier,
+            payload: .turn(grouped)
+        )
+        #expect(groupedOutcome == .openedSessionsList)
+        #expect(routed.last == .sessionsList)
     }
 
     @Test("Live-Activity-only Push-to-Start registers without deviceToken, disabling Live Activity syncs preferences, and unpair sends full unregister")

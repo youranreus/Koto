@@ -216,9 +216,15 @@ function buildLiveActivityAlertPayload(
         onlyFailed.projectName !== undefined && onlyFailed.projectName.trim().length > 0
           ? `执行失败 · ${onlyFailed.projectName.trim()}`
           : "执行失败";
-      return { title: onlyFailed.title, body, sound: "default" };
+      return {
+        title: onlyFailed.title,
+        body,
+        sound: "default",
+        alertURL: buildSessionDeepLink(onlyFailed.event.sessionId),
+      };
     }
     return {
+      alertURL: "koto://sessions",
       title: `${failed.length} 个会话执行失败`,
       body: failed.map((item) => item.title).join("，"),
       sound: "default",
@@ -231,10 +237,16 @@ function buildLiveActivityAlertPayload(
       onlyCompleted.projectName !== undefined && onlyCompleted.projectName.trim().length > 0
         ? `已完成 · ${onlyCompleted.projectName.trim()}`
         : "已完成";
-    return { title: onlyCompleted.title, body, sound: "default" };
+    return {
+      title: onlyCompleted.title,
+      body,
+      sound: "default",
+      alertURL: buildSessionDeepLink(onlyCompleted.event.sessionId),
+    };
   }
 
   return {
+    alertURL: "koto://sessions",
     title: `${completed.length} 个会话已完成`,
     body: completed.map((item) => item.title).join("，"),
     sound: "default",

@@ -438,6 +438,7 @@ public enum ApnsNotificationActionOutcome: Sendable, Equatable {
     case openedReview(KotoApprovalSnapshotResponse)
     case openedReviewSnapshotFailed(KotoFocusedApprovalTarget, String)
     case openedSession(sessionKind: KotoApnsTurnNotificationSessionKind, sessionId: String, deepLink: String)
+    case openedSessionsList
     case ignored
 }
 
@@ -500,7 +501,7 @@ public final class ApnsNotificationCoordinator {
     /// Optional lightweight foreground feedback hook after lock-screen or silent quick-decline.
     @ObservationIgnored public var onQuickDeclineFeedback: (@MainActor (String) -> Void)?
     /// Invoked when the user taps a turn completion/failure notification to navigate directly to the target session.
-    @ObservationIgnored public var onOpenSessionForNotification: (@MainActor (KotoApnsTurnNotificationSessionKind, String, String) -> Void)?
+    @ObservationIgnored public var onOpenSessionForNotification: (@MainActor (KotoNotificationDeepLink) -> Void)?
 
     private struct DeviceSyncSignature: Equatable {
         let deviceToken: String?
@@ -1120,7 +1121,8 @@ public final class ApnsNotificationCoordinator {
     }
 
     public func shouldSuppressForegroundBanner(for payload: KotoApnsTurnNotificationPayload) -> Bool {
-        guard let focusedKind = activeFocusedSessionKind,
+        guard KotoNotificationDeepLink.parse(payload.deepLink) != .sessionsList,
+              let focusedKind = activeFocusedSessionKind,
               let focusedId = activeFocusedSessionId else {
             return false
         }
@@ -1154,17 +1156,21 @@ public final class ApnsNotificationCoordinator {
             guard actionIdentifier == KotoApnsConstants.defaultNotificationTapActionIdentifier else {
                 return .ignored
             }
-            handleTurnNotificationTap(turnPayload)
+            // Grouped notifications carry the first session ID for compatibility.
+            if KotoNotificationDeepLink.parse(turnPayload.deepLink) == .sessionsList
+                || (turnPayload.sessionKind != .coding && turnPayload.sessionKind != .mind) {
+                onOpenSessionForNotification?(.sessionsList)
+                return .openedSessionsList
+            }
+            onOpenSessionForNotification?(turnPayload.sessionKind == .mind
+                ? .mindSession(sessionId: turnPayload.sessionId)
+                : .codingSession(sessionId: turnPayload.sessionId))
             return .openedSession(
                 sessionKind: turnPayload.sessionKind,
                 sessionId: turnPayload.sessionId,
                 deepLink: turnPayload.deepLink
             )
         }
-    }
-
-    public func handleTurnNotificationTap(_ payload: KotoApnsTurnNotificationPayload) {
-        onOpenSessionForNotification?(payload.sessionKind, payload.sessionId, payload.deepLink)
     }
 
     private func enqueueSerializedPreferenceSync(

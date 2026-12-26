@@ -292,21 +292,65 @@ final class KotoIOSModel {
             self?.showFeedback(message)
         }
 
-        apnsCoordinator.onOpenSessionForNotification = { [weak self] sessionKind, sessionId, _ in
-            guard let self else { return }
-            self.dismissTransientOverlaysForNavigation()
-            switch sessionKind {
-            case .coding:
-                self.openCodingSession(sessionId, refreshDirectoryIfMissing: true)
-            case .mind:
-                self.jumpToSourceMindSession(sessionId)
-            case .unknown:
-                self.selectedTab = .sessions
+        apnsCoordinator.onOpenSessionForNotification = { [weak self] link in
+            self?.handleNotificationDeepLink(link)
+        }
+    }
+
+    @ObservationIgnored private var pendingNotification: KotoNotificationDeepLink?
+    @ObservationIgnored private var notificationTask: Task<Void, Never>?
+    private(set) var notificationScrollToken = 0
+
+    private func resumeNotificationIfReady() {
+        guard hasStarted, store.isHubConnected, let link = pendingNotification,
+              notificationTask == nil else { return }
+        notificationTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            defer {
+                if !Task.isCancelled { self.notificationTask = nil }
+            }
+            do {
+                let found: Bool
+                switch link {
+                case .codingSession(let id):
+                    try await self.store.refreshHubDirectory()
+                    found = self.store.sessionsById[id] != nil
+                case .mindSession(let id):
+                    found = try await self.store.resolveMindSession(id)
+                default:
+                    return
+                }
+                guard !Task.isCancelled, self.store.isHubConnected else { return }
+                self.pendingNotification = nil
+                self.dismissTransientOverlaysForNavigation()
+                switch link {
+                case .codingSession(let id) where found:
+                    self.isCodingDiffViewActive = false
+                    self.openCodingSession(id)
+                case .mindSession(let id) where found:
+                    self.codingPath = []
+                    self.selectMindSession(id)
+                default:
+                    self.codingPath = []
+                    if case .mindSession = link {
+                        self.selectedTab = .mind
+                        self.isMindSessionSwitcherPresented = true
+                    } else {
+                        self.selectedTab = .sessions
+                    }
+                    self.showFeedback("该会话已不存在")
+                    return
+                }
+                self.notificationScrollToken += 1
+            } catch {
+                guard !Task.isCancelled, self.store.isHubConnected else { return }
+                self.showFeedback("暂时无法同步会话，请检查连接后重试")
             }
         }
     }
 
     private func dismissTransientOverlaysForNavigation() {
+        choosingTarget = false
         isSettingsSheetPresented = false
         isPanicSheetPresented = false
         isApprovalSheetPresented = false
@@ -353,6 +397,7 @@ final class KotoIOSModel {
         guard !hasStarted else { return }
         hasStarted = true
         lifecycleController.start()
+        resumeNotificationIfReady()
         Task {
             await apnsCoordinator.bootstrap()
         }
@@ -365,6 +410,7 @@ final class KotoIOSModel {
         store.readTrackingSuspended = phase != .active
         lifecycleController.handleScenePhaseChange(phase)
         if phase == .active {
+            resumeNotificationIfReady()
             syncFocusedSessionForNotifications()
             Task {
                 await apnsCoordinator.refreshAuthorizationStatus()
@@ -381,8 +427,12 @@ final class KotoIOSModel {
     func handleHubConnectionStateChange(_ newState: HubConnectionState) {
         lifecycleController.handlePairingStateChanged()
         if newState.isConnected {
+            resumeNotificationIfReady()
             refreshMindAndKanbanState()
             hydratePendingWakeRuntimeSessionIfNeeded()
+        } else {
+            notificationTask?.cancel()
+            notificationTask = nil
         }
     }
 
@@ -652,14 +702,13 @@ final class KotoIOSModel {
     }
 
     private func handleNotificationDeepLink(_ link: KotoNotificationDeepLink) {
+        notificationTask?.cancel()
+        notificationTask = nil
+        pendingNotification = nil
         switch link {
-        case .codingSession(let sessionId):
-            dismissTransientOverlaysForNavigation()
-            openCodingSession(sessionId, refreshDirectoryIfMissing: true)
-
-        case .mindSession(let sessionId):
-            dismissTransientOverlaysForNavigation()
-            jumpToSourceMindSession(sessionId)
+        case .codingSession, .mindSession:
+            pendingNotification = link
+            resumeNotificationIfReady()
 
         case .sessionsList:
             dismissTransientOverlaysForNavigation()
@@ -856,6 +905,9 @@ final class KotoIOSModel {
     }
 
     private func resetLocalStateAfterUnpair() {
+        notificationTask?.cancel()
+        notificationTask = nil
+        pendingNotification = nil
         newDraft.reset()
         choosingTarget = false
         activeNewCreationActionId = nil

@@ -744,16 +744,22 @@ public final class KotoStore {
             start()
         }
 
-        if isHubConnected, let hubRouter {
-            let excludes = await resolvedHubExcludeMachineIds()
-            if let snapshot = try? await hubRouter.fetchHubDirectorySnapshot(
-                excludeMachineIds: excludes.isEmpty ? nil : excludes
-            ) {
-                applyHubDirectorySnapshot(snapshot, markRemoteSessionDetailsStale: false)
-            }
+        if isHubConnected {
+            try? await refreshHubDirectory()
         } else if hubRouter != nil {
             startHubIfConfigured()
         }
+    }
+
+    /// Callers resolving a notification must distinguish a missing session from a failed refresh.
+    public func refreshHubDirectory() async throws {
+        let router = try requireConnectedHubRouter()
+        let excludes = await resolvedHubExcludeMachineIds()
+        let snapshot = try await router.fetchHubDirectorySnapshot(
+            excludeMachineIds: excludes.isEmpty ? nil : excludes
+        )
+        try Task.checkCancellation()
+        applyHubDirectorySnapshot(snapshot, markRemoteSessionDetailsStale: false)
     }
 
     public func flushPendingEphemerals() {

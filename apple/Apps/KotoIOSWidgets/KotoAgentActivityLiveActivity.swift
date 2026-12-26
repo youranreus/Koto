@@ -11,6 +11,7 @@ struct KotoAgentActivityLiveActivity: Widget {
             let model = KotoLiveActivityPresentationModel(
                 propsJSON: context.state.props,
                 isStale: context.isStale,
+                alertURL: context.state.alertURL,
                 fallbackURL: context.attributes.url
             )
             KotoLiveActivityLockScreenView(model: model)
@@ -21,6 +22,7 @@ struct KotoAgentActivityLiveActivity: Widget {
             let model = KotoLiveActivityPresentationModel(
                 propsJSON: context.state.props,
                 isStale: context.isStale,
+                alertURL: context.state.alertURL,
                 fallbackURL: context.attributes.url
             )
             return DynamicIsland {
