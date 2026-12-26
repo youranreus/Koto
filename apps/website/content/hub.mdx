@@ -1,0 +1,40 @@
+为跨设备工作准备一台常驻服务器。以下步骤使用仓库随附的 Docker Compose 和 Caddy，适用于没有其他服务占用 80、443 端口的服务器。
+
+<figure className="hub-diagram">
+  <span>Mac 工作设备</span>
+  <b>↔</b>
+  <span>自建 Hub</span>
+  <b>↔</b>
+  <span>iPhone 客户端</span>
+</figure>
+
+## 准备域名和目录
+
+把自己的域名直接解析到服务器公网地址，允许外部访问 TCP 80 和 443。安装 Git、Docker 和 Compose 插件。以下以 hub.example.com 为例，请替换成实际域名。
+
+```bash
+git clone https://github.com/youranreus/Koto.git
+cd Koto/deploy/hub
+cp .env.example .env
+```
+
+仅首次部署时复制示例配置。打开 .env，修改以下两项，保留其他配置。
+
+```bash
+KOTO_DOMAIN=hub.example.com
+KOTO_PUBLIC_URL=https://hub.example.com
+```
+
+## 启动并检查
+
+```bash
+docker compose up -d --build
+docker compose ps
+curl -f https://hub.example.com/healthz
+```
+
+等待服务启动和证书签发完成。如果检查失败，先看 [远程访问](/docs/remote/)。成功后继续[签发配对链接](/docs/pair/)。
+
+## 保留运行数据
+
+Hub 数据保存在挂载到 /data 的持久卷。升级前备份配置和数据卷，避免使用会删除卷的清理命令。需要手机推送或已有反向代理时，参阅[部署说明](https://github.com/youranreus/Koto/tree/master/deploy/hub)中的可选配置。

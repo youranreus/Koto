@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://koto-app.imouto.tech/sitemap.xml
