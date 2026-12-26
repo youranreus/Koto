@@ -1,4 +1,5 @@
 import { statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, isAbsolute, relative, sep } from "node:path";
 import {
   harnessCatalogGetResultSchema,
@@ -1225,6 +1226,7 @@ export class LocalDesktop {
         (p) => p.projectId === state.project?.projectId && p.rootPath === state.project.rootPath,
       )?.projectId,
       harnesses,
+      localHome: homedir(),
       catalogStatus: this.catalogStatus,
       workspaceOptions: activeOptions,
       ...(workspaceOptionsStatus ? { workspaceOptionsStatus } : {}),

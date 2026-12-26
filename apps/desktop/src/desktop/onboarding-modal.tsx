@@ -1,12 +1,13 @@
 import { Button, Dialog, Icon, Input, Switch } from "@koto/design";
 import { type HarnessConfigPatch, type HarnessId, parseKotoUri } from "@koto/protocol";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import mascotWatermarkImg from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/onboarding-mascot.png";
 import appIcon from "../../assets/app-icon/icon-256.png";
 import type { DesktopBridge, Intent, Snapshot, View } from "../access.ts";
 import { copyFailure, copyText } from "../clipboard.ts";
-import { HARNESS_ORDER, HarnessMark, toolForHarnessId } from "../design/harness-meta.tsx";
+import { HarnessMark, toolForHarnessId } from "../design/harness-meta.tsx";
+import { useOrderedHarnesses } from "../design/harness-order.ts";
 import { machineIcon } from "../design/machine-icon.ts";
 import { type HarnessOAuthHandler, useHarnessOAuth } from "../design/use-harness-oauth.ts";
 import type { ServiceReport } from "../service-settings.ts";
@@ -262,17 +263,7 @@ export function OnboardingModal({
     else if (step === "ready") navigateStep("harnesses", -1);
   }
 
-  const orderedHarnesses = useMemo(
-    () =>
-      view.harnesses
-        .filter((h) => h.id !== "acp")
-        .sort((a, b) => {
-          const ai = HARNESS_ORDER.indexOf(a.id as (typeof HARNESS_ORDER)[number]);
-          const bi = HARNESS_ORDER.indexOf(b.id as (typeof HARNESS_ORDER)[number]);
-          return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
-        }),
-    [view.harnesses],
-  );
+  const orderedHarnesses = useOrderedHarnesses(view.harnesses).filter((h) => h.id !== "acp");
 
   const readyEnabledCount = orderedHarnesses.filter(
     (h) => h.enabled !== false && !h.unavailable && h.models.length > 0,

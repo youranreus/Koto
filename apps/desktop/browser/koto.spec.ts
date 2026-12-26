@@ -1,7 +1,20 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { type DevServerHandle, startDevServer } from "../dev/vite-server.ts";
 import type { Intent, View } from "../src/access.ts";
 import { view as workspaceView } from "./workspace.fixture.ts";
+
+async function expectSettingsMenuInsets(row: Locator) {
+  await expect(row).toBeVisible();
+  await expect
+    .poll(() =>
+      row.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const menu = element.closest(".settingsSelectMenu")?.getBoundingClientRect();
+        return menu && [Math.round(rect.left - menu.left), Math.round(menu.right - rect.right)];
+      }),
+    )
+    .toEqual([4, 4]);
+}
 
 let server: DevServerHandle;
 test.beforeAll(async () => {
@@ -3064,6 +3077,7 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
         ],
         items: [],
       },
+      localHome: "/Users/dev",
       harnesses: buildHarnesses(),
       pending: Boolean(pendingPrompt),
       rows: pendingPrompt ? [{ id: "pending:user", kind: "user", text: pendingPrompt }] : [],
@@ -3102,6 +3116,7 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
           (window as unknown as { recordSettingsCall: (c: unknown) => void }).recordSettingsCall(
             req,
           );
+          if (req.kind === "pickToolPath") return { pickedPath: "/opt/tools/codex" };
           if (req.kind === "tool" && req.patch && typeof req.patch.harnessId === "string") {
             const id = req.patch.harnessId;
             const prev = configs[id] ?? { harnessId: id, enabled: true };
@@ -3160,6 +3175,38 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
   // 0. Custom ACP tab is hidden from the settings bar
   await expect(page.locator("[data-harness-tab='acp']")).toHaveCount(0);
 
+  const tabs = page.locator("[data-harness-tab]");
+  const agyTab = page.locator("[data-harness-tab='antigravity']");
+  const codexTab = page.locator("[data-harness-tab='codex']");
+  const source = await agyTab.boundingBox();
+  const destination = await codexTab.boundingBox();
+  if (!source || !destination) throw Error("Missing tool tabs");
+  const dragAcross = async () => {
+    await page.mouse.move(source.x + source.width / 2, source.y + 16);
+    await page.mouse.down();
+    await page.mouse.move(destination.x + destination.width / 2, destination.y + 16, { steps: 8 });
+    await expect(codexTab).toHaveAttribute("data-drop", "before");
+  };
+  await dragAcross();
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(tabs.first()).toHaveAttribute("data-harness-tab", "codex");
+  await dragAcross();
+  await page.mouse.up();
+  await expect(tabs.first()).toHaveAttribute("data-harness-tab", "antigravity");
+  await expect(codexTab).toHaveAttribute("aria-selected", "true");
+  await codexTab.press("Alt+ArrowLeft");
+  await expect(tabs.first()).toHaveAttribute("data-harness-tab", "codex");
+  await codexTab.press("Alt+ArrowRight");
+  await expect(tabs.first()).toHaveAttribute("data-harness-tab", "antigravity");
+  await expect(codexTab).toBeFocused();
+  await page.reload();
+  await page.getByRole("button", { name: "设置" }).click();
+  await page.locator("#settings-编码工具").click();
+  await expect(tabs.first()).toHaveAttribute("data-harness-tab", "antigravity");
+  await agyTab.press("ArrowRight");
+  await expect(codexTab).toHaveAttribute("aria-selected", "true");
+
   // 1. Codex shows version, authenticated account + plan, and CODEX_HOME path
   const codexSection = page.locator("[data-harness-section='codex']");
   await expect(codexSection).toBeVisible();
@@ -3168,8 +3215,13 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
     "dev@example.com · ChatGPT Pro 100",
   );
   await expect(codexSection.locator("[data-harness-home-field='true']")).toContainText(
-    "CODEX_HOME 路径",
+    "Codex 主目录",
   );
+  await codexSection.getByRole("button", { name: "选择可执行文件路径" }).click();
+  await expect(codexSection.locator("#harness-cli-codex")).toHaveValue("/opt/tools/codex");
+  await codexSection.getByRole("button", { name: "应用", exact: true }).click();
+  await codexSection.getByRole("button", { name: "恢复自动" }).click();
+  await expect(codexSection.locator("#harness-cli-codex")).toHaveValue("~/.local/bin/codex");
   // Switches & text inputs carry data-settings-action for real preload user-gesture checks
   await expect(codexSection.getByRole("switch", { name: "启用 Codex" })).toHaveAttribute(
     "data-settings-action",
@@ -3202,10 +3254,10 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
 
   await codexSection.getByRole("button", { name: "添加变量" }).click();
   await codexSection.getByLabel("变量名").fill("OPENAI_BASE_URL");
-  await codexSection.getByLabel("变量值").fill("https://proxy.example.test/v1");
+  await codexSection.getByLabel("变量值", { exact: true }).fill("https://proxy.example.test/v1");
   // Blurring out of the env row commits automatically with no manual save button
   await expect(codexSection.getByRole("button", { name: "保存变量" })).toHaveCount(0);
-  await codexSection.getByLabel("变量值").blur();
+  await codexSection.getByLabel("变量值", { exact: true }).blur();
   await expect
     .poll(() =>
       settingsCalls.some(
@@ -3219,7 +3271,47 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
     )
     .toBe(true);
 
-  // Hide GPT-6.3-Astra -> moves to "已在选择器中隐藏"
+  await codexSection.getByRole("button", { name: "添加变量" }).click();
+  const secret = codexSection.locator("[data-harness-env-row]").last();
+  await expect(secret.getByRole("button", { name: "显示变量值" }).locator("svg")).toHaveCSS(
+    "width",
+    "16px",
+  );
+  await secret.getByLabel("变量名").fill("EXAMPLE_API_KEY");
+  const value = secret.getByLabel("变量值", { exact: true });
+  await value.fill("sample-value");
+  await expect(secret.getByLabel("变量名")).toHaveValue("EXAMPLE_API_KEY");
+  await expect(value).toHaveValue("sample-value");
+  await expect(value).toHaveAttribute("type", "password");
+  await secret.getByRole("button", { name: "显示变量值" }).click();
+  await expect(value).toHaveAttribute("type", "text");
+  await secret.getByRole("button", { name: "隐藏变量值" }).click();
+  await expect(value).toHaveAttribute("type", "password");
+  await value.blur();
+  await expect
+    .poll(() =>
+      settingsCalls.some(
+        (c) =>
+          (c as { patch?: { env?: Record<string, string> } }).patch?.env?.EXAMPLE_API_KEY ===
+          "sample-value",
+      ),
+    )
+    .toBe(true);
+  await codexSection.locator("[data-setting-id=harness-models]").scrollIntoViewIfNeeded();
+  await value.fill("discarded");
+  await value.press("Escape");
+  await expect(value).toHaveValue("sample-value");
+  await value.blur();
+  for (const [action, count] of [
+    ["停用全部模型", 3],
+    ["启用全部模型", 0],
+  ] as const) {
+    await codexSection.getByRole("button", { name: "批量管理" }).click();
+    const item = page.getByRole("menuitem", { name: new RegExp(action) });
+    await expectSettingsMenuInsets(item);
+    await item.click();
+    await expect(codexSection.locator("[data-harness-model-hidden=true]")).toHaveCount(count);
+  }
   await codexSection.getByRole("switch", { name: "在选择器中显示 GPT-6.3-Astra" }).click();
   await expect(codexSection.locator("[data-harness-hidden-group='true']")).toBeVisible();
   await expect(
@@ -3228,9 +3320,14 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
     ),
   ).toBeVisible();
   await expect(codexSection.locator("[data-harness-model-summary='true']")).toContainText(
-    "3 个模型 · 1 已隐藏",
+    "已启用 2 个，共 3 个",
   );
 
+  await codexSection.getByRole("combobox", { name: "模型显示范围" }).click();
+  await page.getByRole("option", { name: "已停用" }).click();
+  await expect(codexSection.locator("[data-harness-model-id]")).toHaveCount(1);
+  await codexSection.getByRole("combobox", { name: "模型显示范围" }).click();
+  await page.getByRole("option", { name: "全部", exact: true }).click();
   // Set GPT-6.1-Terra as default explicitly
   await codexSection.getByRole("button", { name: "将 GPT-6.1-Terra 设为默认模型" }).click();
   await expect(
@@ -3253,6 +3350,10 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
   await page.getByRole("menuitem", { name: /模型/ }).hover();
   await expect(page.locator("[data-harness-group='codex']")).toContainText("我的 Codex");
   await expect(page.locator("[data-harness-group='antigravity']")).toContainText("反重力");
+  await expect(page.locator("[data-harness-group]").first()).toHaveAttribute(
+    "data-harness-group",
+    "antigravity",
+  );
   // Antigravity group header must NOT fall back to the codexMark (GPT) icon
   await expect(page.locator("[data-harness-group='antigravity'] img.codexMark")).toHaveCount(0);
   await expect(page.locator("[data-harness-group='antigravity'] img")).toHaveCount(1);
@@ -4300,6 +4401,7 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await expect(editorTrigger).toContainText("系统默认");
   await editorTrigger.click();
   const cursorOption = page.getByRole("option", { name: "Cursor" });
+  await expectSettingsMenuInsets(cursorOption);
   await expect(cursorOption).toHaveAttribute("data-settings-action", '["local","editor"]');
   await cursorOption.click();
   await expect(editorTrigger).toContainText("Cursor");
@@ -4308,7 +4410,22 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
     .toMatchObject({ kind: "editor", targetKey: "local", editor: "cursor" });
 
   // 5. 外观 tab: no per-row 重置 buttons, real conversation style in 实时预览 (right user bubble + bubbleless assistant)
+  await page.locator("#settings-执行权限").click();
+  const currentMode = dialog
+    .locator('[data-setting-id="permissions-current"]')
+    .getByRole("combobox");
+  await expect(currentMode.locator("svg")).toHaveCount(1);
+  await currentMode.click();
+  const selectedMode = page.locator('[role="option"][data-state="checked"]');
+  await expectSettingsMenuInsets(selectedMode);
+  await expect(selectedMode).toHaveCSS("font-weight", "400");
+  await expect(selectedMode.locator("svg")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+
   await appearanceTab.click();
+  await dialog.getByRole("combobox", { name: "主题" }).click();
+  await expectSettingsMenuInsets(page.getByRole("option", { name: "深色" }));
+  await page.keyboard.press("Escape");
   await expect(dialog.getByText("实时预览")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "重置", exact: true })).toHaveCount(0);
   const sampleBox = await dialog.locator(".sample").boundingBox();

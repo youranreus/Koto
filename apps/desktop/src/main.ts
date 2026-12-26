@@ -531,6 +531,14 @@ function start() {
             updating = undefined;
           }
         },
+        async (field) => {
+          const directory = field === "homeDir";
+          const { canceled, filePaths } = await choose(owner, {
+            title: directory ? "选择配置目录" : "选择可执行文件",
+            properties: [directory ? "openDirectory" : "openFile", "showHiddenFiles"],
+          });
+          return canceled ? null : (filePaths[0] ?? null);
+        },
       );
       if (
         input.kind === "harnessAuth" &&

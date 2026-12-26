@@ -990,6 +990,7 @@ export class DesktopWorkspace {
       current: () => boolean,
       embedded: boolean,
     ) => Promise<ServiceReport>,
+    pickToolPath?: (field: "cliPath" | "homeDir") => Promise<string | null>,
   ): Promise<SettingsResult> {
     const valid = () => !this.closed && input.targetKey === this.key && current();
     if (!valid()) throw new StatusDenied();
@@ -1034,6 +1035,12 @@ export class DesktopWorkspace {
       return result;
     }
     if (this.remote) throw new StatusDenied();
+    if (input.kind === "pickToolPath") {
+      if (!pickToolPath) throw new StatusDenied();
+      const pickedPath = await pickToolPath(input.field);
+      if (!valid() || this.remote) throw new StatusDenied();
+      return { pickedPath };
+    }
     if (input.kind === "service") {
       if (!manage) throw new StatusDenied();
       const stopping = input.action === "reset" || input.action === "disable";

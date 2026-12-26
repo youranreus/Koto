@@ -52,6 +52,8 @@ public enum KotoIconName: String, CaseIterable, Hashable, Sendable, Codable {
     case desktop
     case diff
     case eraser
+    case eye
+    case eyeOff = "eye-off"
     case file
     case fileSearch = "file-search"
     case fileText = "file-text"

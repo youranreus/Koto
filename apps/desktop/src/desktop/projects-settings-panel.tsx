@@ -493,7 +493,7 @@ export function ProjectsSettingsPanel({
                 void Promise.resolve(onAddProject?.()).then(() => void loadProjects());
               }}
             >
-              <Icon name="folder-plus" size="xs" />
+              <Icon name="folder-plus" size="sm" />
               添加项目文件夹
             </Button>
           )}
@@ -662,7 +662,7 @@ export function AboutSettingsPanel({
                 onClick={() => void confirmCopy(() => copyText(version))}
               >
                 {version}
-                <Icon name="copy" size="sm" />
+                <Icon name="copy" />
               </button>
             </small>
           </span>
@@ -678,7 +678,7 @@ export function AboutSettingsPanel({
             <small>包含安装位置、连接状态和可用工具，便于排查问题</small>
           </span>
           <Button size="sm" variant="secondary" onClick={copyDiagnostics}>
-            <Icon name="copy" size="sm" />
+            <Icon name="copy" />
             复制诊断信息
           </Button>
         </div>

@@ -53,6 +53,7 @@ import {
   harnessIdForTool,
   toolForHarnessId,
 } from "../design/harness-meta.tsx";
+import { useOrderedHarnesses } from "../design/harness-order.ts";
 import {
   type HarnessAuthAction,
   HarnessSettingsPanel,
@@ -2441,27 +2442,16 @@ function ConnectedWindow({
     view.turnActive && (view.strategy?.capabilities?.steerTurn ?? activeHarnessId === "codex"),
   );
 
+  const orderedHarnesses = useOrderedHarnesses(view.harnesses);
   const modelCatalog = useMemo<ModelCatalogEntry[]>(() => {
     const entries: ModelCatalogEntry[] = [];
-    const orderedHarnesses = view.harnesses
-      .filter((h) => !HIDDEN_HARNESS_IDS.has(h.id))
-      .sort((a, b) => {
-        if (sessionId) {
-          if (a.id === activeHarnessId) return -1;
-          if (b.id === activeHarnessId) return 1;
-        }
-        const ai = HARNESS_ORDER.indexOf(a.id as (typeof HARNESS_ORDER)[number]);
-        const bi = HARNESS_ORDER.indexOf(b.id as (typeof HARNESS_ORDER)[number]);
-        return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
-      });
     for (const h of orderedHarnesses) {
-      if (h.unavailable || !h.models.length) continue;
+      if (HIDDEN_HARNESS_IDS.has(h.id) || h.unavailable || !h.models.length) continue;
       const hidden = new Set(h.hiddenModels ?? []);
       const visible = h.models.filter(
         (m) => !hidden.has(m.id) || (h.id === activeHarnessId && m.id === model?.id),
       );
-      const list = visible.length > 0 ? visible : h.models;
-      for (const m of list) {
+      for (const m of visible) {
         entries.push({
           id: m.id,
           name: m.name,
@@ -2471,7 +2461,7 @@ function ConnectedWindow({
       }
     }
     return entries;
-  }, [sessionId, model?.id, activeHarnessId, view.harnesses]);
+  }, [model?.id, activeHarnessId, orderedHarnesses]);
 
   const showPendingReceiptBanner = Boolean(
     view.pending &&
@@ -3267,6 +3257,17 @@ function ConnectedWindow({
           update(nextDraft);
           scheduleDraftPersist(nextDraft);
         }
+      }}
+      localHome={view.remote ? undefined : view.localHome}
+      onPickPath={async (field) => {
+        if (!bridge.settings || !view.targetKey || view.remote) throw Error();
+        const result = await bridge.settings({
+          kind: "pickToolPath",
+          targetKey: view.targetKey,
+          field,
+        });
+        if (!("pickedPath" in result)) throw Error();
+        return result.pickedPath;
       }}
       onLoadConfigs={loadToolConfigs}
       onSaveTool={saveToolConfig}
@@ -4212,6 +4213,7 @@ function ConnectedWindow({
                   <div className="field" data-setting-id="permissions-current">
                     <span>当前会话</span>
                     <RuntimeModeSelect
+                      variant="settings"
                       view={view}
                       projectId={projectId}
                       sessionId={sessionId}

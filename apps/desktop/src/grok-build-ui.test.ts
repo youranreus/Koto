@@ -118,11 +118,9 @@ describe("HarnessSettingsPanel for Grok Build", () => {
     expect(container.querySelector('[data-setting-id="harness-display-name"]')).not.toBeNull();
     expect(container.querySelector('[data-setting-id="harness-env"]')).not.toBeNull();
     expect(container.querySelector('[data-setting-id="harness-env"]')?.textContent).toContain(
-      "CURSOR_BACKEND_URL",
+      "添加变量",
     );
-    expect(container.querySelector('[data-setting-id="harness-env"]')?.textContent).not.toContain(
-      "CURSOR_API_ENDPOINT",
-    );
+    expect(container.textContent).not.toContain("CURSOR_BACKEND_URL");
     expect(container.querySelector('[data-setting-id="harness-models"]')).not.toBeNull();
   });
 
@@ -198,13 +196,13 @@ describe("HarnessSettingsPanel for Grok Build", () => {
     expect(toasts.some((t) => t.message.includes("已登录 Grok Build"))).toBe(true);
   });
 
-  it("shows CURSOR_API_KEY override notice and disables login/logout buttons when authSource is api_key", async () => {
+  it("shows only active API key authentication and hides browser login controls", async () => {
     const apiKeyCursor: HarnessCatalogViewItem = {
       ...cursorBase,
       status: "ready",
       unavailable: undefined,
       authSource: "api_key",
-      account: { authType: "apiKey" },
+      account: { authType: "apiKey", email: "inactive@example.test" },
     };
 
     await act(async () => {
@@ -221,14 +219,9 @@ describe("HarnessSettingsPanel for Grok Build", () => {
       );
     });
 
-    expect(container.textContent).toContain("CURSOR_API_KEY");
-    const authButtons = Array.from(
-      container.querySelectorAll<HTMLButtonElement>("[data-cursor-auth-action]"),
-    );
-    expect(authButtons.length).toBeGreaterThan(0);
-    for (const btn of authButtons) {
-      expect(btn.disabled).toBe(true);
-    }
+    expect(container.textContent).toContain("使用 API Key 认证");
+    expect(container.textContent).not.toContain("inactive@example.test");
+    expect(container.querySelector("[data-cursor-auth-action]")).toBeNull();
   });
 
   it("preserves specific authPoll.error and authStart.error messages (e.g. plan_required) in Settings and Onboarding", async () => {

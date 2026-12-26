@@ -117,44 +117,109 @@
 }
 
 .harnessTabBar {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: stretch;
   gap: 4px;
+  padding: 3px;
   margin-bottom: 20px;
+  background: var(--koto-fill-secondary);
+  border-radius: var(--koto-radius-lg);
+}
+
+.harnessTabBar::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 2px) / var(--tool-count) - 4px);
+  border-radius: var(--koto-radius-base);
+  background: var(--koto-bg-elevated);
+  box-shadow: 0 1px 3px var(--koto-border-secondary);
+  transform: translateX(calc(var(--tool-index) * (100% + 4px)));
+  transition: transform 180ms ease-out;
+}
+.harnessTabBar[data-dragging]::before {
+  visibility: hidden;
 }
 
 .harnessTabBtn {
+  position: relative;
   display: inline-flex;
+  flex: 1 1 0;
+  min-width: 0;
   align-items: center;
-  gap: 7px;
-  padding: 6px 12px;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 4px;
   border: 0;
   border-radius: var(--koto-radius-base);
   background: transparent;
   color: var(--koto-text-secondary);
   font: inherit;
-  font-size: var(--koto-font-size-base);
-  line-height: var(--koto-line-height-base);
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition:
-    background-color var(--koto-motion-fast) ease-out,
-    color var(--koto-motion-fast) ease-out;
+  touch-action: pan-y;
+  user-select: none;
+  transition: background-color var(--koto-motion-fast) ease-out;
+}
+.harnessTabBar[data-dragging] .harnessTabBtn:not([data-lifted]) {
+  transition: transform 180ms ease-out;
 }
 
-.harnessTabBtn:hover {
-  background: var(--koto-fill-hover);
+.harnessTabBtn > * {
+  pointer-events: none;
+}
+
+.harnessTabBtn:hover:not(.isSelected) {
   color: var(--koto-text-primary);
+  background: var(--koto-fill-hover);
 }
 
 .harnessTabBtn.isSelected {
-  background: var(--koto-fill-active);
   color: var(--koto-text-primary);
+}
+.harnessTabBar[data-dragging] .harnessTabBtn.isSelected,
+.harnessTabBtn[data-lifted] {
+  background: var(--koto-bg-elevated);
+  color: var(--koto-text-primary);
+  box-shadow: 0 1px 3px var(--koto-border-secondary);
+}
+
+.harnessTabBar .harnessTabBtn[data-lifted] {
+  z-index: 1;
+  cursor: grabbing;
+  transition: none;
+  box-shadow: 0 4px 12px var(--koto-border-primary);
+}
+
+.harnessTabBtn[data-drop]::after {
+  content: "";
+  position: absolute;
+  inset-block: 4px;
+  width: 2px;
+  background: var(--koto-border-focus);
+  border-radius: var(--koto-radius-full);
+}
+.harnessTabBtn[data-drop="before"]::after {
+  left: -3px;
+}
+.harnessTabBtn[data-drop="after"]::after {
+  right: -3px;
+}
+
+:root[data-reduced-motion="reduce"] .harnessTabBar::before,
+:root[data-reduced-motion="reduce"] .harnessTabBar[data-dragging] .harnessTabBtn {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-reduced-motion="no-preference"]) .harnessTabBar::before,
+  :root:not([data-reduced-motion="no-preference"]) .harnessTabBar[data-dragging] .harnessTabBtn {
+    transition: none;
+  }
 }
 
 .harnessTabLabel {
-  max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -165,27 +230,45 @@
   height: 6px;
   border-radius: var(--koto-radius-full);
   flex-shrink: 0;
-}
-
-.harnessStatusDot.is-ready {
-  background: var(--koto-status-online);
-}
-
-.harnessStatusDot.is-attention {
   background: var(--koto-status-attention);
 }
 
-.harnessStatusDot.is-muted {
-  background: var(--koto-text-quaternary);
+.harnessOrderAnnouncement {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.harnessSection {
+  min-width: 0;
+  container-type: inline-size;
 }
 
 .harnessSection h4 {
-  margin: 24px 8px 10px;
+  margin: 20px 2px 8px;
   font-weight: 500;
   font-size: 12px;
   color: var(--koto-text-secondary);
 }
 
+.harnessGroupHeading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0 6px;
+  flex-wrap: wrap;
+}
+.harnessGroupHeading h4 {
+  margin: 0 2px;
+}
+.harnessGroupHeading > button {
+  margin-inline-start: auto;
+}
+.harnessConnection {
+  margin-top: 10px;
+}
 .harnessHeaderRow {
   display: flex;
   align-items: center;
@@ -203,6 +286,9 @@
 }
 
 .harnessHeaderIdentity h3 {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   margin: 0;
 }
 
@@ -255,8 +341,7 @@
 }
 
 .harnessStatusRow,
-.harnessFieldRow,
-.harnessEnvHeaderRow {
+.harnessFieldRow {
   justify-content: space-between;
   flex-wrap: wrap;
 }
@@ -316,31 +401,67 @@
   width: 100%;
 }
 
-.harnessEnvRow {
+.harnessSection .formGroup > .harnessPathRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.harnessPathTitle,
+.harnessPathControl,
+.harnessVariableActions {
   display: flex;
   align-items: center;
+  gap: 6px;
+}
+.harnessPathTitle small {
+  margin: 0;
+}
+.harnessPathControl input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--koto-font-mono);
+  font-size: 12px;
+}
+.harnessSection .formGroup > .harnessEnvRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.35fr) 88px;
   gap: 8px;
 }
-
-.harnessEnvKeyInput {
-  flex: 1 1 160px;
-  font-family: var(--koto-font-mono);
+.harnessVariableActions {
+  gap: 2px;
+  justify-content: flex-end;
 }
-
+.harnessEnvRow input {
+  width: 100%;
+  min-width: 0;
+  font-family: var(--koto-font-mono);
+  font-size: 12px;
+}
 .harnessEnvEquals {
   color: var(--koto-text-tertiary);
-  font-family: var(--koto-font-mono);
 }
-
-.harnessEnvValInput {
-  flex: 1.4 1 200px;
-  font-family: var(--koto-font-mono);
-}
-
-.harnessModelToolbar {
-  justify-content: space-between;
+.harnessSection .formGroup > .harnessModelToolbar {
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
+  padding-block: 10px;
+}
+@container (max-width: 440px) {
+  .harnessSection .formGroup > .harnessEnvRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .harnessEnvKeyInput {
+    grid-column: 1 / -1;
+  }
+  .harnessEnvEquals {
+    display: none;
+  }
+  .harnessFieldControl {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .harnessHeaderActions {
+    margin-left: auto;
+  }
 }
 
 .harnessModelSearch {
@@ -350,13 +471,6 @@
 
 .harnessModelSearch input {
   width: 100%;
-}
-
-.harnessModelToolbarRight {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .harnessAddModelRow {
@@ -374,38 +488,15 @@
   gap: 10px;
 }
 
-.harnessModelRow.isHidden {
-  opacity: 0.6;
+.harnessModelRow.isHidden .harnessModelName {
+  color: var(--koto-text-tertiary);
 }
 
-.harnessDefaultBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: 0;
-  border-radius: var(--koto-radius-md);
-  background: transparent;
-  color: var(--koto-icon-tertiary);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
+@media (hover: hover) {
+  .harnessModelRow:not(:hover):not(:focus-within) .harnessDefaultBtn {
+    opacity: 0;
+  }
 }
-
-.harnessDefaultBtn:hover:not(:disabled) {
-  background: var(--koto-fill-hover);
-  color: var(--koto-text-primary);
-}
-
-.harnessDefaultBtn.isActive {
-  background: var(--koto-accent-tint);
-  color: var(--koto-accent-text);
-  cursor: default;
-}
-
 .harnessModelMeta {
   display: flex;
   align-items: center;
@@ -421,13 +512,8 @@
   color: var(--koto-text-primary);
 }
 
-.harnessModelId {
-  font-family: var(--koto-font-mono);
-  font-size: 12px;
-  color: var(--koto-text-tertiary);
-}
-
 .harnessModelTag {
+  white-space: nowrap;
   font-size: 11px;
   font-weight: 500;
   padding: 1px 6px;
@@ -638,17 +724,21 @@
 }
 
 [data-koto-layer].settingsSelectMenu {
+  /* Short menus need no reserved scrollbar tracks on either edge. */
+  scrollbar-gutter: auto;
   padding: 4px;
   min-width: 148px;
   border-radius: var(--koto-radius-lg);
 }
 
+.settingsSelectMenu [data-radix-select-viewport],
 .settingsSelectList {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
+[data-koto-layer].settingsSelectMenu :is([role="option"], [role="menuitem"]),
 .settingsSelectOption {
   display: flex;
   align-items: center;
@@ -659,6 +749,7 @@
   padding: 6px 10px;
   border: 0;
   border-radius: var(--koto-radius-base);
+  box-sizing: border-box;
   background: transparent;
   color: var(--koto-text-primary);
   font-size: var(--koto-font-size-sm);
@@ -668,12 +759,13 @@
   cursor: pointer;
 }
 
-.settingsSelectOption:hover:not(:disabled) {
-  background: var(--koto-fill-hover);
+.settingsSelectMenu [role="menuitem"] + [role="menuitem"] {
+  margin-top: 2px;
 }
 
-.settingsSelectOption.isSelected {
-  font-weight: 500;
+[data-koto-layer].settingsSelectMenu [data-highlighted],
+.settingsSelectOption:hover:not(:disabled) {
+  background: var(--koto-fill-hover);
 }
 
 .projectDetailLabel {

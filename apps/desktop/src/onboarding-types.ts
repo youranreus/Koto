@@ -164,6 +164,7 @@ export interface LocalView {
   projects: readonly { id: string; name: string; path: string }[];
   projectId?: string | undefined;
   catalogStatus?: "loading" | "ready" | "failed";
+  localHome?: string;
   harnesses: readonly {
     id: string;
     name: string;

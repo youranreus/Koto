@@ -1999,7 +1999,7 @@ function AssistantSettingsForm({
               <Select.Value />
               <Select.Icon />
             </Select.Trigger>
-            <Select.Content>
+            <Select.Content align="end" className="settingsSelectMenu">
               {REASONING_OPTIONS.map((opt) => (
                 <Select.Item key={opt.value} value={opt.value}>
                   {opt.label}

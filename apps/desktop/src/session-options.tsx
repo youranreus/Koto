@@ -9,6 +9,7 @@ import {
   Input,
   Select,
 } from "@koto/design";
+import { useOrderedHarnesses } from "./design/harness-order.ts";
 import {
   canSwitchRuntimeModeForHarness,
   GROK_BUILD_MID_SESSION_LOCK_MESSAGE,
@@ -31,18 +32,19 @@ function Choice({
   items,
   onChange,
   disabled = false,
-  compact = false,
+  variant = "field",
 }: {
   label: string;
   value: string;
   items: { id: string; name: string; icon?: IconName }[];
   onChange: (value: string) => void;
   disabled?: boolean;
-  compact?: boolean;
+  variant?: "field" | "composer" | "settings";
 }) {
+  const compact = variant === "composer";
   return (
     <span className={compact ? styles.compactSelect : undefined}>
-      {!compact && `${label} `}
+      {variant === "field" && `${label} `}
       <Select.Root disabled={disabled} value={value} onValueChange={onChange}>
         <Select.Trigger aria-label={label} className={compact ? styles.composerTrigger : undefined}>
           <Select.Value placeholder="请选择" />
@@ -50,13 +52,20 @@ function Choice({
             <Icon name="chevron-down" size="xs" />
           </Select.Icon>
         </Select.Trigger>
-        <Select.Content>
+        <Select.Content
+          align={variant === "settings" ? "end" : "start"}
+          className={variant === "settings" ? "settingsSelectMenu" : ""}
+        >
           {items.map((item) => (
             <Select.Item key={item.id} value={item.id}>
-              <span className={styles.selectItemRow}>
-                {item.icon && <Icon name={item.icon} size="sm" />}
-                <span className={styles.triggerClip}>{item.name}</span>
-              </span>
+              {variant === "settings" ? (
+                item.name
+              ) : (
+                <span className={styles.selectItemRow}>
+                  {item.icon && <Icon name={item.icon} size="sm" />}
+                  <span className={styles.triggerClip}>{item.name}</span>
+                </span>
+              )}
             </Select.Item>
           ))}
         </Select.Content>
@@ -77,6 +86,7 @@ export function thinkingLevelName(id: string, label: string) {
 }
 
 export function RuntimeModeSelect({
+  variant = "composer",
   view,
   projectId,
   sessionId,
@@ -85,6 +95,7 @@ export function RuntimeModeSelect({
   disabled,
   act,
 }: {
+  variant?: "composer" | "settings";
   view: LocalView;
   projectId: string;
   sessionId: string | undefined;
@@ -117,12 +128,12 @@ export function RuntimeModeSelect({
   if (locked) {
     return (
       <span
-        className={styles.compactSelect}
+        className={variant === "composer" ? styles.compactSelect : undefined}
         data-permission-locked="true"
         title={GROK_BUILD_MID_SESSION_LOCK_MESSAGE}
       >
         <Choice
-          compact
+          variant={variant}
           label="执行权限"
           disabled
           value={currentMode}
@@ -142,12 +153,12 @@ export function RuntimeModeSelect({
   if (!resolution.mode) {
     return (
       <span
-        className={styles.compactSelect}
+        className={variant === "composer" ? styles.compactSelect : undefined}
         data-permission-blocked="true"
         title={resolution.blockedReason}
       >
         <Choice
-          compact
+          variant={variant}
           label="执行权限"
           disabled
           value={currentMode}
@@ -172,7 +183,7 @@ export function RuntimeModeSelect({
   const clampedMode = resolution.mode;
   return (
     <Choice
-      compact
+      variant={variant}
       label="执行权限"
       disabled={disabled}
       value={clampedMode}
@@ -209,6 +220,7 @@ export function ModelCascadeSelector({
   disabled: boolean;
   act?: OnboardingProps["onSessionAction"];
 }) {
+  const orderedHarnesses = useOrderedHarnesses(view.harnesses);
   if (sessionId) {
     const strategy = view.strategy;
     if (!strategy || !act) return null;
@@ -292,7 +304,7 @@ export function ModelCascadeSelector({
     ? thinkingLevelName(selectedLevel.value, selectedLevel.label)
     : undefined;
 
-  const items: CascadeMenuItem[] = view.harnesses.map((h) => {
+  const items: CascadeMenuItem[] = orderedHarnesses.map((h) => {
     const isHarness = h.id === selectedHarness?.id;
     const resolvedMode = resolveRuntimeModeForHarness(draft.runtimeMode, view.maxRuntimeMode, {
       harnessId: h.id,

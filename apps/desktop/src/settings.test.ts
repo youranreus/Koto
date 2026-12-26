@@ -32,6 +32,14 @@ test("Hub settings expose presence only, clear an explicit provider and never re
   await expect(assistantSettings(hub, { apiKey: "oops" })).rejects.toThrow();
 });
 
+test("path picker restricts fields and binds the gesture to the requested path kind", () => {
+  const request = { kind: "pickToolPath", targetKey: "mac", field: "cliPath" } as const;
+  expect(parseSettings([request])).toEqual(request);
+  expect(settingsGesture(request)).not.toBe(settingsGesture({ ...request, field: "homeDir" }));
+  expect(() => parseSettings([{ ...request, path: "/tmp" }])).toThrow();
+  expect(() => parseSettings([{ ...request, field: "env" }])).toThrow();
+});
+
 test("settings IPC rejects unknown fields, unsafe values, and key updates without explicit service", () => {
   const request = { kind: "tool", targetKey: "mac", patch: { harnessId: "codex", enabled: true } };
   expect(parseSettings([request])).toEqual(request);

@@ -114,7 +114,7 @@ export function SettingsSelectField<T extends string>({
           <Select.Value />
           <Select.Icon />
         </Select.Trigger>
-        <Select.Content align="end">
+        <Select.Content align="end" className="settingsSelectMenu">
           {options.map((opt) => (
             <Select.Item key={opt.value} value={opt.value} disabled={Boolean(opt.disabled)}>
               {opt.label}
@@ -689,7 +689,7 @@ export function GeneralSystemSettings({
                         type="button"
                         role="option"
                         aria-selected={isSelected}
-                        className={`settingsSelectOption${isSelected ? " isSelected" : ""}`}
+                        className="settingsSelectOption"
                         disabled={busy}
                         data-settings-action={gesture}
                         onClick={() => {
@@ -754,7 +754,7 @@ export function GeneralSystemSettings({
                         type="button"
                         role="option"
                         aria-selected={isSelected}
-                        className={`settingsSelectOption${isSelected ? " isSelected" : ""}`}
+                        className="settingsSelectOption"
                         disabled={busy}
                         onClick={() => {
                           setBrowserMenuOpen(false);
@@ -1537,7 +1537,7 @@ export function HubAndDevicesSettingsPanel({
                     data-projects-action={JSON.stringify({ targetKey, kind: "copyLink" })}
                     onClick={() => void runHubProjectAction({ targetKey, kind: "copyLink" })}
                   >
-                    <Icon name="copy" size="sm" />
+                    <Icon name="copy" />
                     复制配对链接
                   </Button>
                   <small>一次性链接，10 分钟内有效</small>
@@ -1737,7 +1737,7 @@ export function HubAndDevicesSettingsPanel({
                         >
                           <span className="dailyDeviceLocalTagLabel">本机</span>
                           <span className="dailyDeviceLocalTagIcon" aria-hidden="true">
-                            <Icon name="pencil" size="xs" />
+                            <Icon name="pencil" size="sm" />
                           </span>
                         </button>
                       ))}

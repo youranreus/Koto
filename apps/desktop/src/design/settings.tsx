@@ -243,7 +243,7 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
   {
     id: "harness-display-name",
     tab: "编码工具",
-    group: "状态",
+    group: "基本设置",
     label: "显示名称",
     keywords: "编码工具 显示名称 别名",
     connectedOnly: true,
@@ -252,7 +252,7 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     id: "harness-runtime",
     tab: "编码工具",
     group: "运行环境",
-    label: "CLI 路径与参数",
+    label: "可执行文件与启动参数",
     keywords: "编码工具 运行环境 可执行文件路径 CLI 参数 CODEX_HOME CLAUDE_CONFIG_DIR",
     connectedOnly: true,
   },
@@ -278,7 +278,6 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     group: "新建会话",
     label: "默认工具",
     keywords: "编码工具 默认工具 Codex Claude Grok Build Antigravity",
-    previewOnly: true,
   },
   // 助理
   {
@@ -970,7 +969,7 @@ export function Settings({
           }}
         >
           <div className="settingsSearchBox">
-            <Icon name="search" size="xs" />
+            <Icon name="search" />
             <input
               ref={searchInputRef}
               type="search"
@@ -1026,7 +1025,7 @@ export function Settings({
                   searchInputRef.current?.focus();
                 }}
               >
-                <Icon name="x" size="xs" />
+                <Icon name="x" />
               </button>
             )}
           </div>

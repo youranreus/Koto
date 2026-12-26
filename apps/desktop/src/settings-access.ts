@@ -32,6 +32,7 @@ export type SettingsRequest =
       | { kind: "editor"; editor: Editor }
       | { kind: "assistant" }
       | { kind: "updateAssistant"; patch: MindSettingsUpdateParams }
+      | { kind: "pickToolPath"; field: "cliPath" | "homeDir" }
       | { kind: "tools" | "probe" }
       | { kind: "tool"; patch: HarnessConfigPatch }
     ))
@@ -40,6 +41,7 @@ export type AssistantPreferences = Awaited<
   ReturnType<typeof import("./settings-main.ts").assistantSettings>
 >;
 export type SettingsResult =
+  | { pickedPath: string | null }
   | { update: { ok: boolean; message: string; cancelled?: boolean } }
   | { editor: Editor }
   | { service: import("./service-settings.ts").ServiceReport }
@@ -188,6 +190,9 @@ export function parseSettings(args: unknown[]): SettingsRequest {
         )
           return v;
         break;
+      case "pickToolPath":
+        if (count === 3 && (v.field === "cliPath" || v.field === "homeDir")) return v;
+        break;
       case "tools":
       case "assistant":
       case "probe":
@@ -230,6 +235,8 @@ export function settingsGesture(input: SettingsRequest) {
     return;
   if (input.kind === "harnessAuth")
     return JSON.stringify([input.targetKey, input.kind, input.action, input.harnessId]);
+  if (input.kind === "pickToolPath")
+    return JSON.stringify([input.targetKey, input.kind, input.field]);
   if (input.kind === "update") return JSON.stringify([input.targetKey, input.kind, input.action]);
   const action =
     input.kind === "service"

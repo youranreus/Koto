@@ -128,7 +128,7 @@ export function Choice<T extends string>({
           <Select.Value />
           <Select.Icon />
         </Select.Trigger>
-        <Select.Content align="end">
+        <Select.Content align="end" className="settingsSelectMenu">
           {items.map((item) => (
             <Select.Item key={item} value={item}>
               {item}
