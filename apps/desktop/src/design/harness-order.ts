@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
-import { HARNESS_ORDER } from "./harness-meta.tsx";
+
+export const HARNESS_ORDER = ["codex", "claude", "cursor", "antigravity", "acp"] as const;
 
 const key = "koto.harness-display-order.v1";
 

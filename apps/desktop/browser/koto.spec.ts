@@ -6282,6 +6282,7 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   await page.emulateMedia({ reducedMotion: "reduce" });
   // An explicit app preference wins even when macOS requests reduced motion.
   await page.keyboard.press("Meta+,");
+  await page.locator("#settings-外观").click();
   const motionChoice = page.getByRole("combobox", { name: "减少动态效果" });
   for (const choice of ["从不减少", "始终减少", "跟随系统"]) {
     await motionChoice.click();
