@@ -55,11 +55,18 @@ cp "$apple/dev.koto.machine.plist.template" "$plist"
 chmod 0644 "$plist"
 plutil -lint "$plist"
 
-# Seal leaf binaries before their containers. Preserve already signed vendor
-# executables (e.g. Claude, Cursor) after strict verification; sign any
-# unsigned or ad-hoc Mach-O executables so notarization cannot fail.
+# Seal leaf binaries before their containers. Existing updaters only allow
+# Claude to retain its vendor signature. Verify Cursor's original helpers
+# before signing the packaged copies. Audited, reused payloads stay intact.
 while IFS= read -r -d '' file; do
   case "$file" in
+    */@cursor/sdk-darwin-*/bin/rg|*/@cursor/sdk-darwin-*/bin/cursorsandbox)
+      if [[ $# != 5 ]]; then
+        codesign --verify --strict \
+          -R="anchor apple generic and identifier \"${file##*/}\" and certificate leaf[subject.OU] = \"DCNK4UB866\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$file"
+        sign "$file"
+      fi
+      ;;
     *.node|*.so|*.dylib) sign "$file" ;;
     *) if file -b "$file" | grep -q 'Mach-O'; then
          if ! codesign --verify --strict "$file" 2>/dev/null ||
