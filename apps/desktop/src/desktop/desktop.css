@@ -724,8 +724,6 @@
 }
 
 [data-koto-layer].settingsSelectMenu {
-  /* Short menus need no reserved scrollbar tracks on either edge. */
-  scrollbar-gutter: auto;
   padding: 4px;
   min-width: 148px;
   border-radius: var(--koto-radius-lg);

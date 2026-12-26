@@ -83,7 +83,7 @@
   --koto-scrollbar-inset: var(--koto-scrollbar-size-overlay);
 }
 
-:where(.koto-scroll-area, [role="menu"], [role="listbox"]) {
+:where(.koto-scroll-area:not([role="menu"], [role="listbox"])) {
   scrollbar-gutter: stable both-edges;
 }
 

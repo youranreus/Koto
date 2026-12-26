@@ -168,6 +168,19 @@
   gap: 0;
   overscroll-behavior: contain;
 }
+/* Use the two 4px insets as the scrollbar gutters, even for short lists. */
+@supports selector(::-webkit-scrollbar) {
+  [data-inline-editor] .menu[role="listbox"] {
+    scrollbar-gutter: stable both-edges;
+    padding-inline: 0;
+  }
+  [data-inline-editor] .menu::-webkit-scrollbar {
+    width: var(--koto-spacing-xxs);
+  }
+  [data-inline-editor] .menu::-webkit-scrollbar-thumb {
+    border-width: 0;
+  }
+}
 [data-inline-editor] .menu [role="option"] {
   min-height: 32px;
   border-radius: 7px;

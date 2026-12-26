@@ -3,15 +3,15 @@ import { type DevServerHandle, startDevServer } from "../dev/vite-server.ts";
 import type { Intent, View } from "../src/access.ts";
 import { view as workspaceView } from "./workspace.fixture.ts";
 
-async function expectSettingsMenuInsets(row: Locator) {
+async function expectMenuInsets(row: Locator, selector = ".settingsSelectMenu") {
   await expect(row).toBeVisible();
   await expect
     .poll(() =>
-      row.evaluate((element) => {
+      row.evaluate((element, container) => {
         const rect = element.getBoundingClientRect();
-        const menu = element.closest(".settingsSelectMenu")?.getBoundingClientRect();
+        const menu = element.closest(container)?.getBoundingClientRect();
         return menu && [Math.round(rect.left - menu.left), Math.round(menu.right - rect.right)];
-      }),
+      }, selector),
     )
     .toEqual([4, 4]);
 }
@@ -106,7 +106,12 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
       kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
       koto: {
         async complete() {
-          return [{ kind: "skill", label: "Draft Skill", token: "$draft-skill", scope: "project" }];
+          return Array.from({ length: 20 }, (_, index) => ({
+            kind: "skill",
+            label: `Draft Skill ${index}`,
+            token: `$draft-skill-${index}`,
+            scope: "project",
+          }));
         },
         async readStatus() {
           return { service: "enabled", disk: "granted", browserCount: 0 };
@@ -195,6 +200,8 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await input.fill("/draft");
   const candidates = page.getByRole("listbox", { name: "补全" });
   await expect(candidates).toHaveAttribute("data-placement", "top");
+  await expectMenuInsets(candidates.getByRole("option").first(), '[role="listbox"]');
+  expect(await candidates.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   const menuBounds = await candidates.boundingBox();
   const draftBounds = await input.boundingBox();
   expect(
@@ -574,6 +581,7 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   await expect(page.getByRole("option")).toHaveCount(1);
   const option = page.getByRole("option", { name: /Ask Matt/ });
   await expect(option).toContainText("项目");
+  await expectMenuInsets(option, '[role="listbox"]');
   await expect(option.locator("span").getByText("Ask Matt", { exact: true })).toHaveCSS(
     "font-weight",
     "400",
@@ -3308,7 +3316,7 @@ test("编码工具设置：账号套餐与版本、自定义名称、差异化 H
   ] as const) {
     await codexSection.getByRole("button", { name: "批量管理" }).click();
     const item = page.getByRole("menuitem", { name: new RegExp(action) });
-    await expectSettingsMenuInsets(item);
+    await expectMenuInsets(item);
     await item.click();
     await expect(codexSection.locator("[data-harness-model-hidden=true]")).toHaveCount(count);
   }
@@ -4401,7 +4409,7 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await expect(editorTrigger).toContainText("系统默认");
   await editorTrigger.click();
   const cursorOption = page.getByRole("option", { name: "Cursor" });
-  await expectSettingsMenuInsets(cursorOption);
+  await expectMenuInsets(cursorOption);
   await expect(cursorOption).toHaveAttribute("data-settings-action", '["local","editor"]');
   await cursorOption.click();
   await expect(editorTrigger).toContainText("Cursor");
@@ -4417,14 +4425,14 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await expect(currentMode.locator("svg")).toHaveCount(1);
   await currentMode.click();
   const selectedMode = page.locator('[role="option"][data-state="checked"]');
-  await expectSettingsMenuInsets(selectedMode);
+  await expectMenuInsets(selectedMode);
   await expect(selectedMode).toHaveCSS("font-weight", "400");
   await expect(selectedMode.locator("svg")).toHaveCount(1);
   await page.keyboard.press("Escape");
 
   await appearanceTab.click();
   await dialog.getByRole("combobox", { name: "主题" }).click();
-  await expectSettingsMenuInsets(page.getByRole("option", { name: "深色" }));
+  await expectMenuInsets(page.getByRole("option", { name: "深色" }));
   await page.keyboard.press("Escape");
   await expect(dialog.getByText("实时预览")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "重置", exact: true })).toHaveCount(0);
