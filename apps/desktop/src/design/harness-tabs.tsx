@@ -40,17 +40,17 @@ export function HarnessTabs({
       press.current = null;
       setDrag(null);
     }
-    function escape(e: KeyboardEvent) {
+    function handleEscape(e: KeyboardEvent) {
       if (e.key !== "Escape" || !press.current) return;
       e.preventDefault();
       e.stopPropagation();
       suppressClick.current = true;
       cancel();
     }
-    window.addEventListener("keydown", escape, true);
+    window.addEventListener("keydown", handleEscape, true);
     window.addEventListener("blur", cancel);
     return () => {
-      window.removeEventListener("keydown", escape, true);
+      window.removeEventListener("keydown", handleEscape, true);
       window.removeEventListener("blur", cancel);
     };
   }, []);

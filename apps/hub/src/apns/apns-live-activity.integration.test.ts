@@ -1672,7 +1672,9 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
       "laAllComp1",
     );
     expect(laAllComp1.apnsPriority).toBe("10");
-    expect(laAllComp1.body.aps["content-state"]).toMatchObject({ alertURL: "koto://session/sess-c1" });
+    expect(laAllComp1.body.aps["content-state"]).toMatchObject({
+      alertURL: "koto://session/sess-c1",
+    });
     expect(laAllComp1.body.aps.alert).toEqual({
       title: "修复登录态",
       body: "已完成 · Koto",
@@ -1818,7 +1820,9 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
         `laFail-${token}`,
       );
       expect(laFail.apnsPriority).toBe("10");
-      expect(laFail.body.aps["content-state"]).toMatchObject({ alertURL: "koto://session/sess-c1" });
+      expect(laFail.body.aps["content-state"]).toMatchObject({
+        alertURL: "koto://session/sess-c1",
+      });
       expect(laFail.body.aps.alert).toEqual({
         title: "修复登录态",
         body: "执行失败 · Koto",
@@ -2018,7 +2022,9 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
     expect(laEndWithFallback.apnsPushType).toBe("liveactivity");
     expect(laEndWithFallback.apnsPriority).toBe("10");
     expect(laEndWithFallback.body.aps.event).toBe("end");
-    expect(laEndWithFallback.body.aps["content-state"]).toMatchObject({ alertURL: "koto://session/sess-end-1" });
+    expect(laEndWithFallback.body.aps["content-state"]).toMatchObject({
+      alertURL: "koto://session/sess-end-1",
+    });
     expect(laEndWithFallback.body.aps.alert).toEqual({
       title: "收尾协调验证",
       body: "已完成 · Koto",
