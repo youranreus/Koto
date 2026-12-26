@@ -14,6 +14,7 @@ import {
   safeStorage,
   screen,
   session,
+  shell,
 } from "electron";
 import {
   completionChannel,
@@ -70,7 +71,9 @@ import {
   terminalData,
 } from "./terminal-access.ts";
 import { TerminalOutput } from "./terminal-output.ts";
+import { updateChannel, website } from "./update-feed.ts";
 import { finishUpdate, manualUpdate, pendingServiceRestart } from "./update-main.ts";
+import { createUpdates } from "./update-manager.ts";
 import { DesktopWorkspace } from "./workspace.ts";
 
 const sandboxCheck = process.argv.includes(sandboxFlag);
@@ -402,6 +405,28 @@ function start() {
   desktop.protocol.handle("koto-app", (request) =>
     serveAsset(request, (file) => readFile(join(__dirname, "renderer", file))),
   );
+  const updates = createUpdates(
+    directory,
+    app.getVersion(),
+    (state) => {
+      const content = main?.webContents;
+      if (
+        !sandboxCheck &&
+        content &&
+        !content.isDestroyed() &&
+        !content.isCrashed() &&
+        content.getURL() === page
+      )
+        content.send(updateChannel, state);
+    },
+    app.isPackaged &&
+      !sandboxCheck &&
+      process.execPath === "/Applications/KotoMac.app/Contents/MacOS/KotoMac",
+  );
+  ipcMain.handle(updateChannel, (event) => {
+    if (sandboxCheck || !trusted(main?.webContents, event)) throw new StatusDenied("拒绝访问");
+    return updates.state;
+  });
   ipcMain.handle(copyChannel, async (event, ...args: unknown[]) => {
     if (sandboxCheck || !trusted(main?.webContents, event) || !main?.isFocused() || panels)
       throw new StatusDenied("拒绝访问");
@@ -503,7 +528,41 @@ function start() {
         current,
         (action, active, prepareReset) => serviceAction(action, owner, active, prepareReset),
         async (action, valid, embedded) => {
-          if (updating || quitting) throw Error();
+          if (updating || quitting || !valid() || input.kind !== "update") throw Error();
+          const version = input.version ?? "";
+          const done = { ok: true, message: "" };
+          const state = updates.state;
+          switch (action) {
+            case "check": {
+              const ok = await updates.check();
+              if (!ok) return { ok: false, message: "无法检查更新，请稍后重试。" };
+              return {
+                ok: true,
+                message: state.latest ? "发现 Koto " + state.latest.version : "已是最新版本。",
+              };
+            }
+            case "history":
+              await shell.openExternal(website + "/changelog/");
+              return done;
+            case "enable":
+            case "disable":
+              updates.automatic(action === "enable");
+              return done;
+            case "skip":
+              updates.skip(version);
+              return done;
+            case "download":
+            case "resume":
+              updates.download(version, action === "resume");
+              return done;
+            case "cancel":
+              updates.cancel();
+              return done;
+          }
+          if (state.stage !== "idle") throw Error();
+          const ready = state.ready;
+          if (action === "install" && ready?.version !== version) throw Error();
+          updates.installing(true);
           const controller = new AbortController();
           updating = controller;
           try {
@@ -521,6 +580,9 @@ function start() {
                 });
                 return !canceled && filePaths.length === 1 ? filePaths[0] : undefined;
               },
+              ready && action === "install"
+                ? { feed: ready, path: updates.image(ready), discard: updates.discardReady }
+                : undefined,
             );
             if (updateResult.installed) {
               restarting = true;
@@ -529,6 +591,7 @@ function start() {
             return updateResult;
           } finally {
             updating = undefined;
+            updates.installing(false);
           }
         },
         async (field) => {
@@ -594,7 +657,8 @@ function start() {
           () => active.canRestoreService(),
           () => active.reconnectAfterUpdate(),
         ).then((notice) => {
-          if (notice && current()) publish({ ...active.currentView(), notice });
+          if (notice && current() && !updates.confirmRestart())
+            publish({ ...active.currentView(), notice });
         });
       }
       menu.service(result.machines?.some((m) => m.local && m.connected) ?? false);

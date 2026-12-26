@@ -24,7 +24,7 @@ archive_dir="$(mktemp -d)"
 
 ## 维护内容
 
-在 content 添加 MDX，在 app/library.js 登记栏目和文件名。二级标题使用唯一的纯文本，供目录定位。版本记录按新到旧写进 dates，并添加同名 MDX。构建时从这些文件生成搜索数据和页面。
+在 content 添加 MDX，在 app/library.js 登记栏目和文件名。二级标题使用唯一的纯文本，供目录定位。首页版本、更新日志和版本搜索共用 `public/updates/latest.json`。新版本由[桌面发布流程](../../docs/release/desktop.md)同步。独立上传官网前核对清单版本与 GitHub 最新正式版一致，防止整站部署覆盖新清单。
 
 首页和指南的图片直接截自 Koto Dev 的 Electron 窗口。独立开发实例使用测试智能体和 Luma 示例项目，渲染视口为 1320 × 800，像素密度为 2 倍。default 展开变更审阅，approval 展示写入文件的权限请求，分别截取浅色和深色。暂不展示手机图片。更新图片时同步检查 assets/share.png。
 

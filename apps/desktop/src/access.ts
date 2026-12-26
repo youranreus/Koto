@@ -94,6 +94,7 @@ export interface DesktopBridge extends Partial<SystemBridge> {
   onTerminal?(
     listener: (frame: import("./terminal-access.ts").TerminalFrame) => void | Promise<void>,
   ): () => void;
+  onUpdates?(listener: (state: import("./update-feed.ts").UpdateState) => void): () => void;
   settings?: (
     input: import("./settings-access.ts").SettingsRequest,
   ) => Promise<import("./settings-access.ts").SettingsResult>;

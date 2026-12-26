@@ -1478,22 +1478,6 @@
   margin-bottom: 8px;
 }
 
-[data-setting-id="general-updates"] .dailySettingsRow {
-  flex-wrap: wrap;
-}
-[data-setting-id="general-updates"] .dailySettingsRowText {
-  flex: 1 1 15em;
-}
-[data-setting-id="general-updates"] .dailySettingsActions {
-  margin-inline-start: auto;
-  max-width: 100%;
-}
-.dailySettingsActions .updateAction {
-  min-width: 6em;
-}
-.dailySettingsActions .updateAction:last-child {
-  min-width: 8em;
-}
 .dailySettingsRow {
   display: flex;
   align-items: center;

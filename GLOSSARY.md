@@ -127,3 +127,6 @@ _Avoid_: Plugin, Preset, Prompt Template
 
 **Attachment**:
 随消息提供的文件、图片或文本内容。目标 **Machine** 无需访问发送方的原始路径即可读取内容。
+
+**Available Desktop Update**:
+已公开、适配本机且版本高于当前安装版本的 Koto 桌面正式版。跳过某个版本只关闭该版本的提醒，用户仍可手动发现并安装它。

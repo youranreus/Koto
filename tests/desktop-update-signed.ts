@@ -12,6 +12,7 @@ import {
 import { join } from "node:path";
 import signature from "../apps/desktop/native/signature.json" with { type: "json" };
 import { installUpdate, recoverUpdate, type Slot } from "../apps/desktop/src/update.ts";
+import { assetUrl, sources } from "../apps/desktop/src/update-feed.ts";
 import {
   bundleInspector,
   exchangeBundles,
@@ -19,7 +20,7 @@ import {
   systemTool,
   verifyImage,
 } from "../apps/desktop/src/update-macos.ts";
-import { downloadRelease } from "../apps/desktop/src/update-source.ts";
+import { readFeed, receiveImage, verifyDigest } from "../apps/desktop/src/update-source.ts";
 import { seedUpdateData } from "./desktop-update-data.ts";
 
 const base = realpathSync(".git/p6");
@@ -60,37 +61,40 @@ async function exerciseDownload() {
   let confirmed = false;
   let requests = 0;
   let interrupt = true;
-  async function source(url: string) {
+  async function source(url: Parameters<typeof fetch>[0]) {
     requests++;
-    if (url === "https://api.github.com/repos/youranreus/Koto/releases/latest")
-      return Response.json({ tag_name: "v0.0.2" });
+    if (url === sources[0])
+      return Response.json({
+        version: candidate.version,
+        arch: "arm64",
+        size: bytes.size,
+        sha: "sha256:" + (await sha(image)),
+        notes: "签名升级",
+        date: new Date().toISOString(),
+        history: [],
+        urls: [assetUrl(candidate.version, "arm64")],
+      });
     assert.equal(url, `https://github.com/youranreus/Koto/releases/download/v0.0.2/${name}`);
     assert.ok(confirmed);
     return new Response(interrupt ? bytes.slice(0, 1024) : bytes, {
       headers: { "content-length": String(bytes.size) },
     });
   }
-  const check = () =>
-    downloadRelease(
-      root,
-      previous.version,
-      (version) => {
-        assert.equal(version, candidate.version);
-        return confirmed;
-      },
-      source,
-    );
-  assert.equal(await check(), undefined);
-  assert.equal(requests, 1);
-  confirmed = true;
-  await assert.rejects(check);
-  assert.deepEqual(readdirSync(root), []);
-  interrupt = false;
-  const release = await check();
-  assert.ok(release);
-  assert.equal(release.version, candidate.version);
   const sha = async (path: string) =>
     (await systemTool("/usr/bin/shasum", ["-a", "256", path])).stdout.split(" ")[0];
+  const feed = await readFeed(source);
+  assert.equal(requests, 1);
+  assert.equal(feed.version, candidate.version);
+  confirmed = true;
+  const release = { path: join(root, name) };
+  const download = () =>
+    receiveImage(feed, release.path, new AbortController().signal, () => {}, source);
+  await assert.rejects(download);
+  assert.deepEqual(readdirSync(root), [name]);
+  await assert.rejects(verifyDigest(feed, release.path));
+  interrupt = false;
+  await download();
+  await verifyDigest(feed, release.path);
   const hash = await sha(release.path);
   assert.equal(hash, await sha(image));
   await systemTool("/usr/bin/hdiutil", ["verify", release.path]);

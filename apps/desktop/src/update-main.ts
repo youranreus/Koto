@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { app, type BrowserWindow, dialog } from "electron";
@@ -14,6 +14,7 @@ import {
   unregisteredForUpdate,
 } from "./service-settings.ts";
 import { installUpdate } from "./update.ts";
+import type { Feed } from "./update-feed.ts";
 import {
   bundleInspector,
   exchangeBundles,
@@ -23,7 +24,7 @@ import {
   verifyImage,
 } from "./update-macos.ts";
 import { matchRestart, restartTicket } from "./update-restart.ts";
-import { downloadRelease } from "./update-source.ts";
+import { verifyDigest } from "./update-source.ts";
 
 const installed = "/Applications/KotoMac.app";
 const executable = join(installed, "Contents/MacOS/KotoMac");
@@ -58,12 +59,13 @@ async function copyImage(image: string, staged: string) {
 }
 
 export async function manualUpdate(
-  action: "check" | "local",
+  action: "install" | "local",
   parent: BrowserWindow,
   current: () => boolean,
   embedded: boolean,
   signal: AbortSignal,
   pick: () => Promise<string | undefined>,
+  cached?: { feed: Feed; path: string; discard: () => void },
 ): Promise<ServiceReport & { installed?: boolean }> {
   if (!app.isPackaged || process.execPath !== executable || realpathSync(executable) !== executable)
     return { ok: false, message: "请先将正式版 Koto 安装到应用程序文件夹。" };
@@ -114,22 +116,26 @@ export async function manualUpdate(
     if (selected) {
       await copyBundle(selected, staged);
     } else {
-      const release = await downloadRelease(
-        directory,
-        app.getVersion(),
-        (version) =>
-          prompt(`发现 Koto ${version}`, "从 Koto 的发布页面下载更新包并验证签名。", "下载"),
-        fetch,
-        signal,
-      );
-      if (release === null) return { ok: true, message: "已是最新版本。" };
-      if (!release || !current()) return cancel;
-      expected = release.version;
-      await verifyImage(release.path);
+      if (!cached || !current()) return cancel;
+      expected = cached.feed.version;
+      const image = join(directory, "update.dmg");
+      try {
+        await copyFile(cached.path, image);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") cached.discard();
+        throw error;
+      }
+      try {
+        await verifyDigest(cached.feed, image);
+        await verifyImage(image);
+      } catch {
+        cached.discard();
+        return { ok: false, message: "无法验证更新包，请重新下载。" };
+      }
       mounted = true;
-      await copyImage(release.path, staged);
+      await copyImage(image, staged);
       mounted = false;
-      await rm(release.path);
+      await rm(image);
     }
     const resume = () => {
       if (!restore) return true;
@@ -152,14 +158,17 @@ export async function manualUpdate(
       },
       confirm(version, changes) {
         changed = changes || Boolean(host.child?.());
-        const confirmed = prompt(
-          `安装 Koto ${version} 并重新启动？`,
-          (changed
-            ? "如已启用应用托管，会先安全停止本机后台服务。更新成功后会自动恢复。"
-            : "本机后台服务会继续运行。") +
-            `项目和会话会保留。请记下恢复方法。\n${recoverySteps(dirname(staged))}`,
-          "安装并重启",
-        );
+        const confirmed =
+          action === "install"
+            ? current() && parent.isFocused() && version === expected
+            : prompt(
+                `安装 Koto ${version} 并重新启动？`,
+                (changed
+                  ? "如已启用应用托管，会先安全停止本机后台服务。更新成功后会自动恢复。"
+                  : "本机后台服务会继续运行。") +
+                  `项目和会话会保留。请记下恢复方法。\n${recoverySteps(dirname(staged))}`,
+                "安装并重启",
+              );
         if (confirmed) {
           targetVersion = version;
           checkpoint("approved");

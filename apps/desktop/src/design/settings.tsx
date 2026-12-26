@@ -1,6 +1,7 @@
 import { Button, Icon, Input, Switch } from "@koto/design";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import logo from "../../assets/app-icon/icon-128.png";
+import { UpdateBadge } from "../desktop/software-update.tsx";
 import { machineIcon } from "./machine-icon.ts";
 import { type Project, projects, type Tool } from "./scenes.ts";
 import { nextSettingsNavIndex } from "./settings-nav.ts";
@@ -112,14 +113,6 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     group: "初始设置",
     label: "重新打开初始设置",
     keywords: "常规 初始设置 首次引导 向导 重开",
-    connectedOnly: true,
-  },
-  {
-    id: "general-updates",
-    tab: "关于",
-    group: "应用信息",
-    label: "软件更新",
-    keywords: "常规 软件更新 检查更新 更新包",
     connectedOnly: true,
   },
   // 外观
@@ -398,6 +391,22 @@ const SETTING_SEARCH_CATALOG: readonly SettingSearchItem[] = [
     group: "应用信息",
     label: "应用版本",
     keywords: "关于 应用信息 版本 Koto Desktop",
+  },
+  {
+    id: "general-updates",
+    tab: "关于",
+    group: "应用信息",
+    label: "软件更新",
+    keywords: "关于 软件更新 检查更新 查看更新日志 选择本地更新包",
+    connectedOnly: true,
+  },
+  {
+    id: "about-auto-update",
+    tab: "关于",
+    group: "应用信息",
+    label: "自动检查更新",
+    keywords: "自动更新 后台检查",
+    connectedOnly: true,
   },
   {
     id: "about-diagnostics",
@@ -1104,6 +1113,7 @@ export function Settings({
                     >
                       <Icon name={icons[name]} size="sm" />
                       {name}
+                      {name === "关于" && <UpdateBadge />}
                     </Button>
                   );
                 })}

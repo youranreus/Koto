@@ -21,7 +21,7 @@ import type {
 } from "../access.ts";
 import { copyFailure, copyText } from "../clipboard.ts";
 import { machineIcon } from "../design/machine-icon.ts";
-import { useDelayedVisible } from "../design/waiting.tsx";
+
 import type { ServiceAction, ServiceReport } from "../service-settings.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Editor, editors, settingsGesture } from "../settings-access.ts";
@@ -850,77 +850,6 @@ export function AdvancedSettings({
           onIntent={onIntent}
           onToast={onToast}
         />
-      )}
-    </>
-  );
-}
-
-export function UpdateSettings({
-  bridge,
-  view,
-  busy,
-  devRuntime,
-  onToast,
-}: {
-  bridge: DesktopBridge;
-  view: View;
-  busy: boolean;
-  devRuntime?: DevRuntimeMeta | undefined;
-  onToast: (toast: DailySettingsToast) => void;
-}) {
-  const [updatePending, setUpdatePending] = useState<"check" | "local">();
-  const showProgress = useDelayedVisible(Boolean(updatePending));
-  const targetKey = view.targetKey ?? "";
-  return (
-    <>
-      {!devRuntime && bridge.settings && targetKey && (
-        <div className="row dailySettingsStack" data-setting-id="general-updates">
-          <div className="dailySettingsRow">
-            <span className="dailySettingsRowText">
-              <strong>软件更新</strong>
-              <small>验证更新包签名后，会请你确认安装并重新启动</small>
-            </span>
-            <div className="dailySettingsActions">
-              {(["check", "local"] as const).map((action) => {
-                const req = { kind: "update" as const, action, targetKey };
-                return (
-                  <Button
-                    key={action}
-                    size="sm"
-                    variant={action === "local" ? "ghost" : "secondary"}
-                    className="updateAction"
-                    aria-busy={updatePending === action}
-                    disabled={Boolean(updatePending) || busy}
-                    data-settings-action={settingsGesture(req)}
-                    onClick={async () => {
-                      setUpdatePending(action);
-                      try {
-                        const res = await bridge.settings?.(req);
-                        if (!res || !("update" in res)) throw Error();
-                        if (res.update.cancelled) return;
-                        onToast({
-                          message: res.update.message,
-                          tone: res.update.ok ? "default" : "danger",
-                        });
-                      } catch {
-                        const msg = "无法检查更新，请稍后再试。";
-                        onToast({ message: msg, tone: "danger" });
-                      } finally {
-                        setUpdatePending(undefined);
-                      }
-                    }}
-                  >
-                    {showProgress && updatePending === action
-                      ? "检查中…"
-                      : action === "check"
-                        ? "检查更新"
-                        : "选择更新包…"}
-                  </Button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
       )}
     </>
   );

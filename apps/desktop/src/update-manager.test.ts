@@ -1,0 +1,107 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test, vi } from "vitest";
+import { assetUrl } from "./update-feed.ts";
+import { verifyImage } from "./update-macos.ts";
+import { createUpdates } from "./update-manager.ts";
+
+vi.mock("./update-macos.ts", () => ({ verifyImage: vi.fn(async () => {}) }));
+function release(version: string) {
+  return {
+    version,
+    date: "2026-12-26",
+    notes: "更新",
+    history: [],
+    arch: "arm64",
+    size: version.length,
+    urls: [assetUrl(version, "arm64")],
+    sha: "sha256:" + createHash("sha256").update(version).digest("hex"),
+  };
+}
+const roots: string[] = [];
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), "update-state-"));
+  roots.push(root);
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  const start = (installed = "1.0.0", auto = false) =>
+    createUpdates(root, installed, () => {}, auto, "arm64");
+  return { request, start };
+}
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+test("coalesces checks, retains a skipped version across restart and failure, discovers a higher version", async () => {
+  const { request, start } = fixture();
+  const updates = start();
+  request.mockResolvedValueOnce(Response.json(release("1.0.1")));
+  await Promise.all([updates.check(), updates.check()]);
+  expect(request).toHaveBeenCalledOnce();
+  expect(verifyImage).not.toHaveBeenCalled();
+  updates.skip("1.0.1");
+  updates.automatic(false);
+  const restored = start();
+  request.mockRejectedValue(Error("network"));
+  expect(await restored.check()).toBe(false);
+  expect(restored.state).toMatchObject({
+    automatic: false,
+    skipped: "1.0.1",
+    latest: { version: "1.0.1" },
+  });
+  request.mockResolvedValueOnce(Response.json(release("1.0.2")));
+  await restored.check();
+  expect(restored.state.latest?.version).toBe("1.0.2");
+  expect(() => restored.download("1.0.1", false)).toThrow();
+});
+test("schedules after startup, suppresses early checks after restart and honors opt out", async () => {
+  vi.useFakeTimers();
+  const { request, start } = fixture();
+  request.mockImplementation(async () => Response.json(release("1.0.1")));
+  const updates = start("1.0.0", true);
+  await vi.advanceTimersByTimeAsync(29999);
+  expect(request).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(request).toHaveBeenCalledOnce();
+  expect(updates.state.latest?.version).toBe("1.0.1");
+  vi.clearAllTimers();
+  vi.setSystemTime(updates.state.checked);
+  const restored = start("1.0.0", true);
+  const count = request.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(3600000);
+  expect(request).toHaveBeenCalledTimes(count);
+  restored.automatic(false);
+  await vi.advanceTimersByTimeAsync(6 * 3600000);
+  expect(request).toHaveBeenCalledTimes(count);
+});
+test("a failed replacement never discards a previously verified image", async () => {
+  const { request, start } = fixture();
+  const original = release("1.0.1"),
+    next = release("1.0.2");
+  const updates = start();
+  request
+    .mockResolvedValueOnce(Response.json(original))
+    .mockResolvedValueOnce(new Response(original.version));
+  await updates.check();
+  updates.download(original.version, false);
+  await vi.waitFor(() => expect(updates.state.ready).toEqual(original));
+  const restored = start();
+  expect(restored.state.ready).toEqual(original);
+  request.mockResolvedValueOnce(Response.json(next)).mockResolvedValueOnce(new Response("wrong"));
+  await restored.check();
+  restored.download(next.version, false);
+  await vi.waitFor(() => expect(restored.state.error).toContain("验证"));
+  expect(restored.state.ready).toEqual(original);
+  expect(existsSync(restored.image(next))).toBe(false);
+  expect(existsSync(restored.image(original))).toBe(true);
+  const restarted = start(original.version);
+  expect(restarted.state.ready).toBeNull();
+  expect(restarted.state.completed).toBeNull();
+  expect(restarted.confirmRestart()).toBe(true);
+  expect(restarted.state.completed).toEqual(original);
+  expect(restarted.state.latest).toEqual(next);
+});

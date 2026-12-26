@@ -91,7 +91,13 @@ test("unsupported and conflicting key targets never reach a legacy Hub", async (
   }
 });
 
-test("the update control only accepts a local choice or a check with no supplied URL or path", () => {
+test("update controls reject paths, URLs and unbound installation requests", () => {
+  for (const action of ["skip", "install", "download", "resume"] as const) {
+    const input = { kind: "update" as const, action, targetKey: "device", version: "1.0.9" };
+    expect(parseSettings([input])).toEqual(input);
+    expect(settingsGesture(input)).not.toEqual(settingsGesture({ ...input, version: "1.1.0" }));
+    expect(() => parseSettings([{ ...input, path: "bad" }])).toThrow();
+  }
   for (const action of ["check", "local"]) {
     const input = { kind: "update", targetKey: "device", action };
     expect(parseSettings([input])).toEqual(input);

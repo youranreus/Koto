@@ -1,0 +1,111 @@
+.softwareUpdate[role="dialog"] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(500px, 92vw);
+  max-height: 80vh;
+  font-variant-numeric: tabular-nums;
+}
+.softwareUpdate .updateBody {
+  overflow: auto;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+.softwareUpdate progress {
+  width: 100%;
+  accent-color: var(--koto-text-primary);
+}
+.softwareUpdate [role="alert"] {
+  white-space: pre-line;
+  color: var(--koto-status-danger-text);
+  overflow: auto;
+}
+.softwareUpdate summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 8px 0;
+}
+.releaseNotes time {
+  float: right;
+  color: var(--koto-text-tertiary);
+  font-weight: 400;
+}
+.releaseNotes details {
+  border-top: 1px solid var(--koto-border-tertiary);
+  padding: 6px 0;
+}
+.releaseNotes strong {
+  display: block;
+  margin: 12px 0 6px;
+}
+.releaseNotes p,
+.softwareUpdate > p {
+  color: var(--koto-text-secondary);
+  line-height: 1.65;
+  margin: 4px 0;
+}
+.updateFooter {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--koto-border-tertiary);
+  padding-top: 14px;
+}
+.updateDot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--koto-status-danger);
+  flex-shrink: 0;
+}
+button.updateGear {
+  position: relative;
+}
+.updateGear .updateDot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+.updateRing {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  mask: radial-gradient(transparent 46%, currentColor 48%);
+  outline: 1px solid var(--koto-border-tertiary);
+}
+
+.softwareUpdate .updateHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.softwareUpdate .updateHeading button {
+  margin: -6px;
+}
+.softwareUpdate .updateFooter [role="status"] {
+  color: var(--koto-text-secondary);
+}
+
+.softwareUpdateRow {
+  flex-wrap: wrap;
+}
+.updateControls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+.updateControls .checkUpdateButton {
+  min-width: 6em;
+}
+.updateOptions {
+  display: grid;
+  gap: 2px;
+  padding: 4px;
+}
+.updateOptions button {
+  justify-content: flex-start;
+}

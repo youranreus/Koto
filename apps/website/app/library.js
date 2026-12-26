@@ -20,12 +20,9 @@ const sections = {
   部署与配置: { hub: "部署 Hub", pair: "设备配对", remote: "远程访问" },
   常见问题: { faq: "常见问题" },
 };
-export const dates = {
-  "1.0.6": "2026 年 12 月 26 日",
-  "1.0.5": "2026 年 12 月 24 日",
-  "1.0.4": "2026 年 12 月 23 日",
-};
-export const versions = Object.keys(dates);
+const feed = JSON.parse(readFileSync(join(process.cwd(), "public/updates/latest.json"), "utf8"));
+export const releases = [feed, ...feed.history];
+export const versions = releases.map((item) => item.version);
 export function article(id, name, url) {
   const raw = readFileSync(join(process.cwd(), "content", id + ".mdx"), "utf8");
   return {
@@ -59,4 +56,10 @@ export const tree = {
 export const pages = tree.children
   .flatMap((g) => g.children || [])
   .map((p) => article(p.id, p.name, p.url));
-export const updates = versions.map((v) => article(v, "Koto " + v, "/changelog/#v" + v));
+export const updates = releases.map(({ version, notes }) => ({
+  id: version,
+  name: "Koto " + version,
+  url: "/changelog/#v" + version,
+  text: notes,
+  toc: [],
+}));

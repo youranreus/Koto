@@ -1,6 +1,7 @@
 import { Button, ContextMenu, Icon, MachineIcon } from "@koto/design";
 import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AssistantAvatar } from "../desktop/assistant-avatar.tsx";
+import { UpdateBadge, UpdateShortcut } from "../desktop/software-update.tsx";
 import { HarnessMark } from "./harness-meta.tsx";
 import type { Session } from "./scenes.ts";
 
@@ -727,7 +728,9 @@ export function Navigation({
           >
             <Icon name="folder-plus" />
           </Button>
+          <UpdateShortcut />
           <Button
+            className="updateGear"
             variant="ghost"
             shape="circle"
             aria-label="设置"
@@ -735,6 +738,7 @@ export function Navigation({
             onClick={() => settings()}
           >
             <Icon name="settings" />
+            <UpdateBadge />
           </Button>
         </div>
       </footer>

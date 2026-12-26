@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import { newer } from "../../apps/desktop/src/update.ts";
 import { verifyImage } from "../../apps/desktop/src/update-macos.ts";
 import { audit } from "./desktop-release.ts";
+import { attachFeed, prepareFeed } from "./publish-desktop.ts";
 
 const repo = "youranreus/Koto";
 const manifest = "apps/desktop/package.json";
@@ -320,6 +321,7 @@ async function release(version: string) {
   const sha = await digest(image);
   assert.equal(sha, JSON.parse(readFileSync(state, "utf8")).sha);
   writeFileSync(notes, `${changes}\n\nSHA-256 (\`${name}\`) \`${sha}\`\n`);
+  const feedPath = prepareFeed(dir, version, changes, statSync(image).size, sha);
   const commit = git("rev-parse", `${tag}^{commit}`);
   assert.equal(commit, git("rev-parse", "HEAD"));
   assert.equal(git("remote", "get-url", "--push", "origin"), git("remote", "get-url", "origin"));
@@ -345,6 +347,11 @@ async function release(version: string) {
   const asset = info.assets.find((item: { name: string }) => item.name === name);
   if (!asset) gh("upload", tag, image);
   else assert.equal(asset.digest, `sha256:${sha}`, "请核对草稿中的同名文件");
+  attachFeed(
+    tag,
+    feedPath,
+    info.assets.find((item: { name: string }) => item.name === "latest.json"),
+  );
   console.log(
     "Koto",
     version,

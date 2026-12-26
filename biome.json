@@ -12,6 +12,7 @@
       "tests/**",
       "deploy/scripts/check.ts",
       "deploy/scripts/release.ts",
+      "deploy/scripts/publish-desktop.ts",
       "package.json",
       "tsconfig*.json",
       "biome.json",

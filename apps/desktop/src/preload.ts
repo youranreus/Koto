@@ -22,6 +22,7 @@ import { parseSystemIntent, systemChannel, systemEvent } from "./system-access.t
 import type { SystemEvent } from "./system-types.ts";
 import { onTerminal } from "./terminal-output-preload.ts";
 import { receiveTerminalMenu, terminal } from "./terminal-preload.ts";
+import { type UpdateState, updateChannel } from "./update-feed.ts";
 
 function targetElement(event: Event): Element | null {
   if (event.target instanceof Element) return event.target;
@@ -216,6 +217,25 @@ contextBridge.exposeInMainWorld("koto", {
   },
   terminal,
   onTerminal,
+  onUpdates(listener) {
+    let active = true;
+    let seen = false;
+    const receive = (_: unknown, state: UpdateState) => {
+      seen = true;
+      listener(state);
+    };
+    ipcRenderer.on(updateChannel, receive);
+    void ipcRenderer.invoke(updateChannel).then(
+      (state) => {
+        if (active && !seen && state) listener(state);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+      ipcRenderer.removeListener(updateChannel, receive);
+    };
+  },
   settings: async (...args: unknown[]) => {
     const input = parseSettings(args);
     const needed = settingsGesture(input);

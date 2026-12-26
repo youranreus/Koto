@@ -2,6 +2,7 @@ import { Button, Dialog, Input, Tabs, TextArea } from "@koto/design";
 import { type MindSettingsUpdateParams, mindKeyProvider, mindKeyProviders } from "@koto/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DesktopBridge, Intent, View } from "./access.ts";
+import { SoftwareSettings, UpdateProvider } from "./desktop/software-update.tsx";
 import { MachineChoice, ModeChoice, PairingChoice } from "./devices.tsx";
 import {
   BrowserPreference,
@@ -205,44 +206,20 @@ function AssistantForm({
     </fieldset>
   );
 }
-function UpdateSettings({ bridge, view }: SettingsProps) {
-  const [pending, setPending] = useState(false);
-  const [notice, setNotice] = useState("");
+function UpdateSettings({ bridge, view, busy }: SettingsProps) {
+  const [message, notice] = useState("");
   return (
-    <section>
-      <div className={styles.row}>
-        <h3>软件更新</h3>
-        {(["check", "local"] as const).map((action) => {
-          const request = { kind: "update" as const, action, targetKey: view.targetKey ?? "" };
-          return (
-            <Button
-              key={action}
-              disabled={pending}
-              data-settings-action={settingsGesture(request)}
-              onClick={async () => {
-                setPending(true);
-                setNotice("正在检查更新…");
-                try {
-                  const result = await bridge.settings?.(request);
-                  if (!result || !("update" in result)) throw Error();
-                  setNotice(result.update.message);
-                } catch {
-                  setNotice("无法检查更新，请稍后再试。");
-                } finally {
-                  setPending(false);
-                }
-              }}
-            >
-              {action === "check" ? "检查更新" : "选择更新包…"}
-            </Button>
-          );
-        })}
-      </div>
-      <p role="status">{notice || "验证更新包后，会请你确认安装和重新启动"}</p>
-    </section>
+    <UpdateProvider
+      bridge={bridge}
+      targetKey={view.targetKey ?? ""}
+      busy={busy}
+      toast={(input) => notice(input.message)}
+    >
+      <SoftwareSettings />
+      <p role="status">{message}</p>
+    </UpdateProvider>
   );
 }
-
 function AssistantSettings({ bridge, view }: SettingsProps) {
   const [data, setData] = useState<AssistantPreferences | null>();
   const targetKey = view.targetKey ?? "";

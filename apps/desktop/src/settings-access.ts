@@ -10,6 +10,7 @@ import type {
 } from "@koto/protocol";
 import { HARNESS_IDS, mindKeyProvider } from "@koto/protocol";
 
+import { type UpdateCommand, updateCommands } from "./update-feed.ts";
 export const editors = {
   system: "系统默认",
   vscode: "VS Code",
@@ -27,7 +28,7 @@ export type HarnessAuthSettingsRequest = { targetKey: string; kind: "harnessAuth
 
 export type SettingsRequest =
   | ({ targetKey: string } & (
-      | { kind: "update"; action: "check" | "local" }
+      | { kind: "update"; action: UpdateCommand; version?: string }
       | { kind: "service"; action: import("./service-settings.ts").ServiceAction }
       | { kind: "editor"; editor: Editor }
       | { kind: "assistant" }
@@ -179,7 +180,15 @@ export function parseSettings(args: unknown[]): SettingsRequest {
           return v;
         break;
       case "update":
-        if (count === 3 && (v.action === "check" || v.action === "local")) return v;
+        if (!updateCommands.includes(v.action)) break;
+        if (["install", "download", "resume", "skip"].includes(v.action)) {
+          if (
+            count === 4 &&
+            typeof v.version === "string" &&
+            /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(v.version)
+          )
+            return v;
+        } else if (count === 3) return v;
         break;
       case "service":
         if (
@@ -237,7 +246,13 @@ export function settingsGesture(input: SettingsRequest) {
     return JSON.stringify([input.targetKey, input.kind, input.action, input.harnessId]);
   if (input.kind === "pickToolPath")
     return JSON.stringify([input.targetKey, input.kind, input.field]);
-  if (input.kind === "update") return JSON.stringify([input.targetKey, input.kind, input.action]);
+  if (input.kind === "update")
+    return JSON.stringify([
+      input.targetKey,
+      input.kind,
+      input.action,
+      ...(input.version ? [input.version] : []),
+    ]);
   const action =
     input.kind === "service"
       ? input.action

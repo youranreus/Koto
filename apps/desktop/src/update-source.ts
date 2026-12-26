@@ -1,100 +1,138 @@
-import { open, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { constants, createReadStream } from "node:fs";
+import { open, rm, stat } from "node:fs/promises";
 import { newer } from "./update.ts";
+import { type Feed, maxFeed, parseFeed, repository, sources } from "./update-feed.ts";
 
-async function receive(
-  response: Response,
-  max: number,
-  write: (bytes: Uint8Array) => Promise<void>,
-) {
-  const length = response.headers.get("content-length");
-  if (!response.body || response.status !== 200 || Number(length) > max) throw Error();
-  const reader = response.body.getReader();
-  let size = 0;
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      size += chunk.value.length;
-      if (size > max) throw Error();
-      await write(chunk.value);
-    }
-    if (
-      !size ||
-      (length !== null && !response.headers.has("content-encoding") && size !== Number(length))
-    )
-      throw Error();
-  } finally {
-    await reader.cancel();
-  }
+export class UpdateFailure extends Error {}
+export function describeUpdateFailure(error: unknown) {
+  if (error instanceof UpdateFailure) return error.message;
+  if (error instanceof Error && error.name === "TimeoutError") return "连接超时";
+  if (error instanceof Error && "code" in error && error.code === "ENOSPC") return "磁盘空间不足";
+  return "网络连接中断或无法访问服务器";
 }
 
-export async function downloadRelease(
-  directory: string,
-  installed: string,
-  confirm: (version: string) => boolean,
-  request: (url: string, options: RequestInit) => Promise<Response> = fetch,
-  signal?: AbortSignal,
-) {
-  const timeout = (ms: number) =>
-    AbortSignal.any([AbortSignal.timeout(ms), ...(signal ? [signal] : [])]);
-  const repository = "youranreus/Koto";
-  const metadata = await request(`https://api.github.com/repos/${repository}/releases/latest`, {
-    redirect: "error",
-    credentials: "omit",
-    signal: timeout(15000),
-  });
-  const chunks: Uint8Array[] = [];
-  await receive(metadata, 512 * 1024, async (bytes) => {
-    chunks.push(bytes);
-  });
-  const release = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  if (
-    release.draft ||
-    release.prerelease ||
-    typeof release.tag_name !== "string" ||
-    !release.tag_name.startsWith("v")
-  )
-    throw Error();
-  const version = release.tag_name.slice(1);
-  if (!newer(version, "0.0.0")) throw Error();
-  if (!newer(version, installed)) return null;
-  const name = `KotoMac-${process.arch}.dmg`;
-  if (
-    Array.isArray(release.assets) &&
-    !release.assets.some((asset: { name: string }) => asset.name === name)
-  )
-    return null;
-  if (!confirm(version)) return;
+async function request(url: string, signal: AbortSignal, fetcher: typeof fetch, offset = 0) {
   const options = {
     redirect: "manual",
     credentials: "omit",
-    signal: timeout(600000),
+    cache: "no-cache",
+    signal,
+    headers: offset ? { Range: "bytes=" + offset + "-" } : {},
   } as const;
-  let image = await request(
-    `https://github.com/${repository}/releases/download/v${version}/${name}`,
-    options,
-  );
-  if ([301, 302, 303, 307, 308].includes(image.status)) {
-    await image.body?.cancel();
-    const target = new URL(image.headers.get("location") ?? "");
+  let response = await fetcher(url, options);
+  for (let i = 0; i < 2 && [301, 302, 303, 307, 308].includes(response.status); i++) {
+    await response.body?.cancel();
+    const location = response.headers.get("location");
+    if (!location) throw new UpdateFailure("下载地址异常");
+    const target = new URL(location, url);
+    const github = url.startsWith(repository + "/");
+    const versioned =
+      url === sources[1] &&
+      target.href.startsWith(repository + "/download/") &&
+      target.pathname.endsWith("/latest.json");
     if (
-      target.origin !== "https://release-assets.githubusercontent.com" ||
+      !github ||
+      target.username ||
       target.password ||
-      target.username
+      !(target.origin === "https://release-assets.githubusercontent.com" || versioned)
     )
-      throw Error();
-    image = await request(target.href, options);
+      throw new UpdateFailure("下载地址异常");
+    url = target.href;
+    response = await fetcher(url, options);
   }
-  const path = join(directory, name);
-  const file = await open(path, "wx", 0o600);
+  if (!response.body || (response.status !== 200 && !(offset && response.status === 206))) {
+    await response.body?.cancel();
+    const limited =
+      response.status === 429 ||
+      (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0");
+    throw new UpdateFailure(
+      (limited ? "请求过于频繁" : "服务器响应异常") + "（HTTP " + response.status + "）",
+    );
+  }
+  return { body: response.body, headers: response.headers, status: response.status };
+}
+export async function readFeed(fetcher: typeof fetch = fetch, manualVersion?: string) {
+  let primary: Feed | undefined;
+  const failures: string[] = [];
+  for (const [i, url] of sources.entries()) {
+    try {
+      const response = await request(url, AbortSignal.timeout(primary ? 2000 : 12000), fetcher);
+      const chunks: Uint8Array[] = [];
+      let length = 0;
+      for await (const chunk of response.body) {
+        length += chunk.length;
+        if (length > maxFeed) throw new UpdateFailure("版本清单过大");
+        chunks.push(chunk);
+      }
+      try {
+        const feed = parseFeed(JSON.parse(Buffer.concat(chunks).toString()));
+        // A successful but stale site deployment can lag the public Release.
+        if (i === 0 && manualVersion && !newer(feed.version, manualVersion)) {
+          primary = feed;
+          continue;
+        }
+        return primary && !newer(feed.version, primary.version) ? primary : feed;
+      } catch {
+        throw new UpdateFailure("版本清单格式异常");
+      }
+    } catch (error) {
+      failures.push((i ? "GitHub" : "官网") + " · " + describeUpdateFailure(error));
+    }
+  }
+  if (primary) return primary;
+  throw new UpdateFailure(failures.join("\n"));
+}
+
+export async function receiveImage(
+  feed: Feed,
+  path: string,
+  signal: AbortSignal,
+  progress: (bytes: number) => void,
+  fetcher: typeof fetch = fetch,
+) {
+  let offset = (await stat(path).catch(() => null))?.size ?? 0;
+  if (offset === feed.size) return;
+  if (offset > feed.size) offset = 0;
+  const timeout = AbortSignal.any([signal, AbortSignal.timeout(600000)]);
+  const url = feed.urls[0];
+  if (!url) throw new UpdateFailure("缺少下载地址");
+  let response = await request(url, timeout, fetcher, offset);
+  if (
+    response.status === 206 &&
+    response.headers.get("content-range") !==
+      "bytes " + offset + "-" + (feed.size - 1) + "/" + feed.size
+  ) {
+    await response.body?.cancel();
+    response = await request(url, timeout, fetcher);
+  }
+  if (response.status === 200) offset = 0;
+  const file = await open(
+    path,
+    constants.O_NOFOLLOW |
+      constants.O_WRONLY |
+      (offset ? constants.O_APPEND : constants.O_CREAT | constants.O_TRUNC),
+    0o600,
+  );
   try {
-    await receive(image, 4 * 1024 ** 3, (bytes) => file.writeFile(bytes));
-  } catch (error) {
-    await rm(path, { force: true });
-    throw error;
+    progress(offset);
+    for await (const chunk of response.body) {
+      signal.throwIfAborted();
+      offset += chunk.length;
+      if (offset > feed.size) {
+        await rm(path, { force: true });
+        throw new UpdateFailure("更新包大小异常");
+      }
+      await file.writeFile(chunk);
+      progress(offset);
+    }
+    if (offset !== feed.size) throw new UpdateFailure("下载中断");
   } finally {
     await file.close();
   }
-  return { path, version };
+}
+export async function verifyDigest(feed: Feed, path: string) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  if ("sha256:" + hash.digest("hex") !== feed.sha) throw new UpdateFailure("更新包不完整");
 }

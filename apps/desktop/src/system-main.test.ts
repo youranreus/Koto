@@ -23,6 +23,8 @@ test("cold launch, menu actions, IME priority, window close, warm activation, id
   const app = Object.assign(new EventEmitter(), {
     isReady: () => ready,
     getPath: () => root,
+    getVersion: () => "1.0.6",
+    isPackaged: false,
     setPath: vi.fn(),
     setName: vi.fn(),
     setAboutPanelOptions: vi.fn(),

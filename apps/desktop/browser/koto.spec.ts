@@ -5494,7 +5494,7 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
   await dialog.getByRole("button", { name: "检查更新" }).click();
   const updateFailure = notifications.getByRole("alert");
   await expect(updateFailure).toHaveText("无法检查更新，请检查网络连接后重试。".repeat(5));
-  await expect(dialog).toContainText("验证更新包签名后，会请你确认安装并重新启动");
+  await expect(dialog.getByRole("switch", { name: "自动检查更新" })).toBeVisible();
   await expect(dialog).not.toContainText("无法检查更新");
   await expect(updateFailure).toHaveCSS("font-size", "14px");
   await expect(updateFailure.locator("svg").first()).toHaveCSS("width", "20px");
@@ -5510,7 +5510,8 @@ test("M6：首次引导、完整设置（常规/浏览器/服务排空/命令链
   await page.mouse.move(bounds.x + 180, y, { steps: 12 });
   await page.mouse.up();
   await expect(updateFailure).toHaveCount(0, { timeout: 1200 });
-  await dialog.getByRole("button", { name: "选择更新包…" }).click();
+  await dialog.getByRole("button", { name: "更多更新操作" }).click();
+  await page.getByRole("button", { name: "选择更新包…" }).click();
   await expect(dialog.getByRole("button", { name: "检查更新" })).toBeEnabled();
   await expect(page.getByText("已取消更新。")).toHaveCount(0);
   // Default browser switch
@@ -7574,4 +7575,99 @@ test("所有问题选填时可以直接提交空回答", async ({ page }) => {
   await expect
     .poll(() => calls.filter((c) => c.kind === "answer"))
     .toMatchObject([{ decision: "accept", answers: [] }]);
+});
+
+test("软件更新从设置红点打开，稍后仍提醒，跳过后手动可见，后台下载后可安装", async ({ page }) => {
+  await page.addInitScript((view) => {
+    const latest = {
+      version: "1.2.0",
+      notes: "## 工作台\n- 可以从上次的位置继续下载",
+      size: 371315109,
+      date: "2026-12-26",
+      history: [{ version: "1.1.0", notes: "改进工作台", date: "2026-12-23" }],
+    };
+    const state = {
+      installed: "1.0.0",
+      automatic: true,
+      latest,
+      skipped: "",
+      stage: "idle",
+      bytes: 10000000,
+      rate: 1000000,
+    };
+    let failed = false;
+    let notify: (value: unknown) => void = () => {};
+    const send = () => notify(structuredClone(state));
+    Object.assign(window, {
+      kotoDevMock: {},
+      finishDownload: () => {
+        Object.assign(state, { stage: "verify" });
+        send();
+        Object.assign(state, { ready: latest, stage: "idle", partial: null });
+        send();
+      },
+      koto: {
+        listen: () => () => {},
+        local: async () => view,
+        readStatus: async () => ({}),
+        onUpdates: (cb: typeof notify) => {
+          notify = cb;
+          send();
+          return () => {};
+        },
+        settings: async ({ kind, action }: { kind: string; action: string }) => {
+          if (kind !== "update") return { tools: [] };
+          if (action === "check" && !failed) {
+            failed = true;
+            Object.assign(state, { detail: "官网 · 服务器响应异常（HTTP 439）" });
+            send();
+            return { update: { ok: false, message: "无法检查更新，请稍后重试。" } };
+          }
+          if (action === "skip") state.skipped = latest.version;
+          if (action === "download")
+            Object.assign(state, { stage: "download", partial: latest, skipped: "" });
+          send();
+          return { update: { ok: true, message: "" } };
+        },
+      },
+    });
+  }, workspaceView);
+  await page.goto(server.url + "/app?desktop=mock");
+  const gear = page.locator(".updateGear");
+  await expect(gear.locator(".updateDot")).toBeVisible();
+  await gear.click();
+  await page.locator("#settings-常规").click();
+  await expect(page.locator("#settings-常规 .updateDot")).toHaveCount(0);
+  await expect(page.locator('[data-setting-id="general-updates"]')).toHaveCount(0);
+  const search = page.getByLabel("搜索设置");
+  await search.fill("检查更新");
+  await search.press("Enter");
+  await expect(page.locator("#settings-关于")).toHaveAttribute("aria-current", "true");
+  await expect(
+    page.locator('[data-settings-about] [data-setting-id="general-updates"]'),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "查看更新", exact: true }).click();
+  const popup = page.locator(".softwareUpdate");
+  await expect(popup).toContainText("可以从上次的位置继续下载");
+  await expect(popup.locator("details:not([open])")).toContainText("1.1.0");
+  await page.screenshot({ path: test.info().outputPath("software-update.png") });
+  await popup.getByText("稍后再说").click();
+  await expect(page.locator("#settings-关于 .updateDot")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("about-update.png") });
+  await page.getByRole("button", { name: "查看更新", exact: true }).click();
+  await popup.getByText("跳过此版本").click();
+  await expect(gear.locator(".updateDot")).toHaveCount(0);
+  await page.getByRole("button", { name: "检查更新", exact: true }).click();
+  await expect(popup).not.toBeVisible();
+  await page.getByRole("button", { name: "查看详情", exact: true }).click();
+  await popup.getByText("查看详细信息").click();
+  await expect(popup).toContainText("HTTP 439");
+  await popup.getByText("重新检查").click();
+  await popup.getByText("下载更新").click();
+  await popup.getByText("后台下载").click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".updateRing")).toBeVisible();
+  await page.evaluate(() => (window as unknown as { finishDownload: () => void }).finishDownload());
+  await page.getByRole("button", { name: "重启更新" }).click();
+  await expect(popup.getByText("安装并重启")).toBeVisible();
 });

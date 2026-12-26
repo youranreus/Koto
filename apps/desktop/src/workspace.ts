@@ -986,7 +986,7 @@ export class DesktopWorkspace {
       prepareReset: () => void,
     ) => Promise<ServiceReport>,
     update?: (
-      action: "check" | "local",
+      action: import("./update-feed.ts").UpdateCommand,
       current: () => boolean,
       embedded: boolean,
     ) => Promise<ServiceReport>,
@@ -995,7 +995,10 @@ export class DesktopWorkspace {
     const valid = () => !this.closed && input.targetKey === this.key && current();
     if (!valid()) throw new StatusDenied();
     if (input.kind === "update") {
-      if (!update || this.stopping || this.connecting) throw new StatusDenied();
+      if (!update) throw new StatusDenied();
+      if (input.action !== "install" && input.action !== "local")
+        return { update: await update(input.action, valid, this.mode === "embedded") };
+      if (this.stopping || this.connecting) throw new StatusDenied();
       this.stopping = true;
       clearTimeout(this.localTimer);
       this.localTimer = undefined;

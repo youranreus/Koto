@@ -10,6 +10,8 @@
     "check": "node deploy/scripts/check.ts",
     "verify": "node deploy/scripts/check.ts --full",
     "build:dmg": "bash deploy/scripts/desktop-dmg.sh",
+    "release:publish": "node deploy/scripts/publish-desktop.ts publish",
+    "release:sync": "node deploy/scripts/publish-desktop.ts sync",
     "release": "node deploy/scripts/release.ts",
     "build:koto": "bash deploy/scripts/build-koto.sh",
     "dev:koto": "pnpm --filter @koto/desktop dev:koto",

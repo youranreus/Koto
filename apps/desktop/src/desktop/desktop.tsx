@@ -5,6 +5,7 @@ import { themes } from "../design/settings.tsx";
 import { ConversationSkeleton, DelayedStatus } from "../design/waiting.tsx";
 import { initialTheme } from "../theme-preference.ts";
 import { CopyNotice } from "../use-copy-feedback.ts";
+import { SoftwareSettings, UpdateProvider } from "./software-update.tsx";
 import { useSkillCatalog } from "./use-skill-catalog.ts";
 import "../design/style.css";
 import "./desktop.css";
@@ -106,7 +107,6 @@ import {
   HubAndDevicesSettingsPanel,
   MachinePermissionsSection,
   ShortcutsSettingsPanel,
-  UpdateSettings,
 } from "./daily-settings-panels.tsx";
 import {
   allowedRuntimeModes,
@@ -3646,21 +3646,13 @@ function ConnectedWindow({
 
   const aboutSettings = (
     <AboutSettingsPanel
-      updates={
-        <UpdateSettings
-          bridge={bridge}
-          view={view}
-          busy={busy}
-          devRuntime={devRuntime}
-          onToast={pushToast}
-        />
-      }
       view={view}
       devRuntime={devRuntime}
+      updates={!devRuntime && bridge.settings && view.targetKey ? <SoftwareSettings /> : null}
     />
   );
 
-  return (
+  const workbench = (
     <TerminalProvider
       view={view}
       bridge={bridge}
@@ -3813,7 +3805,11 @@ function ConnectedWindow({
             void handleAssistantAction({ kind: "retry", id: failedId, confirmUnknown: false });
           },
           onEditAssistantFailed: (failedId) => {
-            void handleAssistantAction({ kind: "editFailed", id: failedId, confirmUnknown: false });
+            void handleAssistantAction({
+              kind: "editFailed",
+              id: failedId,
+              confirmUnknown: false,
+            });
           },
           renderAssistantUnpaired: !view.assistant
             ? (openTab) => (
@@ -4174,7 +4170,9 @@ function ConnectedWindow({
             ...(view.remote ? ["general-service", "general-privacy"] : []),
             ...(view.remote || devRuntime ? ["general-command-link"] : []),
             ...(view.remote || devRuntime || view.mode === "cli" ? ["general-service-reset"] : []),
-            ...(devRuntime || !bridge.settings || !view.targetKey ? ["general-updates"] : []),
+            ...(devRuntime || !bridge.settings || !view.targetKey
+              ? ["general-updates", "about-auto-update"]
+              : []),
           ]),
           projectsSettings,
           serviceSettings,
@@ -4734,5 +4732,10 @@ function ConnectedWindow({
         />
       )}
     </TerminalProvider>
+  );
+  return (
+    <UpdateProvider bridge={bridge} targetKey={view.targetKey ?? ""} busy={busy} toast={pushToast}>
+      {workbench}
+    </UpdateProvider>
   );
 }
