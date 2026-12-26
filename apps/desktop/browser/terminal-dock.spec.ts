@@ -352,16 +352,28 @@ test("复制终端选区保留空格，不向终端发送输入", async ({ page 
   const screen = page.locator('[data-terminal-host="term-1"] .xterm-screen');
   await expect(screen).toContainText("npm run test");
   await screen.click({ clickCount: 3, position: { x: 40, y: 8 } });
-  const selection = await screen.evaluate((element) => {
-    const clipboardData = new DataTransfer();
-    element.dispatchEvent(
-      new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
+  const copy = page.getByRole("button", { name: "复制选中输出" });
+  // Compare the same selection before React handles the click. A terminal resize
+  // between triple-click and copy can change whether the line includes a newline.
+  await copy.evaluate((button) => {
+    button.addEventListener(
+      "click",
+      () => {
+        const clipboardData = new DataTransfer();
+        document
+          .querySelector('[data-terminal-host="term-1"] .xterm-screen')
+          ?.dispatchEvent(
+            new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
+          );
+        Object.assign(window, { nativeSelection: clipboardData.getData("text/plain") });
+      },
+      { capture: true, once: true },
     );
-    return clipboardData.getData("text/plain");
   });
-  expect(selection).toMatch(/^ {2}npm run test\n?$/);
-  await page.getByRole("button", { name: "复制选中输出" }).click();
+  await copy.click();
   await expect(page.getByText("已复制", { exact: true })).toBeVisible();
+  const selection = await page.evaluate(() => Reflect.get(window, "nativeSelection"));
+  expect(selection).toMatch(/^ {2}npm run test\n?$/);
   expect(await page.evaluate(() => Reflect.get(window, "pasted"))).toBe(selection);
   expect(
     await page.evaluate(() =>
