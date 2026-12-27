@@ -24,6 +24,17 @@ export function sessionDirectory(
 ) {
   const locations: SessionLocation[] = [];
   const items: SessionItem[] = [];
+  const sides: {
+    machineId: string;
+    sessionId: string;
+    title: string;
+    draftId: string;
+    parentSessionId: string;
+    status: string;
+    pending: number;
+    limited: boolean;
+    updatedAt: string;
+  }[] = [];
   for (const { machineId, local, name, connected, presence } of devices) {
     const online = local || !presence ? connected : presence === "online";
     const unavailable =
@@ -54,6 +65,20 @@ export function sessionDirectory(
     for (const row of sessions) {
       const project = roots.get(row.projectId);
       if (!project || row.machineId !== machineId || row.status === "archived") continue;
+      if (row.sideChat) {
+        sides.push({
+          machineId,
+          sessionId: row.sessionId,
+          title: row.title,
+          draftId: row.sideChat.draftId,
+          parentSessionId: row.sideChat.parentSessionId,
+          status: row.status,
+          pending: row.pendingRuntimeRequestCount,
+          limited: row.sideChat.context === "limited",
+          updatedAt: row.lastActivityAt,
+        });
+        continue;
+      }
       items.push({
         machineId,
         machine,
@@ -84,5 +109,6 @@ export function sessionDirectory(
       a.sessionId.localeCompare(b.sessionId) ||
       sessionKey(a).localeCompare(sessionKey(b)),
   );
-  return { locations, items };
+  sides.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  return { locations, items, ...(sides.length ? { sides } : {}) };
 }

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import cursorLogo from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/editor-cursor.png";
 import vscodeLogo from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/editor-vscode.png";
 import zedLogo from "../../../../apple/Packages/KotoDesign/Sources/KotoDesign/Resources/editor-zed.png";
+import { ChildTree } from "../desktop/children.tsx";
 import { type Editor, editors } from "../settings-access.ts";
 import type { MachineMetricsSample } from "../system-types.ts";
 import type { Session } from "./scenes.ts";
@@ -272,6 +273,7 @@ export function SessionInfoPanel({
       data-session-info-popover="true"
       data-session-info-mode={mode}
     >
+      <ChildTree />
       {/* 1. Machine Name & Open-In Editor */}
       <div className="sessionInfoGroup">
         <div className="sessionInfoMachineRow" title={session.directory}>

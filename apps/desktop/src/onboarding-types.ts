@@ -144,6 +144,7 @@ export interface LocalView {
         thinkingLevel?: string | undefined;
         runtimeMode: NonNullable<LocalDraft["runtimeMode"]>;
         levels: { value: string; label: string }[];
+        interactionMode?: "default" | "plan";
         settled: boolean;
         capabilities?: {
           steerTurn?: boolean;

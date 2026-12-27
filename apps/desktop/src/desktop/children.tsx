@@ -1,0 +1,332 @@
+import type { SubagentDetail as Detail, SubagentSummary as Summary } from "@koto/protocol";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import type { DesktopBridge, View } from "../access.ts";
+
+type Child = Summary & { turn?: string; after?: string };
+const Children = createContext<{ list: Child[]; open: (id: string) => void }>({
+  list: [],
+  open: () => {},
+});
+const labels = {
+  running: "运行中",
+  completed: "已完成",
+  interrupted: "已中断",
+  failed: "失败",
+  unknown: "状态未知",
+};
+function SummaryCard({ child, depth }: { child: Summary; depth?: number }) {
+  const { open } = useContext(Children);
+  const end = child.endedAt
+    ? Date.parse(child.endedAt)
+    : child.status === "running"
+      ? Date.now()
+      : undefined;
+  return (
+    <button
+      type="button"
+      className="childCard"
+      style={{ paddingLeft: 10 + 12 * (depth ?? 0) }}
+      data-ended={child.status !== "running"}
+      onClick={() => open(child.threadId)}
+    >
+      <span>{child.title}</span>
+      <small>
+        {labels[child.status]}
+        {end !== undefined &&
+          " · " + Math.max(0, Math.ceil((end - Date.parse(child.startedAt)) / 1000)) + " 秒"}
+      </small>
+    </button>
+  );
+}
+
+export function ChildCards({ turn, items }: { turn?: string; items?: readonly { id: string }[] }) {
+  return useContext(Children)
+    .list.filter(
+      (c) =>
+        !c.parentThreadId &&
+        c.turn === turn &&
+        (items ? items.some((i) => i.id === c.after) : !c.after),
+    )
+    .map((c) => <SummaryCard key={c.threadId} child={c} />);
+}
+export function ChildTree() {
+  const { list } = useContext(Children);
+  function branch(parent?: string, depth = 0): ReactNode {
+    return list
+      .filter((c) => c.parentThreadId === parent)
+      .map((c) => (
+        <div key={c.threadId}>
+          <SummaryCard child={c} depth={depth} />
+          {branch(c.threadId, depth + 1)}
+        </div>
+      ));
+  }
+  return list.length ? <div className="sessionInfoGroup">子会话{branch()}</div> : null;
+}
+
+function position(list: Summary[], rows: View["rows"]): Child[] {
+  return list.map((c) => {
+    if (c.parentThreadId) return c;
+    let turn = rows[0]?.id;
+    let after: string | undefined;
+    for (const row of rows) {
+      if (
+        row.seq !== undefined
+          ? row.seq > c.afterSeq
+          : (row.startedAtMs ?? row.timestamp ?? 0) > Date.parse(c.startedAt)
+      )
+        break;
+      if (row.kind === "user") {
+        turn = row.id;
+        after = undefined;
+      } else if (row.kind === "assistant" || row.toolCallId || row.id.includes(":thinking"))
+        after = row.id;
+    }
+    return { ...c, ...(turn ? { turn } : {}), ...(after ? { after } : {}) };
+  });
+}
+
+export function ChildProvider({
+  view,
+  bridge,
+  children,
+  visible,
+  side = false,
+}: {
+  view: View;
+  bridge: DesktopBridge;
+  children: ReactNode;
+  visible: boolean;
+  side?: boolean;
+}) {
+  const { sessionId, targetKey, connected } = view;
+  const scope = JSON.stringify([targetKey, sessionId, visible]);
+  const [state, set] = useState<{
+    scope: string;
+    list: Summary[];
+    thread?: string | undefined;
+    error?: boolean;
+  }>();
+  const [retry, refresh] = useState(0);
+  const current = state?.scope === scope ? state : undefined;
+  const list = current?.list ?? [];
+  const active = list.find((c) => c.threadId === current?.thread);
+  function open(thread?: string) {
+    set({ scope, list, thread });
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retry explicitly refreshes the summary.
+  useEffect(() => {
+    if (
+      view.detail !== "ready" ||
+      !visible ||
+      !sessionId ||
+      !targetKey ||
+      !bridge.subagents ||
+      !connected
+    )
+      return;
+    const read = bridge.subagents;
+    let live = true,
+      timer: ReturnType<typeof setTimeout>;
+    async function poll(sessionId: string, targetKey: string) {
+      try {
+        const result = await read({ sessionId, targetKey });
+        if (!live || !Array.isArray(result)) return;
+        set((prev) => ({
+          scope,
+          list: result.filter((c) => c.sessionId === sessionId),
+          thread: prev?.scope === scope ? prev.thread : undefined,
+        }));
+        if (view.turnActive || result.some((c) => c.status === "running"))
+          timer = setTimeout(() => void poll(sessionId, targetKey), 1000);
+      } catch {
+        if (live)
+          set((prev) => ({
+            ...prev,
+            scope,
+            list: prev?.scope === scope ? prev.list : [],
+            error: true,
+          }));
+      }
+    }
+    void poll(sessionId, targetKey);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [
+    scope,
+    visible,
+    sessionId,
+    targetKey,
+    bridge,
+    connected,
+    view.turnActive,
+    view.detail,
+    retry,
+  ]);
+  return (
+    <Children.Provider value={{ list: position(list, view.rows), open }}>
+      {children}
+      {active && targetKey && bridge.subagents && (
+        <ChildDialog
+          key={scope + active.threadId}
+          child={active}
+          targetKey={targetKey}
+          read={bridge.subagents}
+          connected={connected}
+          side={side}
+          close={() => open()}
+        />
+      )}
+      {current?.error && (
+        <button className="childRetry" type="button" onClick={() => refresh((v) => v + 1)}>
+          重新读取子会话
+        </button>
+      )}
+    </Children.Provider>
+  );
+}
+function ChildDialog({
+  child,
+  targetKey,
+  read,
+  connected,
+  side,
+  close,
+}: {
+  child: Summary;
+  targetKey: string;
+  read: NonNullable<DesktopBridge["subagents"]>;
+  connected: boolean;
+  side: boolean;
+  close: () => void;
+}) {
+  const { list, open } = useContext(Children);
+  const { threadId, sessionId, status } = child;
+  const [detail, set] = useState<Detail>();
+  const [error, fail] = useState(false);
+  const [retry, refresh] = useState(0);
+  const scroll = useRef<HTMLDivElement>(null);
+  const bottom = useRef(true);
+  useLayoutEffect(() => {
+    if (scroll.current && bottom.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+  });
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        close();
+      }
+    }
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [close]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retry resumes the detail stream.
+  useEffect(() => {
+    if (!connected) return;
+    let live = true,
+      timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const next = await read({ sessionId, targetKey, threadId });
+        if (
+          !live ||
+          Array.isArray(next) ||
+          next.summary.threadId !== threadId ||
+          next.summary.sessionId !== sessionId
+        )
+          return;
+        set(next);
+        fail(false);
+        if (status === "running" || next.summary.status === "running")
+          timer = setTimeout(() => void poll(), 350);
+      } catch {
+        if (live) fail(true);
+      }
+    }
+    void poll();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [targetKey, sessionId, threadId, read, connected, status, retry]);
+  const items = detail?.items ?? [];
+  const nested = list.filter((c) => c.parentThreadId === threadId);
+  return createPortal(
+    <div role="presentation" className="childShade" data-side-chat={side ? "" : undefined}>
+      <button className="childBackdrop" type="button" aria-label="关闭子会话" onClick={close} />
+      <section className="childDialog" role="dialog" aria-label="子会话" aria-modal="true">
+        <header className="childHeader">
+          {child.parentThreadId && (
+            <button type="button" onClick={() => open(child.parentThreadId!)}>
+              返回上一级
+            </button>
+          )}
+          <strong>{child.title}</strong>
+          {labels[status]}
+          <button type="button" onClick={close}>
+            关闭
+          </button>
+        </header>
+        <div
+          className="childBody"
+          ref={scroll}
+          data-child-thread={threadId}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          }}
+        >
+          {!connected ? (
+            "设备已离线"
+          ) : error ? (
+            <button type="button" onClick={() => refresh((n) => n + 1)}>
+              重新读取详情
+            </button>
+          ) : !detail ? (
+            "正在同步…"
+          ) : null}
+          {detail?.description && <p>{detail.description}</p>}
+          {detail && (detail.partial || !items.length) && <p>智能体只提供了部分执行记录。</p>}
+          {items.map((item) => {
+            if (item.kind === "child") {
+              const nestedChild = nested.find((c) => c.threadId === item.threadId);
+              return nestedChild ? <SummaryCard key={item.id} child={nestedChild} /> : null;
+            }
+            return (
+              <section key={item.id}>
+                <strong>
+                  {item.title ??
+                    {
+                      thinking: "思考",
+                      tool: "工具",
+                      diff: "文件变更",
+                      text: "",
+                      error: "出现错误",
+                    }[item.kind]}
+                </strong>
+                {["tool", "diff"].includes(item.kind) ? <pre>{item.text}</pre> : <p>{item.text}</p>}
+              </section>
+            );
+          })}
+          {nested
+            .filter((c) => !items.some((i) => i.kind === "child" && i.threadId === c.threadId))
+            .map((c) => (
+              <SummaryCard key={c.threadId} child={c} />
+            ))}
+        </div>
+      </section>
+    </div>,
+    document.body,
+  );
+}

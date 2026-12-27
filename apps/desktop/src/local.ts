@@ -1010,6 +1010,7 @@ export class LocalDesktop {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly unsubscribe: () => void;
   private readonly client: LocalClient;
+  private readonly sideHarness: string | undefined;
   private readonly services: Services;
   private readonly publish: (view: View) => void;
   constructor(
@@ -1017,7 +1018,9 @@ export class LocalDesktop {
     services: Services,
     publish: (view: View) => void,
     cache?: LocalDesktopCache,
+    sideHarness?: string,
   ) {
+    this.sideHarness = sideHarness;
     this.client = client;
     this.services = services;
     this.publish = publish;
@@ -1028,6 +1031,7 @@ export class LocalDesktop {
     let lastSeq: number | undefined;
     let target = targetStamp(client.snapshot());
     this.unsubscribe = client.subscribe((snapshot) => {
+      if (!snapshot.connected || snapshot.detail !== "ready") this.childReader = undefined;
       const next = targetStamp(snapshot);
       if (next !== target) {
         target = next;
@@ -1053,6 +1057,38 @@ export class LocalDesktop {
     this.client.invalidateUploads();
     this.unsubscribe();
     clearTimeout(this.timer);
+  }
+  async side(
+    sessionId: string,
+    draftId: string,
+    storage: Parameters<LocalClient["openSideChat"]>[2],
+    publish: (v: View) => void,
+  ) {
+    if (this.client.snapshot().session?.sessionId !== sessionId) throw Error();
+    const harnessId = this.client.snapshot().session?.harnessId;
+    const lease = await this.client.openSideChat(sessionId, draftId, storage);
+    const desktop = new LocalDesktop(lease.client, this.services, publish, this.cache, harnessId);
+    if (!this.cache.catalog) void desktop.loadCatalog().catch(() => {});
+    return {
+      desktop,
+      release: () => {
+        desktop.close();
+        lease.release();
+      },
+    };
+  }
+  private childReader: { id: string; reader: ReturnType<LocalClient["subagents"]> } | undefined;
+  async subagents(sessionId: string, threadId?: string) {
+    if (this.client.snapshot().session?.sessionId !== sessionId) throw Error();
+    if (this.childReader?.id !== sessionId)
+      this.childReader = { id: sessionId, reader: this.client.subagents(sessionId) };
+    const { reader } = this.childReader;
+    try {
+      return await (threadId ? reader.detail(threadId) : reader.list());
+    } catch (error) {
+      if (this.childReader?.reader === reader) this.childReader = undefined;
+      throw error;
+    }
   }
   private optionsKey(projectId: string, path: string) {
     return `${projectId}\0${path}`;
@@ -1259,6 +1295,12 @@ export class LocalDesktop {
             thinkingLevel: state.session.thinkingLevel,
             runtimeMode: state.session.runtimeMode ?? "approval-required",
             levels: strategyLevels(state.session, catalogHarness),
+            ...(state.session.sideChat &&
+            (["codex", "claude"].includes(state.session.harnessId) ||
+              (state.session.harnessId === "antigravity" &&
+                state.session.capabilities.availableModes?.includes("plan")))
+              ? { interactionMode: state.session.interactionMode ?? "default" }
+              : {}),
             settled: state.session.status === "settled",
             capabilities: {
               steerTurn: state.session.capabilities.steerTurn,
@@ -1360,6 +1402,11 @@ export class LocalDesktop {
   }
   private async send(input: FirstMessage) {
     const draft = checkedSelection(this.client.snapshot(), input);
+    if (this.sideHarness) {
+      if (input.harnessId !== this.sideHarness) throw Error("wrong_session");
+      await this.client.createSession({ prompt: input.prompt }, input.pastedTexts);
+      return;
+    }
     const tool = this.catalog.find((entry) => entry.harnessId === input.harnessId);
     if (
       !tool?.enabled ||
@@ -1592,6 +1639,7 @@ export class LocalDesktop {
           ) {
             throw Error("runtime_mode_locked");
           }
+          if (intent.interactionMode && !state.session.sideChat) throw Error("invalid_strategy");
           const needsModelValidation =
             intent.model !== undefined || intent.thinkingLevel !== undefined || !!intent.fastMode;
           const model = tool?.models.find(

@@ -26,7 +26,7 @@ export interface Draft extends SessionOptions {
   model?: string | undefined;
 }
 
-function Choice({
+export function Choice({
   label,
   value,
   items,

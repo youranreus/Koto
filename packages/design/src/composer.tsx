@@ -110,7 +110,7 @@ function mentions(text: string, names: readonly string[]) {
       workspacePath(href) ||
       isExternalPathHref(href) ||
       kotoReferenceKind(href) ||
-      /^#msg-\d+$/.test(href) ||
+      /^#(?:msg-\d+|selection-[^)]+)$/.test(href) ||
       /^#att-[^)\r\n]+$/.test(href) ||
       /^#paste-\d+$/.test(href)
     )
@@ -154,7 +154,7 @@ function $projectMentions(
     const isLinkToken = token.startsWith("[");
     const linkHref = isLinkToken ? token.slice(token.lastIndexOf("](") + 2, -1) : "";
     const kotoKind = isLinkToken ? kotoReferenceKind(linkHref) : undefined;
-    const isQuoteRef = isLinkToken && /^#msg-\d+$/.test(linkHref);
+    const isQuoteRef = isLinkToken && /^#(?:msg-\d+|selection-[^)]+)$/.test(linkHref);
     const isAttachmentRef =
       isLinkToken && (/^#att-[^)\r\n]+$/.test(linkHref) || /^#paste-\d+$/.test(linkHref));
     const rawLabel = isLinkToken

@@ -3851,3 +3851,180 @@
 .hubBranch[data-online="true"] small {
   color: var(--koto-status-online-text);
 }
+.selectionTools {
+  position: fixed;
+  z-index: 10000;
+  display: flex;
+  padding: 4px;
+  background: var(--koto-bg-elevated);
+  border: 1px solid var(--koto-border-secondary);
+  box-shadow: var(--koto-elevation-popover-ambient);
+  border-radius: var(--koto-radius-lg);
+}
+.selectionTools button,
+.sideBarControls button,
+.childCard,
+.childHeader button,
+.sideHistory button {
+  border: 0;
+  background: transparent;
+  color: var(--koto-text-primary);
+  cursor: pointer;
+  border-radius: var(--koto-radius-md);
+  padding: 5px 9px;
+  font-size: var(--koto-font-size-sm);
+}
+.selectionTools button:hover,
+.sideBarControls button:hover,
+.childCard:hover,
+.childHeader button:hover,
+.sideHistory button:hover {
+  background: var(--koto-fill-hover);
+}
+.childCard,
+.childHeader,
+.sideBarControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+}
+.childCard {
+  width: 100%;
+  text-align: left;
+  background: var(--koto-bg-pane);
+  margin-block: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.childCard[data-ended="true"],
+.childBody strong {
+  color: var(--koto-text-secondary);
+}
+.childCard span,
+.childHeader strong,
+.sideBarControls strong {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.childShade {
+  position: fixed;
+  inset: 0;
+  background: var(--koto-fill-secondary);
+  z-index: 9000;
+  display: grid;
+  place-items: center;
+}
+.childBackdrop {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  border: none;
+}
+.childDialog {
+  position: relative;
+  width: min(720px, 90vw);
+  background: var(--koto-bg-canvas);
+  color: var(--koto-text-primary);
+  border-radius: var(--koto-radius-modal);
+  box-shadow: var(--koto-elevation-modal);
+  overflow: hidden;
+}
+.childBody {
+  max-height: 70vh;
+  overflow: auto;
+  padding: 0 20px 20px;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.childBody pre {
+  overflow: auto;
+  padding: 10px;
+  background: var(--koto-bg-pane);
+}
+.childRetry {
+  position: absolute;
+  right: 20px;
+  top: 60px;
+}
+.sideChat {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--koto-bg-canvas);
+  color: var(--koto-text-primary);
+  overflow: hidden;
+  position: relative;
+}
+.sideBarControls {
+  height: 48px;
+  flex-shrink: 0;
+}
+.sideHistory {
+  position: absolute;
+  z-index: 10;
+  inset: 48px 8px auto;
+  padding: 8px;
+  max-height: 50%;
+  overflow: auto;
+  background: var(--koto-bg-elevated);
+  border-radius: var(--koto-radius-lg);
+  box-shadow: var(--koto-elevation-popover-ambient);
+}
+.sideHistory > div {
+  display: flex;
+  align-items: center;
+}
+.sideHistory > div > :first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.sideHistory input {
+  width: 70%;
+}
+.sideScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  user-select: text;
+}
+.sideChat .composerDock {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  flex-shrink: 0;
+  padding: 8px;
+  transform: none;
+}
+.sideChat .composerRegion {
+  width: 100%;
+  max-width: 100%;
+}
+.sideChat .codingTranscript {
+  padding: 0;
+  max-width: 100%;
+}
+.sideHint {
+  font-size: var(--koto-font-size-sm);
+  padding: 10px;
+  color: var(--koto-text-secondary);
+}
+.sideBadge {
+  position: absolute;
+  top: 38px;
+  white-space: nowrap;
+  color: var(--koto-status-attention-text);
+  background: var(--koto-bg-elevated);
+  font-size: var(--koto-font-size-xs);
+  padding: 4px;
+  border-radius: var(--koto-radius-base);
+}
