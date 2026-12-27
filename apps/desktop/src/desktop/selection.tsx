@@ -42,7 +42,7 @@ export function SelectionTools({
     const el = toolbar.current;
     if (!el || !selection) return;
     el.style.left = Math.max(8, Math.min(selection.x, innerWidth - el.offsetWidth - 8)) + "px";
-  }, [selection, actions]);
+  }, [selection]);
   useEffect(() => {
     let dragging = false;
     function start(event: PointerEvent) {
