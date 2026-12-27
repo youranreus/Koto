@@ -665,6 +665,18 @@ export class SessionManager {
     runtime: RuntimeMode,
     interaction: CodingSession["interactionMode"],
   ) {
+    if (
+      interaction === "plan" &&
+      !(
+        session.harnessId === "codex" ||
+        session.harnessId === "claude" ||
+        (session.harnessId === "antigravity" &&
+          session.capabilities.availableModes?.includes("plan"))
+      )
+    )
+      throw new KotoTransportError(
+        createKotoError("invalid_request", "当前智能体不支持计划模式", false),
+      );
     const adapter = this.getAdapterOrThrow(session.harnessId);
     const caps = session.capabilities.availableModes
       ? session.capabilities
@@ -712,6 +724,7 @@ export class SessionManager {
     initialThinkingLevels:
       | readonly NonNullable<CodingSession["availableThinkingLevels"]>[number][]
       | undefined,
+    nativeFork = false,
   ) {
     const resolvedModel = handle.model ?? requestedModel;
     const resolvedThinkingLevel =
@@ -737,6 +750,7 @@ export class SessionManager {
     return this.store.updateSession(
       sessionId,
       {
+        nativeFork,
         harnessSessionId: handle.harnessSessionId,
         capabilities: handle.capabilities,
         harnessLoaded: true,
@@ -1152,7 +1166,7 @@ export class SessionManager {
 
     // Eagerly initialize the underlying harness session (session/new)
     try {
-      const handle = await adapter.createSession({
+      const openInput = {
         ...(await this.runtimeContext(session)),
         sessionId: session.sessionId,
         cwd: session.cwd,
@@ -1161,9 +1175,19 @@ export class SessionManager {
         ...(requestedModel !== undefined ? { model: requestedModel } : {}),
         ...(requestedThinkingLevel !== undefined ? { thinkingLevel: requestedThinkingLevel } : {}),
         ...this.wireAdapterCallbacks(session.sessionId),
-      });
-
-      if (source?.harnessSessionId === handle.harnessSessionId) throw Error("侧聊无法使用独立会话");
+      };
+      const fork =
+        source?.harnessSessionId && adapter.forkSession
+          ? await adapter.forkSession(openInput, source.harnessSessionId).catch(() => undefined)
+          : undefined;
+      const handle = fork ?? (await adapter.createSession(openInput));
+      if (
+        source?.harnessSessionId === handle.harnessSessionId ||
+        !this.store.getSession(session.sessionId)
+      ) {
+        await adapter.unloadSession(session.sessionId);
+        throw Error("侧聊无法使用独立会话");
+      }
       const updated = this.persistOpenedSessionHandle(
         session.sessionId,
         harnessId,
@@ -1171,6 +1195,7 @@ export class SessionManager {
         requestedModel,
         requestedThinkingLevel,
         initialThinkingLevels,
+        !!fork,
       );
       session = updated.session;
       if (updated.machineEvent !== undefined) {
@@ -1938,7 +1963,9 @@ export class SessionManager {
     const strictSteer = params.deliveryMode === "steer";
     this.assertRuntimeModeSwitchAllowed(session, params.runtimeMode);
     const runtimeMode = params.runtimeMode ?? session.runtimeMode;
-    const interactionMode = "default";
+    const interactionMode = session.sideChat
+      ? (params.interactionMode ?? session.interactionMode)
+      : "default";
     this.assertSupportedStrategy(session, runtimeMode, interactionMode);
     this.assertRuntimeModeAllowed(
       runtimeMode,
@@ -2413,7 +2440,9 @@ export class SessionManager {
 
         this.assertRuntimeModeSwitchAllowed(session, params.runtimeMode);
         const nextRuntimeMode = params.runtimeMode ?? session.runtimeMode;
-        const nextInteractionMode = "default";
+        const nextInteractionMode = session.sideChat
+          ? (params.interactionMode ?? session.interactionMode)
+          : "default";
         this.assertRuntimeModeAllowed(nextRuntimeMode, session.origin, session.projectId);
         this.assertSupportedStrategy(session, nextRuntimeMode, nextInteractionMode);
 
@@ -3608,7 +3637,9 @@ export class SessionManager {
     // Codex starts persisting its rollout with the first prompt. The current
     // turn is already stored here, so a count of one proves no earlier turn.
     const firstCodexTurn =
-      session.harnessId === "codex" && this.store.countTurnsForSession(session.sessionId) === 1;
+      session.harnessId === "codex" &&
+      session.sideChat?.context !== "native" &&
+      this.store.countTurnsForSession(session.sessionId) === 1;
     if (session.harnessSessionId !== undefined && !firstCodexTurn) {
       try {
         handle = await adapter.resumeSession({
@@ -3758,18 +3789,25 @@ export class SessionManager {
       );
       const effectiveRuntimeMode = minRuntimeMode(turn.runtimeMode, effectiveCeiling);
       // Verify the clamped mode is still supported by the Harness (e.g. cursor rejects < auto).
-      this.assertSupportedStrategy(session, effectiveRuntimeMode, "default");
-      if (effectiveRuntimeMode !== turn.runtimeMode || turn.interactionMode !== "default") {
+      const interactionMode = session.sideChat ? turn.interactionMode : "default";
+      this.assertSupportedStrategy(session, effectiveRuntimeMode, interactionMode);
+      if (effectiveRuntimeMode !== turn.runtimeMode || turn.interactionMode !== interactionMode) {
         this.store.updateTurn(turn.turnId, {
           runtimeMode: effectiveRuntimeMode,
-          interactionMode: "default",
+          interactionMode,
         });
       }
       const clampedSessionMode = minRuntimeMode(session.runtimeMode, effectiveCeiling);
-      if (clampedSessionMode !== session.runtimeMode || session.interactionMode !== "default") {
+      if (
+        clampedSessionMode !== session.runtimeMode ||
+        (!session.sideChat && session.interactionMode !== "default")
+      ) {
         const clampedUpdate = this.store.updateSession(
           session.sessionId,
-          { runtimeMode: clampedSessionMode, interactionMode: "default" },
+          {
+            runtimeMode: clampedSessionMode,
+            interactionMode: session.sideChat ? session.interactionMode : "default",
+          },
           { emitMachineEvent: true },
         );
         session = clampedUpdate.session;
@@ -3780,7 +3818,7 @@ export class SessionManager {
 
       const strategy = {
         runtimeMode: effectiveRuntimeMode,
-        interactionMode: "default",
+        interactionMode,
         ...(turn.model !== undefined ? { model: turn.model } : {}),
         ...(turn.thinkingLevel !== undefined ? { thinkingLevel: turn.thinkingLevel } : {}),
       } as const;
@@ -3965,7 +4003,7 @@ export class SessionManager {
               ? this.store.getSessionPlan(session.sessionId)?.steps
               : undefined,
           runtimeMode: effectiveRuntimeMode,
-          interactionMode: "default",
+          interactionMode,
           ...(turnModel !== undefined ? { model: turnModel } : {}),
           fastMode: this.resolveFastMode(session.harnessId, turnModel, turn.fastMode),
           ...(turnThinkingLevel !== undefined ? { thinkingLevel: turnThinkingLevel } : {}),
