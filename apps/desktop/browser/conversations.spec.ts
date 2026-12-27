@@ -21,7 +21,7 @@ test.beforeEach(async ({ page }) => {
         title: "检查依赖",
         status: "running",
         startedAt: new Date().toISOString(),
-        firstChunk: 1,
+        firstChunk: 2,
         afterSeq: 1,
       };
       const nested = { ...summary, threadId: "B", title: "验证版本", parentThreadId: "A" };
@@ -69,6 +69,17 @@ test.beforeEach(async ({ page }) => {
     },
     {
       ...view,
+      rows: [
+        { ...view.rows[0]!, seq: 1 },
+        {
+          id: "lead",
+          kind: "assistant" as const,
+          text: "正在委派",
+          seq: 5,
+          anchor: { seq: 1, chunk: 1 },
+        },
+        { ...view.rows[1]!, seq: 6 },
+      ],
       directory: {
         locations: [],
         items: [],
@@ -155,4 +166,26 @@ test("历史侧聊可以切换计划模式和引用到主会话", async ({ page 
   await panel.getByText("只在侧聊").evaluate((el) => window.getSelection()?.selectAllChildren(el));
   await page.getByText("添加到主会话").click();
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toContainText("只在侧聊");
+});
+test("在主会话草稿的光标位置插入引用", async ({ page }) => {
+  const editor = page.getByRole("textbox", { name: "消息", exact: true });
+  await editor.fill("甲乙");
+  await editor.press("End");
+  await editor.press("ArrowLeft");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.anchorOffset)).toBe(1);
+  await page
+    .getByText(/固定的页签会按/)
+    .first()
+    .evaluate((el) => window.getSelection()?.selectAllChildren(el));
+  await page.getByRole("toolbar", { name: "选区操作" }).getByText("引用", { exact: true }).click();
+  await expect(editor).toHaveText(/甲.*固定的页签.*乙/u, { timeout: 1300 });
+});
+
+test("启动卡片在委派处显示，信息面板含下级", async ({ page }) => {
+  const transcript = page.locator(".codingTranscript");
+  await expect(transcript).toHaveText(/切换会话.*正在委派.*检查依赖.*固定的页签/s, {
+    timeout: 1800,
+  });
+  await page.getByRole("button", { name: "会话信息" }).click();
+  await expect(page.getByRole("dialog", { name: "会话信息" })).toContainText("验证版本");
 });

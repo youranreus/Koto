@@ -1,3 +1,4 @@
+import { ChildCards } from "../desktop/children.tsx";
 import { DESKTOP_PREFS_KEY, DESKTOP_THEME_KEY, initialTheme } from "../theme-preference.ts";
 import "./style.css";
 import {
@@ -542,7 +543,10 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     [connected?.onToast, previewToasts.push],
   );
 
-  const insertReferenceRef = useRef<((token: string) => void) | null>(null);
+  const fallbackInsertion = useRef<((token: string) => void) | null>(null);
+  const insertReferenceRef =
+    (connected?.activeSurface === "coding" ? connected.side?.insertion : undefined) ??
+    fallbackInsertion;
   const draftRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const prevScrollTopRef = useRef(0);
@@ -2226,6 +2230,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                       ) : w.codingTurns.length === 0 ? (
                         <div className="codingTranscript" data-transcript-kind="coding">
                           {connected?.handoffBanner}
+                          <ChildCards />
                         </div>
                       ) : (
                         <div className="codingTranscript" data-transcript-kind="coding">

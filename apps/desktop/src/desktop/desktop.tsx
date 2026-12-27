@@ -821,6 +821,22 @@ export default function Desktop({
   );
 }
 
+function ConversationDesktop({
+  view,
+  bridge,
+  connected,
+}: {
+  view: View;
+  bridge: DesktopBridge;
+  connected: ConnectedDesktop;
+}) {
+  return (
+    <ChildProvider view={view} bridge={bridge} visible={connected.activeSurface === "coding"}>
+      <DesignDesktop connected={connected} />
+    </ChildProvider>
+  );
+}
+
 export interface ConnectedDesktop {
   readingScope: string;
   targetKey?: string | undefined;
@@ -922,6 +938,7 @@ export interface ConnectedDesktop {
   sessionInfo?: SessionInfoBridge | undefined;
   side?:
     | {
+        insertion: React.RefObject<((token: string) => void) | null>;
         open: boolean;
         attention: string;
         toggle: () => void;
@@ -1711,7 +1728,12 @@ function ConnectedWindow({
     [projectId, sessionId, view.pending, view.failed?.id, flushDirtyDraft],
   );
 
+  const insertion = useRef<((token: string) => void) | null>(null);
   function insertSelection(token: string) {
+    if (insertion.current) {
+      insertion.current(token + " ");
+      return;
+    }
     const next = { ...draft, prompt: [draft.prompt, token].filter(Boolean).join(" ") + " " };
     update(next);
     scheduleDraftPersist(next);
@@ -3715,7 +3737,7 @@ function ConnectedWindow({
         updateCurrentTransient((t) => ({ ...t, ephemeralSelectedId: null }));
       }}
     >
-      {sessionId && (
+      {sessionId && activeSurface === "coding" && (
         <SelectionTools
           key={composerKey}
           source={JSON.stringify([view.machineId, sessionId])}
@@ -3725,948 +3747,919 @@ function ConnectedWindow({
           ]}
         />
       )}
-      <ChildProvider view={view} bridge={bridge} visible={activeSurface === "coding"}>
-        <DesignDesktop
-          connected={{
-            targetKey: view.targetKey,
-            activeSurface,
-            side: sessionId
-              ? {
-                  open: !!side.current,
-                  attention: side.attention,
-                  toggle: side.toggle,
-                  running: (id) =>
-                    activeSides(
-                      view,
-                      id,
-                      view.directory?.items.find((r) => r.sessionId === id)?.machineId,
-                    ) > 0,
-                  render: (shortcut) =>
-                    side.current ? (
-                      <SidePanel
-                        key={JSON.stringify([view.targetKey, sessionId, side.current.draftId])}
-                        side={side}
-                        parent={view}
-                        bridge={bridge}
-                        insertMain={insertSelection}
-                        run={run}
-                        shortcut={shortcut}
-                        turns={turns}
-                        attachmentToken={formatInlineAttachmentToken}
-                      />
-                    ) : null,
-                }
-              : undefined,
-            assistantName,
-            assistantSidebar,
-            onSelectAssistant: openAssistantView,
-            onSelectKanban: () => openKanbanGuarded(undefined),
-            assistantDrawerOpen: Boolean(taskDrawerOpen && view.assistant),
-            assistantDrawerWidth,
-            onResizeAssistantDrawer: (nextWidth) => {
-              const clamped = Math.max(300, Math.min(640, Math.round(nextWidth)));
-              setAssistantDrawerWidth(clamped);
-              try {
-                window.localStorage.setItem("koto.desktop.assistantDrawerWidth", String(clamped));
-              } catch {
-                // Ignore storage failures
+      <ConversationDesktop
+        view={view}
+        bridge={bridge}
+        connected={{
+          targetKey: view.targetKey,
+          activeSurface,
+          side: sessionId
+            ? {
+                insertion,
+                open: !!side.current,
+                attention: side.attention,
+                toggle: side.toggle,
+                running: (id) =>
+                  activeSides(
+                    view,
+                    id,
+                    view.directory?.items.find((r) => r.sessionId === id)?.machineId,
+                  ) > 0,
+                render: (shortcut) =>
+                  side.current ? (
+                    <SidePanel
+                      key={JSON.stringify([view.targetKey, sessionId, side.current.draftId])}
+                      side={side}
+                      parent={view}
+                      bridge={bridge}
+                      insertMain={insertSelection}
+                      run={run}
+                      shortcut={shortcut}
+                      turns={turns}
+                      attachmentToken={formatInlineAttachmentToken}
+                    />
+                  ) : null,
               }
-            },
-            onToggleAssistantDrawer: view.assistant
-              ? () => setTaskDrawerOpen((v) => !v)
+            : undefined,
+          assistantName,
+          assistantSidebar,
+          onSelectAssistant: openAssistantView,
+          onSelectKanban: () => openKanbanGuarded(undefined),
+          assistantDrawerOpen: Boolean(taskDrawerOpen && view.assistant),
+          assistantDrawerWidth,
+          onResizeAssistantDrawer: (nextWidth) => {
+            const clamped = Math.max(300, Math.min(640, Math.round(nextWidth)));
+            setAssistantDrawerWidth(clamped);
+            try {
+              window.localStorage.setItem("koto.desktop.assistantDrawerWidth", String(clamped));
+            } catch {
+              // Ignore storage failures
+            }
+          },
+          onToggleAssistantDrawer: view.assistant ? () => setTaskDrawerOpen((v) => !v) : undefined,
+          onCloseAssistantDrawer: () => setTaskDrawerOpen(false),
+          onOpenSource: openCollaborationSource,
+          resolveSourceLabel,
+          assistantTopSlot: view.assistant ? (
+            <AssistantDispatchSection
+              view={view.assistant.dispatch}
+              assistantName={assistantName}
+              targetKey={view.targetKey}
+              showResolved={false}
+              onManageLock={() => {
+                setAssistantDrawerTab("overview");
+                setTaskDrawerOpen(true);
+              }}
+              run={(action) => runCollaboration({ kind: "dispatch", action })}
+              onOpenSession={openSessionRoute}
+            />
+          ) : null,
+          assistantBottomSlot: view.assistant ? (
+            <AssistantRecoveryBanners
+              assistant={view.assistant}
+              targetKey={view.targetKey}
+              sources={collaborationSources}
+              onOpenSource={openCollaborationSource}
+              onAssistant={(action) => void runCollaboration({ kind: "assistant", action })}
+            />
+          ) : null,
+          renderAssistantDrawer:
+            taskDrawerOpen && view.assistant
+              ? (openSettingsTab) =>
+                  view.assistant ? (
+                    <AssistantInspectorDrawer
+                      assistant={view.assistant}
+                      assistantName={assistantName}
+                      view={view}
+                      bridge={bridge}
+                      sources={collaborationSources}
+                      activeTab={assistantDrawerTab}
+                      onChangeTab={setAssistantDrawerTab}
+                      onClose={() => setTaskDrawerOpen(false)}
+                      onOpenSettings={(tab) => openSettingsTab(tab)}
+                      onOpenKanban={() => openKanbanView(undefined)}
+                      onOpenSession={openSessionRoute}
+                      onOpenSource={openCollaborationSource}
+                      onInsertReference={handleInsertAssistantReference}
+                      onDispatch={(action) => runCollaboration({ kind: "dispatch", action })}
+                      onAssistant={(action) => runCollaboration({ kind: "assistant", action })}
+                      onTask={runTaskAction}
+                      onToast={pushToast}
+                    />
+                  ) : null
               : undefined,
-            onCloseAssistantDrawer: () => setTaskDrawerOpen(false),
-            onOpenSource: openCollaborationSource,
-            resolveSourceLabel,
-            assistantTopSlot: view.assistant ? (
-              <AssistantDispatchSection
-                view={view.assistant.dispatch}
-                assistantName={assistantName}
-                targetKey={view.targetKey}
-                showResolved={false}
-                onManageLock={() => {
-                  setAssistantDrawerTab("overview");
-                  setTaskDrawerOpen(true);
-                }}
-                run={(action) => runCollaboration({ kind: "dispatch", action })}
-                onOpenSession={openSessionRoute}
-              />
-            ) : null,
-            assistantBottomSlot: view.assistant ? (
-              <AssistantRecoveryBanners
-                assistant={view.assistant}
-                targetKey={view.targetKey}
-                sources={collaborationSources}
-                onOpenSource={openCollaborationSource}
-                onAssistant={(action) => void runCollaboration({ kind: "assistant", action })}
-              />
-            ) : null,
-            renderAssistantDrawer:
-              taskDrawerOpen && view.assistant
-                ? (openSettingsTab) =>
-                    view.assistant ? (
-                      <AssistantInspectorDrawer
-                        assistant={view.assistant}
-                        assistantName={assistantName}
-                        view={view}
-                        bridge={bridge}
-                        sources={collaborationSources}
-                        activeTab={assistantDrawerTab}
-                        onChangeTab={setAssistantDrawerTab}
-                        onClose={() => setTaskDrawerOpen(false)}
-                        onOpenSettings={(tab) => openSettingsTab(tab)}
-                        onOpenKanban={() => openKanbanView(undefined)}
-                        onOpenSession={openSessionRoute}
-                        onOpenSource={openCollaborationSource}
-                        onInsertReference={handleInsertAssistantReference}
-                        onDispatch={(action) => runCollaboration({ kind: "dispatch", action })}
-                        onAssistant={(action) => runCollaboration({ kind: "assistant", action })}
-                        onTask={runTaskAction}
-                        onToast={pushToast}
-                      />
-                    ) : null
-                : undefined,
-            kanbanView: view.assistant ? (
-              <AssistantKanbanView
-                assistant={view.assistant}
-                assistantName={assistantName}
-                focusUri={kanbanFocusUri}
-                onBackToAssistant={openAssistantView}
-                onTask={runTaskAction}
-              />
-            ) : null,
-            assistantSessionContext: `mind:${view.assistant?.sessionId ?? "primary"}`,
-            assistantDraft: assistantDraftText,
-            assistantExpanded,
-            onAssistantExpandedChange: setAssistantExpanded,
-            assistantRunning,
-            assistantDisabled: assistantComposerDisabled,
-            assistantAboveComposer: view.assistant ? (
-              <>
-                {mindQuestions.length > 0 && (
-                  <HoistedRequests
-                    requests={mindQuestions}
-                    questionDrafts={mindDrafts}
-                    disabled={view.assistant.busy}
-                    offline={!view.assistant.connected}
-                    onAnswer={(answer) =>
-                      runCollaboration({
-                        kind: "assistant",
-                        action: { kind: "answerQuestion", answer },
-                      })
-                    }
-                  />
-                )}
-                <AssistantPinnedFocusBar
-                  assistant={view.assistant}
-                  sources={collaborationSources}
-                  disabled={!view.assistant.connected || view.assistant.busy}
-                  onOpenSource={openCollaborationSource}
-                  onUnpin={(uri) =>
-                    void runCollaboration({ kind: "assistant", action: { kind: "unpin", uri } })
+          kanbanView: view.assistant ? (
+            <AssistantKanbanView
+              assistant={view.assistant}
+              assistantName={assistantName}
+              focusUri={kanbanFocusUri}
+              onBackToAssistant={openAssistantView}
+              onTask={runTaskAction}
+            />
+          ) : null,
+          assistantSessionContext: `mind:${view.assistant?.sessionId ?? "primary"}`,
+          assistantDraft: assistantDraftText,
+          assistantExpanded,
+          onAssistantExpandedChange: setAssistantExpanded,
+          assistantRunning,
+          assistantDisabled: assistantComposerDisabled,
+          assistantAboveComposer: view.assistant ? (
+            <>
+              {mindQuestions.length > 0 && (
+                <HoistedRequests
+                  requests={mindQuestions}
+                  questionDrafts={mindDrafts}
+                  disabled={view.assistant.busy}
+                  offline={!view.assistant.connected}
+                  onAnswer={(answer) =>
+                    runCollaboration({
+                      kind: "assistant",
+                      action: { kind: "answerQuestion", answer },
+                    })
                   }
                 />
-              </>
-            ) : null,
-            assistantComposer: assistantComposerConfig,
-            onAssistantDraftChange: handleAssistantDraftChange,
-            onAssistantSend: handleAssistantSend,
-            onAssistantStop: () => void handleAssistantAction({ kind: "interrupt" }),
-            onRetryFailed: (failedId) => {
-              void run({ ...target, kind: "retryFailed", failedId });
-            },
-            onEditFailed: (failedId) => {
-              void run({
-                kind: "editFailed",
-                projectId,
-                ...(sessionId ? { sessionId } : {}),
-                failedId,
-              });
-            },
-            onRetryAssistantFailed: (failedId) => {
-              void handleAssistantAction({ kind: "retry", id: failedId, confirmUnknown: false });
-            },
-            onEditAssistantFailed: (failedId) => {
-              void handleAssistantAction({
-                kind: "editFailed",
-                id: failedId,
-                confirmUnknown: false,
-              });
-            },
-            renderAssistantUnpaired: !view.assistant
-              ? (openTab) => (
-                  <AssistantUnpairedView
-                    assistantName={assistantName}
-                    hubStatus={view.hubStatus}
-                    busy={busy}
-                    onOpenServiceSettings={() => openTab("服务连接")}
-                    onReconnectHub={() => void run({ kind: "reconnectHub" })}
-                  />
-                )
-              : undefined,
-            renderAssistantSettings: (openTab) => (
-              <AssistantSettingsPanel
-                bridge={bridge}
-                view={view}
-                onToast={pushToast}
-                onOpenServiceSettings={() => openTab("服务连接")}
+              )}
+              <AssistantPinnedFocusBar
+                assistant={view.assistant}
+                sources={collaborationSources}
+                disabled={!view.assistant.connected || view.assistant.busy}
+                onOpenSource={openCollaborationSource}
+                onUnpin={(uri) =>
+                  void runCollaboration({ kind: "assistant", action: { kind: "unpin", uri } })
+                }
               />
-            ),
-            sessionProjectId: (id) =>
-              view.directory?.items.find((item) => item.sessionId === id)?.projectId ??
-              (id === sessionId ? projectId : undefined),
-            searchItems: view.directory?.items ?? [],
-            activeScope: JSON.stringify([
-              location.machineId,
+            </>
+          ) : null,
+          assistantComposer: assistantComposerConfig,
+          onAssistantDraftChange: handleAssistantDraftChange,
+          onAssistantSend: handleAssistantSend,
+          onAssistantStop: () => void handleAssistantAction({ kind: "interrupt" }),
+          onRetryFailed: (failedId) => {
+            void run({ ...target, kind: "retryFailed", failedId });
+          },
+          onEditFailed: (failedId) => {
+            void run({
+              kind: "editFailed",
               projectId,
-              sessionId ?? "new",
-              activeSurface,
-            ]),
-            onCommand: subscribeCommands,
-            nativePanelOpen,
-            externalModalOpen:
-              showOnboarding || Boolean(removingWorktree || handoffModal || crossHandoffModal),
-            onboardingOpen: showOnboarding,
-            onModalChange: setDesignModalOpen,
-            onRefresh: () => {
-              if (activeSurface === "assistant") {
-                void runCollaboration({ kind: "assistant", action: { kind: "refresh" } });
-                return;
-              }
-              if (activeSurface === "kanban") {
-                void runCollaboration({ kind: "task", action: { kind: "refresh" } });
-                return;
-              }
-              if (view.connected && !busy) {
-                void run({ kind: "refreshWorkspace" });
-              }
+              ...(sessionId ? { sessionId } : {}),
+              failedId,
+            });
+          },
+          onRetryAssistantFailed: (failedId) => {
+            void handleAssistantAction({ kind: "retry", id: failedId, confirmUnknown: false });
+          },
+          onEditAssistantFailed: (failedId) => {
+            void handleAssistantAction({
+              kind: "editFailed",
+              id: failedId,
+              confirmUnknown: false,
+            });
+          },
+          renderAssistantUnpaired: !view.assistant
+            ? (openTab) => (
+                <AssistantUnpairedView
+                  assistantName={assistantName}
+                  hubStatus={view.hubStatus}
+                  busy={busy}
+                  onOpenServiceSettings={() => openTab("服务连接")}
+                  onReconnectHub={() => void run({ kind: "reconnectHub" })}
+                />
+              )
+            : undefined,
+          renderAssistantSettings: (openTab) => (
+            <AssistantSettingsPanel
+              bridge={bridge}
+              view={view}
+              onToast={pushToast}
+              onOpenServiceSettings={() => openTab("服务连接")}
+            />
+          ),
+          sessionProjectId: (id) =>
+            view.directory?.items.find((item) => item.sessionId === id)?.projectId ??
+            (id === sessionId ? projectId : undefined),
+          searchItems: view.directory?.items ?? [],
+          activeScope: JSON.stringify([
+            location.machineId,
+            projectId,
+            sessionId ?? "new",
+            activeSurface,
+          ]),
+          onCommand: subscribeCommands,
+          nativePanelOpen,
+          externalModalOpen:
+            showOnboarding || Boolean(removingWorktree || handoffModal || crossHandoffModal),
+          onboardingOpen: showOnboarding,
+          onModalChange: setDesignModalOpen,
+          onRefresh: () => {
+            if (activeSurface === "assistant") {
+              void runCollaboration({ kind: "assistant", action: { kind: "refresh" } });
+              return;
+            }
+            if (activeSurface === "kanban") {
+              void runCollaboration({ kind: "task", action: { kind: "refresh" } });
+              return;
+            }
+            if (view.connected && !busy) {
+              void run({ kind: "refreshWorkspace" });
+            }
+          },
+          workbench: {
+            available: Boolean(workbenchTarget),
+            open: effectiveLayout.right.mode !== "collapsed",
+            maximized: effectiveLayout.right.mode === "maximized",
+            width: effectiveLayout.right.size,
+            toggleOpen: () => {
+              if (!workbenchTarget) return;
+              side.close();
+              const isOpen = !side.current && effectiveLayout.right.mode !== "collapsed";
+              persistLayout(
+                isOpen
+                  ? setWorkbenchOpen(effectiveLayout, false)
+                  : setWorkbenchOpen(effectiveLayout, true),
+              );
             },
-            workbench: {
-              available: Boolean(workbenchTarget),
-              open: effectiveLayout.right.mode !== "collapsed",
-              maximized: effectiveLayout.right.mode === "maximized",
-              width: effectiveLayout.right.size,
-              toggleOpen: () => {
-                if (!workbenchTarget) return;
-                side.close();
-                const isOpen = !side.current && effectiveLayout.right.mode !== "collapsed";
-                persistLayout(
-                  isOpen
-                    ? setWorkbenchOpen(effectiveLayout, false)
-                    : setWorkbenchOpen(effectiveLayout, true),
-                );
-              },
-              close: () => {
-                if (!workbenchTarget) return;
-                persistLayout(setWorkbenchOpen(effectiveLayout, false));
-              },
-              resize: (nextWidth) => {
-                if (!workbenchTarget) return;
-                persistLayout(setWorkbenchWidth(effectiveLayout, nextWidth), true);
-              },
-              openFiles: openLiveBlankFiles,
-              openFile: ({ path: rawPath, line }) => {
-                const targetHref = line ? `${rawPath}:${line}` : rawPath;
-                const parsed = fileLocation(targetHref, path);
-                if (parsed) {
-                  if (parsed.path.endsWith("/") && isOutsideWorkspacePath(parsed.path)) {
-                    if (!view.remote && view.connected && workbenchTarget && bridge.system) {
-                      void revealWorkspacePath({
-                        system: bridge.system,
-                        target: workbenchTarget,
-                        cwd: path,
-                        rawPath: parsed.path,
-                        remote: view.remote,
-                        connected: view.connected,
-                        onNotify: (message, tone) =>
-                          pushToast(tone ? { message, tone } : { message }),
-                      });
-                    } else {
-                      pushToast({ message: "远程会话暂不支持浏览项目目录外的文件夹。" });
-                    }
-                    return;
+            close: () => {
+              if (!workbenchTarget) return;
+              persistLayout(setWorkbenchOpen(effectiveLayout, false));
+            },
+            resize: (nextWidth) => {
+              if (!workbenchTarget) return;
+              persistLayout(setWorkbenchWidth(effectiveLayout, nextWidth), true);
+            },
+            openFiles: openLiveBlankFiles,
+            openFile: ({ path: rawPath, line }) => {
+              const targetHref = line ? `${rawPath}:${line}` : rawPath;
+              const parsed = fileLocation(targetHref, path);
+              if (parsed) {
+                if (parsed.path.endsWith("/") && isOutsideWorkspacePath(parsed.path)) {
+                  if (!view.remote && view.connected && workbenchTarget && bridge.system) {
+                    void revealWorkspacePath({
+                      system: bridge.system,
+                      target: workbenchTarget,
+                      cwd: path,
+                      rawPath: parsed.path,
+                      remote: view.remote,
+                      connected: view.connected,
+                      onNotify: (message, tone) =>
+                        pushToast(tone ? { message, tone } : { message }),
+                    });
+                  } else {
+                    pushToast({ message: "远程会话暂不支持浏览项目目录外的文件夹。" });
                   }
-                  openLiveFile(parsed, { pin: false });
-                } else {
-                  void openLink(targetHref).then((msg) => pushToast({ message: msg }));
-                }
-              },
-              revealFile:
-                !view.remote && view.connected && workbenchTarget && bridge.system
-                  ? ({ path: rawPath }) => {
-                      void revealWorkspacePath({
-                        system: bridge.system,
-                        target: workbenchTarget,
-                        cwd: path,
-                        rawPath,
-                        remote: view.remote,
-                        connected: view.connected,
-                        onNotify: (message, tone) =>
-                          pushToast(tone ? { message, tone } : { message }),
-                      });
-                    }
-                  : undefined,
-              openDiff: openLiveDiff,
-              openTerminal: (source = "keyboard") => openLiveTerminal(source),
-              openHtml: openLiveHtml,
-              render: ({ panelWidth, overlay, theme, onNotify, onQuoteToDraft }) =>
-                workbenchTarget ? (
-                  <LiveWorkbenchPanel
-                    key={workbenchTarget.scope}
-                    bridge={bridge}
-                    view={view}
-                    target={workbenchTarget}
-                    directory={path}
-                    editor={view.editor ?? "system"}
-                    layout={effectiveLayout}
-                    transient={currentTransient}
-                    panelWidth={panelWidth}
-                    overlay={overlay}
-                    theme={theme}
-                    terminalCommands={terminalCommands}
-                    onChangeLayout={persistLayout}
-                    onChangeTransient={updateCurrentTransient}
-                    onOpenBlankFiles={openLiveBlankFiles}
-                    onOpenLink={(href) => {
-                      if (/^https?:\/\//i.test(href)) void openLink(href).then(onNotify);
-                    }}
-                    onOpenFile={(loc, opts) => openLiveFile(loc, opts)}
-                    onUpdateFileTab={(tab: FileTab, throttle) =>
-                      applyTransition(
-                        updateFileTabLocation(effectiveLayout, currentTransient, tab),
-                        throttle,
-                      )
-                    }
-                    onOpenDiff={openLiveDiff}
-                    onOpenHtmlPreview={openLiveHtml}
-                    onOpenTerminal={() => openLiveTerminal("button")}
-                    onSelectTab={(tabId) =>
-                      applyTransition(selectLiveTab(effectiveLayout, currentTransient, tabId))
-                    }
-                    onPinTab={(tabId) =>
-                      applyTransition(pinLiveTab(effectiveLayout, currentTransient, tabId))
-                    }
-                    onTogglePinTab={(tabId) =>
-                      applyTransition(togglePinLiveTab(effectiveLayout, currentTransient, tabId))
-                    }
-                    onReorderTabs={(fromId, toId) =>
-                      applyTransition(
-                        reorderLiveTabs(effectiveLayout, currentTransient, fromId, toId),
-                      )
-                    }
-                    onCloseTab={(tabId) =>
-                      applyTransition(closeLiveTab(effectiveLayout, currentTransient, tabId))
-                    }
-                    onCloseBatchTabs={(mode, pivotId) =>
-                      applyTransition(
-                        closeLiveBatchTabs(effectiveLayout, currentTransient, mode, pivotId),
-                      )
-                    }
-                    onCloseWorkbench={() => persistLayout(setWorkbenchOpen(effectiveLayout, false))}
-                    onQuoteToDraft={onQuoteToDraft}
-                    onNotify={onNotify}
-                    onError={(message) => pushToast({ message, tone: "danger" })}
-                  />
-                ) : null,
-            },
-            onOpenSearch: () => {
-              if (view.connected && !busy) {
-                void run({ kind: "loadSessions" });
-              }
-            },
-            projects,
-            sessions,
-            current,
-            workspace,
-            openLink,
-            onToast: pushToast,
-            revision: view.revision,
-            readingScope: JSON.stringify([location.machineId, projectId, sessionId]),
-            requestPending: busy,
-            sessionId,
-            // Navigation must remain usable while a send receipt is pending so users can inspect other
-            // sessions or projects without being deadlocked.
-            busy: busy || !view.connected,
-            offline: !view.connected && !assistantSidebar.online,
-            connectingLocal: view.connectingLocal,
-            label: computeDeviceFooterLabel(view, mode),
-            canAdd:
-              canAdd &&
-              !busy &&
-              !view.pending &&
-              mode !== "remote" &&
-              (view.remote
-                ? Boolean(view.machines?.some((machine) => machine.local && machine.connected))
-                : view.connected),
-            disabled,
-            notice,
-            blockedPermission: !notice && view.connected ? draftPermissionBlockedReason : undefined,
-            handoffBanner,
-            sessionInfo: {
-              ...(workbenchTarget
-                ? {
-                    open: Boolean(effectiveLayout.sessionInfoOpen),
-                    onOpenChange: (nextOpen: boolean) => {
-                      persistLayout(setSessionInfoOpen(effectiveLayout, nextOpen), false);
-                    },
-                  }
-                : {}),
-              plan: view.plan,
-              remote: Boolean(view.remote),
-              connected: view.connected,
-              editor: view.editor ?? "system",
-              openDirectory: async (targetEditor) => {
-                if (!bridge.system || !workbenchTarget) {
-                  return "当前会话尚未就绪，暂无法打开目录。";
-                }
-                try {
-                  const res = await bridge.system({
-                    kind: "directory",
-                    ...workbenchTarget,
-                    editor: targetEditor,
-                  });
-                  return res.message;
-                } catch {
-                  return "无法打开项目目录，请确认窗口处于活动状态后重试。";
-                }
-              },
-              selectEditor:
-                bridge.settings && view.targetKey
-                  ? async (nextEditor) => {
-                      if (!bridge.settings || !view.targetKey) return;
-                      await bridge.settings({
-                        kind: "editor",
-                        targetKey: view.targetKey,
-                        editor: nextEditor,
-                      });
-                    }
-                  : undefined,
-              editorActionGesture: view.targetKey
-                ? (nextEditor) =>
-                    settingsGesture({
-                      kind: "editor",
-                      targetKey: view.targetKey ?? "",
-                      editor: nextEditor,
-                    })
-                : undefined,
-              usage:
-                sessionId &&
-                view.targetKey &&
-                bridge.subscriptionUsage &&
-                view.connected &&
-                tool?.id === activeHarnessId &&
-                tool.enabled !== false &&
-                tool.status !== "not_authenticated" &&
-                tool.status !== "not_installed" &&
-                activeHarnessId !== "acp"
-                  ? {
-                      scope: JSON.stringify([
-                        view.targetKey,
-                        view.machineId,
-                        activeHarnessId,
-                        tool.account,
-                        tool.resolvedCliPath,
-                        tool.detectedHomeDir,
-                      ]),
-                      sessionId,
-                      model: model?.id ?? "",
-                      revision: view.quotaRevision,
-                      running: !!view.turnActive,
-                      read: (force, cacheOnly = false) =>
-                        bridge.subscriptionUsage!({
-                          targetKey: view.targetKey!,
-                          sessionId,
-                          force,
-                          cacheOnly,
-                        }),
-                    }
-                  : undefined,
-              readMetrics: bridge.system
-                ? async () => {
-                    const res = await bridge.system?.({ kind: "metrics" });
-                    return res?.metrics;
-                  }
-                : undefined,
-            },
-            sessionInfoExtra,
-            historyNotice,
-            requests,
-            question: pendingRequest?.kind === "elicitation" && pendingCard,
-            loading,
-            send,
-            quoteMessage: (seq) => {
-              if (!sessionId) return;
-              const row = view.rows.find((item) => item.seq === seq);
-              const rawText =
-                row && "body" in row && typeof row.body === "string"
-                  ? row.body
-                  : row && "text" in row && typeof row.text === "string"
-                    ? row.text
-                    : "";
-              const token = formatInlineQuoteToken(seq, rawText, skillLabels);
-              if (!prompt.includes(`(#msg-${seq})`)) {
-                const sep = prompt.length > 0 && !/\s$/.test(prompt) ? " " : "";
-                const nextPrompt = `${prompt}${sep}${token} `;
-                const nextDraft: Draft = { ...draft, prompt: nextPrompt };
-                update(nextDraft);
-                scheduleDraftPersist(nextDraft);
-                setSelection({
-                  selectionStart: nextPrompt.length,
-                  selectionEnd: nextPrompt.length,
-                  expanded: false,
-                });
-              }
-              requestAnimationFrame(focusComposerEnd);
-            },
-            quoteReference: handleQuoteReference,
-            openHandoff: (targetId) => {
-              const row = view.directory?.items.find((item) => item.sessionId === targetId);
-              if (view.assistant?.dispatch.connected) {
-                setCrossHandoffModal({
-                  machineId: row?.machineId ?? location.machineId,
-                  sessionId: targetId,
-                });
-                return;
-              }
-              if (targetId !== sessionId) {
-                if (row) {
-                  flushDirtyDraft();
-                  void run({
-                    kind: "openProject",
-                    projectId: row.projectId,
-                    machineId: row.machineId,
-                    sessionId: targetId,
-                  }).then((ok) => {
-                    if (ok) setHandoffModal({ sessionId: targetId });
-                  });
                   return;
                 }
+                openLiveFile(parsed, { pin: false });
+              } else {
+                void openLink(targetHref).then((msg) => pushToast({ message: msg }));
               }
-              setHandoffModal({ sessionId: targetId });
             },
-            harnesses: harnessesPanel,
-            generalSettings,
-            advancedSettings,
-            hiddenSettings: new Set([
-              ...(!bridge.settings || !view.targetKey ? ["general-editor"] : []),
-              ...(!bridge.system ? ["general-browser"] : []),
-              ...(view.remote ? ["general-service", "general-privacy"] : []),
-              ...(view.remote || devRuntime ? ["general-command-link"] : []),
-              ...(view.remote || devRuntime || view.mode === "cli"
-                ? ["general-service-reset"]
-                : []),
-              ...(devRuntime || !bridge.settings || !view.targetKey
-                ? ["general-updates", "about-auto-update"]
-                : []),
-            ]),
-            projectsSettings,
-            serviceSettings,
-            renderShortcuts,
-            aboutSettings,
-            permissions: (
-              <div className="dailyPermissionsPanel" data-settings-permissions="true">
-                <h3>执行权限</h3>
-                <h4>授权范围</h4>
-                <div className="formGroup">
-                  <Choice
-                    settingId="permissions-default"
-                    label="新会话默认权限"
-                    description={[
-                      {
-                        "approval-required": "修改文件或执行命令前先征求你的同意。",
-                        "auto-accept-edits": "允许智能体自动修改文件。",
-                        auto: "允许智能体自动执行操作，需要确认时会询问你。",
-                        "full-access": "完全访问允许智能体直接修改文件和执行命令。",
-                      }[effectiveDraftPermission],
-                      view.maxRuntimeMode && view.maxRuntimeMode !== "full-access"
-                        ? `当前设备或项目权限上限为「${runtimeNames[view.maxRuntimeMode]}」。`
-                        : "",
-                    ].join("")}
-                    items={allowedPermissions.map((id) => runtimeNames[id])}
-                    value={runtimeNames[effectiveDraftPermission]}
-                    change={(name) => {
-                      const nextMode = allowedPermissions.find((key) => runtimeNames[key] === name);
-                      if (nextMode) {
-                        localStorage.setItem(permissionKey, nextMode);
-                        setPermission(nextMode);
-                      }
-                    }}
-                  />
-                  {strategy && (
-                    <div className="field" data-setting-id="permissions-current">
-                      <span>当前会话</span>
-                      <RuntimeModeSelect
-                        variant="settings"
-                        view={view}
-                        projectId={projectId}
-                        sessionId={sessionId}
-                        draft={draft}
-                        update={update}
-                        disabled={blocked}
-                        act={run}
-                      />
-                    </div>
-                  )}
-                </div>
-                <MachinePermissionsSection
+            revealFile:
+              !view.remote && view.connected && workbenchTarget && bridge.system
+                ? ({ path: rawPath }) => {
+                    void revealWorkspacePath({
+                      system: bridge.system,
+                      target: workbenchTarget,
+                      cwd: path,
+                      rawPath,
+                      remote: view.remote,
+                      connected: view.connected,
+                      onNotify: (message, tone) =>
+                        pushToast(tone ? { message, tone } : { message }),
+                    });
+                  }
+                : undefined,
+            openDiff: openLiveDiff,
+            openTerminal: (source = "keyboard") => openLiveTerminal(source),
+            openHtml: openLiveHtml,
+            render: ({ panelWidth, overlay, theme, onNotify, onQuoteToDraft }) =>
+              workbenchTarget ? (
+                <LiveWorkbenchPanel
+                  key={workbenchTarget.scope}
                   bridge={bridge}
                   view={view}
-                  busy={busy}
-                  onToast={pushToast}
-                />
-              </div>
-            ),
-            composer: {
-              targetKey: view.targetKey,
-              projectId,
-              sessionId,
-              skillLabels,
-              skillCatalog,
-              attach: () => {
-                void run({ kind: "attachFile", ...target });
-              },
-              pasteAttachment: () => {
-                void run({ kind: "pasteAttachment", ...target });
-              },
-              onPaste: handleComposerPaste,
-              onDragEnterFiles: flushDirtyDraft,
-              pastedTexts,
-              removePastedText: (index) => {
-                const nextPasted = pastedTexts.filter((_, i) => i !== index);
-                const nextDraft: Draft = {
-                  ...draft,
-                  pastedTexts: nextPasted.length ? nextPasted : undefined,
-                };
-                update(nextDraft);
-                scheduleDraftPersist(nextDraft);
-              },
-              messageReferences,
-              removeMessageReference: (seq) => {
-                if (!sessionId) return;
-                void run({ kind: "removeReference", projectId, sessionId, seq });
-              },
-              canSendOverride:
-                toolsBlocked ||
-                uploadsBlocked ||
-                isCatalogPending ||
-                draftPermissionBlockedReason ||
-                !view.connected ||
-                (sessionId && view.detail !== "ready")
-                  ? false
-                  : undefined,
-              disableAttachments: isConnectingDraft || !view.connected,
-              sendButtonLabel:
-                !view.connected && !isConnectingDraft
-                  ? "设备离线，暂时无法发送"
-                  : isConnectingDraft
-                    ? "连接设备中…"
-                    : isCatalogPending
-                      ? "加载智能体中…"
-                      : undefined,
-              removeAttachment: (attachmentId) => {
-                void run({ kind: "removeAttachment", ...target, attachmentId });
-              },
-              complete: async ({ kind, query }) => {
-                if (!view.targetKey || !complete) return [];
-                const draftWorktreeId =
-                  !sessionId && workspaceChoice.kind === "existing"
-                    ? workspaceChoice.worktreeId
-                    : view.composer?.worktreeId;
-                const items = await complete({
-                  projectId,
-                  ...(sessionId ? { sessionId } : {}),
-                  targetKey: view.targetKey,
-                  ...(draftWorktreeId ? { worktreeId: draftWorktreeId } : {}),
-                  harnessId: activeHarnessId,
-                  kind,
-                  query,
-                });
-                // Slash commands are intentionally excluded for now; show skills only.
-                return kind === "slash" ? items.filter((item) => item.kind !== "command") : items;
-              },
-              path: effectivePath,
-              isWorktree: effectiveIsWorktree,
-              branchControl: sessionId ? branchControl : null,
-              controls: (
-                <>
-                  {pendingUploadCount > 0 && (
-                    <span role="status">正在上传 {pendingUploadCount} 个附件</span>
-                  )}
-                  {failedFiles.map((file) => (
-                    <button
-                      key={file.id}
-                      type="button"
-                      onClick={() =>
-                        void run({ kind: "retryAttachment", ...target, attachmentId: file.id })
-                      }
-                    >
-                      重试上传 {file.filename}
-                    </button>
-                  ))}
-                  <CascadingModelPicker
-                    sessionKind="coding"
-                    tool={activeToolName}
-                    model={model?.id ?? (isCatalogPending ? "加载智能体中…" : "暂无模型")}
-                    effort={effort}
-                    disabled={disabled || isCatalogPending || !modelCatalog.length}
-                    {...(supportsFastMode ? { fastMode } : {})}
-                    onChangeFastMode={(enabled) => {
-                      if (sessionId && nextStrategy?.model) {
-                        setNextStrategy((prev) => ({ ...prev, fastMode: enabled }));
-                      } else if (sessionId) {
-                        void run({ kind: "strategy", projectId, sessionId, fastMode: enabled });
-                      } else {
-                        const nextDraft = { ...draft, fastMode: enabled };
-                        update(nextDraft);
-                        scheduleDraftPersist(nextDraft);
-                      }
-                    }}
-                    deferred={!!nextStrategy}
-                    catalog={modelCatalog}
-                    levels={levels.map((l) => ({
-                      value: l.value,
-                      label: thinkingLevelName(l.value, l.label),
-                    }))}
-                    onChangeModel={(nextModel, pickedHarnessId) => {
-                      if (sessionId && pickedHarnessId && pickedHarnessId !== activeHarnessId) {
-                        setHandoffModal({
-                          sessionId,
-                          targetHarnessId: pickedHarnessId as HarnessId,
-                          modelId: nextModel,
-                        });
-                        return;
-                      }
-                      const keepFastMode =
-                        fastMode &&
-                        !!tool?.models.find((m) => m.id === nextModel)?.supportsFastMode;
-                      if (sessionId && view.turnActive) {
-                        setNextStrategy({ model: nextModel, fastMode: keepFastMode });
-                      } else if (sessionId) {
-                        void run({
-                          kind: "strategy",
-                          projectId,
-                          sessionId,
-                          model: nextModel,
-                          ...(!keepFastMode && fastMode ? { fastMode: false } : {}),
-                        });
-                      } else {
-                        const nextHarness = pickedHarnessId ?? draft.harnessId ?? activeHarnessId;
-                        if (pickedHarnessId) {
-                          setDefaultHarnessId(pickedHarnessId);
-                          writeStoredDefaultHarness(pickedHarnessId);
-                        }
-                        const nextTool = view.harnesses.find((h) => h.id === nextHarness);
-                        const nextMode = resolveRuntimeModeForHarness(
-                          draft.runtimeMode ?? permission,
-                          view.maxRuntimeMode,
-                          {
-                            harnessId: nextHarness,
-                            supportedRuntimeModes: nextTool?.capabilities?.supportedRuntimeModes,
-                            canSwitchRuntimeMode: nextTool?.capabilities?.canSwitchRuntimeMode,
-                          },
-                        ).mode;
-                        const nextDraft: Draft = {
-                          ...draft,
-                          harnessId: nextHarness,
-                          ...(nextMode ? { runtimeMode: nextMode } : {}),
-                          model: nextModel,
-                          fastMode: nextHarness === activeHarnessId && keepFastMode,
-                          thinkingLevel: undefined,
-                        };
-                        update(nextDraft);
-                        scheduleDraftPersist(nextDraft);
-                      }
-                    }}
-                    onChangeEffort={(thinkingLevel) => {
-                      if (sessionId && view.turnActive) {
-                        setNextStrategy((prev) => ({ ...prev, thinkingLevel }));
-                      } else if (sessionId) {
-                        void run({ kind: "strategy", projectId, sessionId, thinkingLevel });
-                      } else {
-                        const nextDraft: Draft = { ...draft, thinkingLevel };
-                        update(nextDraft);
-                        scheduleDraftPersist(nextDraft);
-                      }
-                    }}
-                  />
-                </>
-              ),
-              canStop: !!view.stopTarget && !busy,
-            },
-            change: ({ draft: nextPrompt, selectionStart, selectionEnd, expanded }) => {
-              if (nextPrompt !== undefined) {
-                const prevAttIds = extractInlineAttachmentIds(prompt);
-                const nextAttIds = extractInlineAttachmentIds(nextPrompt);
-                for (const f of files) {
-                  const removedByPlaceholder = prevAttIds.has(f.id) && !nextAttIds.has(f.id);
-                  const removedByRealPath = f.inlineToken
-                    ? prompt.includes(f.inlineToken) && !nextPrompt.includes(f.inlineToken)
-                    : hasRealPathTokenForFile(prompt, f.filename) &&
-                      !hasRealPathTokenForFile(nextPrompt, f.filename);
-                  if (removedByPlaceholder || removedByRealPath) {
-                    void run({ kind: "removeAttachment", ...target, attachmentId: f.id });
-                  }
-                }
-                const nextPasteIds = extractInlinePasteIds(nextPrompt);
-                update((prev) => {
-                  const prevPasted = prev.pastedTexts ?? [];
-                  const keptPasted =
-                    prevPasted.length > 0 && extractInlinePasteIds(prev.prompt).size > 0
-                      ? prevPasted.filter((_, idx) => nextPasteIds.has(idx + 1))
-                      : prevPasted;
-                  const updatedDraft: Draft = {
-                    ...prev,
-                    prompt: nextPrompt,
-                    pastedTexts: keptPasted.length > 0 ? keptPasted : undefined,
-                  };
-                  scheduleDraftPersist(updatedDraft);
-                  return updatedDraft;
-                });
-              }
-              setSelection((prev) => ({
-                selectionStart: selectionStart ?? prev.selectionStart,
-                selectionEnd: selectionEnd ?? prev.selectionEnd,
-                expanded: expanded ?? prev.expanded,
-              }));
-            },
-            stop: () => {
-              if (view.stopTarget) {
-                setStoppingTurnId(view.stopTarget.turnId);
-                void run({ kind: "stop", ...view.stopTarget }).then((ok) => {
-                  if (!ok) setStoppingTurnId(null);
-                });
-              }
-            },
-            create: () => {
-              flushDirtyDraft();
-              setActiveSurface("coding");
-              const id = projectId || view.projects[0]?.id;
-              if (id) void run({ kind: "newSession", projectId: id });
-            },
-            draftControls:
-              !sessionId &&
-              (projects.length > 0 || Boolean(view.remote) || Boolean(view.connectingRemote)) &&
-              !submitting &&
-              !view.pending &&
-              !view.failed &&
-              !view.rows.length &&
-              !view.requests?.length ? (
-                <DraftControls
-                  locations={locations.length ? locations : [location]}
-                  location={location}
-                  projectId={projectId}
-                  disabled={blocked || files.length > 0}
-                  connecting={isConnectingDraft}
-                  branch={!sessionId ? branchControl : null}
-                  add={canAdd && !view.remote ? () => void run({ kind: "pick" }) : undefined}
-                  reconnect={
-                    view.hubStatus === "offline"
-                      ? () => void run({ kind: "reconnectHub" })
-                      : undefined
-                  }
-                  choose={(machine, root) => {
-                    if (machine.machineId === location.machineId && root?.id === projectId) return;
-                    dirtyDraftRef.current = null;
-                    void run(
-                      !root
-                        ? { kind: "startMachineSession", machineId: machine.machineId }
-                        : machine.machineId
-                          ? {
-                              kind: "startSession",
-                              machineId: machine.machineId,
-                              projectId: root.id,
-                              projectPath: root.path,
-                            }
-                          : { kind: "newSession", projectId: root.id },
-                    ).then((ok) => {
-                      if (ok && machine.machineId !== location.machineId) {
-                        update((prev) => ({
-                          prompt: prev.prompt,
-                          harnessId: defaultHarnessId ?? activeHarnessId,
-                        }));
-                      }
-                    });
+                  target={workbenchTarget}
+                  directory={path}
+                  editor={view.editor ?? "system"}
+                  layout={effectiveLayout}
+                  transient={currentTransient}
+                  panelWidth={panelWidth}
+                  overlay={overlay}
+                  theme={theme}
+                  terminalCommands={terminalCommands}
+                  onChangeLayout={persistLayout}
+                  onChangeTransient={updateCurrentTransient}
+                  onOpenBlankFiles={openLiveBlankFiles}
+                  onOpenLink={(href) => {
+                    if (/^https?:\/\//i.test(href)) void openLink(href).then(onNotify);
                   }}
+                  onOpenFile={(loc, opts) => openLiveFile(loc, opts)}
+                  onUpdateFileTab={(tab: FileTab, throttle) =>
+                    applyTransition(
+                      updateFileTabLocation(effectiveLayout, currentTransient, tab),
+                      throttle,
+                    )
+                  }
+                  onOpenDiff={openLiveDiff}
+                  onOpenHtmlPreview={openLiveHtml}
+                  onOpenTerminal={() => openLiveTerminal("button")}
+                  onSelectTab={(tabId) =>
+                    applyTransition(selectLiveTab(effectiveLayout, currentTransient, tabId))
+                  }
+                  onPinTab={(tabId) =>
+                    applyTransition(pinLiveTab(effectiveLayout, currentTransient, tabId))
+                  }
+                  onTogglePinTab={(tabId) =>
+                    applyTransition(togglePinLiveTab(effectiveLayout, currentTransient, tabId))
+                  }
+                  onReorderTabs={(fromId, toId) =>
+                    applyTransition(
+                      reorderLiveTabs(effectiveLayout, currentTransient, fromId, toId),
+                    )
+                  }
+                  onCloseTab={(tabId) =>
+                    applyTransition(closeLiveTab(effectiveLayout, currentTransient, tabId))
+                  }
+                  onCloseBatchTabs={(mode, pivotId) =>
+                    applyTransition(
+                      closeLiveBatchTabs(effectiveLayout, currentTransient, mode, pivotId),
+                    )
+                  }
+                  onCloseWorkbench={() => persistLayout(setWorkbenchOpen(effectiveLayout, false))}
+                  onQuoteToDraft={onQuoteToDraft}
+                  onNotify={onNotify}
+                  onError={(message) => pushToast({ message, tone: "danger" })}
                 />
               ) : null,
-            select: (id) => {
-              if (id === "mind") {
-                openAssistantView();
-                return;
+          },
+          onOpenSearch: () => {
+            if (view.connected && !busy) {
+              void run({ kind: "loadSessions" });
+            }
+          },
+          projects,
+          sessions,
+          current,
+          workspace,
+          openLink,
+          onToast: pushToast,
+          revision: view.revision,
+          readingScope: JSON.stringify([location.machineId, projectId, sessionId]),
+          requestPending: busy,
+          sessionId,
+          // Navigation must remain usable while a send receipt is pending so users can inspect other
+          // sessions or projects without being deadlocked.
+          busy: busy || !view.connected,
+          offline: !view.connected && !assistantSidebar.online,
+          connectingLocal: view.connectingLocal,
+          label: computeDeviceFooterLabel(view, mode),
+          canAdd:
+            canAdd &&
+            !busy &&
+            !view.pending &&
+            mode !== "remote" &&
+            (view.remote
+              ? Boolean(view.machines?.some((machine) => machine.local && machine.connected))
+              : view.connected),
+          disabled,
+          notice,
+          blockedPermission: !notice && view.connected ? draftPermissionBlockedReason : undefined,
+          handoffBanner,
+          sessionInfo: {
+            ...(workbenchTarget
+              ? {
+                  open: Boolean(effectiveLayout.sessionInfoOpen),
+                  onOpenChange: (nextOpen: boolean) => {
+                    persistLayout(setSessionInfoOpen(effectiveLayout, nextOpen), false);
+                  },
+                }
+              : {}),
+            plan: view.plan,
+            remote: Boolean(view.remote),
+            connected: view.connected,
+            editor: view.editor ?? "system",
+            openDirectory: async (targetEditor) => {
+              if (!bridge.system || !workbenchTarget) {
+                return "当前会话尚未就绪，暂无法打开目录。";
               }
-              if (id === "kanban") {
-                openKanbanGuarded(undefined);
-                return;
+              try {
+                const res = await bridge.system({
+                  kind: "directory",
+                  ...workbenchTarget,
+                  editor: targetEditor,
+                });
+                return res.message;
+              } catch {
+                return "无法打开项目目录，请确认窗口处于活动状态后重试。";
               }
-              const row = view.directory?.items.find((item) => item.sessionId === id);
-              if (!row) return;
-              setActiveSurface("coding");
-              if (
-                id === sessionId &&
-                row.projectId === projectId &&
-                row.machineId === location.machineId &&
-                view.detail === "ready"
-              ) {
-                return;
-              }
-              flushDirtyDraft();
-              void run({
-                kind: "openProject",
-                projectId: row.projectId,
-                machineId: row.machineId,
-                sessionId: id,
+            },
+            selectEditor:
+              bridge.settings && view.targetKey
+                ? async (nextEditor) => {
+                    if (!bridge.settings || !view.targetKey) return;
+                    await bridge.settings({
+                      kind: "editor",
+                      targetKey: view.targetKey,
+                      editor: nextEditor,
+                    });
+                  }
+                : undefined,
+            editorActionGesture: view.targetKey
+              ? (nextEditor) =>
+                  settingsGesture({
+                    kind: "editor",
+                    targetKey: view.targetKey ?? "",
+                    editor: nextEditor,
+                  })
+              : undefined,
+            usage:
+              sessionId &&
+              view.targetKey &&
+              bridge.subscriptionUsage &&
+              view.connected &&
+              tool?.id === activeHarnessId &&
+              tool.enabled !== false &&
+              tool.status !== "not_authenticated" &&
+              tool.status !== "not_installed" &&
+              activeHarnessId !== "acp"
+                ? {
+                    scope: JSON.stringify([
+                      view.targetKey,
+                      view.machineId,
+                      activeHarnessId,
+                      tool.account,
+                      tool.resolvedCliPath,
+                      tool.detectedHomeDir,
+                    ]),
+                    sessionId,
+                    model: model?.id ?? "",
+                    revision: view.quotaRevision,
+                    running: !!view.turnActive,
+                    read: (force, cacheOnly = false) =>
+                      bridge.subscriptionUsage!({
+                        targetKey: view.targetKey!,
+                        sessionId,
+                        force,
+                        cacheOnly,
+                      }),
+                  }
+                : undefined,
+            readMetrics: bridge.system
+              ? async () => {
+                  const res = await bridge.system?.({ kind: "metrics" });
+                  return res?.metrics;
+                }
+              : undefined,
+          },
+          sessionInfoExtra,
+          historyNotice,
+          requests,
+          question: pendingRequest?.kind === "elicitation" && pendingCard,
+          loading,
+          send,
+          quoteMessage: (seq) => {
+            if (!sessionId) return;
+            const row = view.rows.find((item) => item.seq === seq);
+            const rawText =
+              row && "body" in row && typeof row.body === "string"
+                ? row.body
+                : row && "text" in row && typeof row.text === "string"
+                  ? row.text
+                  : "";
+            const token = formatInlineQuoteToken(seq, rawText, skillLabels);
+            if (!prompt.includes(`(#msg-${seq})`)) {
+              const sep = prompt.length > 0 && !/\s$/.test(prompt) ? " " : "";
+              const nextPrompt = `${prompt}${sep}${token} `;
+              const nextDraft: Draft = { ...draft, prompt: nextPrompt };
+              update(nextDraft);
+              scheduleDraftPersist(nextDraft);
+              setSelection({
+                selectionStart: nextPrompt.length,
+                selectionEnd: nextPrompt.length,
+                expanded: false,
               });
-            },
-            pendingStatusIds,
-            toggleSessionStatus: (id, action) => {
-              if (
-                action === "settle" &&
-                activeSides(
-                  view,
-                  id,
-                  view.directory?.items.find((r) => r.sessionId === id)?.machineId,
-                ) &&
-                !window.confirm("仍有侧聊正在运行。要一起标记完成吗？")
-              )
-                return;
-              const kind = action === "settle" ? "settleSession" : "reopenSession";
-              const row = view.directory?.items.find((item) => item.sessionId === id);
-              const targetProjectId = row?.projectId ?? (id === sessionId ? projectId : undefined);
-              if (!targetProjectId) return;
-
-              const sameMachine = !row?.machineId || row.machineId === location.machineId;
-              if (sameMachine) {
-                void runQuiet(id, { kind, projectId: targetProjectId, sessionId: id });
-                return;
-              }
-
-              void (async () => {
-                const opened = await run({
+            }
+            requestAnimationFrame(focusComposerEnd);
+          },
+          quoteReference: handleQuoteReference,
+          openHandoff: (targetId) => {
+            const row = view.directory?.items.find((item) => item.sessionId === targetId);
+            if (view.assistant?.dispatch.connected) {
+              setCrossHandoffModal({
+                machineId: row?.machineId ?? location.machineId,
+                sessionId: targetId,
+              });
+              return;
+            }
+            if (targetId !== sessionId) {
+              if (row) {
+                flushDirtyDraft();
+                void run({
                   kind: "openProject",
-                  projectId: targetProjectId,
+                  projectId: row.projectId,
                   machineId: row.machineId,
-                  sessionId: id,
-                });
-                if (!opened) return;
-                await runQuiet(id, { kind, projectId: targetProjectId, sessionId: id });
-              })();
-            },
-            renameSession: async (id, title) => {
-              const row = view.directory?.items.find((item) => item.sessionId === id);
-              const targetProjectId = row?.projectId ?? (id === sessionId ? projectId : undefined);
-              if (!targetProjectId) return;
-
-              const sameMachine = !row?.machineId || row.machineId === location.machineId;
-              if (sameMachine) {
-                await runQuiet(id, {
-                  kind: "renameSession",
-                  projectId: targetProjectId,
-                  sessionId: id,
-                  title,
+                  sessionId: targetId,
+                }).then((ok) => {
+                  if (ok) setHandoffModal({ sessionId: targetId });
                 });
                 return;
               }
+            }
+            setHandoffModal({ sessionId: targetId });
+          },
+          harnesses: harnessesPanel,
+          generalSettings,
+          advancedSettings,
+          hiddenSettings: new Set([
+            ...(!bridge.settings || !view.targetKey ? ["general-editor"] : []),
+            ...(!bridge.system ? ["general-browser"] : []),
+            ...(view.remote ? ["general-service", "general-privacy"] : []),
+            ...(view.remote || devRuntime ? ["general-command-link"] : []),
+            ...(view.remote || devRuntime || view.mode === "cli" ? ["general-service-reset"] : []),
+            ...(devRuntime || !bridge.settings || !view.targetKey
+              ? ["general-updates", "about-auto-update"]
+              : []),
+          ]),
+          projectsSettings,
+          serviceSettings,
+          renderShortcuts,
+          aboutSettings,
+          permissions: (
+            <div className="dailyPermissionsPanel" data-settings-permissions="true">
+              <h3>执行权限</h3>
+              <h4>授权范围</h4>
+              <div className="formGroup">
+                <Choice
+                  settingId="permissions-default"
+                  label="新会话默认权限"
+                  description={[
+                    {
+                      "approval-required": "修改文件或执行命令前先征求你的同意。",
+                      "auto-accept-edits": "允许智能体自动修改文件。",
+                      auto: "允许智能体自动执行操作，需要确认时会询问你。",
+                      "full-access": "完全访问允许智能体直接修改文件和执行命令。",
+                    }[effectiveDraftPermission],
+                    view.maxRuntimeMode && view.maxRuntimeMode !== "full-access"
+                      ? `当前设备或项目权限上限为「${runtimeNames[view.maxRuntimeMode]}」。`
+                      : "",
+                  ].join("")}
+                  items={allowedPermissions.map((id) => runtimeNames[id])}
+                  value={runtimeNames[effectiveDraftPermission]}
+                  change={(name) => {
+                    const nextMode = allowedPermissions.find((key) => runtimeNames[key] === name);
+                    if (nextMode) {
+                      localStorage.setItem(permissionKey, nextMode);
+                      setPermission(nextMode);
+                    }
+                  }}
+                />
+                {strategy && (
+                  <div className="field" data-setting-id="permissions-current">
+                    <span>当前会话</span>
+                    <RuntimeModeSelect
+                      variant="settings"
+                      view={view}
+                      projectId={projectId}
+                      sessionId={sessionId}
+                      draft={draft}
+                      update={update}
+                      disabled={blocked}
+                      act={run}
+                    />
+                  </div>
+                )}
+              </div>
+              <MachinePermissionsSection
+                bridge={bridge}
+                view={view}
+                busy={busy}
+                onToast={pushToast}
+              />
+            </div>
+          ),
+          composer: {
+            targetKey: view.targetKey,
+            projectId,
+            sessionId,
+            skillLabels,
+            skillCatalog,
+            attach: () => {
+              void run({ kind: "attachFile", ...target });
+            },
+            pasteAttachment: () => {
+              void run({ kind: "pasteAttachment", ...target });
+            },
+            onPaste: handleComposerPaste,
+            onDragEnterFiles: flushDirtyDraft,
+            pastedTexts,
+            removePastedText: (index) => {
+              const nextPasted = pastedTexts.filter((_, i) => i !== index);
+              const nextDraft: Draft = {
+                ...draft,
+                pastedTexts: nextPasted.length ? nextPasted : undefined,
+              };
+              update(nextDraft);
+              scheduleDraftPersist(nextDraft);
+            },
+            messageReferences,
+            removeMessageReference: (seq) => {
+              if (!sessionId) return;
+              void run({ kind: "removeReference", projectId, sessionId, seq });
+            },
+            canSendOverride:
+              toolsBlocked ||
+              uploadsBlocked ||
+              isCatalogPending ||
+              draftPermissionBlockedReason ||
+              !view.connected ||
+              (sessionId && view.detail !== "ready")
+                ? false
+                : undefined,
+            disableAttachments: isConnectingDraft || !view.connected,
+            sendButtonLabel:
+              !view.connected && !isConnectingDraft
+                ? "设备离线，暂时无法发送"
+                : isConnectingDraft
+                  ? "连接设备中…"
+                  : isCatalogPending
+                    ? "加载智能体中…"
+                    : undefined,
+            removeAttachment: (attachmentId) => {
+              void run({ kind: "removeAttachment", ...target, attachmentId });
+            },
+            complete: async ({ kind, query }) => {
+              if (!view.targetKey || !complete) return [];
+              const draftWorktreeId =
+                !sessionId && workspaceChoice.kind === "existing"
+                  ? workspaceChoice.worktreeId
+                  : view.composer?.worktreeId;
+              const items = await complete({
+                projectId,
+                ...(sessionId ? { sessionId } : {}),
+                targetKey: view.targetKey,
+                ...(draftWorktreeId ? { worktreeId: draftWorktreeId } : {}),
+                harnessId: activeHarnessId,
+                kind,
+                query,
+              });
+              // Slash commands are intentionally excluded for now; show skills only.
+              return kind === "slash" ? items.filter((item) => item.kind !== "command") : items;
+            },
+            path: effectivePath,
+            isWorktree: effectiveIsWorktree,
+            branchControl: sessionId ? branchControl : null,
+            controls: (
+              <>
+                {pendingUploadCount > 0 && (
+                  <span role="status">正在上传 {pendingUploadCount} 个附件</span>
+                )}
+                {failedFiles.map((file) => (
+                  <button
+                    key={file.id}
+                    type="button"
+                    onClick={() =>
+                      void run({ kind: "retryAttachment", ...target, attachmentId: file.id })
+                    }
+                  >
+                    重试上传 {file.filename}
+                  </button>
+                ))}
+                <CascadingModelPicker
+                  sessionKind="coding"
+                  tool={activeToolName}
+                  model={model?.id ?? (isCatalogPending ? "加载智能体中…" : "暂无模型")}
+                  effort={effort}
+                  disabled={disabled || isCatalogPending || !modelCatalog.length}
+                  {...(supportsFastMode ? { fastMode } : {})}
+                  onChangeFastMode={(enabled) => {
+                    if (sessionId && nextStrategy?.model) {
+                      setNextStrategy((prev) => ({ ...prev, fastMode: enabled }));
+                    } else if (sessionId) {
+                      void run({ kind: "strategy", projectId, sessionId, fastMode: enabled });
+                    } else {
+                      const nextDraft = { ...draft, fastMode: enabled };
+                      update(nextDraft);
+                      scheduleDraftPersist(nextDraft);
+                    }
+                  }}
+                  deferred={!!nextStrategy}
+                  catalog={modelCatalog}
+                  levels={levels.map((l) => ({
+                    value: l.value,
+                    label: thinkingLevelName(l.value, l.label),
+                  }))}
+                  onChangeModel={(nextModel, pickedHarnessId) => {
+                    if (sessionId && pickedHarnessId && pickedHarnessId !== activeHarnessId) {
+                      setHandoffModal({
+                        sessionId,
+                        targetHarnessId: pickedHarnessId as HarnessId,
+                        modelId: nextModel,
+                      });
+                      return;
+                    }
+                    const keepFastMode =
+                      fastMode && !!tool?.models.find((m) => m.id === nextModel)?.supportsFastMode;
+                    if (sessionId && view.turnActive) {
+                      setNextStrategy({ model: nextModel, fastMode: keepFastMode });
+                    } else if (sessionId) {
+                      void run({
+                        kind: "strategy",
+                        projectId,
+                        sessionId,
+                        model: nextModel,
+                        ...(!keepFastMode && fastMode ? { fastMode: false } : {}),
+                      });
+                    } else {
+                      const nextHarness = pickedHarnessId ?? draft.harnessId ?? activeHarnessId;
+                      if (pickedHarnessId) {
+                        setDefaultHarnessId(pickedHarnessId);
+                        writeStoredDefaultHarness(pickedHarnessId);
+                      }
+                      const nextTool = view.harnesses.find((h) => h.id === nextHarness);
+                      const nextMode = resolveRuntimeModeForHarness(
+                        draft.runtimeMode ?? permission,
+                        view.maxRuntimeMode,
+                        {
+                          harnessId: nextHarness,
+                          supportedRuntimeModes: nextTool?.capabilities?.supportedRuntimeModes,
+                          canSwitchRuntimeMode: nextTool?.capabilities?.canSwitchRuntimeMode,
+                        },
+                      ).mode;
+                      const nextDraft: Draft = {
+                        ...draft,
+                        harnessId: nextHarness,
+                        ...(nextMode ? { runtimeMode: nextMode } : {}),
+                        model: nextModel,
+                        fastMode: nextHarness === activeHarnessId && keepFastMode,
+                        thinkingLevel: undefined,
+                      };
+                      update(nextDraft);
+                      scheduleDraftPersist(nextDraft);
+                    }
+                  }}
+                  onChangeEffort={(thinkingLevel) => {
+                    if (sessionId && view.turnActive) {
+                      setNextStrategy((prev) => ({ ...prev, thinkingLevel }));
+                    } else if (sessionId) {
+                      void run({ kind: "strategy", projectId, sessionId, thinkingLevel });
+                    } else {
+                      const nextDraft: Draft = { ...draft, thinkingLevel };
+                      update(nextDraft);
+                      scheduleDraftPersist(nextDraft);
+                    }
+                  }}
+                />
+              </>
+            ),
+            canStop: !!view.stopTarget && !busy,
+          },
+          change: ({ draft: nextPrompt, selectionStart, selectionEnd, expanded }) => {
+            if (nextPrompt !== undefined) {
+              const prevAttIds = extractInlineAttachmentIds(prompt);
+              const nextAttIds = extractInlineAttachmentIds(nextPrompt);
+              for (const f of files) {
+                const removedByPlaceholder = prevAttIds.has(f.id) && !nextAttIds.has(f.id);
+                const removedByRealPath = f.inlineToken
+                  ? prompt.includes(f.inlineToken) && !nextPrompt.includes(f.inlineToken)
+                  : hasRealPathTokenForFile(prompt, f.filename) &&
+                    !hasRealPathTokenForFile(nextPrompt, f.filename);
+                if (removedByPlaceholder || removedByRealPath) {
+                  void run({ kind: "removeAttachment", ...target, attachmentId: f.id });
+                }
+              }
+              const nextPasteIds = extractInlinePasteIds(nextPrompt);
+              update((prev) => {
+                const prevPasted = prev.pastedTexts ?? [];
+                const keptPasted =
+                  prevPasted.length > 0 && extractInlinePasteIds(prev.prompt).size > 0
+                    ? prevPasted.filter((_, idx) => nextPasteIds.has(idx + 1))
+                    : prevPasted;
+                const updatedDraft: Draft = {
+                  ...prev,
+                  prompt: nextPrompt,
+                  pastedTexts: keptPasted.length > 0 ? keptPasted : undefined,
+                };
+                scheduleDraftPersist(updatedDraft);
+                return updatedDraft;
+              });
+            }
+            setSelection((prev) => ({
+              selectionStart: selectionStart ?? prev.selectionStart,
+              selectionEnd: selectionEnd ?? prev.selectionEnd,
+              expanded: expanded ?? prev.expanded,
+            }));
+          },
+          stop: () => {
+            if (view.stopTarget) {
+              setStoppingTurnId(view.stopTarget.turnId);
+              void run({ kind: "stop", ...view.stopTarget }).then((ok) => {
+                if (!ok) setStoppingTurnId(null);
+              });
+            }
+          },
+          create: () => {
+            flushDirtyDraft();
+            setActiveSurface("coding");
+            const id = projectId || view.projects[0]?.id;
+            if (id) void run({ kind: "newSession", projectId: id });
+          },
+          draftControls:
+            !sessionId &&
+            (projects.length > 0 || Boolean(view.remote) || Boolean(view.connectingRemote)) &&
+            !submitting &&
+            !view.pending &&
+            !view.failed &&
+            !view.rows.length &&
+            !view.requests?.length ? (
+              <DraftControls
+                locations={locations.length ? locations : [location]}
+                location={location}
+                projectId={projectId}
+                disabled={blocked || files.length > 0}
+                connecting={isConnectingDraft}
+                branch={!sessionId ? branchControl : null}
+                add={canAdd && !view.remote ? () => void run({ kind: "pick" }) : undefined}
+                reconnect={
+                  view.hubStatus === "offline"
+                    ? () => void run({ kind: "reconnectHub" })
+                    : undefined
+                }
+                choose={(machine, root) => {
+                  if (machine.machineId === location.machineId && root?.id === projectId) return;
+                  dirtyDraftRef.current = null;
+                  void run(
+                    !root
+                      ? { kind: "startMachineSession", machineId: machine.machineId }
+                      : machine.machineId
+                        ? {
+                            kind: "startSession",
+                            machineId: machine.machineId,
+                            projectId: root.id,
+                            projectPath: root.path,
+                          }
+                        : { kind: "newSession", projectId: root.id },
+                  ).then((ok) => {
+                    if (ok && machine.machineId !== location.machineId) {
+                      update((prev) => ({
+                        prompt: prev.prompt,
+                        harnessId: defaultHarnessId ?? activeHarnessId,
+                      }));
+                    }
+                  });
+                }}
+              />
+            ) : null,
+          select: (id) => {
+            if (id === "mind") {
+              openAssistantView();
+              return;
+            }
+            if (id === "kanban") {
+              openKanbanGuarded(undefined);
+              return;
+            }
+            const row = view.directory?.items.find((item) => item.sessionId === id);
+            if (!row) return;
+            setActiveSurface("coding");
+            if (
+              id === sessionId &&
+              row.projectId === projectId &&
+              row.machineId === location.machineId &&
+              view.detail === "ready"
+            ) {
+              return;
+            }
+            flushDirtyDraft();
+            void run({
+              kind: "openProject",
+              projectId: row.projectId,
+              machineId: row.machineId,
+              sessionId: id,
+            });
+          },
+          pendingStatusIds,
+          toggleSessionStatus: (id, action) => {
+            if (
+              action === "settle" &&
+              activeSides(
+                view,
+                id,
+                view.directory?.items.find((r) => r.sessionId === id)?.machineId,
+              ) &&
+              !window.confirm("仍有侧聊正在运行。要一起标记完成吗？")
+            )
+              return;
+            const kind = action === "settle" ? "settleSession" : "reopenSession";
+            const row = view.directory?.items.find((item) => item.sessionId === id);
+            const targetProjectId = row?.projectId ?? (id === sessionId ? projectId : undefined);
+            if (!targetProjectId) return;
 
+            const sameMachine = !row?.machineId || row.machineId === location.machineId;
+            if (sameMachine) {
+              void runQuiet(id, { kind, projectId: targetProjectId, sessionId: id });
+              return;
+            }
+
+            void (async () => {
               const opened = await run({
                 kind: "openProject",
                 projectId: targetProjectId,
@@ -4674,47 +4667,72 @@ function ConnectedWindow({
                 sessionId: id,
               });
               if (!opened) return;
+              await runQuiet(id, { kind, projectId: targetProjectId, sessionId: id });
+            })();
+          },
+          renameSession: async (id, title) => {
+            const row = view.directory?.items.find((item) => item.sessionId === id);
+            const targetProjectId = row?.projectId ?? (id === sessionId ? projectId : undefined);
+            if (!targetProjectId) return;
+
+            const sameMachine = !row?.machineId || row.machineId === location.machineId;
+            if (sameMachine) {
               await runQuiet(id, {
                 kind: "renameSession",
                 projectId: targetProjectId,
                 sessionId: id,
                 title,
               });
-            },
-            deleteSession: async (id, confirmedWorktreeId) => {
-              const row = view.directory?.items.find((item) => item.sessionId === id);
-              const targetProjectId = row?.projectId ?? (id === sessionId ? projectId : undefined);
-              if (!targetProjectId) return;
+              return;
+            }
 
-              const deleteIntent: Intent = {
-                kind: "deleteSession",
-                projectId: targetProjectId,
-                sessionId: id,
-                confirmed: true,
-                ...(confirmedWorktreeId ? { confirmedWorktreeId } : {}),
-              };
+            const opened = await run({
+              kind: "openProject",
+              projectId: targetProjectId,
+              machineId: row.machineId,
+              sessionId: id,
+            });
+            if (!opened) return;
+            await runQuiet(id, {
+              kind: "renameSession",
+              projectId: targetProjectId,
+              sessionId: id,
+              title,
+            });
+          },
+          deleteSession: async (id, confirmedWorktreeId) => {
+            const row = view.directory?.items.find((item) => item.sessionId === id);
+            const targetProjectId = row?.projectId ?? (id === sessionId ? projectId : undefined);
+            if (!targetProjectId) return;
 
-              const sameMachine = !row?.machineId || row.machineId === location.machineId;
-              if (sameMachine) {
-                await runQuiet(id, deleteIntent);
-                return;
-              }
+            const deleteIntent: Intent = {
+              kind: "deleteSession",
+              projectId: targetProjectId,
+              sessionId: id,
+              confirmed: true,
+              ...(confirmedWorktreeId ? { confirmedWorktreeId } : {}),
+            };
 
-              const opened = await run({
-                kind: "openProject",
-                projectId: targetProjectId,
-                machineId: row.machineId,
-                sessionId: id,
-              });
-              if (!opened) return;
+            const sameMachine = !row?.machineId || row.machineId === location.machineId;
+            if (sameMachine) {
               await runQuiet(id, deleteIntent);
-            },
-            add: () => {
-              if (canAdd) void run({ kind: "pick" });
-            },
-          }}
-        />
-      </ChildProvider>
+              return;
+            }
+
+            const opened = await run({
+              kind: "openProject",
+              projectId: targetProjectId,
+              machineId: row.machineId,
+              sessionId: id,
+            });
+            if (!opened) return;
+            await runQuiet(id, deleteIntent);
+          },
+          add: () => {
+            if (canAdd) void run({ kind: "pick" });
+          },
+        }}
+      />
 
       {removingWorktree && projectId && (
         <RemoveWorktreeModal
