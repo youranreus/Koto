@@ -178,6 +178,7 @@ export const codingSessionSchema = z.object({
   runtimeMode: runtimeModeSchema,
   interactionMode: interactionModeSchema,
   model: nonEmptyString.optional(),
+  fastMode: z.boolean().optional(),
   thinkingLevel: nonEmptyString.optional(),
   availableThinkingLevels: z.array(harnessThinkingOptionSchema).optional(),
   origin: sessionOriginSchema,
@@ -206,6 +207,7 @@ export const sessionTurnSchema = z.object({
   runtimeMode: runtimeModeSchema,
   interactionMode: interactionModeSchema,
   model: nonEmptyString.optional(),
+  fastMode: z.boolean().optional(),
   thinkingLevel: nonEmptyString.optional(),
   clientActionId: nonEmptyString.optional(),
   stopReason: nonEmptyString.optional(),
@@ -566,12 +568,14 @@ export const sessionStrategyUpdatedPayloadSchema = z.object({
   runtimeMode: runtimeModeSchema,
   interactionMode: interactionModeSchema,
   model: nonEmptyString.optional(),
+  fastMode: z.boolean().optional(),
   thinkingLevel: nonEmptyString.optional(),
   availableThinkingLevels: z.array(harnessThinkingOptionSchema).optional(),
 });
 export type SessionStrategyUpdatedPayload = z.infer<typeof sessionStrategyUpdatedPayloadSchema>;
 
 export const sessionTurnEndedPayloadSchema = z.object({
+  fastModeUnavailable: z.boolean().optional(),
   sessionId: nonEmptyString,
   turnId: nonEmptyString,
   status: turnStatusSchema,
@@ -633,6 +637,7 @@ export const sessionCreateParamsSchema = z.object({
   runtimeMode: runtimeModeSchema.optional(),
   interactionMode: interactionModeSchema.optional(),
   model: nonEmptyString.optional(),
+  fastMode: z.boolean().optional(),
   thinkingLevel: nonEmptyString.optional(),
   origin: sessionOriginSchema.optional(),
   sourceMindSessionId: nonEmptyString.optional(),
@@ -798,6 +803,7 @@ export const sessionStrategyUpdateParamsSchema = z.object({
   runtimeMode: runtimeModeSchema.optional(),
   interactionMode: interactionModeSchema.optional(),
   model: nonEmptyString.optional(),
+  fastMode: z.boolean().optional(),
   thinkingLevel: nonEmptyString.optional(),
 });
 export type SessionStrategyUpdateParams = z.infer<typeof sessionStrategyUpdateParamsSchema>;

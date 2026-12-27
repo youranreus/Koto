@@ -495,11 +495,13 @@ describe("Harness catalog probing, cache degradation, config RPC guardrails, and
           projectId: reg.project.projectId,
           harnessId: "codex",
           model: "gpt-6-luna",
+          fastMode: true,
           thinkingLevel: "xhigh",
         },
         { clientActionId: "act-codex-create" },
       ),
     );
+    expect(codexCreated.session.fastMode).toBe(true);
     expect(codexCreated.session.model).toBe("gpt-6-luna");
     expect(codexCreated.session.thinkingLevel).toBe("xhigh");
 
@@ -513,6 +515,7 @@ describe("Harness catalog probing, cache degradation, config RPC guardrails, and
         { clientActionId: "act-codex-clamp-switch" },
       ),
     );
+    expect(codexClamped.session.fastMode).toBeFalsy();
     expect(codexClamped.session.model).toBe("gpt-5.3-codex");
     expect(codexClamped.session.thinkingLevel).toBe("high");
 
@@ -592,6 +595,41 @@ describe("Harness catalog probing, cache degradation, config RPC guardrails, and
       turnModel: "gpt-5.3-codex",
       turnEffort: "low",
     });
+
+    await waitFor(() =>
+      codexEvents.find(
+        (e) => e.event === "session.turn.completed" && e.payload.turnId === codexPrompt.turn.turnId,
+      ),
+    );
+    for (const fastMode of [true, false]) {
+      const sessionId = codexCreated.session.sessionId;
+      await mux.request(
+        "session.strategy.update",
+        { sessionId, model: "gpt-6-luna", fastMode },
+        { clientActionId: `act-speed-${fastMode}` },
+      );
+      const { turn } = sessionPromptResultSchema.parse(
+        await mux.request(
+          "session.prompt",
+          { sessionId, prompt: "ECHO_MODEL_STATE WITH_TIER" },
+          { clientActionId: `act-speed-prompt-${fastMode}` },
+        ),
+      );
+      expect(!!turn.fastMode).toBe(fastMode);
+      const message = await waitFor(() =>
+        codexEvents.find(
+          (e) => e.event === "session.assistant_message" && e.payload.turnId === turn.turnId,
+        ),
+      );
+      expect(JSON.parse(message.payload.text as string).serviceTier).toBe(
+        fastMode ? "priority" : null,
+      );
+      await waitFor(() =>
+        codexEvents.find(
+          (e) => e.event === "session.turn.completed" && e.payload.turnId === turn.turnId,
+        ),
+      );
+    }
 
     // 3. Claude: create & live switch model + effort -> reflected in setModel & applyFlagSettings
     const claudeCreated = sessionCreateResultSchema.parse(

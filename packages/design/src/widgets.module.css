@@ -2,6 +2,9 @@
   flex: none;
   vertical-align: middle;
 }
+.icon[data-variant="fill"] [fill="none"][stroke="currentColor"] {
+  fill: currentColor;
+}
 .icon [stroke-width] {
   stroke-width: var(--koto-icon-stroke);
 }

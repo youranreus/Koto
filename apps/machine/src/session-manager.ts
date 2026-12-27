@@ -1010,6 +1010,7 @@ export class SessionManager {
       params.thinkingLevel,
     );
     const requestedModel = params.model ?? modelDefaults?.model;
+    const fastMode = this.resolveFastMode(harnessId, requestedModel, params.fastMode);
     const requestedThinkingLevel = params.thinkingLevel ?? modelDefaults?.thinkingLevel;
     const initialThinkingLevels = modelDefaults?.availableThinkingLevels;
 
@@ -1059,6 +1060,7 @@ export class SessionManager {
       runtimeMode,
       interactionMode,
       ...(requestedModel !== undefined ? { model: requestedModel } : {}),
+      fastMode,
       ...(requestedThinkingLevel !== undefined ? { thinkingLevel: requestedThinkingLevel } : {}),
       ...(initialThinkingLevels !== undefined
         ? { availableThinkingLevels: initialThinkingLevels }
@@ -1945,6 +1947,7 @@ export class SessionManager {
           : activeTurn.runtimeMode === runtimeMode &&
             activeTurn.interactionMode === interactionMode &&
             activeTurn.model === effectiveModel &&
+            !!activeTurn.fastMode === !!latestAfterModelSync.fastMode &&
             activeTurn.thinkingLevel === effectiveThinkingLevel) &&
         latestSession?.harnessSessionId !== undefined
       ) {
@@ -2011,6 +2014,7 @@ export class SessionManager {
       runtimeMode,
       interactionMode,
       ...(effectiveModel !== undefined ? { model: effectiveModel } : {}),
+      fastMode: latestAfterModelSync.fastMode ?? false,
       ...(effectiveThinkingLevel !== undefined ? { thinkingLevel: effectiveThinkingLevel } : {}),
       queued: shouldQueue,
       ...(clientActionId !== undefined ? { clientActionId, action } : {}),
@@ -2304,6 +2308,24 @@ export class SessionManager {
     return { interruptedSessionIds, skippedHumanSessionIds };
   }
 
+  private resolveFastMode(
+    harnessId: HarnessId,
+    model: string | undefined,
+    requested?: boolean,
+    previous = false,
+  ): boolean {
+    if (!(requested ?? previous)) return false;
+    const supported = this.harnessCatalog
+      ?.getEntry(harnessId)
+      ?.models.some((entry) => entry.id === model && entry.supportsFastMode);
+    if (requested && !supported) {
+      throw new KotoTransportError(
+        createKotoError("invalid_request", "当前模型不支持快速模式，请关闭后重试。", false),
+      );
+    }
+    return !!supported;
+  }
+
   async updateSessionStrategy(
     params: SessionStrategyUpdateParams,
     clientActionId?: string,
@@ -2329,6 +2351,12 @@ export class SessionManager {
         this.assertSupportedStrategy(session, nextRuntimeMode, nextInteractionMode);
 
         let nextModel: string | undefined = params.model ?? session.model;
+        const requestedFastMode = this.resolveFastMode(
+          session.harnessId,
+          nextModel,
+          params.fastMode,
+          session.fastMode,
+        );
         let nextThinkingLevel: string | null =
           params.thinkingLevel !== undefined
             ? params.thinkingLevel
@@ -2418,12 +2446,17 @@ export class SessionManager {
           }
         }
 
+        const fastMode =
+          nextModel === (params.model ?? session.model)
+            ? requestedFastMode
+            : this.resolveFastMode(session.harnessId, nextModel, undefined, requestedFastMode);
         const updated = this.store.updateSession(
           session.sessionId,
           {
             runtimeMode: nextRuntimeMode,
             interactionMode: nextInteractionMode,
             ...(nextModel !== undefined ? { model: nextModel } : {}),
+            fastMode,
             thinkingLevel: nextThinkingLevel,
             ...(nextAvailableThinkingLevels !== undefined
               ? { availableThinkingLevels: nextAvailableThinkingLevels }
@@ -2440,6 +2473,7 @@ export class SessionManager {
             runtimeMode: nextRuntimeMode,
             interactionMode: nextInteractionMode,
             ...(nextModel !== undefined ? { model: nextModel } : {}),
+            fastMode,
             ...(nextThinkingLevel !== null ? { thinkingLevel: nextThinkingLevel } : {}),
             ...(nextAvailableThinkingLevels !== undefined
               ? {
@@ -3813,6 +3847,7 @@ export class SessionManager {
           runtimeMode: effectiveRuntimeMode,
           interactionMode: "default",
           ...(turnModel !== undefined ? { model: turnModel } : {}),
+          fastMode: this.resolveFastMode(session.harnessId, turnModel, turn.fastMode),
           ...(turnThinkingLevel !== undefined ? { thinkingLevel: turnThinkingLevel } : {}),
         },
         {
@@ -3897,6 +3932,7 @@ export class SessionManager {
           sessionId: session.sessionId,
           turnId: turn.turnId,
           status: terminalTurnStatus,
+          ...(result.fastModeUnavailable ? { fastModeUnavailable: true } : {}),
           stopReason: result.stopReason,
           completedAt,
         },
@@ -3908,6 +3944,10 @@ export class SessionManager {
         session.sessionId,
         {
           status: "idle",
+          ...(result.fastModeUnavailable &&
+          this.store.getSession(session.sessionId)?.model === turn.model
+            ? { fastMode: false }
+            : {}),
           activeTurnId: null,
           queuedTurnCount: remainingQueued,
           lastActivityAt: completedAt,
@@ -3977,6 +4017,11 @@ export class SessionManager {
         session.sessionId,
         {
           status: terminalStatus,
+          ...(turn.fastMode &&
+          /快速模式|fast[ _-]?mode|service[ _-]?tier|priority tier/i.test(errorMessage) &&
+          this.store.getSession(session.sessionId)?.model === turn.model
+            ? { fastMode: false }
+            : {}),
           activeTurnId: null,
           queuedTurnCount: remainingQueued,
           harnessLoaded: adapter.isSessionLoaded(session.sessionId),

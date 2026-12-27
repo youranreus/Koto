@@ -50,6 +50,8 @@ export interface CodexReasoningEffortOption {
 }
 
 export interface CodexModel {
+  readonly serviceTiers?: readonly { readonly id: string }[];
+  readonly additionalSpeedTiers?: readonly string[];
   readonly id: string;
   readonly model: string;
   readonly displayName: string;
@@ -145,6 +147,7 @@ export interface CodexTurnStartParams {
   readonly approvalPolicy?: CodexAskForApproval | null;
   readonly sandboxPolicy?: CodexSandboxPolicy | null;
   readonly model?: string | null;
+  readonly serviceTier?: string | null;
   readonly effort?: CodexReasoningEffort | null;
 }
 

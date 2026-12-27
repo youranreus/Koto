@@ -19,6 +19,7 @@ const FAKE_CODEX_MODELS = [
     id: "gpt-6-luna",
     model: "gpt-6-luna",
     displayName: "GPT-6-Luna",
+    serviceTiers: [{ id: "priority" }],
     description: "Fast and capable default Codex model.",
     hidden: false,
     supportedReasoningEfforts: [
@@ -160,6 +161,9 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
           threadModel: threadMeta?.model ?? null,
           turnModel: turnState.model ?? null,
           turnEffort: turnState.effort ?? null,
+          ...(promptText.includes("WITH_TIER")
+            ? { serviceTier: turnState.params.serviceTier }
+            : {}),
         }),
       });
       notify("turn/completed", {

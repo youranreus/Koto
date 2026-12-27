@@ -233,6 +233,7 @@ export interface HarnessPromptInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: InteractionMode;
   readonly model?: string;
+  readonly fastMode?: boolean;
   readonly thinkingLevel?: string;
 }
 
@@ -280,6 +281,7 @@ export interface HarnessPromptCallbacks {
 }
 
 export interface HarnessPromptResult {
+  readonly fastModeUnavailable?: boolean;
   readonly stopReason: string;
   readonly rawResult?: JsonValue;
 }

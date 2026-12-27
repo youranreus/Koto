@@ -61,7 +61,7 @@ import {
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 import { firstQuestionTitle } from "./session-title.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 17;
+export const MACHINE_DB_SCHEMA_VERSION = 18;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -122,6 +122,7 @@ interface CodingSessionRow {
   runtime_mode: string;
   interaction_mode: string;
   model: string | null;
+  fast_mode: number;
   thinking_level: string | null;
   available_thinking_levels_json: string | null;
   origin: string;
@@ -165,6 +166,7 @@ interface SessionTurnRow {
   runtime_mode: string;
   interaction_mode: string;
   model: string | null;
+  fast_mode: number;
   thinking_level: string | null;
   client_action_id: string | null;
   stop_reason: string | null;
@@ -307,6 +309,7 @@ export interface CreateCodingSessionInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: InteractionMode;
   readonly model?: string;
+  readonly fastMode?: boolean;
   readonly thinkingLevel?: string;
   readonly availableThinkingLevels?: readonly HarnessThinkingOption[];
   readonly origin: SessionOrigin;
@@ -335,6 +338,7 @@ export interface UpdateCodingSessionPatch {
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: InteractionMode;
   readonly model?: string | null;
+  readonly fastMode?: boolean;
   readonly thinkingLevel?: string | null;
   readonly availableThinkingLevels?: readonly HarnessThinkingOption[] | null;
   readonly capabilities?: HarnessCapabilities;
@@ -351,6 +355,7 @@ export interface EnqueueSessionTurnInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: InteractionMode;
   readonly model?: string;
+  readonly fastMode?: boolean;
   readonly thinkingLevel?: string;
   readonly queued: boolean;
   readonly action?: "session.create" | "session.prompt";
@@ -965,6 +970,12 @@ export class MachineStore {
           this.db.exec(
             "ALTER TABLE coding_sessions ADD COLUMN awaiting_title INTEGER NOT NULL DEFAULT 0",
           );
+        if (currentVersion < 18) {
+          this.db.exec(`
+            ALTER TABLE coding_sessions ADD COLUMN fast_mode INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE session_turns ADD COLUMN fast_mode INTEGER NOT NULL DEFAULT 0;
+          `);
+        }
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -1804,6 +1815,7 @@ export class MachineStore {
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       ...(input.model !== undefined ? { model: input.model } : {}),
+      ...(input.fastMode ? { fastMode: true } : {}),
       ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
       ...(input.availableThinkingLevels !== undefined
         ? { availableThinkingLevels: [...input.availableThinkingLevels] }
@@ -1835,12 +1847,12 @@ export class MachineStore {
           `INSERT INTO coding_sessions (
             session_id, project_id, machine_id, harness_id, harness_session_id,
             title, cwd, worktree_id, worktree_path, branch, status, runtime_mode, interaction_mode,
-            model, thinking_level, available_thinking_levels_json, origin,
+            model, fast_mode, thinking_level, available_thinking_levels_json, origin,
             source_mind_session_id, source_dispatch_proposal_id,
             handoff_from_session_id, handoff_source_json, capabilities_json, latest_session_seq,
             active_turn_id, queued_turn_count, pending_runtime_request_count, harness_loaded,
             created_at, updated_at, last_activity_at, awaiting_title
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           session.sessionId,
@@ -1857,6 +1869,7 @@ export class MachineStore {
           session.runtimeMode,
           session.interactionMode,
           session.model ?? null,
+          Number(!!session.fastMode),
           session.thinkingLevel ?? null,
           session.availableThinkingLevels !== undefined
             ? JSON.stringify(session.availableThinkingLevels)
@@ -1985,6 +1998,7 @@ export class MachineStore {
                runtime_mode = ?,
                interaction_mode = ?,
                model = ?,
+               fast_mode = ?,
                thinking_level = ?,
                available_thinking_levels_json = ?,
                capabilities_json = ?,
@@ -2004,6 +2018,7 @@ export class MachineStore {
           runtimeMode,
           interactionMode,
           model,
+          patch.fastMode === undefined ? existing.fast_mode : Number(patch.fastMode),
           thinkingLevel,
           availableThinkingLevelsJson,
           capabilitiesJson,
@@ -2148,6 +2163,7 @@ export class MachineStore {
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
         ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(input.fastMode ? { fastMode: true } : {}),
         ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
         ...(input.clientActionId !== undefined ? { clientActionId: input.clientActionId } : {}),
         createdAt: nowIso,
@@ -2158,9 +2174,9 @@ export class MachineStore {
         .prepare(
           `INSERT INTO session_turns (
             turn_id, session_id, status, prompt, attachments_json, runtime_mode, interaction_mode,
-            model, thinking_level, client_action_id, stop_reason, error_message, created_at,
+            model, fast_mode, thinking_level, client_action_id, stop_reason, error_message, created_at,
             started_at, completed_at, queue_order
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           turn.turnId,
@@ -2171,6 +2187,7 @@ export class MachineStore {
           turn.runtimeMode,
           turn.interactionMode,
           turn.model ?? null,
+          Number(!!turn.fastMode),
           turn.thinkingLevel ?? null,
           turn.clientActionId ?? null,
           null,
@@ -3815,6 +3832,7 @@ export class MachineStore {
       runtimeMode: row.runtime_mode,
       interactionMode: row.interaction_mode,
       ...(row.model !== null ? { model: row.model } : {}),
+      ...(row.fast_mode ? { fastMode: true } : {}),
       ...(row.thinking_level !== null ? { thinkingLevel: row.thinking_level } : {}),
       ...(row.available_thinking_levels_json !== null
         ? {
@@ -4463,6 +4481,7 @@ export class MachineStore {
       runtimeMode: row.runtime_mode,
       interactionMode: row.interaction_mode,
       ...(row.model !== null ? { model: row.model } : {}),
+      ...(row.fast_mode ? { fastMode: true } : {}),
       ...(row.thinking_level !== null ? { thinkingLevel: row.thinking_level } : {}),
       ...(row.client_action_id !== null ? { clientActionId: row.client_action_id } : {}),
       ...(row.stop_reason !== null ? { stopReason: row.stop_reason } : {}),

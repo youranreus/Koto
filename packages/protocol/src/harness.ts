@@ -60,6 +60,7 @@ export const harnessModelInfoSchema = z.object({
   isDefault: z.boolean().optional(),
   supportedThinkingLevels: z.array(harnessThinkingOptionSchema),
   defaultThinkingLevel: nonEmptyString.optional(),
+  supportsFastMode: z.boolean().optional(),
   supportsAdaptiveThinking: z.boolean().optional(),
 });
 export type HarnessModelInfo = z.infer<typeof harnessModelInfoSchema>;

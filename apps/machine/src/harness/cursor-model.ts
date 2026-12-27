@@ -137,6 +137,9 @@ export function buildCursorHarnessModels(sdkModels: readonly SDKModel[]): Harnes
       ...(description ? { description } : {}),
       ...(isDefault ? { isDefault: true } : {}),
       supportedThinkingLevels,
+      ...(sortedParams.some((p) => p.id === "fast" && isBooleanParameter(p))
+        ? { supportsFastMode: true }
+        : {}),
       ...(defaultThinkingLevel !== undefined ? { defaultThinkingLevel } : {}),
     });
   }
@@ -197,6 +200,7 @@ export function resolveCursorModelSelection(
   modelId: string,
   thinkingLevel: string | undefined,
   sdkModels: readonly SDKModel[] = [],
+  fastMode = false,
 ): CursorSdkModelSelection {
   const normalizedModelId = modelId.trim();
   const sdkModel = findCursorSdkModel(sdkModels, normalizedModelId);
@@ -213,7 +217,9 @@ export function resolveCursorModelSelection(
   const params: ModelParameterValue[] = [];
   for (const parameter of sortedParams) {
     let value: string | undefined;
-    if (
+    if (parameter.id === "fast" && isBooleanParameter(parameter)) {
+      value = String(fastMode);
+    } else if (
       thinkingParam !== undefined &&
       parameter.id === thinkingParam.id &&
       explicitThinking !== undefined &&

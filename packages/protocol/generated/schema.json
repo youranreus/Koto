@@ -1147,6 +1147,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "fastMode": {
+          "type": "boolean"
+        },
         "handoffFromSessionId": {
           "minLength": 1,
           "type": "string"
@@ -3064,6 +3067,9 @@
           "type": "array"
         },
         "supportsAdaptiveThinking": {
+          "type": "boolean"
+        },
+        "supportsFastMode": {
           "type": "boolean"
         }
       },
@@ -10723,6 +10729,9 @@
         "createWorktree": {
           "$ref": "#/$defs/SessionCreateWorktreeSpec"
         },
+        "fastMode": {
+          "type": "boolean"
+        },
         "handoffFromSessionId": {
           "minLength": 1,
           "type": "string"
@@ -12649,6 +12658,9 @@
       "$id": "#/$defs/SessionStrategyUpdateParams",
       "additionalProperties": false,
       "properties": {
+        "fastMode": {
+          "type": "boolean"
+        },
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },
@@ -12712,6 +12724,9 @@
             "$ref": "#/$defs/HarnessThinkingOption"
           },
           "type": "array"
+        },
+        "fastMode": {
+          "type": "boolean"
         },
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
@@ -12947,6 +12962,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "fastMode": {
+          "type": "boolean"
+        },
         "interactionMode": {
           "$ref": "#/$defs/InteractionMode"
         },
@@ -13008,6 +13026,9 @@
         "errorMessage": {
           "minLength": 1,
           "type": "string"
+        },
+        "fastModeUnavailable": {
+          "type": "boolean"
         },
         "sessionId": {
           "minLength": 1,

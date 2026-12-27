@@ -1,7 +1,7 @@
 import { type RefObject, useCallback, useEffect, useRef } from "react";
 
 type Point = { x: number; y: number };
-type Branch = "model" | "effort";
+type Branch = "model" | "effort" | "fast";
 
 function approaching(origin: Point, current: Point, parent: DOMRect, child: DOMRect) {
   const left = child.left < parent.left;

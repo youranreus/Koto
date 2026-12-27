@@ -4572,6 +4572,7 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
     public let runtimeMode: KotoRuntimeMode
     public let interactionMode: KotoInteractionMode
     public let model: String?
+    public let fastMode: Bool?
     public let thinkingLevel: String?
     public let availableThinkingLevels: [KotoHarnessThinkingOption]?
     public let origin: KotoSessionOrigin
@@ -4604,6 +4605,7 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
         runtimeMode: KotoRuntimeMode,
         interactionMode: KotoInteractionMode,
         model: String? = nil,
+        fastMode: Bool? = nil,
         thinkingLevel: String? = nil,
         availableThinkingLevels: [KotoHarnessThinkingOption]? = nil,
         origin: KotoSessionOrigin,
@@ -4635,6 +4637,7 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
         self.model = model
+        self.fastMode = fastMode
         self.thinkingLevel = thinkingLevel
         self.availableThinkingLevels = availableThinkingLevels
         self.origin = origin
@@ -5767,6 +5770,7 @@ public struct KotoHarnessModelInfo: Codable, Sendable, Equatable {
     public let isDefault: Bool?
     public let supportedThinkingLevels: [KotoHarnessThinkingOption]
     public let defaultThinkingLevel: String?
+    public let supportsFastMode: Bool?
     public let supportsAdaptiveThinking: Bool?
 
     public init(
@@ -5776,6 +5780,7 @@ public struct KotoHarnessModelInfo: Codable, Sendable, Equatable {
         isDefault: Bool? = nil,
         supportedThinkingLevels: [KotoHarnessThinkingOption],
         defaultThinkingLevel: String? = nil,
+        supportsFastMode: Bool? = nil,
         supportsAdaptiveThinking: Bool? = nil
     ) {
         self.id = id
@@ -5784,6 +5789,7 @@ public struct KotoHarnessModelInfo: Codable, Sendable, Equatable {
         self.isDefault = isDefault
         self.supportedThinkingLevels = supportedThinkingLevels
         self.defaultThinkingLevel = defaultThinkingLevel
+        self.supportsFastMode = supportsFastMode
         self.supportsAdaptiveThinking = supportsAdaptiveThinking
     }
 }
@@ -10557,6 +10563,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
     public let runtimeMode: KotoRuntimeMode?
     public let interactionMode: KotoInteractionMode?
     public let model: String?
+    public let fastMode: Bool?
     public let thinkingLevel: String?
     public let origin: KotoSessionOrigin?
     public let sourceMindSessionId: String?
@@ -10575,6 +10582,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
         runtimeMode: KotoRuntimeMode? = nil,
         interactionMode: KotoInteractionMode? = nil,
         model: String? = nil,
+        fastMode: Bool? = nil,
         thinkingLevel: String? = nil,
         origin: KotoSessionOrigin? = nil,
         sourceMindSessionId: String? = nil,
@@ -10592,6 +10600,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
         self.model = model
+        self.fastMode = fastMode
         self.thinkingLevel = thinkingLevel
         self.origin = origin
         self.sourceMindSessionId = sourceMindSessionId
@@ -11882,6 +11891,7 @@ public struct KotoSessionStrategyUpdateParams: Codable, Sendable, Equatable {
     public let runtimeMode: KotoRuntimeMode?
     public let interactionMode: KotoInteractionMode?
     public let model: String?
+    public let fastMode: Bool?
     public let thinkingLevel: String?
 
     public init(
@@ -11889,12 +11899,14 @@ public struct KotoSessionStrategyUpdateParams: Codable, Sendable, Equatable {
         runtimeMode: KotoRuntimeMode? = nil,
         interactionMode: KotoInteractionMode? = nil,
         model: String? = nil,
+        fastMode: Bool? = nil,
         thinkingLevel: String? = nil
     ) {
         self.sessionId = sessionId
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
         self.model = model
+        self.fastMode = fastMode
         self.thinkingLevel = thinkingLevel
     }
 }
@@ -11923,6 +11935,7 @@ public struct KotoSessionStrategyUpdatedPayload: Codable, Sendable, Equatable {
     public let runtimeMode: KotoRuntimeMode
     public let interactionMode: KotoInteractionMode
     public let model: String?
+    public let fastMode: Bool?
     public let thinkingLevel: String?
     public let availableThinkingLevels: [KotoHarnessThinkingOption]?
 
@@ -11931,6 +11944,7 @@ public struct KotoSessionStrategyUpdatedPayload: Codable, Sendable, Equatable {
         runtimeMode: KotoRuntimeMode,
         interactionMode: KotoInteractionMode,
         model: String? = nil,
+        fastMode: Bool? = nil,
         thinkingLevel: String? = nil,
         availableThinkingLevels: [KotoHarnessThinkingOption]? = nil
     ) {
@@ -11938,6 +11952,7 @@ public struct KotoSessionStrategyUpdatedPayload: Codable, Sendable, Equatable {
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
         self.model = model
+        self.fastMode = fastMode
         self.thinkingLevel = thinkingLevel
         self.availableThinkingLevels = availableThinkingLevels
     }
@@ -12071,6 +12086,7 @@ public struct KotoSessionTurn: Codable, Sendable, Equatable {
     public let runtimeMode: KotoRuntimeMode
     public let interactionMode: KotoInteractionMode
     public let model: String?
+    public let fastMode: Bool?
     public let thinkingLevel: String?
     public let clientActionId: String?
     public let stopReason: String?
@@ -12088,6 +12104,7 @@ public struct KotoSessionTurn: Codable, Sendable, Equatable {
         runtimeMode: KotoRuntimeMode,
         interactionMode: KotoInteractionMode,
         model: String? = nil,
+        fastMode: Bool? = nil,
         thinkingLevel: String? = nil,
         clientActionId: String? = nil,
         stopReason: String? = nil,
@@ -12104,6 +12121,7 @@ public struct KotoSessionTurn: Codable, Sendable, Equatable {
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
         self.model = model
+        self.fastMode = fastMode
         self.thinkingLevel = thinkingLevel
         self.clientActionId = clientActionId
         self.stopReason = stopReason
@@ -12115,6 +12133,7 @@ public struct KotoSessionTurn: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionTurnEndedPayload: Codable, Sendable, Equatable {
+    public let fastModeUnavailable: Bool?
     public let sessionId: String
     public let turnId: String
     public let status: KotoTurnStatus
@@ -12123,6 +12142,7 @@ public struct KotoSessionTurnEndedPayload: Codable, Sendable, Equatable {
     public let completedAt: String
 
     public init(
+        fastModeUnavailable: Bool? = nil,
         sessionId: String,
         turnId: String,
         status: KotoTurnStatus,
@@ -12130,6 +12150,7 @@ public struct KotoSessionTurnEndedPayload: Codable, Sendable, Equatable {
         errorMessage: String? = nil,
         completedAt: String
     ) {
+        self.fastModeUnavailable = fastModeUnavailable
         self.sessionId = sessionId
         self.turnId = turnId
         self.status = status

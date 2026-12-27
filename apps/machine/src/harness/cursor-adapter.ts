@@ -821,9 +821,10 @@ export class CursorHarnessAdapter implements HarnessAdapter {
   private resolveModel(
     model: string | undefined,
     thinkingLevel: string | undefined,
+    fastMode = false,
   ): ModelSelection {
     const modelId = model?.trim() || "default";
-    return resolveCursorModelSelection(modelId, thinkingLevel, this.lastSdkModels);
+    return resolveCursorModelSelection(modelId, thinkingLevel, this.lastSdkModels, fastMode);
   }
 
   getDefaultCapabilities(): HarnessCapabilities {
@@ -1396,7 +1397,13 @@ export class CursorHarnessAdapter implements HarnessAdapter {
 
     const turnModel = input.model ?? session.model;
     const turnThinking = input.thinkingLevel ?? session.thinkingLevel;
-    const modelSelection = this.resolveModel(turnModel, turnThinking);
+    const modelSelection = this.resolveModel(turnModel, turnThinking, input.fastMode);
+    if (
+      input.fastMode &&
+      !modelSelection.params?.some((p) => p.id === "fast" && p.value === "true")
+    ) {
+      throw new Error("当前模型不支持快速模式，请刷新模型列表。");
+    }
 
     const state: ActiveCursorTurnState = {
       sendId: null,

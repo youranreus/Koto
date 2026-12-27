@@ -320,6 +320,7 @@ interface ActiveClaudeSession {
   runtimeMode: RuntimeMode;
   interactionMode: InteractionMode;
   model?: string;
+  fastMode?: boolean;
   thinkingLevel?: string;
   appliedPermissionMode: ClaudeSdkPermissionMode;
   appliedAllowDangerouslySkipPermissions: boolean;
@@ -960,6 +961,7 @@ function normalizeClaudeModelInfo(raw: ClaudeSdkModelInfo, index: number): Harne
       ? { description: raw.description }
       : {}),
     isDefault: index === 0,
+    ...(raw.supportsFastMode ? { supportsFastMode: true } : {}),
     supportedThinkingLevels,
     ...(defaultThinkingLevel !== undefined ? { defaultThinkingLevel } : {}),
     ...(raw.supportsAdaptiveThinking !== undefined
@@ -1513,6 +1515,16 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       await this.applySessionModelAndThinking(session, input.model, input.thinkingLevel);
     }
 
+    const fastMode = input.fastMode ?? false;
+    if (fastMode !== (session.fastMode ?? false)) {
+      try {
+        await session.sdkQuery.applyFlagSettings({ fastMode });
+        session.fastMode = fastMode;
+      } catch (cause) {
+        throw new Error("无法切换快速模式。", { cause });
+      }
+    }
+
     // This adapter owns only one SDK dynamic entry. Retry a missing startup
     // registration once without restarting the CLI or touching file settings.
     const mcp = input.kotoMcp;
@@ -1958,6 +1970,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         : {}),
       ...(stableContext ? { systemPrompt: { type: "preset", preset: "claude_code", append } } : {}),
       cwd: input.cwd,
+      settings: { fastMode: false },
       env: spawnEnv,
       includePartialMessages: true,
       persistSession: true,
@@ -2563,6 +2576,11 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
 
       turn.resolve({
         stopReason: msg.stop_reason ?? "end_turn",
+        ...(session.fastMode &&
+        msg.fast_mode_state === "off" &&
+        msg.fast_mode_disabled_reason !== "pending"
+          ? { fastModeUnavailable: true }
+          : {}),
         ...(rawResult !== undefined ? { rawResult } : {}),
       });
     }

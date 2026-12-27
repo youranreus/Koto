@@ -4140,6 +4140,14 @@ body {
   color: var(--koto-text-secondary);
   white-space: nowrap;
 }
+/* Keep the overlapping fill and stroke opaque. */
+.composerModelTrigger > svg[data-variant="fill"] {
+  --koto-icon-stroke: 1.5;
+  color: #2e3036;
+}
+:root[data-theme="dark"] .composerModelTrigger > svg[data-variant="fill"] {
+  color: var(--koto-text-primary);
+}
 .composerModelTrigger:hover,
 .composerModelTrigger[aria-expanded="true"] {
   background: var(--koto-fill-hover);

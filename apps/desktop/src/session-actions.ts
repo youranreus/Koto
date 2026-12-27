@@ -9,7 +9,7 @@ export const runtimeNames = {
 } satisfies Record<NonNullable<LocalDraft["runtimeMode"]>, string>;
 export type SessionOptions = Pick<
   LocalDraft,
-  "runtimeMode" | "thinkingLevel" | "createWorktree" | "worktreeId"
+  "runtimeMode" | "thinkingLevel" | "fastMode" | "createWorktree" | "worktreeId"
 >;
 type Target = { projectId: string; sessionId: string };
 export type SessionIntent =
@@ -46,10 +46,16 @@ export type SessionIntent =
           } & SessionOptions)
         | ({ kind: "strategy"; model?: string } & Pick<
             SessionOptions,
-            "runtimeMode" | "thinkingLevel"
+            "runtimeMode" | "thinkingLevel" | "fastMode"
           >)
       ));
-export const optionFields = ["runtimeMode", "thinkingLevel", "worktreeId", "createWorktree"];
+export const optionFields = [
+  "fastMode",
+  "runtimeMode",
+  "thinkingLevel",
+  "worktreeId",
+  "createWorktree",
+];
 function text(value: unknown): value is string {
   return typeof value === "string" && !!value.trim() && !value.includes("\0");
 }
@@ -61,6 +67,7 @@ export function validOptions(
 ): r is Record<string, unknown> & SessionOptions {
   if ("runtimeMode" in r && !(text(r.runtimeMode) && Object.hasOwn(runtimeNames, r.runtimeMode)))
     return false;
+  if ("fastMode" in r && typeof r.fastMode !== "boolean") return false;
   if ("thinkingLevel" in r && !text(r.thinkingLevel)) return false;
   if ("worktreeId" in r && (!text(r.worktreeId) || "createWorktree" in r)) return false;
   if (!("createWorktree" in r)) return true;
@@ -210,7 +217,15 @@ export function sessionIntent(r: Record<string, unknown>): SessionIntent | undef
     kind === "strategy" &&
     keys.length > 3 &&
     keys.every((k) =>
-      ["kind", "projectId", "sessionId", "runtimeMode", "model", "thinkingLevel"].includes(k),
+      [
+        "kind",
+        "projectId",
+        "sessionId",
+        "runtimeMode",
+        "model",
+        "thinkingLevel",
+        "fastMode",
+      ].includes(k),
     ) &&
     validOptions(r) &&
     (!("model" in r) || text(model))
@@ -218,6 +233,7 @@ export function sessionIntent(r: Record<string, unknown>): SessionIntent | undef
     return {
       kind,
       ...target,
+      ...(r.fastMode !== undefined ? { fastMode: r.fastMode } : {}),
       ...(text(model) ? { model } : {}),
       ...(r.runtimeMode ? { runtimeMode: r.runtimeMode } : {}),
       ...(r.thinkingLevel ? { thinkingLevel: r.thinkingLevel } : {}),

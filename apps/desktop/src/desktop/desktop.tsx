@@ -1615,6 +1615,7 @@ function ConnectedWindow({
       prompt: restoredPrompt,
       harnessId: preferredHarness?.id ?? "codex",
       ...(view.composer?.model ? { model: view.composer.model } : {}),
+      ...(view.composer?.fastMode ? { fastMode: true } : {}),
       ...(view.composer?.thinkingLevel ? { thinkingLevel: view.composer.thinkingLevel } : {}),
       ...(view.composer?.pastedTexts?.length
         ? { pastedTexts: [...view.composer.pastedTexts] }
@@ -1660,6 +1661,7 @@ function ConnectedWindow({
       ...(dirty.draft.pastedTexts?.length ? { pastedTexts: dirty.draft.pastedTexts } : {}),
       ...(!dirty.sessionId && dirty.draft.harnessId ? { harnessId: dirty.draft.harnessId } : {}),
       ...(!dirty.sessionId && dirty.draft.model ? { model: dirty.draft.model } : {}),
+      ...(!dirty.sessionId ? { fastMode: !!dirty.draft.fastMode } : {}),
       ...(!dirty.sessionId && dirty.draft.thinkingLevel
         ? { thinkingLevel: dirty.draft.thinkingLevel }
         : {}),
@@ -1718,6 +1720,7 @@ function ConnectedWindow({
         ...prev,
         harnessId: preferred.id,
         model: undefined,
+        fastMode: false,
         thinkingLevel: undefined,
       }));
     }
@@ -1798,7 +1801,11 @@ function ConnectedWindow({
   if (sessionId && !sessions.some((s) => s.id === sessionId)) sessions.unshift(current);
 
   // Commit picker changes after the turn finishes, never before a guide.
-  const [nextStrategy, setNextStrategy] = useState<{ model?: string; thinkingLevel?: string }>();
+  const [nextStrategy, setNextStrategy] = useState<{
+    model?: string;
+    thinkingLevel?: string;
+    fastMode?: boolean;
+  }>();
   useEffect(() => {
     if (!sessionId || !nextStrategy || blocked || !view.connected || view.detail !== "ready")
       return;
@@ -1812,6 +1819,13 @@ function ConnectedWindow({
     ) ?? tool?.models[0];
   const levels =
     !nextStrategy?.model && strategy?.levels.length ? strategy.levels : (model?.levels ?? []);
+  const supportsFastMode =
+    !!model?.supportsFastMode &&
+    !tool?.unavailable &&
+    (!sessionId || model.id === (nextStrategy?.model ?? strategy?.model ?? tool?.defaultModel));
+  const fastMode =
+    supportsFastMode &&
+    (nextStrategy?.fastMode ?? (sessionId ? strategy?.fastMode : draft.fastMode) ?? false);
   const effort =
     nextStrategy?.thinkingLevel ??
     (nextStrategy?.model ? undefined : strategy?.thinkingLevel) ??
@@ -2152,6 +2166,7 @@ function ConnectedWindow({
         ...(nextDraft.pastedTexts?.length ? { pastedTexts: nextDraft.pastedTexts } : {}),
         ...(nextDraft.harnessId ? { harnessId: nextDraft.harnessId } : {}),
         ...(nextDraft.model ? { model: nextDraft.model } : {}),
+        fastMode: !!nextDraft.fastMode,
         ...(nextDraft.thinkingLevel ? { thinkingLevel: nextDraft.thinkingLevel } : {}),
         ...(nextDraft.worktreeId ? { worktreeId: nextDraft.worktreeId } : {}),
         ...(nextDraft.createWorktree ? { createWorktree: nextDraft.createWorktree } : {}),
@@ -2610,6 +2625,7 @@ function ConnectedWindow({
             runtimeMode: resolvedDraftRuntimeMode,
             ...worktreePatch,
             ...(pastedTexts.length ? { pastedTexts } : {}),
+            ...(fastMode ? { fastMode: true } : {}),
             ...(draft.thinkingLevel ? { thinkingLevel: draft.thinkingLevel } : {}),
           },
           { kind: "send", ...first, ...selected },
@@ -3252,6 +3268,7 @@ function ConnectedWindow({
             harnessId: nextId,
             ...(nextMode ? { runtimeMode: nextMode } : {}),
             model: undefined,
+            fastMode: false,
             thinkingLevel: undefined,
           };
           update(nextDraft);
@@ -4324,6 +4341,18 @@ function ConnectedWindow({
                   model={model?.id ?? (isCatalogPending ? "加载智能体中…" : "暂无模型")}
                   effort={effort}
                   disabled={disabled || isCatalogPending || !modelCatalog.length}
+                  {...(supportsFastMode ? { fastMode } : {})}
+                  onChangeFastMode={(enabled) => {
+                    if (sessionId && nextStrategy?.model) {
+                      setNextStrategy((prev) => ({ ...prev, fastMode: enabled }));
+                    } else if (sessionId) {
+                      void run({ kind: "strategy", projectId, sessionId, fastMode: enabled });
+                    } else {
+                      const nextDraft = { ...draft, fastMode: enabled };
+                      update(nextDraft);
+                      scheduleDraftPersist(nextDraft);
+                    }
+                  }}
                   deferred={!!nextStrategy}
                   catalog={modelCatalog}
                   levels={levels.map((l) => ({
@@ -4339,10 +4368,18 @@ function ConnectedWindow({
                       });
                       return;
                     }
+                    const keepFastMode =
+                      fastMode && !!tool?.models.find((m) => m.id === nextModel)?.supportsFastMode;
                     if (sessionId && view.turnActive) {
-                      setNextStrategy({ model: nextModel });
+                      setNextStrategy({ model: nextModel, fastMode: keepFastMode });
                     } else if (sessionId) {
-                      void run({ kind: "strategy", projectId, sessionId, model: nextModel });
+                      void run({
+                        kind: "strategy",
+                        projectId,
+                        sessionId,
+                        model: nextModel,
+                        ...(!keepFastMode && fastMode ? { fastMode: false } : {}),
+                      });
                     } else {
                       const nextHarness = pickedHarnessId ?? draft.harnessId ?? activeHarnessId;
                       if (pickedHarnessId) {
@@ -4364,6 +4401,7 @@ function ConnectedWindow({
                         harnessId: nextHarness,
                         ...(nextMode ? { runtimeMode: nextMode } : {}),
                         model: nextModel,
+                        fastMode: nextHarness === activeHarnessId && keepFastMode,
                         thinkingLevel: undefined,
                       };
                       update(nextDraft);

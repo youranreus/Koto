@@ -13,9 +13,11 @@ export const ICON_NAMES: readonly IconName[] = Object.keys(artwork.icons) as Ico
 export function Icon({
   name,
   size = "base",
+  variant = "outline",
   label,
 }: {
   name: IconName;
+  variant?: "outline" | "fill";
   size?: "xs" | "sm" | "base" | "lg" | "xl" | "hero";
   label?: string;
 }) {
@@ -28,6 +30,7 @@ export function Icon({
       viewBox="0 0 24 24"
       fill="none"
       className={styles.icon}
+      data-variant={variant}
       aria-hidden={!label}
       aria-label={label}
       role={label ? "img" : undefined}

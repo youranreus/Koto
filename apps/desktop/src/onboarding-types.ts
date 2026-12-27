@@ -140,6 +140,7 @@ export interface LocalView {
     | {
         harnessId: string;
         model?: string | undefined;
+        fastMode?: boolean | undefined;
         thinkingLevel?: string | undefined;
         runtimeMode: NonNullable<LocalDraft["runtimeMode"]>;
         levels: { value: string; label: string }[];
@@ -205,6 +206,7 @@ export interface LocalView {
       id: string;
       name: string;
       custom?: boolean;
+      supportsFastMode?: boolean;
       levels?: { value: string; label: string }[];
     }[];
   }[];

@@ -20,6 +20,7 @@ export const createFields = sessionCreateParamsSchema
     runtimeMode: true,
     interactionMode: true,
     model: true,
+    fastMode: true,
     thinkingLevel: true,
     worktreeId: true,
     createWorktree: true,

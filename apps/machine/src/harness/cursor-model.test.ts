@@ -155,6 +155,7 @@ describe("cursor-model", () => {
       id: "claude-4.5-sonnet",
       name: "Claude 4.5 Sonnet",
       description: "Balanced reasoning model",
+      supportsFastMode: true,
       supportedThinkingLevels: [
         { value: "low", label: "Low" },
         { value: "medium", label: "Medium" },
@@ -203,6 +204,10 @@ describe("cursor-model", () => {
         { id: "thinking", value: "true" },
       ],
     });
+
+    expect(
+      resolveCursorModelSelection("sonnet-4.5", "high", SAMPLE_SDK_MODELS, true).params,
+    ).toContainEqual({ id: "fast", value: "true" });
 
     // 3. Explicit thinkingLevel that matches only maxMode variants sets maxMode: true
     // Also resolves via alias ("sonnet-4.5")

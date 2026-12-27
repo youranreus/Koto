@@ -713,6 +713,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
   private readonly initTimeoutMs: number;
   private readonly promptTimeoutMs: number;
 
+  private readonly fastTiers = new Map<string, string>();
   private readonly processes = new Map<string, ActiveCodexProcess>();
 
   constructor(options: CodexHarnessAdapterOptions = {}) {
@@ -851,7 +852,12 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         for (const rawModel of listRes?.data ?? []) {
           const normalized = normalizeCodexModel(rawModel);
           if (normalized !== null) {
-            models.push(normalized);
+            const tier =
+              rawModel.serviceTiers?.find(({ id }) => id === "priority" || id === "fast")?.id ??
+              rawModel.additionalSpeedTiers?.find((id) => id === "fast");
+            if (tier) this.fastTiers.set(normalized.id, tier);
+            else this.fastTiers.delete(normalized.id);
+            models.push(tier ? { ...normalized, supportsFastMode: true } : normalized);
           }
         }
         if (typeof listRes?.nextCursor === "string" && listRes.nextCursor.length > 0) {
@@ -1258,6 +1264,9 @@ export class CodexHarnessAdapter implements HarnessAdapter {
             approvalPolicy: policy.approvalPolicy,
             sandboxPolicy: policy.sandboxPolicy,
             ...(proc.model !== undefined ? { model: proc.model } : {}),
+            serviceTier: input.fastMode
+              ? (this.fastTiers.get(proc.model ?? "") ?? "priority")
+              : null,
             ...(proc.thinkingLevel !== undefined ? { effort: proc.thinkingLevel } : {}),
           },
           this.initTimeoutMs,

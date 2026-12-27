@@ -35,6 +35,9 @@ _Avoid_: App, Frontend, Terminal
 运行在 **Machine** 上的外部编码 Agent 执行器（如 Claude Code、Codex、Antigravity、Grok Build）。
 _Avoid_: Runner, Agent, Backend
 
+**Fast Mode**（快速模式）:
+当前模型提供的加速选项。开启后，用户保留所选模型和思考深度，以更快获得回复，可能消耗更多额度。
+
 **Koto Runtime Context**（基础上下文）:
 Koto 向 **Harness** 提供的当前 **Coding Session** 的运行信息与 **Client** 展示约定，范围限于本次会话所在的 **Machine**、**Project** 和实际可用的能力。
 

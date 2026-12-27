@@ -44,6 +44,7 @@ const DEFAULT_FAKE_CLAUDE_MODELS: ClaudeSdkModelInfo[] = [
   {
     value: "claude-opus-4-6",
     displayName: "Claude Opus 4.6",
+    supportsFastMode: true,
     description: "Deepest reasoning for complex tasks.",
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high", "max"],

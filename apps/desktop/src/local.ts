@@ -153,9 +153,10 @@ function tools(catalog: Catalog) {
           ? { requiresCliPath: entry.capabilities.requiresCliPath }
           : {}),
       },
-      models: entry.models.map(({ id, name, supportedThinkingLevels }) => ({
+      models: entry.models.map(({ id, name, supportedThinkingLevels, supportsFastMode }) => ({
         id,
         name,
+        ...(supportsFastMode ? { supportsFastMode } : {}),
         ...(customIds.has(id) ? { custom: true } : {}),
         ...(supportedThinkingLevels.length
           ? { levels: supportedThinkingLevels.map(({ value, label }) => ({ value, label })) }
@@ -772,6 +773,10 @@ export function transcript(
         }
         break;
       }
+      case "session.turn.completed":
+        if (frame.payload.fastModeUnavailable === true)
+          add(String(frame.seq), "step", "快速模式不可用，已恢复标准速度。");
+        break;
       case "session.turn.failed": {
         const errPayload = frame.payload.error;
         const errMsg =
@@ -921,6 +926,7 @@ function options(draft?: LocalDraft) {
 function creationOptions(draft?: LocalDraft) {
   return {
     ...options(draft),
+    ...(draft?.fastMode ? { fastMode: true } : {}),
     ...(draft?.title ? { title: draft.title } : {}),
     ...(draft?.worktreeId ? { worktreeId: draft.worktreeId } : {}),
     ...(draft?.createWorktree ? { createWorktree: draft.createWorktree } : {}),
@@ -1249,6 +1255,7 @@ export class LocalDesktop {
           return {
             harnessId: state.session.harnessId,
             model: state.session.model,
+            fastMode: state.session.fastMode,
             thinkingLevel: state.session.thinkingLevel,
             runtimeMode: state.session.runtimeMode ?? "approval-required",
             levels: strategyLevels(state.session, catalogHarness),
@@ -1586,7 +1593,7 @@ export class LocalDesktop {
             throw Error("runtime_mode_locked");
           }
           const needsModelValidation =
-            intent.model !== undefined || intent.thinkingLevel !== undefined;
+            intent.model !== undefined || intent.thinkingLevel !== undefined || !!intent.fastMode;
           const model = tool?.models.find(
             (m) => m.id === (intent.model ?? state.session?.model ?? tool.defaultModel),
           );
@@ -1594,6 +1601,7 @@ export class LocalDesktop {
             needsModelValidation &&
             (!tool ||
               tool.unavailable ||
+              (intent.fastMode && !model?.supportsFastMode) ||
               (intent.model && !model) ||
               (intent.thinkingLevel &&
                 !strategyLevels(state.session, tool, intent.model).some(

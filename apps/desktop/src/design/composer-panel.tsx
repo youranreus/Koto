@@ -225,6 +225,8 @@ function AnimatedTray({
 
 export function CascadingModelPicker({
   deferred,
+  fastMode,
+  onChangeFastMode,
   catalog = MODEL_CATALOG,
   levels,
   disabled,
@@ -236,6 +238,8 @@ export function CascadingModelPicker({
   onChangeEffort,
 }: {
   deferred?: boolean;
+  fastMode?: boolean;
+  onChangeFastMode?: (enabled: boolean) => void;
   catalog?: readonly ModelCatalogEntry[];
   levels?: { value: string; label: string }[];
   disabled?: boolean;
@@ -247,13 +251,13 @@ export function CascadingModelPicker({
   onChangeEffort: (next: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [submenu, setSubmenu] = useState<"none" | "effort" | "model">("none");
+  const [submenu, setSubmenu] = useState<"none" | "effort" | "fast" | "model">("none");
   const [query, setQuery] = useState("");
   const [flipLeft, setFlipLeft] = useState(false);
   const rootRef = useRef<HTMLFieldSetElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const hover = useCascadeHover(rootRef, open, setSubmenu);
-  function activate(branch: "model" | "effort") {
+  function activate(branch: "model" | "effort" | "fast") {
     hover.cancel();
     setSubmenu(branch);
     requestAnimationFrame(() => {
@@ -374,6 +378,66 @@ export function CascadingModelPicker({
     return [...groups.values()];
   }, [filteredModels]);
 
+  function choiceRow(
+    branch: "fast" | "effort",
+    label: string,
+    currentLabel: string,
+    selected: string,
+    choices: readonly { value: string; label: string }[],
+    select: (value: string) => void,
+  ) {
+    return (
+      <div className="cascadeRowAnchor">
+        <button
+          type="button"
+          role="menuitem"
+          aria-haspopup="menu"
+          disabled={!choices.length}
+          aria-expanded={submenu === branch}
+          className={`cascadeRow ${submenu === branch ? "active" : ""}`}
+          onPointerEnter={(e) => {
+            if (e.pointerType === "mouse" && !e.currentTarget.disabled) hover.enter(branch);
+          }}
+          onPointerLeave={hover.cancel}
+          onClick={() => activate(branch)}
+        >
+          <span className="cascadeRowLabel">{label}</span>
+          <span className="cascadeRowValue">
+            <span>{currentLabel}</span>
+            <Icon name="chevron-right" size="xs" />
+          </span>
+        </button>
+
+        {submenu === branch && (
+          <div
+            className="cascadePanel subPanel effortSubPanel"
+            role="menu"
+            aria-label={label}
+            onPointerEnter={hover.cancel}
+            data-cascade-submenu={branch}
+          >
+            {choices.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                role="menuitemradio"
+                aria-checked={opt.value === selected}
+                className="cascadeRow"
+                onClick={() => {
+                  select(opt.value);
+                  setOpen(false);
+                }}
+              >
+                <span className="cascadeRowLabel">{opt.label}</span>
+                {opt.value === selected && <Icon name="check" size="xs" />}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <fieldset
       ref={rootRef}
@@ -428,7 +492,7 @@ export function CascadingModelPicker({
         type="button"
         className="composerModelTrigger"
         disabled={disabled}
-        aria-label="选择模型与思考深度"
+        aria-label={fastMode ? "选择模型与思考深度，快速模式已开启" : "选择模型与思考深度"}
         aria-haspopup="menu"
         aria-expanded={open}
         data-model-picker-trigger="true"
@@ -444,6 +508,7 @@ export function CascadingModelPicker({
           {effortLabel}
           {deferred && " · 下轮生效"}
         </span>
+        {fastMode && <Icon name="zap" size="base" variant="fill" />}
         <Icon name="chevron-down" size="xs" />
       </button>
 
@@ -454,57 +519,21 @@ export function CascadingModelPicker({
           aria-label="模型与思考深度设置"
           data-cascade-model-picker="true"
         >
-          <div className="cascadeRowAnchor">
-            <button
-              type="button"
-              role="menuitem"
-              aria-haspopup="menu"
-              disabled={!options.length}
-              aria-expanded={submenu === "effort"}
-              className={`cascadeRow ${submenu === "effort" ? "active" : ""}`}
-              onPointerEnter={(e) => {
-                if (e.pointerType === "mouse" && !e.currentTarget.disabled) hover.enter("effort");
-              }}
-              onPointerLeave={hover.cancel}
-              onClick={() => activate("effort")}
-            >
-              <span className="cascadeRowLabel">思考深度</span>
-              <span className="cascadeRowValue">
-                <span>{effortLabel}</span>
-                <Icon name="chevron-right" size="xs" />
-              </span>
-            </button>
-
-            {submenu === "effort" && (
-              <div
-                className="cascadePanel subPanel effortSubPanel"
-                role="menu"
-                aria-label="思考深度"
-                onPointerEnter={hover.cancel}
-                data-cascade-submenu="effort"
-              >
-                {options.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={opt.value === effort}
-                    className="cascadeRow"
-                    onClick={() => {
-                      onChangeEffort(opt.value);
-                      setOpen(false);
-                    }}
-                  >
-                    <span className="cascadeRowLabel">{opt.label}</span>
-                    {opt.value === effort && <Icon name="check" size="xs" />}
-                  </button>
-                ))}
-              </div>
+          {fastMode !== undefined &&
+            onChangeFastMode &&
+            choiceRow(
+              "fast",
+              "快速模式",
+              fastMode ? "开启" : "关闭",
+              String(fastMode),
+              [
+                { value: "false", label: "关闭" },
+                { value: "true", label: "开启" },
+              ],
+              (value) => onChangeFastMode(value === "true"),
             )}
-          </div>
-
+          {choiceRow("effort", "思考深度", effortLabel, effort, options, onChangeEffort)}
           <hr className="cascadeDivider" />
-
           <div className="cascadeRowAnchor">
             <button
               type="button"

@@ -212,6 +212,7 @@ describe("Three-track HarnessAdapter probe, model & thinking matrix, and live sw
       expect(probe.status).toBe("ready");
       expect(probe.detectedDefaultModel).toBe("gpt-6-luna");
       expect(probe.detectedDefaultThinkingLevel).toBe("medium");
+      expect(probe.models.map((m) => !!m.supportsFastMode)).toEqual([true, false]);
       expect(probe.models.map((m) => m.id)).toEqual(["gpt-6-luna", "gpt-5.3-codex"]);
       expect(probe.models[0]?.supportedThinkingLevels.map((t) => t.value)).toEqual([
         "low",
@@ -321,6 +322,7 @@ describe("Three-track HarnessAdapter probe, model & thinking matrix, and live sw
       expect(probe.status).toBe("ready");
       expect(probe.models.length).toBeGreaterThanOrEqual(2);
       const opus = probe.models.find((m) => m.id === "claude-opus-4-6");
+      expect(opus?.supportsFastMode).toBe(true);
       expect(opus?.supportsAdaptiveThinking).toBe(true);
       expect(opus?.supportedThinkingLevels.map((t) => t.value)).toEqual([
         "low",
@@ -378,6 +380,21 @@ describe("Three-track HarnessAdapter probe, model & thinking matrix, and live sw
         effortLevel: "max",
       });
 
+      for (const fastMode of [true, false]) {
+        await adapter.prompt(
+          {
+            sessionId: "sess-claude-model",
+            harnessSessionId: handle.harnessSessionId,
+            prompt: "ECHO_MODEL_STATE",
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            fastMode,
+          },
+          createNoopCallbacks([]),
+        );
+        expect(fake.appliedFlagSettingsHistory.at(-1)).toEqual({ fastMode });
+      }
+
       // Switching to "adaptive" clears the previously pinned effortLevel via applyFlagSettings({ effortLevel: null })
       await adapter.updateSessionConfig({
         sessionId: "sess-claude-model",
@@ -386,6 +403,8 @@ describe("Three-track HarnessAdapter probe, model & thinking matrix, and live sw
       });
       expect(fake.appliedFlagSettingsHistory).toEqual([
         { effortLevel: "max" },
+        { fastMode: true },
+        { fastMode: false },
         { effortLevel: null },
       ]);
     });
