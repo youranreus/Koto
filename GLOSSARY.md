@@ -61,6 +61,12 @@ _Avoid_: Thread, Chat, Conversation
 **Subagent**（子 Agent）:
 由 **Coding Session** 内的主 Agent 直接或间接委派、独立执行部分工作的智能体。它在执行中产生的消息和工具调用属于它自身，主 Agent 采纳结果后撰写的回复属于主 Agent。
 
+**Subagent Session**（子会话）:
+一个 **Subagent** 执行委派任务时产生的独立对话与执行记录，归属于发起委派的 **Coding Session** 或上一级 **Subagent Session**。
+
+**Side Chat**（侧聊）:
+用户从一条 **Coding Session** 主动分叉出的对话。它归属于原会话，继承分叉时的上下文，此后独立积累对话历史。
+
 **Session Timeline**（会话时间线）:
 **Session** 内的有序记录，涵盖消息、思考过程、工具调用、**Session Plan** 更新、**Context Compaction** 和待处理交互，同一条消息可分多次生成、一次工具调用可经历多个状态。**Coding Session** 向用户展示完整记录并折叠工具调用，而 **Mind Session** 仅展示用户与 **Mind** 的对话消息（含单轮内的中间回复）、**Structured Question** 及必要的异常/中断状态，不展示思考过程、工具调用、**Context Compaction** 和系统消息。
 

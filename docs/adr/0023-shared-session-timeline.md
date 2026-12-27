@@ -20,7 +20,7 @@ Coding Session 和 Mind Session 共享底层有序时间线模型与 Markdown �
 
 ## 归属与顺序
 
-Machine 区分主 Agent 和各级 Subagent。主时间线隐藏委派、等待、关闭操作以及子 Agent 的正文、思考、工具和原始结果。保留主 Agent 自己的说明与总结，以及必须由用户处理的审批。暂不提供子 Agent 展示入口。
+Machine 区分主 Agent 和各级 Subagent。主时间线隐藏委派、等待、关闭操作以及子 Agent 的正文、思考、工具和原始结果。保留主 Agent 自己的说明与总结，以及必须由用户处理的审批。子 Agent 查看入口的后续决定见 [ADR 0035](0035-subagent-sessions-and-side-chats.md)。
 
 上述约束适用于 Codex、Claude Code、Cursor ACP、Antigravity 和后续接入的 Harness。缺少消息标识时优先保持正文连续，归属不明时避免误删主 Agent 内容。优先用 Codex 和 Claude Code 验证完整链路。
 
