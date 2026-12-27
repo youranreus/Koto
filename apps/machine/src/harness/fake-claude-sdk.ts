@@ -338,6 +338,17 @@ export function createFakeClaudeSdk(fakeOptions: FakeClaudeSdkOptions = {}): Fak
             session_id: sessionId,
             uuid: randomUUID(),
           } as unknown as SDKMessage);
+          emit({
+            type: "user",
+            parent_tool_use_id: "child",
+            message: {
+              content: [
+                { type: "tool_result", tool_use_id: "nested", content: "secret nested result" },
+              ],
+            },
+            session_id: sessionId,
+            uuid: randomUUID(),
+          } as unknown as SDKMessage);
           emit(makeStreamEvent({ type: "message_start", message: { id: "A" } }));
           emit(
             makeStreamEvent({

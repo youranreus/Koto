@@ -1394,6 +1394,21 @@ private struct ChildStatus: View {
     }
 }
 
+private struct ChildScrollFollow: ViewModifier {
+    @State private var position = ScrollPosition(edge: .bottom)
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { previous, next in
+                guard next.contentSize.height > previous.contentSize.height,
+                      previous.visibleRect.maxY >= previous.contentSize.height - 12 else { return }
+                position.scrollTo(edge: .bottom)
+            }
+    }
+}
+
 private struct ChildSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -1474,7 +1489,7 @@ private struct ChildSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .modifier(ChildScrollFollow())
         .navigationTitle(child.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
