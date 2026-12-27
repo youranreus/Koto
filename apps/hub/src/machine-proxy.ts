@@ -68,6 +68,7 @@ export const PROXIABLE_MACHINE_RPC_METHODS = new Set<string>([
   "session.delete",
   "session.runtime_request.respond",
   "session.runtime_request.list",
+  "session.subagents",
   "session.diff.summary",
   "session.diff.patch",
   "session.diff.chunk",
