@@ -59,6 +59,7 @@ for (const mobile of [false, true]) {
  `,
         },
         jsx: "automatic",
+        loader: { ".png": "dataurl" },
         bundle: true,
         minify: true,
         outfile: info.outputPath("mac.js"),
