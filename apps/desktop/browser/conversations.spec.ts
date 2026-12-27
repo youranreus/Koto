@@ -169,16 +169,17 @@ test("历史侧聊可以切换计划模式和引用到主会话", async ({ page 
 });
 test("在主会话草稿的光标位置插入引用", async ({ page }) => {
   const editor = page.getByRole("textbox", { name: "消息", exact: true });
-  await editor.fill("甲乙");
-  await editor.press("End");
+  await editor.click();
+  await page.keyboard.insertText("甲乙");
   await editor.press("ArrowLeft");
-  await expect.poll(() => page.evaluate(() => window.getSelection()?.anchorOffset)).toBe(1);
+  await page.keyboard.insertText("在此");
+  await expect(editor).toHaveText("甲在此乙");
   await page
     .getByText(/固定的页签会按/)
     .first()
     .evaluate((el) => window.getSelection()?.selectAllChildren(el));
   await page.getByRole("toolbar", { name: "选区操作" }).getByText("引用", { exact: true }).click();
-  await expect(editor).toHaveText(/甲.*固定的页签.*乙/u, { timeout: 1300 });
+  await expect(editor).toHaveText(/甲在此.*固定的页签.*乙/u, { timeout: 1300 });
 });
 
 test("启动卡片在委派处显示，信息面板含下级", async ({ page }) => {
@@ -188,4 +189,26 @@ test("启动卡片在委派处显示，信息面板含下级", async ({ page }) 
   });
   await page.getByRole("button", { name: "会话信息" }).click();
   await expect(page.getByRole("dialog", { name: "会话信息" })).toContainText("验证版本");
+});
+test("深色窄面板收起后恢复历史，侧聊引用只进入当前草稿", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 760, height: 700 });
+  const toggle = page.getByRole("button", { name: "侧聊", exact: true });
+  await toggle.click();
+  const panel = page.locator("aside");
+  await expect(panel).toContainText("只在侧聊");
+  await page
+    .getByText(/固定的页签会按/)
+    .first()
+    .evaluate((el) => window.getSelection()?.selectAllChildren(el));
+  await page.getByText("添加到侧聊", { exact: true }).click();
+  await expect(panel.getByRole("textbox")).toContainText("固定的页签");
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).not.toContainText(
+    "固定的页签",
+  );
+  await panel.getByText("收起").click();
+  await expect(page.getByText("只在侧聊")).toHaveCount(0);
+  await toggle.click();
+  await expect(panel).toContainText("只在侧聊");
+  expect(calls.some((i) => i.kind === "send" || i.kind === "prompt")).toBeFalsy();
 });
