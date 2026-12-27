@@ -195,6 +195,7 @@ aside > .wbShell {
 }
 
 .wbTabLabelWrap {
+  line-height: var(--koto-line-height-sm);
   display: inline-flex;
   align-items: baseline;
   gap: 4px;

@@ -366,8 +366,14 @@ test("历史侧聊整行高亮，操作按需显示且不挤动标题", async ({
   expect(await title.boundingBox()).toEqual(before);
   await row.getByRole("button", { name: "重命名" }).hover();
   await expect(row).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const rowBox = await row.boundingBox();
   await row.getByRole("button", { name: "重命名" }).click();
-  await expect(row.getByRole("textbox")).toBeFocused();
+  const input = row.getByRole("textbox");
+  await expect(input).toBeFocused();
+  expect(await row.boundingBox()).toEqual(rowBox);
+  await expect(input).toHaveCSS("border-width", "0px");
+  await expect(input).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  expect((await input.boundingBox())?.x).toBe(before?.x);
   await page.keyboard.press("Escape");
   await row.hover();
   await row.getByRole("button", { name: "删除" }).click();

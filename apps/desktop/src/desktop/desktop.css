@@ -3981,7 +3981,7 @@
 .sideHistoryHeader {
   justify-content: space-between;
   padding-inline-start: var(--koto-spacing-sm);
-  margin-bottom: var(--koto-spacing-sm);
+  margin-bottom: var(--koto-spacing-lg);
 }
 .sideHistoryRow {
   padding-inline: var(--koto-spacing-sm) var(--koto-spacing-xs);
@@ -3998,21 +3998,21 @@
   min-width: 0;
   flex: 1;
 }
-.sideHistoryRow input {
-  font: inherit;
-  color: var(--koto-text-primary);
-  background: var(--koto-fill-secondary);
-  border: 1px solid var(--koto-border-secondary);
-  border-radius: var(--koto-radius-base);
-  padding: var(--koto-spacing-xs);
-}
+.sideHistoryRow input,
 .sideHistoryTitle {
-  align-self: stretch;
+  margin-inline-end: var(--koto-spacing-sm);
   padding: 0;
   border: 0;
   background: transparent;
   font: inherit;
   color: var(--koto-text-primary);
+}
+.sideHistoryRow input {
+  outline: none;
+  box-shadow: none;
+}
+.sideHistoryTitle {
+  align-self: stretch;
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
