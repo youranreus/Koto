@@ -140,8 +140,10 @@ import {
   openDiffReview,
   openFileLocation,
   openHtmlPreviewTab,
+  openSideChat,
   pinLiveTab,
   reorderLiveTabs,
+  resolveLiveWorkbenchTabs,
   selectLiveTab,
   setSessionInfoOpen,
   setWorkbenchMaximized,
@@ -899,6 +901,7 @@ export interface ConnectedDesktop {
     openTerminal: (source?: "menu" | "keyboard" | "button") => void;
     openHtml: (payload: { title: string; html: string }) => void;
     render: (ctx: {
+      shortcut: ComposerPanelProps["sendShortcut"];
       panelWidth: number;
       overlay: boolean;
       theme: "light" | "dark";
@@ -939,10 +942,6 @@ export interface ConnectedDesktop {
   side?:
     | {
         insertion: React.RefObject<((token: string) => void) | null>;
-        open: boolean;
-        attention: string;
-        toggle: () => void;
-        render: (shortcut: ComposerPanelProps["sendShortcut"]) => ReactNode;
         running: (id: string) => boolean;
       }
     | undefined;
@@ -1586,7 +1585,6 @@ function ConnectedWindow({
   canAdd: boolean;
 }) {
   const { sessionId } = view;
-  const side = useSideChat(view);
   const locations = view.directory?.locations ?? [];
   const location = locations.find((m) => m.machineId === view.machineId) ?? {
     machineId: view.machineId ?? "",
@@ -2798,6 +2796,18 @@ function ConnectedWindow({
     ? (transientByScope[workbenchScope] ?? createEmptyTransient())
     : createEmptyTransient();
 
+  const resolvedTabs = useMemo(
+    () => resolveLiveWorkbenchTabs(effectiveLayout, view.terminals, currentTransient),
+    [effectiveLayout, view.terminals, currentTransient],
+  );
+  const side = useSideChat(
+    view,
+    !!workbenchTarget &&
+      activeSurface === "coding" &&
+      effectiveLayout.right.mode !== "collapsed" &&
+      resolvedTabs.activeTabId === "side-chat",
+  );
+
   const persistLayout = useCallback(
     (next: WorkspaceLayout, throttle = false) => {
       if (!workbenchTarget) return;
@@ -2844,7 +2854,6 @@ function ConnectedWindow({
   const applyTransition = useCallback(
     (transition: WorkbenchTransition, throttle = false) => {
       if (!workbenchScope) return;
-      if (transition.layoutChanged && transition.layout.right.mode !== "collapsed") side.close();
       if (transition.layoutChanged) persistLayout(transition.layout, throttle);
       setTransientByScope((prev) => ({ ...prev, [workbenchScope]: transition.transient }));
       if (transition.closeTerminalId && workbenchTarget && bridge.terminal) {
@@ -2858,7 +2867,7 @@ function ConnectedWindow({
           .catch(() => {});
       }
     },
-    [workbenchScope, workbenchTarget, bridge, persistLayout, side.close],
+    [workbenchScope, workbenchTarget, bridge, persistLayout],
   );
 
   // Auto-open workbench and focus a brand-new PTY tab when created in the current session
@@ -3743,7 +3752,18 @@ function ConnectedWindow({
           source={JSON.stringify([view.machineId, sessionId])}
           actions={[
             { label: "引用", insert: insertSelection },
-            { label: side.current ? "添加到侧聊" : "发起侧聊", insert: side.add },
+            ...(workbenchTarget
+              ? [
+                  {
+                    label: side.current ? "添加到侧聊" : "发起侧聊",
+                    insert: (token: string) => {
+                      side.add(token);
+                      if (!side.current)
+                        applyTransition(openSideChat(effectiveLayout, currentTransient));
+                    },
+                  },
+                ]
+              : []),
           ]}
         />
       )}
@@ -3756,30 +3776,12 @@ function ConnectedWindow({
           side: sessionId
             ? {
                 insertion,
-                open: !!side.current,
-                attention: side.attention,
-                toggle: side.toggle,
                 running: (id) =>
                   activeSides(
                     view,
                     id,
                     view.directory?.items.find((r) => r.sessionId === id)?.machineId,
                   ) > 0,
-                render: (shortcut) =>
-                  side.current ? (
-                    <SidePanel
-                      key={JSON.stringify([view.targetKey, sessionId, side.current.draftId])}
-                      side={side}
-                      parent={view}
-                      bridge={bridge}
-                      insertMain={insertSelection}
-                      run={run}
-                      shortcut={shortcut}
-                      turns={turns}
-                      ReceiptBanner={PendingReceiptBanner}
-                      attachmentToken={formatInlineAttachmentToken}
-                    />
-                  ) : null,
               }
             : undefined,
           assistantName,
@@ -3971,8 +3973,7 @@ function ConnectedWindow({
             width: effectiveLayout.right.size,
             toggleOpen: () => {
               if (!workbenchTarget) return;
-              side.close();
-              const isOpen = !side.current && effectiveLayout.right.mode !== "collapsed";
+              const isOpen = effectiveLayout.right.mode !== "collapsed";
               persistLayout(
                 isOpen
                   ? setWorkbenchOpen(effectiveLayout, false)
@@ -4032,7 +4033,7 @@ function ConnectedWindow({
             openDiff: openLiveDiff,
             openTerminal: (source = "keyboard") => openLiveTerminal(source),
             openHtml: openLiveHtml,
-            render: ({ panelWidth, overlay, theme, onNotify, onQuoteToDraft }) =>
+            render: ({ shortcut, panelWidth, overlay, theme, onNotify, onQuoteToDraft }) =>
               workbenchTarget ? (
                 <LiveWorkbenchPanel
                   key={workbenchTarget.scope}
@@ -4043,6 +4044,7 @@ function ConnectedWindow({
                   editor={view.editor ?? "system"}
                   layout={effectiveLayout}
                   transient={currentTransient}
+                  resolvedTabs={resolvedTabs}
                   panelWidth={panelWidth}
                   overlay={overlay}
                   theme={theme}
@@ -4059,6 +4061,26 @@ function ConnectedWindow({
                       updateFileTabLocation(effectiveLayout, currentTransient, tab),
                       throttle,
                     )
+                  }
+                  onOpenSideChat={() =>
+                    applyTransition(openSideChat(effectiveLayout, currentTransient))
+                  }
+                  sideAttention={side.attention}
+                  sideChat={
+                    side.current ? (
+                      <SidePanel
+                        key={JSON.stringify([view.targetKey, sessionId, side.current.draftId])}
+                        side={side}
+                        parent={view}
+                        bridge={bridge}
+                        insertMain={insertSelection}
+                        run={run}
+                        shortcut={shortcut}
+                        turns={turns}
+                        ReceiptBanner={PendingReceiptBanner}
+                        attachmentToken={formatInlineAttachmentToken}
+                      />
+                    ) : null
                   }
                   onOpenDiff={openLiveDiff}
                   onOpenHtmlPreview={openLiveHtml}

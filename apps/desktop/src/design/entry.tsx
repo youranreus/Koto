@@ -649,11 +649,9 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   const isAssistantDrawerOpen = Boolean(
     connected && connectedSurface === "assistant" && connected.assistantDrawerOpen,
   );
-  const side = current && connected?.side;
   const opened = live
     ? Boolean(
-        side?.open ||
-          (current && liveWb?.available && liveWb.open) ||
+        (current && liveWb?.available && liveWb.open) ||
           (connectedSurface === "assistant" && connected?.assistantDrawerOpen),
       )
     : !!current && wb.open;
@@ -661,7 +659,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   const overlay = width < 700;
   const nav = floating ? 0 : Math.min(left, width - (opened ? 700 : 360));
   const maximized = live
-    ? Boolean(opened && !overlay && !isAssistantDrawerOpen && !side?.open && liveWb?.maximized)
+    ? Boolean(opened && !overlay && !isAssistantDrawerOpen && liveWb?.maximized)
     : opened && !overlay && wb.maximized;
   const wbWidth = live
     ? isAssistantDrawerOpen
@@ -2029,22 +2027,10 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                 <Button
                   variant="ghost"
                   shape="circle"
-                  aria-label="侧聊"
-                  hidden={!side}
-                  title={side?.attention ? "侧聊 · " + side.attention : "侧聊"}
-                  aria-pressed={!!side?.open}
-                  onClick={side?.toggle}
-                >
-                  <Icon name="messages-square" />
-                  {side?.attention && <span className="sideBadge">{side.attention}</span>}
-                </Button>
-                <Button
-                  variant="ghost"
-                  shape="circle"
                   aria-disabled={live && !liveWb?.available}
                   title={live && !liveWb?.available ? "当前会话无法打开工作台" : "工作台"}
                   aria-label="工作台"
-                  aria-pressed={!side?.open && opened}
+                  aria-pressed={opened}
                   onClick={() => {
                     if (live) {
                       if (liveWb?.available) liveWb.toggleOpen();
@@ -2434,18 +2420,17 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               }}
             />
           )}
-          {side?.open
-            ? side.render(prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter")
-            : isAssistantDrawerOpen
-              ? connected?.renderAssistantDrawer?.((tab) => settings(tab))
-              : liveWb?.available &&
-                liveWb.render({
-                  panelWidth: panel,
-                  overlay,
-                  theme: resolvedTheme,
-                  onNotify: notify,
-                  onQuoteToDraft: quoteReference,
-                })}
+          {isAssistantDrawerOpen
+            ? connected?.renderAssistantDrawer?.((tab) => settings(tab))
+            : liveWb?.available &&
+              liveWb.render({
+                shortcut: prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter",
+                panelWidth: panel,
+                overlay,
+                theme: resolvedTheme,
+                onNotify: notify,
+                onQuoteToDraft: quoteReference,
+              })}
         </aside>
       </div>
 

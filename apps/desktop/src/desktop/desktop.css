@@ -3945,11 +3945,6 @@
   padding: 10px;
   background: var(--koto-bg-pane);
 }
-.childRetry {
-  position: absolute;
-  right: 20px;
-  top: 60px;
-}
 .sideChat {
   height: 100%;
   min-height: 0;
@@ -4019,8 +4014,6 @@
   color: var(--koto-text-secondary);
 }
 .sideBadge {
-  position: absolute;
-  top: 38px;
   white-space: nowrap;
   color: var(--koto-status-attention-text);
   background: var(--koto-bg-elevated);

@@ -1,5 +1,5 @@
 import { Button, ContextMenu, DropdownMenu, FileIcon, Icon } from "@koto/design";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopBridge, View } from "../access.ts";
 import { copyPathWithNotice } from "../clipboard.ts";
 import { SandboxedHtmlPreview } from "../design/html-sandbox.tsx";
@@ -20,7 +20,7 @@ import { revealWorkspacePath } from "./reveal-file.ts";
 import {
   type LiveWorkbenchTransient,
   type ResolvedLiveTab,
-  resolveLiveWorkbenchTabs,
+  type resolveLiveWorkbenchTabs,
   savedReviewsList,
   saveReviewState,
   setFileTreeState,
@@ -36,6 +36,7 @@ export interface LiveWorkbenchPanelProps {
   editor: Editor;
   layout: WorkspaceLayout;
   transient: LiveWorkbenchTransient;
+  resolvedTabs: ReturnType<typeof resolveLiveWorkbenchTabs>;
   panelWidth: number;
   overlay: boolean;
   theme: "light" | "dark";
@@ -46,6 +47,9 @@ export interface LiveWorkbenchPanelProps {
   onOpenLink: (href: string) => void;
   onOpenFile: (location: FileLocation, opts: { pin: boolean }) => void;
   onUpdateFileTab: (tab: FileTab, throttle?: boolean) => void;
+  onOpenSideChat: () => void;
+  sideChat: ReactNode;
+  sideAttention: string;
   onOpenDiff: () => void;
   onOpenHtmlPreview: (payload: { title: string; html: string }) => void;
   onOpenTerminal: () => void;
@@ -64,6 +68,7 @@ export interface LiveWorkbenchPanelProps {
 function LiveTabIcon({ tab }: { tab: ResolvedLiveTab }) {
   if (tab.kind === "file" && tab.path) return <FileIcon path={tab.path} />;
   if (tab.kind === "files" || tab.kind === "file") return <Icon name="file-text" size="sm" />;
+  if (tab.kind === "side-chat") return <Icon name="messages-square" size="sm" />;
   if (tab.kind === "diff") return <Icon name="diff" size="sm" />;
   if (tab.kind === "terminal") return <Icon name="terminal" size="sm" />;
   return <Icon name="layout-template" size="sm" />;
@@ -77,6 +82,7 @@ export function LiveWorkbenchPanel({
   editor,
   layout,
   transient,
+  resolvedTabs,
   panelWidth,
   overlay,
   theme,
@@ -87,6 +93,9 @@ export function LiveWorkbenchPanel({
   onOpenLink,
   onOpenFile,
   onUpdateFileTab,
+  onOpenSideChat,
+  sideChat,
+  sideAttention,
   onOpenDiff,
   onOpenHtmlPreview,
   onOpenTerminal,
@@ -125,7 +134,7 @@ export function LiveWorkbenchPanel({
     }
   }, [renamingTabId]);
 
-  const { tabs, activeTabId, labels } = resolveLiveWorkbenchTabs(layout, view.terminals, transient);
+  const { tabs, activeTabId, labels } = resolvedTabs;
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null;
   const stripRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -375,6 +384,9 @@ export function LiveWorkbenchPanel({
                         ) : (
                           <span className="wbTabLabelWrap">
                             <span className="wbTabLabelPrimary">{labelInfo.primary}</span>
+                            {tab.kind === "side-chat" && sideAttention && (
+                              <span className="sideBadge">{sideAttention}</span>
+                            )}
                             {labelInfo.secondary && (
                               <span className="wbTabLabelSecondary">{labelInfo.secondary}</span>
                             )}
@@ -506,6 +518,11 @@ export function LiveWorkbenchPanel({
                   <span className="wbMenuShortcut">{terminalHint ?? "⌘J"}</span>
                 </DropdownMenu.Item>
               )}
+              <DropdownMenu.Item onSelect={onOpenSideChat}>
+                <Icon name="messages-square" size="sm" />
+                <span>侧聊</span>
+                {sideAttention && <span className="wbMenuShortcut">{sideAttention}</span>}
+              </DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Root>
         </div>
@@ -578,8 +595,17 @@ export function LiveWorkbenchPanel({
                   <span className="wbEmptyCardLabel">终端</span>
                 </button>
               )}
+              <button type="button" className="wbEmptyCard" onClick={onOpenSideChat}>
+                <span className="wbEmptyCardIcon">
+                  <Icon name="messages-square" size="base" />
+                </span>
+                <span className="wbEmptyCardLabel">侧聊</span>
+                {sideAttention && <span className="sideBadge">{sideAttention}</span>}
+              </button>
             </section>
           </div>
+        ) : activeTab.kind === "side-chat" ? (
+          sideChat
         ) : activeTab.kind === "files" || activeTab.kind === "file" ? (
           <LiveWorkbenchFiles
             workspaceTick={workspaceTick}

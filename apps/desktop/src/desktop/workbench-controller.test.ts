@@ -9,6 +9,7 @@ import {
   openDiffReview,
   openFileLocation,
   openHtmlPreviewTab,
+  openSideChat,
   pinLiveTab,
   reorderLiveTabs,
   resolveLiveWorkbenchTabs,
@@ -36,6 +37,23 @@ function makeTerminals(
 }
 
 describe("workbench-controller (Seam 1)", () => {
+  it("selects one persistent side chat tab over a temporary file preview", () => {
+    const preview = openFileLocation(defaultLayout(), createEmptyTransient(), {
+      path: "src/a.ts",
+      line: 1,
+    });
+    const side = openSideChat(preview.layout, preview.transient);
+    const reopened = openSideChat(side.layout, side.transient);
+    const saved = parseLayout(structuredClone(reopened.layout));
+    expect(saved.pinned).toEqual(["side-chat"]);
+    expect(resolveLiveWorkbenchTabs(saved, undefined, reopened.transient).activeTabId).toBe(
+      "side-chat",
+    );
+    expect(resolveLiveWorkbenchTabs(saved, undefined, createEmptyTransient()).activeTabId).toBe(
+      "side-chat",
+    );
+  });
+
   it("reuses ephemeral italic preview on single click and discards it on layout-only restart", () => {
     const base = defaultLayout();
     const t0 = createEmptyTransient();

@@ -32,7 +32,7 @@ export interface LiveWorkbenchTransient {
 
 export interface ResolvedLiveTab {
   id: string;
-  kind: "files" | "file" | "diff" | "terminal" | "html";
+  kind: "files" | "file" | "diff" | "side-chat" | "terminal" | "html";
   title: string;
   pinned: boolean;
   preview: boolean;
@@ -271,6 +271,9 @@ export function resolveLiveWorkbenchTabs(
     } else if (id === "diff") {
       seen.add(id);
       tabs.push({ id, kind: "diff", title: "更改", pinned: true, preview: false });
+    } else if (id === "side-chat") {
+      seen.add(id);
+      tabs.push({ id, kind: "side-chat", title: "侧聊", pinned: true, preview: false });
     } else if (id.startsWith("file:")) {
       const fileTab = fileById.get(id);
       const loc = fileTab?.history[fileTab.index];
@@ -361,27 +364,27 @@ export function resolveLiveWorkbenchTabs(
   };
 }
 
-export function openBlankFiles(
-  layout: WorkspaceLayout,
-  transient: LiveWorkbenchTransient,
-): WorkbenchTransition {
-  const opened = ensureRightOpen(layout);
-  const pinned = opened.pinned.includes("files") ? opened.pinned : [...opened.pinned, "files"];
-  return {
-    layout: { ...opened, pinned, selected: "files" },
-    transient: { ...transient, ephemeralSelectedId: null },
-    layoutChanged: true,
-  };
+export function openBlankFiles(layout: WorkspaceLayout, transient: LiveWorkbenchTransient) {
+  return openTool(layout, transient, "files");
 }
 
-export function openDiffReview(
+export function openDiffReview(layout: WorkspaceLayout, transient: LiveWorkbenchTransient) {
+  return openTool(layout, transient, "diff");
+}
+
+export function openSideChat(layout: WorkspaceLayout, transient: LiveWorkbenchTransient) {
+  return openTool(layout, transient, "side-chat");
+}
+
+function openTool(
   layout: WorkspaceLayout,
   transient: LiveWorkbenchTransient,
+  id: "files" | "diff" | "side-chat",
 ): WorkbenchTransition {
   const opened = ensureRightOpen(layout);
-  const pinned = opened.pinned.includes("diff") ? opened.pinned : [...opened.pinned, "diff"];
+  const pinned = opened.pinned.includes(id) ? opened.pinned : [...opened.pinned, id];
   return {
-    layout: { ...opened, pinned, selected: "diff" },
+    layout: { ...opened, pinned, selected: id },
     transient: { ...transient, ephemeralSelectedId: null },
     layoutChanged: true,
   };
