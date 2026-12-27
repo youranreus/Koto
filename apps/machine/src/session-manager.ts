@@ -67,6 +67,7 @@ import {
   sessionStrategyUpdateResultSchema,
   sessionTelemetryUpdatedPayloadSchema,
   sessionTurnUpdateResultSchema,
+  sideChatActionId,
   type ToolCallSummary,
   type TurnDraftSnapshotPayload,
   toolCallSummarySchema,
@@ -931,6 +932,7 @@ export class SessionManager {
     params: SessionCreateParams,
     clientActionId?: string,
   ): Promise<SessionCreateResult> {
+    if (params.sideChat) clientActionId = sideChatActionId(params.sideChat);
     const deleted = clientActionId && this.store.deletedCreation(clientActionId);
     if (deleted) {
       throw new KotoTransportError(
@@ -946,7 +948,11 @@ export class SessionManager {
       (cached) => sessionCreateResultSchema.parse(cached),
       () => this.executeCreateSession(params, clientActionId),
     );
-    if (result.session.projectId !== params.projectId) {
+    if (
+      result.session.projectId !== params.projectId ||
+      result.session.sideChat?.draftId !== params.sideChat?.draftId ||
+      result.session.sideChat?.parentSessionId !== params.sideChat?.parentSessionId
+    ) {
       throw new KotoTransportError(
         createKotoError("conflict", "Creation belongs to another project", false),
       );
@@ -985,6 +991,36 @@ export class SessionManager {
       );
     }
 
+    const source = params.sideChat && this.store.getSession(params.sideChat.parentSessionId);
+    if (params.sideChat) {
+      if (
+        !source ||
+        source.sideChat ||
+        source.projectId !== params.projectId ||
+        ["settled", "archived"].includes(source.status) ||
+        this.drainingSessions.has(source.sessionId) ||
+        (!params.prompt?.trim() && !params.attachmentIds?.length) ||
+        params.mindDispatch ||
+        (params.origin && params.origin !== "user") ||
+        params.handoffFromSessionId ||
+        params.createWorktree ||
+        params.worktreeId
+      )
+        throw new KotoTransportError(
+          createKotoError("invalid_request", "无法从此会话发起侧聊", false),
+        );
+      params = {
+        projectId: source.projectId,
+        sideChat: params.sideChat,
+        prompt: params.prompt,
+        attachmentIds: params.attachmentIds,
+        harnessId: source.harnessId,
+        model: source.model,
+        thinkingLevel: source.thinkingLevel,
+        fastMode: source.fastMode ?? false,
+        runtimeMode: source.runtimeMode,
+      };
+    }
     const harnessId: HarnessId = params.harnessId ?? this.defaultHarnessId;
     this.assertHarnessEnabled(harnessId);
     const adapter = this.getAdapterOrThrow(harnessId);
@@ -1021,13 +1057,22 @@ export class SessionManager {
       branch,
       createdWorktreeId,
       createdWorktreeBranchWasNew,
-    } = await this.resolveSessionWorkspace({
-      project,
-      ...(params.worktreeId !== undefined ? { worktreeId: params.worktreeId } : {}),
-      ...(params.createWorktree !== undefined ? { createWorktree: params.createWorktree } : {}),
-      ...(params.prompt !== undefined ? { prompt: params.prompt } : {}),
-      ...(params.title !== undefined ? { title: params.title } : {}),
-    });
+    } = source
+      ? {
+          cwd: source.cwd,
+          worktreeId: source.worktreeId,
+          worktreePath: source.worktreePath,
+          branch: source.branch,
+          createdWorktreeId: undefined,
+          createdWorktreeBranchWasNew: undefined,
+        }
+      : await this.resolveSessionWorkspace({
+          project,
+          ...(params.worktreeId !== undefined ? { worktreeId: params.worktreeId } : {}),
+          ...(params.createWorktree !== undefined ? { createWorktree: params.createWorktree } : {}),
+          ...(params.prompt !== undefined ? { prompt: params.prompt } : {}),
+          ...(params.title !== undefined ? { title: params.title } : {}),
+        });
 
     const explicitTitle = params.title?.trim();
     const autoTitle =
@@ -1048,7 +1093,27 @@ export class SessionManager {
       params.sourceDispatchProposalId ?? params.mindDispatch?.sourceDispatchProposalId;
 
     const withFirstTurn = params.prompt !== undefined || (params.attachmentIds?.length ?? 0) > 0;
+    const snapshot = source && this.getSessionSnapshot(source.sessionId, -1);
     const created = this.store.createSession({
+      ...(snapshot && params.sideChat
+        ? {
+            sideChat: { ...params.sideChat, forkSeq: snapshot.sessionSeq, context: "limited" },
+            inheritedContext: JSON.stringify({
+              history: snapshot.recentEvents
+                .filter((e) =>
+                  [
+                    "session.user_message",
+                    "session.assistant_message",
+                    "session.tool_call",
+                    "session.tool_call.updated",
+                  ].includes(e.event),
+                )
+                .map(({ event, payload }) => ({ event, payload })),
+              current: snapshot.draftSnapshot?.text,
+              tools: snapshot.draftSnapshot?.toolCalls,
+            }),
+          }
+        : {}),
       projectId: project.projectId,
       harnessId,
       title,
@@ -1098,6 +1163,7 @@ export class SessionManager {
         ...this.wireAdapterCallbacks(session.sessionId),
       });
 
+      if (source?.harnessSessionId === handle.harnessSessionId) throw Error("侧聊无法使用独立会话");
       const updated = this.persistOpenedSessionHandle(
         session.sessionId,
         harnessId,
@@ -1868,6 +1934,7 @@ export class SessionManager {
       );
     }
 
+    this.assertSideAvailable(session);
     const strictSteer = params.deliveryMode === "steer";
     this.assertRuntimeModeSwitchAllowed(session, params.runtimeMode);
     const runtimeMode = params.runtimeMode ?? session.runtimeMode;
@@ -2524,6 +2591,27 @@ export class SessionManager {
     }
   }
 
+  private sideChats(session: CodingSession) {
+    return session.sideChat
+      ? []
+      : this.store
+          .listSessions(session.projectId)
+          .filter((s) => s.sideChat?.parentSessionId === session.sessionId);
+  }
+
+  private assertSideAvailable(session: CodingSession) {
+    const parent = session.sideChat && this.store.getSession(session.sideChat.parentSessionId);
+    if (
+      this.drainingSessions.has(session.sessionId) ||
+      (session.sideChat &&
+        (!parent ||
+          this.drainingSessions.has(parent.sessionId) ||
+          parent.status === "settled" ||
+          parent.status === "archived"))
+    )
+      throw new KotoTransportError(createKotoError("conflict", "会话已完成或正在关闭", false));
+  }
+
   async settleSession(
     params: SessionSettleParams,
     clientActionId?: string,
@@ -2552,6 +2640,13 @@ export class SessionManager {
       );
     }
 
+    const branches = this.sideChats(session);
+    for (const member of [session, ...branches]) this.assertSettleable(member);
+    for (const branch of branches) this.settleIdle(branch);
+    return this.settleIdle(session, clientActionId);
+  }
+
+  private assertSettleable(session: CodingSession) {
     const pendingRequests = this.store.listRuntimeRequests({
       sessionId: session.sessionId,
       status: "pending",
@@ -2600,7 +2695,9 @@ export class SessionManager {
         ),
       );
     }
+  }
 
+  private settleIdle(session: CodingSession, clientActionId?: string) {
     this.clearIdleTimer(session.sessionId);
     const adapter = this.adapters.get(session.harnessId);
     const loaded = adapter?.isSessionLoaded(session.sessionId) === true;
@@ -2660,6 +2757,17 @@ export class SessionManager {
           );
         }
 
+        this.assertSideAvailable(session);
+        for (const side of this.sideChats(session)) {
+          if (side.status === "settled" || side.status === "archived") {
+            const change = this.store.updateSession(
+              side.sessionId,
+              { status: "idle" },
+              { emitMachineEvent: true },
+            );
+            if (change.machineEvent) this.onMachineEvent(change.machineEvent);
+          }
+        }
         let current = session;
         const changed = session.status === "settled" || session.status === "archived";
         if (changed) {
@@ -2804,6 +2912,7 @@ export class SessionManager {
       );
     }
 
+    const branches = this.sideChats(session);
     // Check if the session exclusively owns an active managed Git Worktree
     let exclusiveWorktreeId: string | undefined;
     if (
@@ -2814,7 +2923,10 @@ export class SessionManager {
       const worktree = this.store.getWorktree(session.worktreeId);
       if (worktree !== undefined && worktree.status === "active") {
         const boundSessions = this.store.listSessionsByWorktree(worktree.worktreeId);
-        const otherSessions = boundSessions.filter((s) => s.sessionId !== session.sessionId);
+        const otherSessions = boundSessions.filter(
+          (s) =>
+            s.sessionId !== session.sessionId && s.sideChat?.parentSessionId !== session.sessionId,
+        );
         if (otherSessions.length === 0) {
           exclusiveWorktreeId = worktree.worktreeId;
           // Fast dirty pre-check before aborting a running session or deleting anything
@@ -2825,6 +2937,7 @@ export class SessionManager {
       }
     }
 
+    for (const branch of branches) await this.deleteSession({ sessionId: branch.sessionId });
     // Force-abort any running turn, pending runtime requests, harness subprocess, and bound PTYs
     this.clearIdleTimer(session.sessionId);
 
@@ -3835,12 +3948,19 @@ export class SessionManager {
         const steps = merged && antigravityPlanSteps(merged);
         if (steps) onPlanUpdate({ steps });
       };
+      const inherited =
+        session.sideChat?.context === "limited" &&
+        this.store.countTurnsForSession(session.sessionId) === 1 &&
+        this.store.inheritedContext(session.sessionId);
+      const prompt = inherited
+        ? `以下是主会话的历史记录，仅供参考。请只执行末尾的新请求。\n${inherited}\n\n新请求\n${turn.prompt}`
+        : turn.prompt;
       const promptPromise = adapter.prompt(
         {
           ...runtimeContext,
           sessionId: session.sessionId,
           harnessSessionId: session.harnessSessionId,
-          ...harnessPrompt(turn.prompt, harnessAttachments),
+          ...harnessPrompt(prompt, harnessAttachments),
           previousPlan:
             session.harnessId === "claude"
               ? this.store.getSessionPlan(session.sessionId)?.steps

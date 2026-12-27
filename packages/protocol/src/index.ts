@@ -1028,6 +1028,7 @@ export {
   sessionTurnUpdateResultSchema,
   sessionUpdatedPayloadSchema,
   sessionUserMessagePayloadSchema,
+  sideChatActionId,
   type TimelineMessage,
   TOOL_CALL_STATUSES,
   type ToolCallStatus,

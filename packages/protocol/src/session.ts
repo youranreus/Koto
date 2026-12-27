@@ -163,7 +163,14 @@ export const handoffSourceSummarySchema = z.object({
 });
 export type HandoffSourceSummary = z.infer<typeof handoffSourceSummarySchema>;
 
+export const sideChatOrigin = z.object({ parentSessionId: nonEmptyString, draftId: nonEmptyString });
+export function sideChatActionId({ parentSessionId, draftId }: z.infer<typeof sideChatOrigin>) {
+  return "side:" + JSON.stringify([parentSessionId, draftId]);
+}
+export const sideChatContext=z.enum(["native","limited"])
+export const sideChatSchema=sideChatOrigin.extend({forkSeq:nonNegativeInt,context:sideChatContext})
 export const codingSessionSchema = z.object({
+  sideChat:sideChatSchema.optional(),
   sessionId: nonEmptyString,
   projectId: nonEmptyString,
   machineId: nonEmptyString,
@@ -631,6 +638,7 @@ export type SessionSubscribeAckResult = z.infer<typeof sessionSubscribeAckResult
 // Coding Session RPC Params & Results (write RPCs carry clientActionId on ReqFrame)
 
 export const sessionCreateParamsSchema = z.object({
+  sideChat: sideChatOrigin.optional(),
   projectId: nonEmptyString,
   harnessId: harnessIdSchema.optional(),
   title: nonEmptyString.optional(),

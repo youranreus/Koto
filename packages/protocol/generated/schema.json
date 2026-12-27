@@ -1212,6 +1212,9 @@
           "minimum": 0,
           "type": "integer"
         },
+        "sideChat": {
+          "$ref": "#/$defs/SideChat"
+        },
         "sourceDispatchProposalId": {
           "minLength": 1,
           "type": "string"
@@ -10762,6 +10765,9 @@
         "runtimeMode": {
           "$ref": "#/$defs/RuntimeMode"
         },
+        "sideChat": {
+          "$ref": "#/$defs/SideChatOrigin"
+        },
         "sourceDispatchProposalId": {
           "minLength": 1,
           "type": "string"
@@ -13214,6 +13220,62 @@
         "sessionId",
         "turnId",
         "text"
+      ],
+      "type": "object"
+    },
+    "SideChat": {
+      "$id": "#/$defs/SideChat",
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "$ref": "#/$defs/SideChatContext"
+        },
+        "draftId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "forkSeq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "parentSessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "parentSessionId",
+        "draftId",
+        "forkSeq",
+        "context"
+      ],
+      "type": "object"
+    },
+    "SideChatContext": {
+      "$id": "#/$defs/SideChatContext",
+      "enum": [
+        "native",
+        "limited"
+      ],
+      "type": "string"
+    },
+    "SideChatOrigin": {
+      "$id": "#/$defs/SideChatOrigin",
+      "additionalProperties": false,
+      "properties": {
+        "draftId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "parentSessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "parentSessionId",
+        "draftId"
       ],
       "type": "object"
     },
