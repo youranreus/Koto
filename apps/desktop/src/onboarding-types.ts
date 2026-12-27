@@ -240,6 +240,7 @@ export interface LocalView {
         }[]
       | undefined;
     seq?: number;
+    anchor?: { seq: number; chunk: number };
     status?: "running" | "success" | "failed" | "pending";
     title?: string;
     timestamp?: number;

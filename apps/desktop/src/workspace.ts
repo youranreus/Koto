@@ -323,6 +323,7 @@ export class DesktopWorkspace {
     return this.remote ? this.profile.current.pairing?.scope : undefined;
   }
   private wrap(view: View): View {
+    if (this.sideView && this.sideView.parent !== view.sessionId) this.dropSide();
     let workbench: View["workbench"];
     try {
       workbench = this.layouts.open({ ...view, remote: this.remote }, this.layoutPairing);
@@ -977,6 +978,7 @@ export class DesktopWorkspace {
     | {
         key: string;
         lease: string;
+        parent: string;
         desktop: LocalDesktop;
         release: () => void;
         pending: number;
@@ -1028,7 +1030,7 @@ export class DesktopWorkspace {
       result.release();
       return;
     }
-    this.sideView = { ...result, lease, key, pending: 0, closed: false };
+    this.sideView = { ...result, parent: sessionId, lease, key, pending: 0, closed: false };
     return { ...result.desktop.view(), targetKey: key, sideLease: lease };
   }
   private desktopFor(targetKey: string) {

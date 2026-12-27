@@ -9,7 +9,7 @@ import { toolForHarnessId } from "../design/harness-meta.tsx";
 import { CodingTurnView } from "../design/message-views.tsx";
 import { Choice, RuntimeModeSelect, thinkingLevelName } from "../session-options.tsx";
 import { HoistedRequests } from "./approval-card.tsx";
-import { ChildProvider } from "./children.tsx";
+import { ChildCards, ChildProvider } from "./children.tsx";
 import { useQuestionDrafts } from "./question-card.tsx";
 import { expandSelections, quoteToken, SelectionTools } from "./selection.tsx";
 import { useSkillCatalog } from "./use-skill-catalog.ts";
@@ -291,7 +291,12 @@ function SideBody({
     setPrompt(value);
     void act({ kind: "draft", ...target, prompt: value });
   }
+  const insertion = useRef<((token: string) => void) | null>(null);
   function append(token: string) {
+    if (insertion.current && token.includes("(#selection-")) {
+      insertion.current(token + " ");
+      return;
+    }
     save([draft.current, token].filter(Boolean).join(" ") + " ");
   }
   const appendFromEvent = useEffectEvent(append);
@@ -378,6 +383,7 @@ function SideBody({
           </div>
         )}
         <div className="codingTranscript">
+          {!entries.length && <ChildCards />}
           {entries.map((turn, index) => (
             <CodingTurnView
               key={turn.id}
@@ -439,6 +445,7 @@ function SideBody({
         pendingApproval={null}
         queuedApprovalsBehind={0}
         draftRef={editor}
+        insertReferenceRef={insertion}
         onChangeDraft={(value) => {
           for (const f of files)
             if (

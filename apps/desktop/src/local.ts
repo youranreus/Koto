@@ -394,7 +394,7 @@ export function transcript(
         ...extra,
       });
   }
-  function step(turn: unknown, value: unknown) {
+  function step(turn: unknown, value: unknown, position?: number) {
     if (!value || typeof value !== "object" || typeof turn !== "string") return;
     const { toolCallId, title, status, kind, rawInput, rawOutput } = value as Record<
       string,
@@ -431,6 +431,11 @@ export function transcript(
     rows.set(id, {
       id,
       kind: "step",
+      ...(prev?.anchor
+        ? { anchor: prev.anchor }
+        : position !== undefined
+          ? { anchor: { seq: position, chunk: 0 } }
+          : {}),
       toolCallId,
       toolTitle: title,
       ...(typeof kind === "string" ? { toolKind: kind } : {}),
@@ -455,6 +460,10 @@ export function transcript(
   for (const frame of orderedSessionFrames(events, draft)) {
     timestamp = Date.parse(frame.timestamp);
     const { turnId, text, toolCall } = frame.payload;
+    const anchor = {
+      seq: Number(frame.payload.afterSeq ?? frame.seq),
+      chunk: Number(frame.payload.firstChunk ?? 0),
+    };
     switch (frame.event) {
       case "session.diff.updated": {
         const { files, diffHash, totalAdditions, totalDeletions } = frame.payload;
@@ -513,6 +522,7 @@ export function transcript(
           undefined,
           undefined,
           {
+            anchor,
             body: rawBody,
             ...(rowAttachments.length ? { attachments: rowAttachments } : {}),
           },
@@ -555,7 +565,7 @@ export function transcript(
           frame.seq === 0 ? "running" : undefined,
           undefined,
           computed,
-          attachments.length ? { attachments } : undefined,
+          { anchor, ...(attachments.length ? { attachments } : {}) },
         );
         break;
       }
@@ -667,6 +677,7 @@ export function transcript(
           "思考过程",
           computed,
           {
+            anchor,
             ...(started !== undefined ? { startedAtMs: started } : {}),
             ...(validTs !== undefined ? { completedAtMs: validTs } : {}),
           },
@@ -675,7 +686,7 @@ export function transcript(
       }
       case "session.tool_call":
       case "session.tool_call.updated":
-        step(turnId, frame.draftTool ?? toolCall);
+        step(turnId, frame.draftTool ?? toolCall, frame.seq);
         break;
       case "session.runtime_request.resolved": {
         const request = frame.payload.request;

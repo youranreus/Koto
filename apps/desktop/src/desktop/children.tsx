@@ -79,12 +79,13 @@ function position(list: Summary[], rows: View["rows"]): Child[] {
     let turn = rows[0]?.id;
     let after: string | undefined;
     for (const row of rows) {
+      const seq = row.anchor?.seq ?? row.seq;
       if (
-        row.seq !== undefined
-          ? row.seq > c.afterSeq
-          : (row.startedAtMs ?? row.timestamp ?? 0) > Date.parse(c.startedAt)
+        seq !== undefined &&
+        (seq > c.afterSeq || (seq === c.afterSeq && (row.anchor?.chunk ?? 0) > c.firstChunk))
       )
         break;
+      if (seq === undefined && (row.timestamp ?? 0) > Date.parse(c.startedAt)) continue;
       if (row.kind === "user") {
         turn = row.id;
         after = undefined;
