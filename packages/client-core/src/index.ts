@@ -33,6 +33,7 @@ import {
   sessionStrategyUpdateParamsSchema,
   sessionStrategyUpdateResultSchema,
   sessionTurnUpdateResultSchema,
+  sideChatActionId,
   subscriptionUsageSchema,
   worktreeListResultSchema,
   worktreeRemoveResultSchema,
@@ -173,7 +174,100 @@ function restoreNextFailure(record: LocalRecord) {
   return record;
 }
 
+export function sideChats(sessions: readonly CodingSession[], parentSessionId: string) {
+  return sessions
+    .filter((s) => s.sideChat?.parentSessionId === parentSessionId)
+    .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
+}
+
+type SideView = { client: LocalClient; refs: number; ready: Promise<void> };
+type UpdateListener = Parameters<NonNullable<LocalConnection["onSessionUpdate"]>>[0];
 export class LocalClient {
+  private sideOrigin: LocalCreate["sideChat"];
+  private readonly sideViews = new Map<string, SideView>();
+  private readonly updates = new Set<UpdateListener>();
+
+  // A panel owns a selection and draft, but never the transport or its status subscription.
+  private async attachSide(client: LocalClient) {
+    const origin = client.sideOrigin;
+    if (!origin) throw Error("wrong_session");
+    const parent = this.sessions.find((s) => s.sessionId === origin.parentSessionId);
+    if (!parent || parent.sideChat) throw Error("wrong_session");
+    const connection = this.connection;
+    const restored = client.record;
+    if (
+      restored &&
+      (restored.project.projectId !== parent.projectId ||
+        restored.project.machineId !== parent.machineId ||
+        restored.sideDraftKey !== sideChatActionId(origin) ||
+        (restored.session &&
+          (restored.session.sideChat?.draftId !== origin.draftId ||
+            restored.session.sideChat.parentSessionId !== parent.sessionId)))
+    )
+      throw Error("wrong_session");
+    if (connection?.connected) {
+      await client.connect({
+        ...connection,
+        get connected() {
+          return connection.connected;
+        },
+        close() {},
+        onSessionUpdate: (fn) => {
+          this.updates.add(fn);
+          return () => this.updates.delete(fn);
+        },
+      });
+      await client.requestSessions();
+    } else {
+      client.sessions = structuredClone(this.sessions);
+      client.projects = structuredClone(this.projects);
+      client.directoryIdentity =
+        this.directoryIdentity ??
+        (this.record ? { machineId: parent.machineId, epochId: this.record.epochId } : undefined);
+    }
+    const existing = sideChats(client.sessions, parent.sessionId).find(
+      (s) => s.sideChat?.draftId === origin.draftId,
+    );
+    if (client.record?.pending || client.record?.failed) return;
+    if (existing) {
+      if (client.record?.session?.sessionId !== existing.sessionId)
+        await client.selectSession(existing.sessionId);
+    } else if (!client.record) client.startSession(parent.projectId);
+    else if (client.record.session) throw Error("wrong_session");
+  }
+  async openSideChat(parentSessionId: string, draftId: string, storage?: LocalStorage) {
+    if (this.sideOrigin || !draftId) throw Error("wrong_session");
+    const origin = { parentSessionId, draftId };
+    const key = sideChatActionId(origin);
+    let view = this.sideViews.get(key);
+    if (!view) {
+      const client = new LocalClient({
+        storage: storage ?? { load: () => undefined, save: () => {} },
+      });
+      client.sideOrigin = origin;
+      view = { client, refs: 0, ready: this.attachSide(client) };
+      this.sideViews.set(key, view);
+    }
+    const lease = view;
+    lease.refs++;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      if (--lease.refs === 0) {
+        this.sideViews.delete(key);
+        lease.client.disconnect();
+      }
+    };
+    try {
+      await lease.ready;
+      return { client: lease.client, release };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
   private readonly storage: LocalStorage;
   private readonly now: () => number;
   private readonly listeners = new Set<(snapshot: LocalSnapshot) => void>();
@@ -550,10 +644,25 @@ export class LocalClient {
       this.ready = true;
       this.stopUpdates = connection.onSessionUpdate?.((event, revision) => {
         if (this.connection !== connection) return;
+        for (const fn of this.updates) fn(event, revision);
+        if (event.event === "session.deleted") {
+          const { machineId, sessionId } = event.payload;
+          if (machineId !== connection.machineId || typeof sessionId !== "string") return;
+          this.revisions.set(sessionId, Number.POSITIVE_INFINITY);
+          this.recent.get(sessionId)?.close();
+          this.sessions = this.sessions.filter((s) => s.sessionId !== sessionId);
+          if (this.feed?.session.sessionId === sessionId) {
+            this.clearFeed();
+            this.detail = "failed";
+          }
+          this.publish();
+          return;
+        }
         const parsed = codingSessionSchema.safeParse(event.payload.session);
         if (!parsed.success || parsed.data.machineId !== connection.machineId) return;
         const next = parsed.data;
         const id = next.sessionId;
+        if (this.revisions.get(id) === Number.POSITIVE_INFINITY) return;
         const known = this.sessions.find((s) => s.sessionId === id);
         if (known && (known.projectId !== next.projectId || next.sessionSeq < known.sessionSeq))
           return;
@@ -581,6 +690,13 @@ export class LocalClient {
         this.publish();
       });
       this.terminals.connect(connection);
+      if (this.sideViews.size) {
+        await this.requestSessions();
+        for (const view of this.sideViews.values()) {
+          view.ready = this.attachSide(view.client);
+          void view.ready.catch(() => view.client.disconnect());
+        }
+      }
       this.publish();
       if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId))
         await this.refreshSession();
@@ -590,6 +706,7 @@ export class LocalClient {
     }
   }
   disconnect() {
+    for (const view of this.sideViews.values()) view.client.disconnect();
     for (const parked of this.recent.values()) parked.close();
     const previous = this.connection;
     this.connection = undefined;
@@ -655,6 +772,9 @@ export class LocalClient {
       )
     )
       throw Error("wrong_session_list");
+    for (let i = sessions.length - 1; i >= 0; i--)
+      if (this.revisions.get(sessions[i]?.sessionId ?? "") === Number.POSITIVE_INFINITY)
+        sessions.splice(i, 1);
     for (const [index, row] of sessions.entries()) {
       if ((this.revisions.get(row.sessionId) ?? 0) > machineSeq) {
         const live = this.sessions.find((s) => s.sessionId === row.sessionId);
@@ -1093,6 +1213,13 @@ export class LocalClient {
     this.activateProject(project, epochId);
   }
   private activateProject(project: Project, epochId: string, target?: CodingSession | null) {
+    if (
+      this.sideOrigin &&
+      target &&
+      (target.sideChat?.draftId !== this.sideOrigin.draftId ||
+        target.sideChat?.parentSessionId !== this.sideOrigin.parentSessionId)
+    )
+      throw Error("wrong_session");
     const previous = this.record;
     const inactive = [...(previous?.inactive ?? [])];
     if (previous) {
@@ -1115,6 +1242,7 @@ export class LocalClient {
     this.clearFeed();
     this.persist({
       version: 1,
+      ...(this.sideOrigin ? { sideDraftKey: sideChatActionId(this.sideOrigin) } : {}),
       epochId:
         stored && (stored.pending || stored.session || stored.failed?.sessionId)
           ? stored.epochId
@@ -1338,6 +1466,7 @@ export class LocalClient {
     return { connection, record, session };
   }
   private remember(session: CodingSession) {
+    if (this.revisions.get(session.sessionId) === Number.POSITIVE_INFINITY) return;
     this.directoryGeneration++;
     const index = this.sessions.findIndex((s) => s.sessionId === session.sessionId);
     if (index < 0) this.sessions.push({ ...session });
@@ -1501,7 +1630,7 @@ export class LocalClient {
   async updateStrategy(input: SessionStrategyUpdateParams) {
     const { sessionId, ...patch } = sessionStrategyUpdateParamsSchema.strict().parse(input);
     const { connection, record, session } = this.requireSession(sessionId, true);
-    if (patch.interactionMode === "plan" || !Object.keys(patch).length)
+    if ((patch.interactionMode === "plan" && !session.sideChat) || !Object.keys(patch).length)
       throw Error("wrong_session");
     // Capture the original route and workspace before the first write. Changing
     // the visible session must neither redirect nor cancel queued edits.
@@ -1720,6 +1849,14 @@ export class LocalClient {
         ...(input.model ? { model: input.model } : {}),
         ...(input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {}),
         harnessId: session.harnessId,
+        ...(session.sideChat
+          ? {
+              sideChat: {
+                parentSessionId: session.sideChat.parentSessionId,
+                draftId: session.sideChat.draftId,
+              },
+            }
+          : {}),
         ...(session.worktreeId ? { worktreeId: session.worktreeId } : {}),
       },
       pastedTexts,
@@ -1974,10 +2111,16 @@ export class LocalClient {
       if (!current()) throw new Error("invalid_upload_target");
       input = { ...input, attachmentIds };
     }
+    if (!retry && this.sideOrigin)
+      input = {
+        prompt: input.prompt,
+        ...(input.attachmentIds ? { attachmentIds: input.attachmentIds } : {}),
+        sideChat: this.sideOrigin,
+      };
     const pending = {
       ...(retry ? { sessionId: retry } : {}),
       ...(pastedTexts?.length ? { pastedTexts: [...pastedTexts] } : {}),
-      clientActionId: this.newId(),
+      clientActionId: !retry && input.sideChat ? sideChatActionId(input.sideChat) : this.newId(),
       createdAt: new Date(this.now()).toISOString(),
       input: createFields.parse(input),
       ...(attachments?.length ? { attachments } : {}),

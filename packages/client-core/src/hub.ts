@@ -631,7 +631,9 @@ async function remoteMachine(
         if (
           !connected() ||
           frame.epochId !== hubEpoch ||
-          (frame.event !== "session.updated" && frame.event !== "session.created")
+          (frame.event !== "session.updated" &&
+            frame.event !== "session.created" &&
+            frame.event !== "session.deleted")
         )
           return;
         const seq = frame.payload.machineSeq;

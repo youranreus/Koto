@@ -932,12 +932,16 @@ rl.on("line", (line) => {
       send({ jsonrpc: "2.0", id, result: { config: { mcp_servers } } });
       break;
     }
+    case "thread/fork":
     case "thread/start": {
       if (process.argv.includes("--reject-mcp") && params.config) {
         send({ jsonrpc: "2.0", id, error: { code: -32602, message: "unsupported mcp_servers" } });
         break;
       }
-      const threadId = `fake-codex-thread-${nextThreadNum++}`;
+      const threadId =
+        method === "thread/fork"
+          ? `fork-of-${params.threadId}`
+          : `fake-codex-thread-${nextThreadNum++}`;
       const requestedModel =
         typeof params?.model === "string" && params.model.length > 0 ? params.model : "gpt-6-luna";
       const thread = {

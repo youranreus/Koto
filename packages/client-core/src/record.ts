@@ -15,6 +15,7 @@ import { pastedTextsSchema } from "./pastes.ts";
 
 export const createFields = sessionCreateParamsSchema
   .pick({
+    sideChat: true,
     harnessId: true,
     title: true,
     runtimeMode: true,
@@ -115,6 +116,7 @@ const projectStateSchema = z
 export const localRecordSchema = z
   .strictObject({
     version: z.literal(1),
+    sideDraftKey: z.string().optional(),
     timelineVersion: z.literal(2).optional(),
     epochId: z.string().min(1),
     project: projectSchema,

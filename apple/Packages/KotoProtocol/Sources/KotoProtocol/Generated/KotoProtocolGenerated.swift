@@ -3765,6 +3765,37 @@ public enum KotoSessionOrigin: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoSideChatContext: Codable, Sendable, Equatable {
+    case native
+    case limited
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "native":
+            self = .native
+        case "limited":
+            self = .limited
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .native:
+            try container.encode("native")
+        case .limited:
+            try container.encode("limited")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoToolCallStatus: Codable, Sendable, Equatable {
     case pending
     case inProgress
@@ -4558,6 +4589,7 @@ public struct KotoAuditLogEntry: Codable, Sendable, Equatable {
 }
 
 public struct KotoCodingSession: Codable, Sendable, Equatable {
+    public let sideChat: KotoSideChat?
     public let sessionId: String
     public let projectId: String
     public let machineId: String
@@ -4591,6 +4623,7 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
     public let lastActivityAt: String
 
     public init(
+        sideChat: KotoSideChat? = nil,
         sessionId: String,
         projectId: String,
         machineId: String,
@@ -4623,6 +4656,7 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
         updatedAt: String,
         lastActivityAt: String
     ) {
+        self.sideChat = sideChat
         self.sessionId = sessionId
         self.projectId = projectId
         self.machineId = machineId
@@ -10557,6 +10591,7 @@ public struct KotoSessionContextCompactionPayload: Codable, Sendable, Equatable 
 }
 
 public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
+    public let sideChat: KotoSideChatOrigin?
     public let projectId: String
     public let harnessId: KotoHarnessId?
     public let title: String?
@@ -10576,6 +10611,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
     public let attachmentIds: [String]?
 
     public init(
+        sideChat: KotoSideChatOrigin? = nil,
         projectId: String,
         harnessId: KotoHarnessId? = nil,
         title: String? = nil,
@@ -10594,6 +10630,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
         prompt: String? = nil,
         attachmentIds: [String]? = nil
     ) {
+        self.sideChat = sideChat
         self.projectId = projectId
         self.harnessId = harnessId
         self.title = title
@@ -12269,6 +12306,38 @@ public struct KotoSessionUserMessagePayload: Codable, Sendable, Equatable {
         self.attachments = attachments
         self.steered = steered
         self.clientActionId = clientActionId
+    }
+}
+
+public struct KotoSideChat: Codable, Sendable, Equatable {
+    public let parentSessionId: String
+    public let draftId: String
+    public let forkSeq: Int
+    public let context: KotoSideChatContext
+
+    public init(
+        parentSessionId: String,
+        draftId: String,
+        forkSeq: Int,
+        context: KotoSideChatContext
+    ) {
+        self.parentSessionId = parentSessionId
+        self.draftId = draftId
+        self.forkSeq = forkSeq
+        self.context = context
+    }
+}
+
+public struct KotoSideChatOrigin: Codable, Sendable, Equatable {
+    public let parentSessionId: String
+    public let draftId: String
+
+    public init(
+        parentSessionId: String,
+        draftId: String
+    ) {
+        self.parentSessionId = parentSessionId
+        self.draftId = draftId
     }
 }
 
