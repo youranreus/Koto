@@ -24,6 +24,9 @@ export function migrateSubagents(db: DatabaseSync) {
  CREATE TABLE IF NOT EXISTS subagents (
  session TEXT REFERENCES coding_sessions(session_id) ON DELETE CASCADE,
  thread TEXT, state TEXT NOT NULL, PRIMARY KEY(session,thread));
+ CREATE TABLE IF NOT EXISTS subagent_seen (
+ session TEXT,thread TEXT,identity TEXT,
+ PRIMARY KEY(session,thread,identity), FOREIGN KEY(session,thread) REFERENCES subagents(session,thread) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS subagent_changes (
  session TEXT,thread TEXT,seq INTEGER,change TEXT NOT NULL,
  PRIMARY KEY(session,thread,seq), FOREIGN KEY(session,thread) REFERENCES subagents(session,thread) ON DELETE CASCADE);
@@ -62,6 +65,21 @@ function save(db: DatabaseSync, state: State) {
   ).run(state.summary.sessionId, state.summary.threadId, JSON.stringify(state));
 }
 function change(db: DatabaseSync, state: State, item: SubagentItem, append = false) {
+  // Keep individual changes below a page even when a tool sends its entire
+  // output as one event. Swift decodes each page separately, so never split
+  // the surrogate pair of a non-BMP character.
+  const limit = 16 * 1024;
+  if (item.text.length > limit) {
+    let start = 0;
+    while (start < item.text.length) {
+      let end = Math.min(start + limit, item.text.length);
+      const code = item.text.charCodeAt(end - 1);
+      if (end < item.text.length && code >= 0xd800 && code <= 0xdbff) end--;
+      change(db, state, { ...item, text: item.text.slice(start, end) }, append || start > 0);
+      start = end;
+    }
+    return;
+  }
   db.prepare("INSERT INTO subagent_changes VALUES(?,?,?,?)").run(
     state.summary.sessionId,
     state.summary.threadId,
@@ -84,9 +102,11 @@ export function projectChild(
   if (native.type === "collabAgentToolCall" && Array.isArray(native.receiverThreadIds)) {
     for (const receiver of native.receiverThreadIds) {
       if (typeof receiver !== "string" || !receiver || receiver === p.threadId) continue;
-      projectChild(db, anchor, receiver, str(p.threadId) ?? parent, {
+      const launch =
+        native.tool === undefined || native.tool === "spawnAgent" || native.tool === "spawn_agent";
+      projectChild(db, anchor, receiver, launch ? (str(p.threadId) ?? parent) : receiver, {
         type: "delegate",
-        prompt: native.prompt,
+        prompt: launch ? native.prompt : undefined,
         ...object(object(native.agentsStates)[receiver]),
       });
     }
@@ -98,16 +118,46 @@ export function projectChild(
     partial: false,
     cursor: 0,
   };
-  if (!existing) {
+  if (!existing) save(db, state);
+  // The first delta can precede the spawn notification. Accept the first real
+  // parent, but never infer a different parent from later monitor/wait calls.
+  if (!state.summary.parentThreadId && threadId !== parent) {
     const owner = stateFor(db, sessionId, parent);
-    if (owner && threadId !== parent) {
+    let ancestor = owner;
+    while (ancestor && ancestor.summary.threadId !== threadId && ancestor.summary.parentThreadId) {
+      ancestor = stateFor(db, sessionId, ancestor.summary.parentThreadId);
+    }
+    if (owner && ancestor?.summary.threadId !== threadId) {
       state.summary.parentThreadId = parent;
-      change(db, owner, { id: "child:" + threadId, threadId, kind: "child", text: "" });
+      change(db, owner, { id: `child:${threadId}`, threadId, kind: "child", text: "" });
       save(db, owner);
     }
-    save(db, state);
   }
-  normalize(e, state, (item, append) => change(db, state, item, append), anchor.startedAt);
+  // Replacements are authoritative. Native event IDs, where available, are
+  // distinct from text (a model can legitimately repeat the same token).
+  function seen(identity: string) {
+    return !db
+      .prepare("INSERT OR IGNORE INTO subagent_seen VALUES(?,?,?)")
+      .run(sessionId, threadId, identity).changes;
+  }
+  if (typeof e.uuid === "string" && seen(`uuid:${e.uuid}`)) return;
+  normalize(
+    e,
+    state,
+    (item, append) => {
+      const key = `final:${item.id}`;
+      if (
+        append &&
+        db
+          .prepare("SELECT 1 FROM subagent_seen WHERE session=? AND thread=? AND identity=?")
+          .get(sessionId, threadId, key)
+      )
+        return;
+      if (e.method === "item/completed" || e.type === "assistant") seen(key);
+      change(db, state, item, append);
+    },
+    anchor.startedAt,
+  );
   save(db, state);
 }
 
@@ -122,16 +172,22 @@ function normalize(
     turn = object(p.turn);
   const summary = state.summary;
   const itemId = str(p.itemId) ?? str(native.id) ?? String(state.cursor + 1);
-  const status = str(turn.status) ?? (e.sessionUpdate ? undefined : str(e.status));
-  if (status === "failed" || status === "errored") summary.status = "failed";
-  else if (status === "interrupted" || status === "cancelled" || status === "stopped")
+  const status = str(turn.status) ?? (e.sessionUpdate ? undefined : str(e.status)) ?? str(e.type);
+  if (status === "failed" || status === "errored" || status === "error") summary.status = "failed";
+  else if (
+    status === "interrupted" ||
+    status === "cancelled" ||
+    status === "stopped" ||
+    status === "shutdown" ||
+    status === "shutdownRequested"
+  )
     summary.status = "interrupted";
   else if (status === "completed") summary.status = "completed";
   else if (!summary.endedAt) summary.status = "running";
   if (summary.status !== "running") summary.endedAt ??= at;
   if (e.method === "turn/completed") {
     const error = str(object(turn.error).message);
-    if (error) emit({ id: "error:" + itemId, kind: "error", text: error });
+    if (error) emit({ id: `error:${itemId}`, kind: "error", text: error });
     return;
   }
   if (e.type === "delegate") {
@@ -145,7 +201,7 @@ function normalize(
     return;
   }
   if (e.method === "turn/diff/updated" && typeof p.diff === "string") {
-    emit({ id: "diff:" + String(p.turnId ?? ""), kind: "diff", text: p.diff });
+    emit({ id: `diff:${String(p.turnId ?? "")}`, kind: "diff", text: p.diff });
     return;
   }
   if (typeof p.delta === "string") {
@@ -155,23 +211,23 @@ function normalize(
         : String(e.method).includes("reasoning")
           ? "thinking"
           : "tool";
-    emit({ id: kind + ":" + itemId, kind, text: p.delta }, true);
+    emit({ id: `${kind}:${itemId}`, kind, text: p.delta }, true);
     return;
   }
   if (typeof native.type === "string") {
     if (native.type === "agentMessage") {
       if (typeof native.text === "string")
-        emit({ id: "text:" + itemId, kind: "text", text: native.text });
+        emit({ id: `text:${itemId}`, kind: "text", text: native.text });
     } else if (native.type === "reasoning") {
       const parts = [native.summary, native.content]
         .flat()
         .filter((v) => typeof v === "string" && v.length);
       if (parts.length)
-        emit({ id: "thinking:" + itemId, kind: "thinking", text: parts.join("\n") });
+        emit({ id: `thinking:${itemId}`, kind: "thinking", text: parts.join("\n") });
     } else if (native.type !== "userMessage") {
       const kind = native.type === "fileChange" ? "diff" : "tool";
       emit({
-        id: kind + ":" + itemId,
+        id: `${kind}:${itemId}`,
         kind,
         title: str(native.command) || str(native.tool) || native.type,
         text: format(native),
@@ -221,7 +277,7 @@ function normalize(
     if (text)
       emit(
         {
-          id: "block:" + state.messageId + ":" + String(stream.index),
+          id: `block:${state.messageId}:${String(stream.index)}`,
           kind: delta.thinking ? "thinking" : "text",
           text,
         },
@@ -230,7 +286,7 @@ function normalize(
     const block = object(stream.content_block);
     if (block.type === "tool_use" && block.name !== "Agent" && block.name !== "Task")
       emit({
-        id: "tool:" + String(block.id),
+        id: `tool:${String(block.id)}`,
         kind: "tool",
         title: str(block.name) || "工具",
         text: format(block.input),
@@ -240,19 +296,19 @@ function normalize(
   if (Array.isArray(message.content)) {
     for (const [index, raw] of message.content.entries()) {
       const block = object(raw);
-      const id = "block:" + String(message.id ?? state.messageId) + ":" + index;
+      const id = `block:${String(message.id ?? state.messageId)}:${index}`;
       if (block.type === "text" || block.type === "thinking")
         emit({ id, kind: block.type, text: format(block.text ?? block.thinking) });
       else if (block.type === "tool_use" && block.name !== "Agent" && block.name !== "Task")
         emit({
-          id: "tool:" + String(block.id),
+          id: `tool:${String(block.id)}`,
           kind: "tool",
           title: str(block.name) || "工具",
           text: format(block.input),
         });
       else if (block.type === "tool_result")
         emit({
-          id: "result:" + String(block.tool_use_id),
+          id: `result:${String(block.tool_use_id)}`,
           kind: "tool",
           title: "工具结果",
           text: format(block.content),
@@ -274,7 +330,7 @@ function normalize(
     if (text)
       emit(
         {
-          id: kind + ":" + String(e.messageId ?? object(e._meta).messageId ?? state.messageId ?? 0),
+          id: `${kind}:${String(e.messageId ?? object(e._meta).messageId ?? state.messageId ?? 0)}`,
           kind,
           text,
         },
@@ -285,13 +341,14 @@ function normalize(
   if (e.toolCall || e.toolCallId) {
     state.messageId = String(state.cursor + 1);
     emit({
-      id: "tool:" + String(e.callId ?? e.toolCallId),
+      id: `tool:${String(e.callId ?? e.toolCallId)}`,
       kind: e.kind === "edit" ? "diff" : "tool",
       title: str(e.title) || str(tool.type) || "工具",
       text: format(e.toolCall ?? e),
     });
     return;
   }
+  if (typeof e.text === "string") emit({ id: str(e.id) || itemId, kind: "text", text: e.text });
   state.partial = true;
 }
 

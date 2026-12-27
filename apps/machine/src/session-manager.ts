@@ -3200,7 +3200,13 @@ export class SessionManager {
       }
     }
 
-    const title = req.title ?? req.toolCall?.title ?? "Approval Required";
+    const origin =
+      req.childThreadId ??
+      (req.harnessSessionId !== session.harnessSessionId ? req.harnessSessionId : undefined);
+    const child = origin ? this.store.childTitle(sessionId, origin) : undefined;
+    const label = child && child !== "子会话" ? child : origin?.slice(-8);
+    const source = req.childThreadId || child ? `子会话（${label}）· ` : "";
+    const title = source + (req.title ?? req.toolCall?.title ?? "Approval Required");
     const requestId = req.asyncSourceId
       ? `async:${createHash("sha256")
           .update(JSON.stringify([sessionId, req.asyncSourceId]))
@@ -3474,6 +3480,16 @@ export class SessionManager {
       payload as unknown as JsonObject,
     );
     this.onSessionEvent(sessionId, ev);
+  }
+
+  // Adapters may retain this callback after the prompt. Avoid keeping the
+  // associated draft, attachments and entire turn closure alive.
+  private childSink(sessionId: string, turnId: string) {
+    return (threadId: string, parent: string, event: unknown) => {
+      const active = this.activeDrafts.get(sessionId);
+      const chunk = active?.turnId === turnId ? active.chunkIndex + 1 : 0;
+      this.store.appendChildEvent(sessionId, turnId, threadId, parent, event, chunk);
+    };
   }
 
   private queueMessage(
@@ -4011,15 +4027,7 @@ export class SessionManager {
         },
         {
           // Background tasks may keep reporting after their launching turn ends.
-          onChildEvent: (id, parent, event) =>
-            this.store.appendChildEvent(
-              session.sessionId,
-              turn.turnId,
-              id,
-              parent,
-              event,
-              draft.chunkIndex + 1,
-            ),
+          onChildEvent: this.childSink(session.sessionId, turn.turnId),
           onTextDelta: (delta, target) => this.queueMessage(draft, "text", delta, target),
           onThinkingDelta: (delta, target) => this.queueMessage(draft, "thinking", delta, target),
           onToolCall: (tool) => onTool(tool, false),

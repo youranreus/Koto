@@ -6,9 +6,11 @@ import KotoProtocol
 extension KotoIOSModel {
     // MARK: - Multi-Machine Sessions List Presentation
 
+    var mainSessions: [KotoCodingSession] { store.sessions.filter { $0.sideChat == nil } }
+
     var sessionsListPresentation: KotoIOSSessionsListPresentation {
         KotoIOSSessionsListPresentation.build(
-            sessions: store.sessions,
+            sessions: mainSessions,
             machines: store.machines,
             projectsById: store.projectsById,
             sessionDetailsById: store.sessionDetailsById,
@@ -299,6 +301,11 @@ extension KotoIOSModel {
     }
 
     func openCodingSession(_ sessionId: String, refreshDirectoryIfMissing: Bool = false, inPlace: Bool = false) {
+        if let parent = store.sessionsById[sessionId]?.sideChat?.parentSessionId {
+            guard store.sessionsById[parent]?.sideChat == nil, parent != sessionId else { return }
+            openCodingSession(parent, refreshDirectoryIfMissing: true, inPlace: inPlace)
+            return
+        }
         let previousId = activeCodingSessionId
         activeCodingSessionId = sessionId
         if !inPlace { codingPath = [sessionId] }
@@ -329,6 +336,10 @@ extension KotoIOSModel {
                 guard !Task.isCancelled, self.activeCodingSessionId == sessionId else { return }
             }
 
+            if let parent = self.store.sessionsById[sessionId]?.sideChat?.parentSessionId {
+                self.openCodingSession(parent)
+                return
+            }
             do {
                 try await self.store.openSession(sessionId)
             } catch {

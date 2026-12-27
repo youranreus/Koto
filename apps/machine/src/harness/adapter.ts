@@ -75,6 +75,7 @@ export interface HarnessPermissionOption {
  * request from a Harness.
  */
 export interface HarnessPermissionRequest {
+  readonly childThreadId?: string;
   readonly harnessSessionId: string;
   readonly kind?: RuntimeRequestKind;
   readonly title?: string;
