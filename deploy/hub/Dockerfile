@@ -26,6 +26,7 @@ COPY packages/diff-web/package.json ./packages/diff-web/
 COPY apps/desktop/package.json ./apps/desktop/
 COPY apps/hub/package.json apps/hub/tsconfig.json ./apps/hub/
 COPY apps/machine/package.json ./apps/machine/
+COPY apps/website/package.json ./apps/website/
 
 RUN pnpm install --frozen-lockfile --prod --filter @koto/hub...
 

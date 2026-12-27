@@ -54,6 +54,7 @@ import {
   terminalData,
 } from "../src/terminal-access.ts";
 import { TerminalOutput } from "../src/terminal-output.ts";
+import { updateChannel } from "../src/update-feed.ts";
 import { DesktopWorkspace } from "../src/workspace.ts";
 import {
   type ElectronDiagnosticsReport,
@@ -673,6 +674,11 @@ function registerIpc() {
     };
   });
 
+  // The shared preload subscribes in dev, where no packaged updater runs.
+  ipcMain.handle(updateChannel, (event) => {
+    assertTrusted(event);
+    return null;
+  });
   ipcMain.handle(copyChannel, async (event, ...args: unknown[]) => {
     assertTrusted(event);
     if (!canAcceptAction()) throw new StatusDenied("拒绝访问");

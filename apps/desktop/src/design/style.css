@@ -4143,10 +4143,7 @@ body {
 /* Keep the overlapping fill and stroke opaque. */
 .composerModelTrigger > svg[data-variant="fill"] {
   --koto-icon-stroke: 1.5;
-  color: #2e3036;
-}
-:root[data-theme="dark"] .composerModelTrigger > svg[data-variant="fill"] {
-  color: var(--koto-text-primary);
+  color: var(--koto-icon-fast-mode);
 }
 .composerModelTrigger:hover,
 .composerModelTrigger[aria-expanded="true"] {

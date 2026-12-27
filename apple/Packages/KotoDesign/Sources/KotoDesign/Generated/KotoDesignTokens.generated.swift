@@ -283,6 +283,10 @@ public enum KotoGeneratedTokens: Sendable {
     }
 
     public enum Icons: Sendable {
+        public static let fastMode = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0x2E3036, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0xF5F5F5, alpha: 1.0)
+        )
         public static let primary = KotoTokenAdaptiveColor(
             light: KotoTokenRGBA(rgb: 0x1C1C1C, alpha: 0.9216),
             dark: KotoTokenRGBA(rgb: 0xF5F5F5, alpha: 0.902)

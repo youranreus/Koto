@@ -132,6 +132,7 @@
   --koto-text-quaternary: #1C1C1C66;
   --koto-text-on-primary: #FFFFFF;
   --koto-text-inverted: #FCFCFC;
+  --koto-icon-fast-mode: #2E3036;
   --koto-icon-primary: #1C1C1CEB;
   --koto-icon-secondary: #1C1C1CA8;
   --koto-icon-tertiary: #1C1C1C85;
@@ -287,6 +288,7 @@
   --koto-text-quaternary: #F5F5F561;
   --koto-text-on-primary: #F5F5F5;
   --koto-text-inverted: #121212;
+  --koto-icon-fast-mode: #F5F5F5;
   --koto-icon-primary: #F5F5F5E6;
   --koto-icon-secondary: #F5F5F5A3;
   --koto-icon-tertiary: #F5F5F580;
