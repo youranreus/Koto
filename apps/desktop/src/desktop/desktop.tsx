@@ -7,7 +7,7 @@ import { initialTheme } from "../theme-preference.ts";
 import { CopyNotice } from "../use-copy-feedback.ts";
 import { ChildProvider } from "./children.tsx";
 import { expandSelections, SelectionTools } from "./selection.tsx";
-import { activeSides, SidePanel, useSideChat } from "./side-chat.tsx";
+import { activeSides, SidePanel, SidePicker, sideHistory, useSideChat } from "./side-chat.tsx";
 import { SoftwareSettings, UpdateProvider } from "./software-update.tsx";
 import { useSkillCatalog } from "./use-skill-catalog.ts";
 import "../design/style.css";
@@ -36,6 +36,7 @@ import {
   useEffect,
   useEffectEvent,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -149,6 +150,7 @@ import {
   setWorkbenchMaximized,
   setWorkbenchOpen,
   setWorkbenchWidth,
+  sideDraftId,
   syncTerminalsIntoLayout,
   terminalTabId,
   togglePinLiveTab,
@@ -2796,16 +2798,17 @@ function ConnectedWindow({
     ? (transientByScope[workbenchScope] ?? createEmptyTransient())
     : createEmptyTransient();
 
+  const sides = useMemo(() => sideHistory(view), [view]);
   const resolvedTabs = useMemo(
-    () => resolveLiveWorkbenchTabs(effectiveLayout, view.terminals, currentTransient),
-    [effectiveLayout, view.terminals, currentTransient],
+    () => resolveLiveWorkbenchTabs(effectiveLayout, view.terminals, currentTransient, sides),
+    [effectiveLayout, view.terminals, currentTransient, sides],
   );
   const side = useSideChat(
     view,
-    !!workbenchTarget &&
-      activeSurface === "coding" &&
-      effectiveLayout.right.mode !== "collapsed" &&
-      resolvedTabs.activeTabId === "side-chat",
+    sides,
+    workbenchTarget && activeSurface === "coding" && effectiveLayout.right.mode !== "collapsed"
+      ? sideDraftId(resolvedTabs.activeTabId)
+      : undefined,
   );
 
   const persistLayout = useCallback(
@@ -2869,6 +2872,29 @@ function ConnectedWindow({
     },
     [workbenchScope, workbenchTarget, bridge, persistLayout],
   );
+
+  // Deletion may finish after a tab move, a new selection or a session change.
+  const latestWorkbench = useRef({
+    workbenchScope,
+    effectiveLayout,
+    currentTransient,
+    applyTransition,
+  });
+  useLayoutEffect(() => {
+    latestWorkbench.current = {
+      workbenchScope,
+      effectiveLayout,
+      currentTransient,
+      applyTransition,
+    };
+  });
+  function closeDeletedSide(id: string) {
+    const latest = latestWorkbench.current;
+    if (workbenchScope !== latest.workbenchScope) return;
+    latest.applyTransition(
+      closeLiveTab(latest.effectiveLayout, latest.currentTransient, `side-chat:${id}`),
+    );
+  }
 
   // Auto-open workbench and focus a brand-new PTY tab when created in the current session
   useEffect(() => {
@@ -3757,9 +3783,10 @@ function ConnectedWindow({
                   {
                     label: side.current ? "添加到侧聊" : "发起侧聊",
                     insert: (token: string) => {
-                      side.add(token);
+                      const draftId = side.current?.draftId ?? crypto.randomUUID();
+                      side.add(draftId, token);
                       if (!side.current)
-                        applyTransition(openSideChat(effectiveLayout, currentTransient));
+                        applyTransition(openSideChat(effectiveLayout, currentTransient, draftId));
                     },
                   },
                 ]
@@ -4080,7 +4107,18 @@ function ConnectedWindow({
                         ReceiptBanner={PendingReceiptBanner}
                         attachmentToken={formatInlineAttachmentToken}
                       />
-                    ) : null
+                    ) : (
+                      <SidePicker
+                        key={sessionId}
+                        side={side}
+                        parent={view}
+                        run={run}
+                        open={(id) =>
+                          applyTransition(openSideChat(effectiveLayout, currentTransient, id))
+                        }
+                        onDeleted={closeDeletedSide}
+                      />
+                    )
                   }
                   onOpenDiff={openLiveDiff}
                   onOpenHtmlPreview={openLiveHtml}

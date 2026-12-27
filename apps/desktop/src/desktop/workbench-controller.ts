@@ -34,6 +34,7 @@ export interface ResolvedLiveTab {
   id: string;
   kind: "files" | "file" | "diff" | "side-chat" | "terminal" | "html";
   title: string;
+  sideStatus?: string;
   pinned: boolean;
   preview: boolean;
   path?: string;
@@ -252,6 +253,7 @@ export function resolveLiveWorkbenchTabs(
   layout: WorkspaceLayout,
   terminals: TerminalLayout | undefined,
   transient: LiveWorkbenchTransient,
+  sides: readonly { draftId: string; title: string; badge: string }[] = [],
 ): {
   tabs: ResolvedLiveTab[];
   activeTabId: string | null;
@@ -274,6 +276,17 @@ export function resolveLiveWorkbenchTabs(
     } else if (id === "side-chat") {
       seen.add(id);
       tabs.push({ id, kind: "side-chat", title: "侧聊", pinned: true, preview: false });
+    } else if (id.startsWith("side-chat:")) {
+      seen.add(id);
+      const side = sides.find((row) => row.draftId === sideDraftId(id));
+      tabs.push({
+        id,
+        kind: "side-chat",
+        title: side?.title || "新侧聊",
+        sideStatus: side?.badge ?? "",
+        pinned: true,
+        preview: false,
+      });
     } else if (id.startsWith("file:")) {
       const fileTab = fileById.get(id);
       const loc = fileTab?.history[fileTab.index];
@@ -372,14 +385,29 @@ export function openDiffReview(layout: WorkspaceLayout, transient: LiveWorkbench
   return openTool(layout, transient, "diff");
 }
 
-export function openSideChat(layout: WorkspaceLayout, transient: LiveWorkbenchTransient) {
-  return openTool(layout, transient, "side-chat");
+export function sideDraftId(id: string | null) {
+  return id?.startsWith("side-chat:") ? id.slice("side-chat:".length) : undefined;
+}
+
+export function openSideChat(
+  layout: WorkspaceLayout,
+  transient: LiveWorkbenchTransient,
+  draftId?: string,
+) {
+  if (!draftId) return openTool(layout, transient, "side-chat");
+  const id = `side-chat:${draftId}` as const;
+  if (layout.selected !== "side-chat" || transient.ephemeralSelectedId)
+    return openTool(layout, transient, id);
+  const pinned = layout.pinned.includes(id)
+    ? layout.pinned.filter((key) => key !== "side-chat")
+    : layout.pinned.map((key) => (key === "side-chat" ? id : key));
+  return openTool({ ...layout, pinned }, transient, id);
 }
 
 function openTool(
   layout: WorkspaceLayout,
   transient: LiveWorkbenchTransient,
-  id: "files" | "diff" | "side-chat",
+  id: string,
 ): WorkbenchTransition {
   const opened = ensureRightOpen(layout);
   const pinned = opened.pinned.includes(id) ? opened.pinned : [...opened.pinned, id];

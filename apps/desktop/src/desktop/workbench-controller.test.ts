@@ -37,7 +37,34 @@ function makeTerminals(
 }
 
 describe("workbench-controller (Seam 1)", () => {
-  it("selects one persistent side chat tab over a temporary file preview", () => {
+  it("keeps side chats separate across restore, title changes and repeated history selection", () => {
+    const transient = createEmptyTransient();
+    const picker = openSideChat(defaultLayout(), transient);
+    const a = openSideChat(picker.layout, transient, "a");
+    const files = openBlankFiles(a.layout, transient);
+    const b = openSideChat(openSideChat(files.layout, transient).layout, transient, "b");
+    const again = openSideChat(openSideChat(b.layout, transient).layout, transient, "a");
+    const saved = parseLayout(structuredClone(again.layout));
+    expect(saved.pinned).toEqual(["side-chat:a", "files", "side-chat:b"]);
+    expect(saved.selected).toBe("side-chat:a");
+    const resolved = resolveLiveWorkbenchTabs(saved, undefined, transient, [
+      { draftId: "a", title: "方案一", badge: "运行中" },
+    ]);
+    expect(resolved.tabs.map((t) => t.title)).toEqual(["方案一", "文件", "新侧聊"]);
+    expect(resolved.tabs[0]?.sideStatus).toBe("运行中");
+    expect(resolved.tabs[2]?.sideStatus).toBe("");
+    const renamed = resolveLiveWorkbenchTabs(saved, undefined, transient, [
+      { draftId: "a", title: "已更新", badge: "" },
+      { draftId: "b", title: "方案二", badge: "待处理" },
+    ]);
+    expect(renamed.tabs.map((t) => t.title)).toEqual(["已更新", "文件", "方案二"]);
+    expect(closeLiveTab(saved, transient, "side-chat:a").layout.pinned).toEqual([
+      "files",
+      "side-chat:b",
+    ]);
+  });
+
+  it("opens the side chat picker over a temporary file preview", () => {
     const preview = openFileLocation(defaultLayout(), createEmptyTransient(), {
       path: "src/a.ts",
       line: 1,

@@ -27,49 +27,39 @@ export function activeSides(view: View, id: string, machineId = view.machineId) 
   );
 }
 
-export function useSideChat(view: View, visible: boolean) {
-  const scope = JSON.stringify([view.machineId, view.sessionId]);
-  const last = "koto.side." + scope;
-  const [opened, set] = useState<{ scope: string; draftId: string; tokens: string[] }>();
-  const current = visible && opened?.scope === scope ? opened : undefined;
-  const history = (view.directory?.sides ?? []).filter(
-    (row) => row.machineId === view.machineId && row.parentSessionId === view.sessionId,
-  );
-  function show(draftId: string, tokens: string[] = []) {
-    localStorage.setItem(last, draftId);
-    set({ scope, draftId, tokens });
-  }
+export function sideHistory(view: View) {
+  return (view.directory?.sides ?? [])
+    .filter((row) => row.machineId === view.machineId && row.parentSessionId === view.sessionId)
+    .map((row) => ({ ...row, badge: row.pending ? "待处理" : running(row) ? "运行中" : "" }));
+}
 
+export function useSideChat(view: View, history: ReturnType<typeof sideHistory>, draftId?: string) {
+  const scope = JSON.stringify([view.machineId, view.sessionId]);
+  const [queued, setQueued] = useState<Map<string, string[]>>(() => new Map());
+  const key = JSON.stringify([scope, draftId]);
+  const tokens = queued.get(key);
   const pending = history.filter((row) => row.pending);
   const busy = history.filter(running);
-  const attention = pending.length
-    ? `${pending.length} 条待处理`
-    : busy.length
-      ? `${busy.length} 条运行中`
-      : "";
-  const preferred = pending[0]?.draftId ?? history[0]?.draftId;
-  useLayoutEffect(() => {
-    if (!visible || opened?.scope === scope) return;
-    const draftId = localStorage.getItem(last) ?? preferred ?? crypto.randomUUID();
-    localStorage.setItem(last, draftId);
-    set({ scope, draftId, tokens: [] });
-  }, [visible, opened?.scope, scope, last, preferred]);
-  function add(token: string) {
-    if (current)
-      set((prev) =>
-        prev && prev.scope === scope && prev.draftId === current.draftId
-          ? { ...prev, tokens: [...prev.tokens, token] }
-          : prev,
-      );
-    else show(crypto.randomUUID(), [token]);
-  }
   return {
-    current,
+    current: draftId ? { draftId, tokens: tokens ?? [] } : undefined,
     history,
-    attention,
-    show,
-    add,
-    consume: () => set((prev) => (prev === opened ? { ...opened!, tokens: [] } : prev)),
+    attention: pending.length
+      ? `${pending.length} 条待处理`
+      : busy.length
+        ? `${busy.length} 条运行中`
+        : "",
+    add(id: string, token: string) {
+      const target = JSON.stringify([scope, id]);
+      setQueued((prev) => new Map(prev).set(target, [...(prev.get(target) ?? []), token]));
+    },
+    consume() {
+      setQueued((prev) => {
+        if (!tokens || prev.get(key) !== tokens) return prev;
+        const next = new Map(prev);
+        next.delete(key);
+        return next;
+      });
+    },
   };
 }
 
@@ -89,17 +79,118 @@ type Props = {
   }>;
   attachmentToken: (id: string, name: string) => string;
 };
-export function SidePanel(props: Props) {
-  const { side, parent, bridge, run } = props;
-  const [history, setHistory] = useState(false);
+export function SidePicker({
+  side,
+  parent,
+  run,
+  open,
+  onDeleted,
+}: Pick<Props, "side" | "parent" | "run"> & {
+  open: (draftId: string) => void;
+  onDeleted: (draftId: string) => void;
+}) {
   const [rename, setRename] = useState<string>();
   const [remove, setRemove] = useState<string>();
+  const { targetKey, projectId } = parent;
+  return (
+    <section className="sideHistory" aria-label="侧聊历史">
+      <button className="sideNew" type="button" onClick={() => open(crypto.randomUUID())}>
+        新建侧聊
+      </button>
+      <h3>历史侧聊</h3>
+      {projectId && (
+        <>
+          {!side.history.length && "还没有侧聊记录"}
+          {side.history.map((r) => (
+            <div key={r.sessionId}>
+              {rename === r.sessionId ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const title = String(new FormData(e.currentTarget).get("title")).trim();
+                    if (title)
+                      void run({
+                        kind: "renameSession",
+                        sessionId: r.sessionId,
+                        projectId,
+                        title,
+                      }).then((ok) => {
+                        if (ok) setRename(undefined);
+                      });
+                  }}
+                >
+                  <input aria-label="侧聊名称" name="title" defaultValue={r.title} />
+                  <button type="submit">保存</button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    open(r.draftId);
+                  }}
+                >
+                  {r.title} ·{" "}
+                  {r.pending
+                    ? "待处理"
+                    : running(r)
+                      ? "运行中"
+                      : r.status === "failed"
+                        ? "失败"
+                        : r.status === "interrupted"
+                          ? "已中断"
+                          : "已结束"}
+                </button>
+              )}
+              {remove === r.sessionId ? (
+                <>
+                  <button type="button" onClick={() => setRemove(undefined)}>
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    data-delete-session={r.sessionId}
+                    data-target-key={targetKey}
+                    data-project-id={projectId}
+                    onClick={() =>
+                      void run({
+                        kind: "deleteSession",
+                        projectId,
+                        sessionId: r.sessionId,
+                        confirmed: true,
+                      }).then((ok) => {
+                        if (ok) onDeleted(r.draftId);
+                      })
+                    }
+                  >
+                    确认删除
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button type="button" onClick={() => setRename(r.sessionId)}>
+                    重命名
+                  </button>
+                  <button type="button" onClick={() => setRemove(r.sessionId)}>
+                    删除
+                  </button>
+                </>
+              )}
+            </div>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function SidePanel(props: Props) {
+  const { side, parent, bridge } = props;
   const [retry, refresh] = useState(0);
   const [view, update] = useState<View>();
   const [failed, fail] = useState(false);
   const draftId = side.current!.draftId;
   const row = side.history.find((r) => r.draftId === draftId);
-  const { sessionId, targetKey, projectId } = parent;
+  const { sessionId, targetKey } = parent;
   const recoveryKey = "koto.side.unsaved." + JSON.stringify([parent.machineId, sessionId, draftId]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: retry opens a fresh subscription.
   useEffect(() => {
@@ -138,97 +229,6 @@ export function SidePanel(props: Props) {
   }, [targetKey, sessionId, draftId, bridge, retry]);
   return (
     <section className="sideChat" data-side-chat="" aria-label="侧聊">
-      <header className="sideBarControls">
-        <strong>{row?.title ?? "侧聊"}</strong>
-        <button type="button" onClick={() => side.show(crypto.randomUUID())}>
-          新建
-        </button>
-        <button type="button" aria-expanded={history} onClick={() => setHistory(!history)}>
-          历史
-        </button>
-      </header>
-      {history && projectId && (
-        <div className="sideHistory">
-          {!side.history.length && "还没有侧聊记录"}
-          {side.history.map((r) => (
-            <div key={r.sessionId}>
-              {rename === r.sessionId ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const title = String(new FormData(e.currentTarget).get("title")).trim();
-                    if (title)
-                      void run({
-                        kind: "renameSession",
-                        sessionId: r.sessionId,
-                        projectId,
-                        title,
-                      }).then((ok) => {
-                        if (ok) setRename(undefined);
-                      });
-                  }}
-                >
-                  <input aria-label="侧聊名称" name="title" defaultValue={r.title} />
-                  <button type="submit">保存</button>
-                </form>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setHistory(false);
-                    side.show(r.draftId);
-                  }}
-                >
-                  {r.title} ·{" "}
-                  {r.pending
-                    ? "待处理"
-                    : running(r)
-                      ? "运行中"
-                      : r.status === "failed"
-                        ? "失败"
-                        : r.status === "interrupted"
-                          ? "已中断"
-                          : "已结束"}
-                </button>
-              )}
-              {remove === r.sessionId ? (
-                <>
-                  <button type="button" onClick={() => setRemove(undefined)}>
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    data-delete-session={r.sessionId}
-                    data-target-key={targetKey}
-                    data-project-id={projectId}
-                    onClick={() =>
-                      void run({
-                        kind: "deleteSession",
-                        projectId,
-                        sessionId: r.sessionId,
-                        confirmed: true,
-                      }).then((ok) => {
-                        if (ok && draftId === r.draftId) side.show(crypto.randomUUID());
-                      })
-                    }
-                  >
-                    确认删除
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button type="button" onClick={() => setRename(r.sessionId)}>
-                    重命名
-                  </button>
-                  <button type="button" onClick={() => setRemove(r.sessionId)}>
-                    删除
-                  </button>
-                </>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
       {row?.limited && (
         <div className="sideHint">只继承了主会话中可用的记录，部分上下文可能缺失。</div>
       )}

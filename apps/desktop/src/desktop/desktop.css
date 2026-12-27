@@ -3862,7 +3862,6 @@
   border-radius: var(--koto-radius-lg);
 }
 .selectionTools button,
-.sideBarControls button,
 .childCard,
 .childHeader button,
 .sideHistory button {
@@ -3875,15 +3874,13 @@
   font-size: var(--koto-font-size-sm);
 }
 .selectionTools button:hover,
-.sideBarControls button:hover,
 .childCard:hover,
 .childHeader button:hover,
 .sideHistory button:hover {
   background: var(--koto-fill-hover);
 }
 .childCard,
-.childHeader,
-.sideBarControls {
+.childHeader {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3901,8 +3898,7 @@
   color: var(--koto-text-secondary);
 }
 .childCard span,
-.childHeader strong,
-.sideBarControls strong {
+.childHeader strong {
   flex: 1;
   overflow: hidden;
   white-space: nowrap;
@@ -3955,20 +3951,25 @@
   overflow: hidden;
   position: relative;
 }
-.sideBarControls {
-  height: 48px;
-  flex-shrink: 0;
-}
 .sideHistory {
-  position: absolute;
-  z-index: 10;
-  inset: 48px 8px auto;
-  padding: 8px;
-  max-height: 50%;
+  height: 100%;
+  min-height: 0;
+  padding: 16px;
   overflow: auto;
-  background: var(--koto-bg-elevated);
-  border-radius: var(--koto-radius-lg);
-  box-shadow: var(--koto-elevation-popover-ambient);
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-sm);
+}
+.sideHistory .sideNew {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--koto-border-secondary);
+}
+.sideHistory h3 {
+  margin: 20px 0 8px;
+  font-size: inherit;
+}
+.sideHistory > div > button:not(:first-child) {
+  color: var(--koto-text-secondary);
 }
 .sideHistory > div {
   display: flex;
