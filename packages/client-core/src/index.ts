@@ -1637,7 +1637,11 @@ export class LocalClient {
   async updateStrategy(input: SessionStrategyUpdateParams) {
     const { sessionId, ...patch } = sessionStrategyUpdateParamsSchema.strict().parse(input);
     const { connection, record, session } = this.requireSession(sessionId, true);
-    if ((patch.interactionMode === "plan" && !session.sideChat) || !Object.keys(patch).length)
+    if (session.sideChat) {
+      delete patch.runtimeMode;
+      delete patch.interactionMode;
+    }
+    if (patch.interactionMode === "plan" || !Object.keys(patch).length)
       throw Error("wrong_session");
     // Capture the original route and workspace before the first write. Changing
     // the visible session must neither redirect nor cancel queued edits.
@@ -1851,8 +1855,10 @@ export class LocalClient {
     return this.submit(
       {
         prompt: input.prompt,
-        ...(input.runtimeMode ? { runtimeMode: input.runtimeMode } : {}),
-        ...(input.interactionMode ? { interactionMode: input.interactionMode } : {}),
+        ...(!session.sideChat && input.runtimeMode ? { runtimeMode: input.runtimeMode } : {}),
+        ...(!session.sideChat && input.interactionMode
+          ? { interactionMode: input.interactionMode }
+          : {}),
         ...(input.model ? { model: input.model } : {}),
         ...(input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {}),
         harnessId: session.harnessId,
@@ -2125,8 +2131,6 @@ export class LocalClient {
         ...(input.model !== undefined ? { model: input.model } : {}),
         ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
         ...(input.fastMode !== undefined ? { fastMode: input.fastMode } : {}),
-        ...(input.runtimeMode !== undefined ? { runtimeMode: input.runtimeMode } : {}),
-        ...(input.interactionMode !== undefined ? { interactionMode: input.interactionMode } : {}),
         sideChat: this.sideOrigin,
       };
     const pending = {

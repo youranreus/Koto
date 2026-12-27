@@ -59,6 +59,31 @@ it("forks a live snapshot once across first-send retries, keeping inherited mess
   expect(JSON.stringify(snapshot.recentEvents)).not.toContain("fresh-output");
 });
 
+it("rechecks the parent permissions after a side turn has been queued", async () => {
+  const f = await setup();
+  const change = (runtimeMode: string) =>
+    f.b.local.request(
+      "session.strategy.update",
+      { sessionId: f.streamId, runtimeMode },
+      crypto.randomUUID(),
+    );
+  await change("full-access");
+  const { session } = await f.create("queued");
+  expect(session.runtimeMode).toBe("full-access");
+  await expect.poll(() => f.streams.size).toBe(1);
+  await f.remote.request(
+    "session.prompt",
+    { sessionId: session.sessionId, prompt: "queued", deliveryMode: "queue" },
+    crypto.randomUUID(),
+  );
+  await change("approval-required");
+  f.done.resolve();
+  await expect.poll(() => f.streams.has("queued")).toBe(true);
+  expect((await f.list()).find((s) => s.sessionId === session.sessionId)?.runtimeMode).toBe(
+    "approval-required",
+  );
+});
+
 it.each(["direct", "hub"])(
   "shares %s transport while each viewer independently follows or releases the branch",
   async (route) => {
@@ -156,7 +181,7 @@ it("uses a new native Codex thread bound to the source when available", async ()
   expect(result.session.sideChat?.context).toBe("native");
   expect(result.session.harnessSessionId).toBe(`fork-of-${parent.harnessSessionId}`);
 });
-it("applies plan restrictions to side follow-ups without changing the parent", async () => {
+it("follows parent permissions on the next side turn and ignores independent mode overrides", async () => {
   const codex = new CodexHarnessAdapter({
     command: process.execPath,
     args: [join(import.meta.dirname, "../apps/machine/src/harness/fake-codex-server.mjs")],
@@ -167,25 +192,32 @@ it("applies plan restrictions to side follow-ups without changing the parent", a
   await main.requestSessions();
   await main.selectSession(f.streamId);
   const { client, release } = await main.openSideChat(f.streamId, "plan");
-  const { sessionId } = await client.createSession({
-    prompt: "ECHO_RUNTIME",
-    interactionMode: "plan",
-  });
-  expect(client.snapshot().session?.interactionMode).toBe("plan");
+  const override = { interactionMode: "plan", runtimeMode: "full-access" } as const;
+  const { sessionId } = await client.createSession({ prompt: "ECHO_RUNTIME", ...override });
+  const replies = () =>
+    client.snapshot().events.filter((e) => e.event === "session.assistant_message");
   await expect.poll(() => client.snapshot().session?.status, { timeout: 4000 }).toBe("idle");
-  await client.updateStrategy({ sessionId, interactionMode: "plan" });
-  await client.promptSession({ sessionId, prompt: "ECHO_RUNTIME again" });
+  expect(replies().at(-1)?.payload.text).toContain('"type":"workspaceWrite"');
+  await expect(client.updateStrategy({ sessionId, ...override })).rejects.toThrow("wrong_session");
+  await expect(
+    f.remote.request("session.strategy.update", { sessionId, ...override }, crypto.randomUUID()),
+  ).resolves.toMatchObject({
+    session: { interactionMode: "default", runtimeMode: "approval-required" },
+  });
+
+  await main.updateStrategy({ sessionId: f.streamId, runtimeMode: "full-access" });
+  await f.remote.request(
+    "session.prompt",
+    { sessionId, prompt: "ECHO_RUNTIME again", interactionMode: "plan", runtimeMode: "auto" },
+    crypto.randomUUID(),
+  );
   await expect
-    .poll(
-      () =>
-        client
-          .snapshot()
-          .events.filter((e) => e.event === "session.assistant_message")
-          .at(-1)?.payload.text,
-      { timeout: 4000 },
-    )
-    .toContain('"type":"readOnly"');
-  expect(main.snapshot().session?.interactionMode).toBe("default");
+    .poll(() => replies().at(-1)?.payload.text, { timeout: 4000 })
+    .toContain('"type":"dangerFullAccess"');
+  expect(client.snapshot().session).toMatchObject({
+    runtimeMode: "full-access",
+    interactionMode: "default",
+  });
   release();
 }, 10000);
 

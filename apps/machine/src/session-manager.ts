@@ -1032,16 +1032,13 @@ export class SessionManager {
         model: params.model ?? source.model,
         thinkingLevel: params.thinkingLevel ?? source.thinkingLevel,
         fastMode: params.fastMode ?? source.fastMode ?? false,
-        runtimeMode: params.runtimeMode ?? source.runtimeMode,
-        interactionMode: params.interactionMode ?? source.interactionMode,
+        runtimeMode: this.sideRuntimeMode(source),
       };
     }
     const harnessId: HarnessId = params.harnessId ?? this.defaultHarnessId;
     this.assertHarnessEnabled(harnessId);
     const adapter = this.getAdapterOrThrow(harnessId);
-    const interactionMode: InteractionMode = source
-      ? (params.interactionMode ?? "default")
-      : "default";
+    const interactionMode: InteractionMode = source?.interactionMode ?? "default";
     const origin: SessionOrigin = params.origin ?? "user";
     const runtimeMode: RuntimeMode = this.resolveDefaultRuntimeMode(
       harnessId,
@@ -1962,13 +1959,8 @@ export class SessionManager {
       );
     }
 
-    this.assertSideAvailable(session);
     const strictSteer = params.deliveryMode === "steer";
-    this.assertRuntimeModeSwitchAllowed(session, params.runtimeMode);
-    const runtimeMode = params.runtimeMode ?? session.runtimeMode;
-    const interactionMode = session.sideChat
-      ? (params.interactionMode ?? session.interactionMode)
-      : "default";
+    const { runtimeMode, interactionMode } = this.resolveSessionModes(session, params.runtimeMode);
     this.assertSupportedStrategy(session, runtimeMode, interactionMode);
     this.assertRuntimeModeAllowed(
       runtimeMode,
@@ -2441,11 +2433,8 @@ export class SessionManager {
           );
         }
 
-        this.assertRuntimeModeSwitchAllowed(session, params.runtimeMode);
-        const nextRuntimeMode = params.runtimeMode ?? session.runtimeMode;
-        const nextInteractionMode = session.sideChat
-          ? (params.interactionMode ?? session.interactionMode)
-          : "default";
+        const { runtimeMode: nextRuntimeMode, interactionMode: nextInteractionMode } =
+          this.resolveSessionModes(session, params.runtimeMode);
         this.assertRuntimeModeAllowed(nextRuntimeMode, session.origin, session.projectId);
         this.assertSupportedStrategy(session, nextRuntimeMode, nextInteractionMode);
 
@@ -2631,6 +2620,20 @@ export class SessionManager {
           .filter((s) => s.sideChat?.parentSessionId === session.sessionId);
   }
 
+  private sideRuntimeMode(parent: CodingSession) {
+    return minRuntimeMode(
+      parent.runtimeMode,
+      this.getEffectiveRuntimeModeCeiling(parent.origin, parent.projectId),
+    );
+  }
+
+  private resolveSessionModes(session: CodingSession, requested?: RuntimeMode) {
+    const parent = this.assertSideAvailable(session);
+    const runtimeMode = parent ? this.sideRuntimeMode(parent) : (requested ?? session.runtimeMode);
+    this.assertRuntimeModeSwitchAllowed(session, runtimeMode);
+    return { runtimeMode, interactionMode: parent?.interactionMode ?? "default" };
+  }
+
   private assertSideAvailable(session: CodingSession) {
     const parent = session.sideChat && this.store.getSession(session.sideChat.parentSessionId);
     if (
@@ -2642,6 +2645,7 @@ export class SessionManager {
           parent.status === "archived"))
     )
       throw new KotoTransportError(createKotoError("conflict", "会话已完成或正在关闭", false));
+    return parent;
   }
 
   async settleSession(
@@ -3819,9 +3823,14 @@ export class SessionManager {
         this.dispatchedTurns.has(turn.turnId) ? "mind" : session.origin,
         session.projectId,
       );
-      const effectiveRuntimeMode = minRuntimeMode(turn.runtimeMode, effectiveCeiling);
+      // A queued side turn may have outlived its parent's previous permissions.
+      const sideModes = session.sideChat ? this.resolveSessionModes(session) : undefined;
+      const effectiveRuntimeMode = minRuntimeMode(
+        sideModes?.runtimeMode ?? turn.runtimeMode,
+        effectiveCeiling,
+      );
       // Verify the clamped mode is still supported by the Harness (e.g. cursor rejects < auto).
-      const interactionMode = session.sideChat ? turn.interactionMode : "default";
+      const interactionMode = sideModes?.interactionMode ?? "default";
       this.assertSupportedStrategy(session, effectiveRuntimeMode, interactionMode);
       if (effectiveRuntimeMode !== turn.runtimeMode || turn.interactionMode !== interactionMode) {
         this.store.updateTurn(turn.turnId, {
@@ -3829,16 +3838,19 @@ export class SessionManager {
           interactionMode,
         });
       }
-      const clampedSessionMode = minRuntimeMode(session.runtimeMode, effectiveCeiling);
+      const clampedSessionMode = minRuntimeMode(
+        sideModes?.runtimeMode ?? session.runtimeMode,
+        effectiveCeiling,
+      );
       if (
         clampedSessionMode !== session.runtimeMode ||
-        (!session.sideChat && session.interactionMode !== "default")
+        session.interactionMode !== interactionMode
       ) {
         const clampedUpdate = this.store.updateSession(
           session.sessionId,
           {
             runtimeMode: clampedSessionMode,
-            interactionMode: session.sideChat ? session.interactionMode : "default",
+            interactionMode,
           },
           { emitMachineEvent: true },
         );
