@@ -1,3 +1,4 @@
+import { Icon } from "@koto/design";
 import type { SubagentDetail as Detail, SubagentSummary as Summary } from "@koto/protocol";
 import {
   createContext,
@@ -11,7 +12,10 @@ import {
 import { createPortal } from "react-dom";
 import type { DesktopBridge, View } from "../access.ts";
 
+import { formatWorkDuration } from "../design/conversation-engine.ts";
+import { HarnessMark } from "../design/harness-meta.tsx";
 import { RichMarkdown } from "../design/rich-content.tsx";
+import type { Tool } from "../design/scenes.ts";
 import { DelayedStatus } from "../design/waiting.tsx";
 
 // Keep display snapshots separate from connection-bound replay cursors.
@@ -28,7 +32,7 @@ const labels = {
   failed: "失败",
   unknown: "状态未知",
 };
-function SummaryCard({ child, depth }: { child: Summary; depth?: number }) {
+function SummaryCard({ child }: { child: Summary }) {
   const { open } = useContext(Children);
   const end = child.endedAt
     ? Date.parse(child.endedAt)
@@ -39,7 +43,6 @@ function SummaryCard({ child, depth }: { child: Summary; depth?: number }) {
     <button
       type="button"
       className="childCard"
-      style={{ paddingLeft: 10 + 12 * (depth ?? 0) }}
       data-ended={child.status !== "running"}
       onClick={() => open(child.threadId)}
     >
@@ -63,19 +66,99 @@ export function ChildCards({ turn, items }: { turn?: string; items?: readonly { 
     )
     .map((c) => <SummaryCard key={c.threadId} child={c} />);
 }
-export function ChildTree() {
-  const { list } = useContext(Children);
-  function branch(parent?: string, depth = 0): ReactNode {
-    return list
-      .filter((c) => c.parentThreadId === parent)
-      .map((c) => (
-        <div key={c.threadId}>
-          <SummaryCard child={c} depth={depth} />
-          {branch(c.threadId, depth + 1)}
-        </div>
-      ));
+function fadeEdges(el: HTMLElement) {
+  const fade = (distance: number) => Math.max(0, Math.min(18, distance)) + "px";
+  el.style.setProperty("--fade-top", fade(el.scrollTop));
+  el.style.setProperty("--fade-bottom", fade(el.scrollHeight - el.clientHeight - el.scrollTop));
+}
+
+function observeChildScroll(el: HTMLDivElement | null) {
+  if (!el) return;
+  const observer = new ResizeObserver(() => fadeEdges(el));
+  observer.observe(el);
+  if (el.firstElementChild) observer.observe(el.firstElementChild);
+  fadeEdges(el);
+  return () => observer.disconnect();
+}
+
+export function ChildTree({ tool }: { tool: Tool }) {
+  const { list, open } = useContext(Children);
+  const [expanded, setExpanded] = useState(false);
+  const active = list.filter((c) => c.status === "running" || c.status === "unknown");
+  const ended = list.filter((c) => c.status !== "running" && c.status !== "unknown");
+  if (!list.length) return null;
+
+  function rows(group: Child[]) {
+    const ids = new Set(group.map((c) => c.threadId));
+    const branches = new Map<string | undefined, Child[]>();
+    for (const c of group) {
+      const parent = c.parentThreadId && ids.has(c.parentThreadId) ? c.parentThreadId : undefined;
+      const siblings = branches.get(parent) ?? [];
+      siblings.push(c);
+      branches.set(parent, siblings);
+    }
+    function branch(parent?: string, depth = 0): ReactNode {
+      return branches.get(parent)?.map((c) => {
+        const end = c.endedAt ? Date.parse(c.endedAt) : c.status === "running" ? Date.now() : NaN;
+        const duration = end - Date.parse(c.startedAt);
+        return (
+          <div key={c.threadId}>
+            <button
+              type="button"
+              className="sessionInfoActionRow"
+              title={c.title}
+              style={{ paddingLeft: 8 + Math.min(depth, 4) * 12 }}
+              onClick={() => open(c.threadId)}
+            >
+              <HarnessMark tool={tool} decorative />
+              <span className="sessionInfoRowTitle">{c.title}</span>
+              <span className="childDuration">
+                {Number.isFinite(duration)
+                  ? formatWorkDuration(Math.max(0, duration)) || "0 秒"
+                  : "—"}
+              </span>
+            </button>
+            {branch(c.threadId, depth + 1)}
+          </div>
+        );
+      });
+    }
+    return branch();
   }
-  return list.length ? <div className="sessionInfoGroup">子会话{branch()}</div> : null;
+  return (
+    <>
+      <section
+        className="sessionInfoGroup sessionInfoMetricsGroup sessionChildren"
+        aria-label="子会话"
+      >
+        <strong>子会话</strong>
+        <div
+          className="childScroll"
+          ref={observeChildScroll}
+          onScroll={(e) => fadeEdges(e.currentTarget)}
+        >
+          <div>
+            {rows(active)}
+            {ended.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="sessionInfoActionRow childToggle"
+                  aria-expanded={expanded}
+                  onClick={() => setExpanded(!expanded)}
+                >
+                  <Icon name={expanded ? "chevron-down" : "chevron-right"} size="sm" />
+                  <span className="sessionInfoRowTitle">已结束（{ended.length}）</span>
+                </button>
+                {expanded && <div className="childEnded">{rows(ended)}</div>}
+              </>
+            )}
+          </div>
+        </div>
+      </section>
+      <hr className="sessionInfoDivider" />
+    </>
+  );
 }
 
 function position(list: Summary[], rows: View["rows"]): Child[] {
@@ -148,7 +231,13 @@ export function ChildProvider({
         retryDelay = 1000;
         set((prev) => ({
           scope,
-          list: result.filter((c) => c.sessionId === sessionId),
+          list: result
+            .filter((c) => c.sessionId === sessionId)
+            .map((c, index) =>
+              c.title.trim() && c.title.trim() !== "子会话"
+                ? c
+                : { ...c, title: "子任务 " + (index + 1) },
+            ),
           thread: prev?.scope === scope ? prev.thread : undefined,
         }));
         if (view.turnActive || result.some((c) => c.status === "running"))

@@ -84,7 +84,19 @@ test.beforeEach(async ({ page }) => {
                           ],
                     partial: true,
                   }
-                : [summary, nested],
+                : Reflect.get(window, "manyChildren")
+                  ? [
+                      summary,
+                      nested,
+                      ...Array.from({ length: 10 }, (_, i) => ({
+                        ...summary,
+                        threadId: "ended-" + i,
+                        title: i ? "任务 " + i : "子会话",
+                        status: "completed",
+                        endedAt: new Date(Date.parse(summary.startedAt) + 11000).toISOString(),
+                      })),
+                    ]
+                  : [summary, nested],
           listen: (next: (v: View) => void) => {
             Reflect.set(window, "setSideHistory", (state: "running" | "empty") => {
               const directory = initial.directory!;
@@ -313,6 +325,33 @@ test("启动卡片在委派处显示，信息面板含下级", async ({ page }) 
   await page.getByRole("button", { name: "会话信息" }).click();
   await expect(page.getByRole("dialog", { name: "会话信息" })).toContainText("验证版本");
 });
+test("会话信息将已结束的子会话收起，滚动时只渐隐未到边的方向", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.evaluate(() => Reflect.set(window, "manyChildren", true));
+  await page.getByRole("button", { name: "会话信息" }).click();
+  const group = page.getByRole("region", { name: "子会话" });
+  const toggle = group.getByRole("button", { name: /已结束/ });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(group.getByText("检查依赖")).toBeVisible();
+  await expect(group.getByText("子任务 3")).toHaveCount(0);
+  await toggle.click();
+  const row = group.getByRole("button", { name: /子任务 3/ });
+  await expect(row).toContainText("11 秒");
+  await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const scroll = group.locator(".childScroll");
+  await expect(scroll).toHaveCSS("--fade-bottom", "18px");
+  await row.hover();
+  await expect(row).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await scroll.evaluate((el) => {
+    el.scrollTop = 9;
+  });
+  await expect(scroll).toHaveCSS("--fade-top", "9px");
+  await scroll.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(scroll).toHaveCSS("--fade-bottom", "0px");
+});
+
 test("深色窄面板收起后恢复历史，侧聊引用只进入当前草稿", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.setViewportSize({ width: 760, height: 700 });

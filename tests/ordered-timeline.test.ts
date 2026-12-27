@@ -600,6 +600,9 @@ it("repairs a delayed delegation and ignores stale deltas after the authoritativ
   emit("child", "root", "item/agentMessage/delta", { itemId: "A", delta: "draft" });
   emit("parent", "root", "turn/started", {});
   emit("parent", "root", "item/completed", {
+    item: { type: "userMessage", content: [{ type: "text", text: "检查依赖\n详细要求" }] },
+  });
+  emit("parent", "root", "item/completed", {
     threadId: "parent",
     item: { type: "collabAgentToolCall", receiverThreadIds: ["child"], prompt: "test" },
   });
@@ -610,10 +613,13 @@ it("repairs a delayed delegation and ignores stale deltas after the authoritativ
   for (const c of clients) {
     const r = c.subagents(f.streamId);
     expect(await r.detail("child")).toMatchObject({
-      summary: { parentThreadId: "parent" },
+      summary: { parentThreadId: "parent", title: "test" },
       items: [{ text: "done" }],
     });
-    expect((await r.detail("parent")).items).toMatchObject([{ threadId: "child" }]);
+    expect(await r.detail("parent")).toMatchObject({
+      summary: { title: "检查依赖" },
+      items: [{ threadId: "child" }],
+    });
   }
   f.done.resolve();
 });

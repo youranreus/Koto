@@ -273,7 +273,6 @@ export function SessionInfoPanel({
       data-session-info-popover="true"
       data-session-info-mode={mode}
     >
-      <ChildTree />
       {/* 1. Machine Name & Open-In Editor */}
       <div className="sessionInfoGroup">
         <div className="sessionInfoMachineRow" title={session.directory}>
@@ -363,6 +362,7 @@ export function SessionInfoPanel({
       />
       <hr className="sessionInfoDivider" />
 
+      <ChildTree key={`children:${session.id}`} tool={session.tool} />
       {info?.usage && <UsageSection model={info.usage.model} {...usage} />}
       {/* 2. Machine Runtime Status (CPU / Memory / Disk) */}
       <div className="sessionInfoGroup sessionInfoMetricsGroup" data-session-info-metrics="true">

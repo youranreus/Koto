@@ -7,6 +7,7 @@ type State = {
   partial: boolean;
   cursor: number;
   messageId?: string;
+  agentName?: string;
   pendingParent?: string;
 };
 type Anchor = Pick<
@@ -219,6 +220,19 @@ function normalize(
     native = object(p.item),
     turn = object(p.turn);
   const summary = state.summary;
+  const name = str(p.threadName) || str(object(p.thread).agentNickname) || str(e.agentNickname);
+  if (name?.trim()) {
+    state.agentName = shortTitle(name);
+    summary.title = state.agentName;
+  }
+  if (
+    summary.title === "子会话" &&
+    native.type === "userMessage" &&
+    Array.isArray(native.content)
+  ) {
+    const task = native.content.map((part) => str(object(part).text)?.trim()).find(Boolean);
+    if (task) summary.title = shortTitle(task);
+  }
   const itemId = str(p.itemId) ?? str(native.id) ?? String(state.cursor + 1);
   const status = str(turn.status) ?? (e.sessionUpdate ? undefined : str(e.status)) ?? str(e.type);
   if (status === "failed" || status === "errored" || status === "error") summary.status = "failed";
@@ -400,14 +414,20 @@ function normalize(
   state.partial = true;
 }
 
+function shortTitle(text: string) {
+  return Array.from(text.trim().split("\n")[0] ?? "")
+    .slice(0, 80)
+    .join("");
+}
+
 function describe(state: State, input: Record<string, unknown>) {
   const description = str(input.prompt) || str(input.description);
   if (description) state.description = description;
-  const title = str(input.description) || description;
-  if (title?.trim())
-    state.summary.title = Array.from(title.trim().split("\n")[0] ?? "")
-      .slice(0, 80)
-      .join("");
+  const title =
+    str(input.description)?.trim() ||
+    description?.trim() ||
+    (state.summary.title === "子会话" ? str(input.summary)?.trim() : undefined);
+  if (title && !state.agentName) state.summary.title = shortTitle(title);
 }
 function toolTitle(type: unknown) {
   switch (type) {

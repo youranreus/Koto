@@ -5119,6 +5119,30 @@ body {
   right: 16px;
 }
 
+.childScroll {
+  margin-inline: -8px;
+  max-height: min(192px, 30vh);
+  overflow-y: auto;
+  mask-image: linear-gradient(
+    transparent,
+    black var(--fade-top, 0px),
+    black calc(100% - var(--fade-bottom, 0px)),
+    transparent
+  );
+}
+.childScroll .sessionInfoActionRow {
+  width: 100%;
+}
+.childDuration,
+.childEnded .sessionInfoActionRow,
+.childScroll .childToggle {
+  color: var(--koto-text-secondary);
+}
+.childDuration {
+  flex: none;
+  font-size: var(--koto-font-size-xs);
+}
+.sessionChildren,
 .subscriptionUsage {
   font-size: var(--koto-font-size-xs);
   font-variant-numeric: tabular-nums;
