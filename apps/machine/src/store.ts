@@ -61,7 +61,7 @@ import {
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 import { firstQuestionTitle } from "./session-title.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 18;
+export const MACHINE_DB_SCHEMA_VERSION = 19;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -129,6 +129,7 @@ interface CodingSessionRow {
   source_mind_session_id: string | null;
   source_dispatch_proposal_id: string | null;
   handoff_from_session_id: string | null;
+  side_chat_json: string | null;
   handoff_source_json: string | null;
   capabilities_json: string;
   latest_session_seq: number;
@@ -296,6 +297,8 @@ export interface CancelPendingRuntimeRequestsOutcome {
 }
 
 export interface CreateCodingSessionInput {
+  readonly sideChat?: CodingSession["sideChat"];
+  readonly inheritedContext?: string;
   readonly sessionId?: string;
   readonly projectId: string;
   readonly harnessId: HarnessId;
@@ -976,6 +979,11 @@ export class MachineStore {
             ALTER TABLE session_turns ADD COLUMN fast_mode INTEGER NOT NULL DEFAULT 0;
           `);
         }
+        if (currentVersion < 19)
+          this.db.exec(`
+          ALTER TABLE coding_sessions ADD COLUMN side_chat_json TEXT;
+          ALTER TABLE coding_sessions ADD COLUMN inherited_context TEXT;
+        `);
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -1755,6 +1763,11 @@ export class MachineStore {
     return row !== undefined ? this.rowToCodingSession(row) : undefined;
   }
 
+  inheritedContext(sessionId: string) {
+    return this.db
+      .prepare("SELECT inherited_context FROM coding_sessions WHERE session_id = ?")
+      .get(sessionId)?.inherited_context as string | null;
+  }
   deletedCreation(clientActionId: string): SessionCreationGetResult | undefined {
     const deleted = this.db
       .prepare("SELECT first_turn_accepted FROM deleted_session_creations WHERE action_id = ?")
@@ -1801,6 +1814,7 @@ export class MachineStore {
 
     const nowIso = new Date(nowMs).toISOString();
     const session = codingSessionSchema.parse({
+      ...(input.sideChat ? { sideChat: input.sideChat } : {}),
       sessionId: input.sessionId ?? randomUUID(),
       projectId: input.projectId,
       machineId: this.machineId,
@@ -1891,6 +1905,12 @@ export class MachineStore {
           input.awaitingTitle ? 1 : 0,
         );
 
+      if (input.sideChat)
+        this.db
+          .prepare(
+            "UPDATE coding_sessions SET side_chat_json=?, inherited_context=? WHERE session_id=?",
+          )
+          .run(JSON.stringify(input.sideChat), input.inheritedContext ?? null, session.sessionId);
       const inserted = this.insertEventInTx(
         "session.created",
         { session: session as unknown as JsonObject },
@@ -3851,6 +3871,7 @@ export class MachineStore {
       ...(row.handoff_from_session_id !== null
         ? { handoffFromSessionId: row.handoff_from_session_id }
         : {}),
+      ...(row.side_chat_json ? { sideChat: JSON.parse(row.side_chat_json) } : {}),
       ...(row.handoff_source_json !== null
         ? { handoffSource: handoffSourceSummarySchema.parse(JSON.parse(row.handoff_source_json)) }
         : {}),

@@ -15,6 +15,7 @@ import { pastedTextsSchema } from "./pastes.ts";
 
 export const createFields = sessionCreateParamsSchema
   .pick({
+    sideChat: true,
     harnessId: true,
     title: true,
     runtimeMode: true,

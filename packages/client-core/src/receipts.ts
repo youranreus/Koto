@@ -13,11 +13,14 @@ export function matchesCreation(session: CodingSession, project: Project, input:
   return (
     session.machineId === project.machineId &&
     session.projectId === project.projectId &&
+    session.sideChat?.parentSessionId === input.sideChat?.parentSessionId &&
+    session.sideChat?.draftId === input.sideChat?.draftId &&
     (!input.harnessId || session.harnessId === input.harnessId) &&
     (!input.worktreeId || session.worktreeId === input.worktreeId) &&
-    (input.createWorktree || input.worktreeId
-      ? !!session.worktreeId
-      : session.cwd === project.rootPath)
+    (!!input.sideChat ||
+      (input.createWorktree || input.worktreeId
+        ? !!session.worktreeId
+        : session.cwd === project.rootPath))
   );
 }
 
