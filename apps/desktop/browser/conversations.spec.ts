@@ -245,6 +245,41 @@ test("选区原文与已有草稿一起发送", async ({ page }) => {
     .poll(() => calls.find((x) => x.kind === "prompt")?.prompt)
     .toContain("临时预览只在当前会话中保留。");
 });
+test("子会话从窗口中心打开，长内容仅在可滚动方向显示渐变", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 980, height: 420 });
+  const card = page.getByText("检查依赖", { exact: true });
+  await card.waitFor();
+  const centers = await card.evaluate(async (el) => {
+    (el as HTMLElement).click();
+    const offsets: number[] = [];
+    for (let i = 0; i < 14; i++) {
+      await new Promise(requestAnimationFrame);
+      const r = document.querySelector(".childDialog")?.getBoundingClientRect();
+      if (r)
+        offsets.push(
+          Math.max(
+            Math.abs(r.x + r.width / 2 - innerWidth / 2),
+            Math.abs(r.y + r.height / 2 - innerHeight / 2),
+          ),
+        );
+    }
+    return offsets;
+  });
+  expect(centers.length).toBeGreaterThan(1);
+  expect(Math.max(...centers)).toBeLessThan(1);
+  const body = page.locator(".childBody");
+  await body.locator(".stepRowTrigger").click();
+  await expect(body).toHaveCSS("--fade-top", "18px");
+  await expect(body).toHaveCSS("--fade-bottom", "0px");
+  await body.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(body).toHaveCSS("--fade-top", "0px");
+  await expect(body).toHaveCSS("--fade-bottom", "18px");
+  await page.setViewportSize({ width: 980, height: 850 });
+  await expect(body).toHaveCSS("--fade-bottom", "0px");
+});
 test("只显示直接子会话，逐级打开和返回且只读", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.getByText("验证版本")).toHaveCount(0);
@@ -262,6 +297,8 @@ test("只显示直接子会话，逐级打开和返回且只读", async ({ page 
     .locator(".codingProseBlock strong")
     .evaluate((el) => window.getSelection()?.selectAllChildren(el));
   await expect(dialog.getByRole("toolbar", { name: "选区操作" })).toBeVisible();
+  await dialog.locator(".childNote").evaluate((el) => window.getSelection()?.selectAllChildren(el));
+  await expect(dialog.getByRole("toolbar")).toHaveCount(0);
   await dialog.getByText("验证版本", { exact: true }).click();
   await expect(dialog).toContainText("已核对版本");
   await expect(dialog.locator("[contenteditable]")).toHaveCount(0);
@@ -360,9 +397,9 @@ test("会话信息将已结束的子会话收起，滚动时只渐隐未到边�
   const toggle = group.getByRole("button", { name: /已结束/ });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(group.getByText("检查依赖")).toBeVisible();
-  await expect(group.getByText("子任务 3")).toHaveCount(0);
+  await expect(group.getByText("子会话 3")).toHaveCount(0);
   await toggle.click();
-  const row = group.getByRole("button", { name: /子任务 3/ });
+  const row = group.getByRole("button", { name: /子会话 3/ });
   await expect(row).toContainText("11 秒");
   await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   const scroll = group.locator(".childScroll");

@@ -1,11 +1,12 @@
 import { Button, Dialog, Icon } from "@koto/design";
 import type { SubagentDetail as Detail, SubagentSummary as Summary } from "@koto/protocol";
+import { motion, useReducedMotion } from "motion/react";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -71,12 +72,16 @@ function fadeEdges(el: HTMLElement) {
   el.style.setProperty("--fade-bottom", fade(el.scrollHeight - el.clientHeight - el.scrollTop));
 }
 
-function observeChildScroll(el: HTMLDivElement | null) {
+function observeChildScroll(el: HTMLDivElement | null, follow?: { current: boolean }) {
   if (!el) return;
-  const observer = new ResizeObserver(() => fadeEdges(el));
+  const update = () => {
+    if (follow?.current) el.scrollTop = el.scrollHeight;
+    fadeEdges(el);
+  };
+  const observer = new ResizeObserver(update);
   observer.observe(el);
   if (el.firstElementChild) observer.observe(el.firstElementChild);
-  fadeEdges(el);
+  update();
   return () => observer.disconnect();
 }
 
@@ -235,7 +240,7 @@ export function ChildProvider({
             .map((c, index) =>
               c.title.trim() && c.title.trim() !== "子会话"
                 ? c
-                : { ...c, title: "子任务 " + (index + 1) },
+                : { ...c, title: "子会话 " + (index + 1) },
             ),
           thread: prev?.scope === scope ? prev.thread : undefined,
         }));
@@ -294,11 +299,12 @@ function ChildDialog({
   const [detail, set] = useState(() => snapshots.get(cacheKey));
   const [error, fail] = useState(false);
   const [retry, refresh] = useState(0);
-  const scroll = useRef<HTMLDivElement>(null);
+  const reduceMotion = useReducedMotion();
   const bottom = useRef(true);
-  useLayoutEffect(() => {
-    if (scroll.current && bottom.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-  });
+  const observeBody = useCallback(
+    (el: HTMLDivElement | null) => observeChildScroll(el, bottom),
+    [],
+  );
   const [folds, setFolds] = useState<Record<string, boolean>>({});
   function toggle(key: string, next: boolean, ids?: readonly string[]) {
     setFolds((previous) => {
@@ -399,67 +405,78 @@ function ChildDialog({
       }}
     >
       <Dialog.Content
+        asChild
         className="childDialog"
         data-side-chat={side ? "" : undefined}
         aria-describedby={undefined}
       >
-        <header className="childHeader">
-          {child.parentThreadId && (
-            <Button
-              size="sm"
-              shape="square"
-              variant="ghost"
-              aria-label="返回上一级"
-              title="返回上一级"
-              onClick={() => open(child.parentThreadId!)}
-            >
-              <Icon name="chevron-left" size="sm" />
-            </Button>
-          )}
-          <Dialog.Title asChild>
-            <strong title={child.title}>{child.title}</strong>
-          </Dialog.Title>
-          <span>{labels[status]}</span>
-          <Dialog.Close asChild>
-            <Button variant="ghost" size="sm" shape="square" aria-label="关闭" title="关闭">
-              <Icon name="x" size="sm" />
-            </Button>
-          </Dialog.Close>
-        </header>
-        <div
-          className="childBody"
-          ref={scroll}
-          data-child-thread={threadId}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-          }}
+        <motion.div
+          initial={reduceMotion ? false : { opacity: 0, scale: 0.96 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.16, ease: "easeOut" }}
         >
-          {!connected ? (
-            "设备已离线"
-          ) : error ? (
-            <button type="button" onClick={() => refresh((n) => n + 1)}>
-              重新读取详情
-            </button>
-          ) : !detail ? (
-            <DelayedStatus>正在同步…</DelayedStatus>
-          ) : null}
-          {detail && (
-            <div className="codingTurn" aria-busy={generating}>
-              {detail.description && <UserMessageBubble text={detail.description} />}
-              <div className="codingReplyLane">
-                {content}
-                {Array.from(nestedById.values(), (c) => (
-                  <SummaryCard key={c.threadId} child={c} />
-                ))}
-                {generating && !items.length && <DelayedStatus>正在处理…</DelayedStatus>}
-                {(detail.partial || (!items.length && !generating)) && (
-                  <div className="childNote">智能体只提供了部分执行记录。</div>
-                )}
-              </div>
+          <header className="childHeader">
+            {child.parentThreadId && (
+              <Button
+                size="sm"
+                shape="square"
+                variant="ghost"
+                aria-label="返回上一级"
+                title="返回上一级"
+                onClick={() => open(child.parentThreadId!)}
+              >
+                <Icon name="chevron-left" size="sm" />
+              </Button>
+            )}
+            <Dialog.Title asChild>
+              <strong title={child.title}>{child.title}</strong>
+            </Dialog.Title>
+            <span>{labels[status]}</span>
+            <Dialog.Close asChild>
+              <Button variant="ghost" size="sm" shape="square" aria-label="关闭" title="关闭">
+                <Icon name="x" size="sm" />
+              </Button>
+            </Dialog.Close>
+          </header>
+          <div
+            className="childBody"
+            ref={observeBody}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              fadeEdges(el);
+              bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+            }}
+          >
+            <div>
+              {!connected ? (
+                "设备已离线"
+              ) : error ? (
+                <button type="button" onClick={() => refresh((n) => n + 1)}>
+                  重新读取详情
+                </button>
+              ) : !detail ? (
+                <DelayedStatus>正在同步…</DelayedStatus>
+              ) : null}
+              {detail && (
+                <div className="codingTurn" data-child-thread={threadId} aria-busy={generating}>
+                  {detail.description && <UserMessageBubble text={detail.description} />}
+                  <div className="codingReplyLane">
+                    {content}
+                    {Array.from(nestedById.values(), (c) => (
+                      <SummaryCard key={c.threadId} child={c} />
+                    ))}
+                  </div>
+                </div>
+              )}
+              {detail && generating && !items.length && <DelayedStatus>正在处理…</DelayedStatus>}
+              {detail && !items.length && !generating ? (
+                <div className="childNote">暂无执行记录</div>
+              ) : (
+                detail?.partial && <div className="childNote">部分执行步骤可能未显示。</div>
+              )}
             </div>
-          )}
-        </div>
+          </div>
+        </motion.div>
       </Dialog.Content>
     </Dialog.Root>
   );

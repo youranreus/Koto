@@ -5123,6 +5123,9 @@ body {
   margin-inline: -8px;
   max-height: min(192px, 30vh);
   overflow-y: auto;
+}
+.childScroll,
+.childBody {
   mask-image: linear-gradient(
     transparent,
     black var(--fade-top, 0px),
