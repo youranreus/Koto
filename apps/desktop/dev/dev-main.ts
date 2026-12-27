@@ -17,14 +17,18 @@ import {
   session,
 } from "electron";
 import {
+  childChannel,
   completionChannel,
   dropChannel,
   localChannel,
+  parseChildQuery,
   parseCompletion,
   parseIntent,
+  parseSide,
   parseUsage,
   projectChannel,
   StatusDenied,
+  sideChannel,
   statusChannel,
   updatesChannel,
   usageChannel,
@@ -134,11 +138,13 @@ const ipcChannels = [
   copyChannel,
   localChannel,
   dropChannel,
+  sideChannel,
   statusChannel,
   projectChannel,
   fileChannel,
   diffChannel,
   usageChannel,
+  childChannel,
   completionChannel,
   settingsChannel,
   systemChannel,
@@ -299,11 +305,12 @@ function postState(windows: number) {
 }
 
 function publish(view: View) {
-  lastView = view;
   const content = mainWindow?.webContents;
   if (content && !content.isDestroyed() && !content.isCrashed()) {
     content.send(updatesChannel, view);
   }
+  if (view.sideLease) return;
+  lastView = view;
   menu.service(view.machines?.some((m) => m.local && m.connected) ?? false);
   scheduleDiagnosticsPush();
 }
@@ -650,6 +657,7 @@ function present() {
     windowIpc.off(devChannels.theme, syncTheme);
     windowIpc.off(terminalConsumed, receiveTerminalReceipt);
     terminalOutput.reset();
+    workspace?.dropSide();
     mainWindow = undefined;
     routes.reset();
     menu.sync();
@@ -767,6 +775,20 @@ function registerIpc() {
     }),
   );
 
+  ipcMain.handle(sideChannel, async (event, ...args: unknown[]) =>
+    recordIpcCall(sideChannel, async () => {
+      assertTrusted(event);
+      return activeWorkspace().side(parseSide(args));
+    }),
+  );
+
+  ipcMain.handle(childChannel, async (event, ...args: unknown[]) =>
+    recordIpcCall(childChannel, async () => {
+      assertTrusted(event);
+      return activeWorkspace().subagents(parseChildQuery(args));
+    }),
+  );
+
   ipcMain.handle(completionChannel, async (event, ...args: unknown[]) =>
     recordIpcCall(completionChannel, async () => {
       assertTrusted(event);
@@ -818,6 +840,7 @@ function registerIpc() {
       if (intent.kind !== "read" && !intent.targetKey) throw new StatusDenied("拒绝访问");
       try {
         const result = await activeWorkspace().run(intent);
+        if (result.sideLease) return result;
         lastView = result;
         menu.service(result.machines?.some((m) => m.local && m.connected) ?? false);
         scheduleDiagnosticsPush();
