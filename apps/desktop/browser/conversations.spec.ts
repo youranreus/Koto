@@ -36,6 +36,13 @@ test.beforeEach(async ({ page }) => {
                 ? {
                     ...initial,
                     sessionId: "sid",
+                    tokenUsage: {
+                      contextTokens: 250,
+                      modelContextWindow: 1000,
+                      totalTokens: 300,
+                      inputTokens: 200,
+                      outputTokens: 100,
+                    },
                     targetKey: "other",
                     composer: { prompt: prompts.get("other") ?? "", attachments: [] },
                     sideLease: lease,
@@ -58,6 +65,7 @@ test.beforeEach(async ({ page }) => {
                     composer: { prompt: prompts.get(draftId) ?? "", attachments: [] },
                     rows: [],
                     sessionId: undefined,
+                    tokenUsage: undefined,
                     composerTarget: { projectId: "repo" },
                     session: undefined,
                   },
@@ -99,6 +107,14 @@ test.beforeEach(async ({ page }) => {
     },
     {
       ...view,
+      session: { ...view.session!, branch: "main" },
+      tokenUsage: {
+        contextTokens: 750,
+        modelContextWindow: 1000,
+        totalTokens: 900,
+        inputTokens: 700,
+        outputTokens: 200,
+      },
       rows: [
         { ...view.rows[0]!, seq: 1 },
         {
@@ -180,7 +196,8 @@ test("发起侧聊只插入草稿，确认发送命中独立目标", async ({ pa
   const side = page.locator("aside [data-lexical-editor]");
   await expect(side).toContainText("固定的页签");
   expect(calls.some((x) => x.kind === "send")).toBeFalsy();
-  await expect(page.locator("aside .composerFooter")).toHaveCount(0);
+  await expect(page.locator("aside .composerFooter")).toBeVisible();
+  await expect(page.locator("aside [data-usage-ring=true]")).toHaveCount(0);
   await expect(page.getByText(/首次发送时继承/)).toHaveCount(0);
   await side.press("Enter");
   await expect
@@ -192,7 +209,21 @@ test("历史侧聊使用浮动输入框和上下渐变，支持引用到主会�
   await openSideChat(page);
   const panel = page.locator("aside");
   await expect(panel).toContainText("只在侧聊");
-  await expect(panel.locator(".composerFooter")).toHaveCount(0);
+  const footer = panel.locator(".composerFooter");
+  await expect(footer.locator(".envTag").first()).toHaveText("main");
+  await expect(footer.locator(".envTag").last()).toHaveText(/.+/);
+  await expect(footer.locator(".composerEnvMeta button")).toHaveCount(0);
+  await expect(footer.locator("[data-usage-ring=true]")).toHaveAttribute(
+    "data-usage-percent",
+    "25",
+  );
+  await expect(
+    page.locator(".chat .composerFooter [data-usage-ring=true]").first(),
+  ).toHaveAttribute("data-usage-percent", "75");
+  const mainFooter = page.locator(".chat .composerFooter").first();
+  expect(
+    Math.abs((await footer.boundingBox())!.y - (await mainFooter.boundingBox())!.y),
+  ).toBeLessThan(2);
   await expect(panel.getByText(/只继承了主会话/)).toHaveCount(0);
   const surface = panel.locator("[data-side-chat]");
   await expect(surface.locator(".composerDock")).toHaveCSS("position", "absolute");
@@ -388,6 +419,19 @@ test("侧聊长回复滚到末尾时不会被多行输入框挡住", async ({ pa
       return (await dock.boundingBox())!.y - bounds.y - bounds.height;
     })
     .toBeGreaterThan(0);
+  await expect
+    .poll(async () =>
+      panel.evaluate((el) => {
+        const dock = el.querySelector(".composerDock")!;
+        const transcript = el.querySelector(".codingTranscript")!;
+        return (
+          dock.getBoundingClientRect().bottom -
+          parseFloat(getComputedStyle(dock, "::before").height) -
+          transcript.getBoundingClientRect().bottom
+        );
+      }),
+    )
+    .toBeGreaterThanOrEqual(19);
   await panel.locator(".sideScroll").evaluate((el) => {
     el.scrollTop -= 180;
   });

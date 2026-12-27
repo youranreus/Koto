@@ -122,7 +122,6 @@ export interface ComposerPanelProps {
         branchControl: ReactNode;
         footerLeft?: ReactNode;
         hideUsage?: boolean | undefined;
-        hideFooter?: boolean;
         path: string;
         isWorktree?: boolean | undefined;
         canStop: boolean;
@@ -1311,97 +1310,94 @@ export function ComposerPanel(props: ComposerPanelProps) {
           </motion.div>
         </motion.div>
         {/* Footer status bar below composer: branch, device, minimal ring-only usage */}
-        {!connected?.hideFooter && (
-          <div className="composerFooter" data-composer-footer="true">
-            <div className="composerEnvMeta">
-              {connected?.footerLeft !== undefined ? (
-                connected.footerLeft
-              ) : (
-                <>
-                  {connected
-                    ? connected.branchControl
-                    : sessionKind === "coding" &&
-                      branch && (
-                        <span className="envTag">
-                          <Icon name="git-branch" size="xs" />
-                          <span>{branch}</span>
-                        </span>
-                      )}
-                  <span className="envTag" title={connected?.path}>
-                    <MachineIcon target="current" size="xs" />
-                    <span>{device}</span>
-                  </span>
-                </>
-              )}
-            </div>
-
-            {!connected?.hideUsage && (
-              <div className="composerUsageArea">
-                {usageSummary.showRing ? (
-                  <Popover.Root
-                    onOpenChange={(open) => {
-                      if (!open) setShowExactUsage(false);
-                    }}
-                  >
-                    <Popover.Trigger asChild>
-                      <button
-                        type="button"
-                        className="usageRingTrigger"
-                        aria-label={`上下文用量 ${usageSummary.percent}%`}
-                        title={`上下文用量 ${usageSummary.percent}%`}
-                        data-usage-ring="true"
-                        data-usage-percent={usageSummary.percent}
-                        data-usage-tone={usageSummary.tone}
-                      >
-                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                          <circle cx="8" cy="8" r={ringRadius} className="usageRingTrack" />
-                          <circle
-                            cx="8"
-                            cy="8"
-                            r={ringRadius}
-                            className="usageRingFill"
-                            data-tone={usageSummary.tone}
-                            strokeDasharray={ringCirc}
-                            strokeDashoffset={ringDash}
-                          />
-                        </svg>
-                      </button>
-                    </Popover.Trigger>
-                    <Popover.Content align="end" side="top">
-                      <button
-                        type="button"
-                        className="usagePopover"
-                        data-usage-exact={showExactUsage ? "true" : "false"}
-                        aria-pressed={showExactUsage}
-                        title={showExactUsage ? "点击切换为简写单位" : "点击查看完整数值"}
-                        onClick={() => setShowExactUsage((prev) => !prev)}
-                      >
-                        <strong>上下文占用</strong>
-                        <span className="usageSummaryLine">
-                          {formatUsageTokens(usageSummary.totalTokens)} /{" "}
-                          {formatUsageTokens(usageSummary.capacityTokens)}（{usageSummary.percent}
-                          %）
-                        </span>
-                        {usage.cumulativeTokens !== undefined && (
-                          <span className="usageCumulative">
-                            <span>本次会话累计用量</span>
-                            <span>{formatUsageTokens(usage.cumulativeTokens)}</span>
-                          </span>
-                        )}
-                      </button>
-                    </Popover.Content>
-                  </Popover.Root>
-                ) : (
-                  usage.cumulativeTokens !== undefined && (
-                    <span className="usageTextOnly" data-usage-ring="false">
-                      累计用量 {formatCompactTokens(usage.cumulativeTokens)}
-                    </span>
-                  )
-                )}
-              </div>
+        <div className="composerFooter" data-composer-footer="true">
+          <div className="composerEnvMeta">
+            {connected?.footerLeft !== undefined ? (
+              connected.footerLeft
+            ) : (
+              <>
+                {connected
+                  ? connected.branchControl
+                  : sessionKind === "coding" &&
+                    branch && (
+                      <span className="envTag">
+                        <Icon name="git-branch" size="xs" />
+                        <span>{branch}</span>
+                      </span>
+                    )}
+                <span className="envTag" title={connected?.path}>
+                  <MachineIcon target="current" size="xs" />
+                  <span>{device}</span>
+                </span>
+              </>
             )}
           </div>
-        )}
+
+          {!connected?.hideUsage && (
+            <div className="composerUsageArea">
+              {usageSummary.showRing ? (
+                <Popover.Root
+                  onOpenChange={(open) => {
+                    if (!open) setShowExactUsage(false);
+                  }}
+                >
+                  <Popover.Trigger asChild>
+                    <button
+                      type="button"
+                      className="usageRingTrigger"
+                      aria-label={`上下文用量 ${usageSummary.percent}%`}
+                      title={`上下文用量 ${usageSummary.percent}%`}
+                      data-usage-ring="true"
+                      data-usage-percent={usageSummary.percent}
+                      data-usage-tone={usageSummary.tone}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                        <circle cx="8" cy="8" r={ringRadius} className="usageRingTrack" />
+                        <circle
+                          cx="8"
+                          cy="8"
+                          r={ringRadius}
+                          className="usageRingFill"
+                          data-tone={usageSummary.tone}
+                          strokeDasharray={ringCirc}
+                          strokeDashoffset={ringDash}
+                        />
+                      </svg>
+                    </button>
+                  </Popover.Trigger>
+                  <Popover.Content align="end" side="top">
+                    <button
+                      type="button"
+                      className="usagePopover"
+                      data-usage-exact={showExactUsage ? "true" : "false"}
+                      aria-pressed={showExactUsage}
+                      title={showExactUsage ? "点击切换为简写单位" : "点击查看完整数值"}
+                      onClick={() => setShowExactUsage((prev) => !prev)}
+                    >
+                      <strong>上下文占用</strong>
+                      <span className="usageSummaryLine">
+                        {formatUsageTokens(usageSummary.totalTokens)} /{" "}
+                        {formatUsageTokens(usageSummary.capacityTokens)}（{usageSummary.percent}%）
+                      </span>
+                      {usage.cumulativeTokens !== undefined && (
+                        <span className="usageCumulative">
+                          <span>本次会话累计用量</span>
+                          <span>{formatUsageTokens(usage.cumulativeTokens)}</span>
+                        </span>
+                      )}
+                    </button>
+                  </Popover.Content>
+                </Popover.Root>
+              ) : (
+                usage.cumulativeTokens !== undefined && (
+                  <span className="usageTextOnly" data-usage-ring="false">
+                    累计用量 {formatCompactTokens(usage.cumulativeTokens)}
+                  </span>
+                )
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

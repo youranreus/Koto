@@ -1,3 +1,4 @@
+import { Icon } from "@koto/design";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopBridge, Intent, View } from "../access.ts";
 import {
@@ -66,6 +67,8 @@ export function useSideChat(view: View, history: ReturnType<typeof sideHistory>,
 type Props = {
   side: ReturnType<typeof useSideChat>;
   parent: View;
+  branch: string | undefined;
+  device: string;
   bridge: DesktopBridge;
   insertMain: (token: string) => void;
   run: (intent: Intent) => Promise<boolean>;
@@ -261,6 +264,8 @@ export function SidePanel(props: Props) {
 }
 
 function SideBody({
+  branch,
+  device,
   recoveryKey,
   side,
   parent,
@@ -448,7 +453,9 @@ function SideBody({
     const observer = new ResizeObserver(() => {
       if (top.current === null) el.scrollTop = el.scrollHeight;
     });
-    observer.observe(el.firstElementChild);
+    // The floating composer changes the lane's bottom padding, not its content size.
+    observer.observe(el.firstElementChild, { box: "border-box" });
+    observer.observe(el);
     return () => observer.disconnect();
   }, []);
   const preview =
@@ -568,7 +575,7 @@ function SideBody({
         sessionId={targetKey}
         sessionKind="coding"
         assistantName=""
-        device=""
+        device={device}
         draft={prompt}
         selectionStart={prompt.length}
         selectionEnd={prompt.length}
@@ -581,7 +588,11 @@ function SideBody({
         expanded={expanded}
         model={model ?? ""}
         effort={overrides.thinkingLevel ?? strategy?.thinkingLevel ?? ""}
-        usage={{}}
+        usage={{
+          reportedTotal: view.tokenUsage?.contextTokens,
+          capacity: view.tokenUsage?.modelContextWindow,
+          cumulativeTokens: view.tokenUsage?.totalTokens,
+        }}
         isRunning={!!turnActive}
         disabled={sending || view.pending}
         sendShortcut={shortcut}
@@ -635,8 +646,12 @@ function SideBody({
           disableRunningSend: !!turnActive && !strategy?.capabilities?.steerTurn,
           problem: error || view.error,
           path,
-          branchControl: null,
-          hideFooter: true,
+          branchControl: branch ? (
+            <span className="envTag" title={branch}>
+              <Icon name="git-branch" size="xs" />
+              <span>{branch}</span>
+            </span>
+          ) : null,
           controls:
             tool && strategy ? (
               <CascadingModelPicker

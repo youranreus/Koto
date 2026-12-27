@@ -4099,6 +4099,8 @@ function ConnectedWindow({
                         key={JSON.stringify([view.targetKey, sessionId, side.current.draftId])}
                         side={side}
                         parent={view}
+                        branch={branch}
+                        device={project.device}
                         bridge={bridge}
                         insertMain={insertSelection}
                         run={run}

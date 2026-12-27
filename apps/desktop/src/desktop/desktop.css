@@ -3942,6 +3942,7 @@
   background: var(--koto-bg-pane);
 }
 .sideChat {
+  --side-fade-height: max(108px, calc(var(--composer-dock-height, 100px) + 8px));
   height: 100%;
   min-height: 0;
   display: flex;
@@ -3998,18 +3999,29 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  scroll-padding-bottom: var(--composer-dock-height, 80px);
+  scroll-padding-bottom: var(--side-fade-height);
   user-select: text;
 }
 .sideScroll > .lane {
   padding-inline: 12px;
+  padding-bottom: calc(var(--side-fade-height) + 20px);
 }
 .sideNotices:not(:empty) {
   background: var(--koto-bg-canvas);
   pointer-events: auto;
 }
 .sideChat .composerDock::before {
-  height: max(108px, calc(var(--composer-dock-height, 72px) + 36px));
+  height: var(--side-fade-height);
+}
+.sideChat .composerEnvMeta .envTag {
+  min-width: 0;
+}
+.sideChat .envTag span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sideChat .composerUsageArea {
+  flex: none;
 }
 .sideChat .composerRegion {
   width: 100%;
