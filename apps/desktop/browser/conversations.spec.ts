@@ -86,6 +86,18 @@ test.beforeEach(async ({ page }) => {
                   }
                 : [summary, nested],
           listen: (next: (v: View) => void) => {
+            Reflect.set(window, "setSideHistory", (state: "running" | "empty") => {
+              const directory = initial.directory!;
+              const sides =
+                state === "empty"
+                  ? []
+                  : (directory.sides ?? []).map((row) => ({ ...row, status: state }));
+              next({
+                ...initial,
+                revision: ++initial.revision,
+                directory: { ...directory, sides },
+              });
+            });
             Reflect.set(window, "offline", () =>
               next({ ...initial, revision: ++initial.revision, connected: false }),
             );
@@ -340,6 +352,43 @@ async function openSideChat(page: Page, fromMenu = false) {
   await page.getByRole("button", { name: /^另一条侧聊/ }).click();
   await expect(page.getByRole("tab", { selected: true })).toHaveText("另一条侧聊");
 }
+
+test("历史侧聊整行高亮，操作按需显示且不挤动标题", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openPicker(page);
+  const row = page.locator(".sideHistoryRow");
+  const title = row.getByRole("button", { name: "另一条侧聊", exact: true });
+  const actions = row.locator(".sideHistoryActions");
+  await expect(actions).toHaveCSS("opacity", "0");
+  const before = await title.boundingBox();
+  await title.hover();
+  await expect(actions).toHaveCSS("opacity", "1");
+  expect(await title.boundingBox()).toEqual(before);
+  await row.getByRole("button", { name: "重命名" }).hover();
+  await expect(row).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await row.getByRole("button", { name: "重命名" }).click();
+  await expect(row.getByRole("textbox")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await row.hover();
+  await row.getByRole("button", { name: "删除" }).click();
+  await row.getByRole("button", { name: "取消" }).click();
+  await page.mouse.move(0, 0);
+  await title.focus();
+  await page.keyboard.press("Tab");
+  await expect(actions).toHaveCSS("opacity", "1");
+  await expect(row.getByRole("button", { name: "重命名" })).toBeFocused();
+  await page.evaluate(() => Reflect.get(window, "setSideHistory")("running"));
+  await title.click();
+  await expect(page.getByRole("tab", { selected: true })).toHaveText("另一条侧聊");
+});
+
+test("空历史直接新建侧聊", async ({ page }) => {
+  await openPicker(page);
+  await page.evaluate(() => Reflect.get(window, "setSideHistory")("empty"));
+  await expect(page.getByText("还没有侧聊记录")).toBeVisible();
+  await page.getByRole("button", { name: "新建侧聊" }).click();
+  await expect(page.getByRole("tab", { selected: true })).toHaveText("新侧聊");
+});
 
 test("历史侧聊复用已有页签，关闭重开保留草稿", async ({ page }) => {
   await expect(page.getByRole("button", { name: "侧聊", exact: true })).toHaveCount(0);

@@ -1,5 +1,5 @@
-import { Icon } from "@koto/design";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { Button, Icon } from "@koto/design";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopBridge, Intent, View } from "../access.ts";
 import {
   CascadingModelPicker,
@@ -29,9 +29,9 @@ export function activeSides(view: View, id: string, machineId = view.machineId) 
 }
 
 export function sideHistory(view: View) {
-  return (view.directory?.sides ?? [])
-    .filter((row) => row.machineId === view.machineId && row.parentSessionId === view.sessionId)
-    .map((row) => ({ ...row, badge: row.pending ? "待处理" : running(row) ? "运行中" : "" }));
+  return (view.directory?.sides ?? []).filter(
+    (row) => row.machineId === view.machineId && row.parentSessionId === view.sessionId,
+  );
 }
 
 export function useSideChat(view: View, history: ReturnType<typeof sideHistory>, draftId?: string) {
@@ -92,21 +92,37 @@ export function SidePicker({
   open: (draftId: string) => void;
   onDeleted: (draftId: string) => void;
 }) {
-  const [rename, setRename] = useState<string>();
-  const [remove, setRemove] = useState<string>();
+  const [action, setAction] = useState<{ id: string; kind: "rename" | "delete" }>();
+  const selectTitle = useCallback((input: HTMLInputElement | null) => {
+    input?.select();
+  }, []);
   const { targetKey, projectId } = parent;
+  const create = (
+    <Button variant="primary" size="sm" onClick={() => open(crypto.randomUUID())}>
+      <Icon name="plus" size="sm" />
+      新建侧聊
+    </Button>
+  );
   return (
     <section className="sideHistory" aria-label="侧聊历史">
-      <button className="sideNew" type="button" onClick={() => open(crypto.randomUUID())}>
-        新建侧聊
-      </button>
-      <h3>历史侧聊</h3>
-      {projectId && (
-        <>
-          {!side.history.length && "还没有侧聊记录"}
-          {side.history.map((r) => (
-            <div key={r.sessionId}>
-              {rename === r.sessionId ? (
+      {side.history.length ? (
+        <div className="sideHistoryHeader">
+          <h3>历史侧聊</h3>
+          {create}
+        </div>
+      ) : (
+        <div className="sideHistoryEmpty">
+          <Icon name="messages-square" size="lg" />
+          <h3>还没有侧聊记录</h3>
+          {create}
+        </div>
+      )}
+      {projectId &&
+        side.history.map((r) => {
+          const mode = action?.id === r.sessionId ? action.kind : undefined;
+          return (
+            <div className="sideHistoryRow" key={r.sessionId}>
+              {mode === "rename" ? (
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -118,70 +134,107 @@ export function SidePicker({
                         projectId,
                         title,
                       }).then((ok) => {
-                        if (ok) setRename(undefined);
+                        if (ok) setAction((current) => (current === action ? undefined : current));
                       });
                   }}
                 >
-                  <input aria-label="侧聊名称" name="title" defaultValue={r.title} />
-                  <button type="submit">保存</button>
+                  <input
+                    aria-label="侧聊名称"
+                    name="title"
+                    defaultValue={r.title}
+                    ref={selectTitle}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.stopPropagation();
+                        setAction(undefined);
+                      }
+                    }}
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    shape="square"
+                    type="submit"
+                    aria-label="保存"
+                    title="保存"
+                  >
+                    <Icon name="check" size="sm" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    shape="square"
+                    aria-label="取消"
+                    title="取消"
+                    onClick={() => setAction(undefined)}
+                  >
+                    <Icon name="x" size="sm" />
+                  </Button>
                 </form>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    open(r.draftId);
-                  }}
-                >
-                  {r.title} ·{" "}
-                  {r.pending
-                    ? "待处理"
-                    : running(r)
-                      ? "运行中"
-                      : r.status === "failed"
-                        ? "失败"
-                        : r.status === "interrupted"
-                          ? "已中断"
-                          : "已结束"}
-                </button>
-              )}
-              {remove === r.sessionId ? (
                 <>
-                  <button type="button" onClick={() => setRemove(undefined)}>
-                    取消
-                  </button>
                   <button
+                    className="sideHistoryTitle"
                     type="button"
-                    data-delete-session={r.sessionId}
-                    data-target-key={targetKey}
-                    data-project-id={projectId}
-                    onClick={() =>
-                      void run({
-                        kind: "deleteSession",
-                        projectId,
-                        sessionId: r.sessionId,
-                        confirmed: true,
-                      }).then((ok) => {
-                        if (ok) onDeleted(r.draftId);
-                      })
-                    }
+                    title={r.title}
+                    onClick={() => open(r.draftId)}
                   >
-                    确认删除
+                    {r.title}
                   </button>
-                </>
-              ) : (
-                <>
-                  <button type="button" onClick={() => setRename(r.sessionId)}>
-                    重命名
-                  </button>
-                  <button type="button" onClick={() => setRemove(r.sessionId)}>
-                    删除
-                  </button>
+                  {mode === "delete" ? (
+                    <>
+                      <Button size="sm" variant="ghost" onClick={() => setAction(undefined)}>
+                        取消
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        data-delete-session={r.sessionId}
+                        data-target-key={targetKey}
+                        data-project-id={projectId}
+                        onClick={() =>
+                          void run({
+                            kind: "deleteSession",
+                            projectId,
+                            sessionId: r.sessionId,
+                            confirmed: true,
+                          }).then((ok) => {
+                            if (ok) onDeleted(r.draftId);
+                          })
+                        }
+                      >
+                        确认删除
+                      </Button>
+                    </>
+                  ) : (
+                    <div className="sideHistoryActions">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        shape="square"
+                        aria-label="重命名"
+                        title="重命名"
+                        onClick={() => setAction({ kind: "rename", id: r.sessionId })}
+                      >
+                        <Icon name="pencil" size="sm" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        shape="square"
+                        aria-label="删除"
+                        title="删除"
+                        onClick={() => setAction({ kind: "delete", id: r.sessionId })}
+                      >
+                        <Icon name="trash" size="sm" />
+                      </Button>
+                    </div>
+                  )}
                 </>
               )}
             </div>
-          ))}
-        </>
-      )}
+          );
+        })}
     </section>
   );
 }

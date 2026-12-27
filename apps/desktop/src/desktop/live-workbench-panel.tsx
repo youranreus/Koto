@@ -384,7 +384,6 @@ export function LiveWorkbenchPanel({
                         ) : (
                           <span className="wbTabLabelWrap">
                             <span className="wbTabLabelPrimary">{labelInfo.primary}</span>
-                            {tab.sideStatus && <span className="sideBadge">{tab.sideStatus}</span>}
                             {labelInfo.secondary && (
                               <span className="wbTabLabelSecondary">{labelInfo.secondary}</span>
                             )}

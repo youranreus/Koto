@@ -48,14 +48,12 @@ describe("workbench-controller (Seam 1)", () => {
     expect(saved.pinned).toEqual(["side-chat:a", "files", "side-chat:b"]);
     expect(saved.selected).toBe("side-chat:a");
     const resolved = resolveLiveWorkbenchTabs(saved, undefined, transient, [
-      { draftId: "a", title: "方案一", badge: "运行中" },
+      { draftId: "a", title: "方案一" },
     ]);
     expect(resolved.tabs.map((t) => t.title)).toEqual(["方案一", "文件", "新侧聊"]);
-    expect(resolved.tabs[0]?.sideStatus).toBe("运行中");
-    expect(resolved.tabs[2]?.sideStatus).toBe("");
     const renamed = resolveLiveWorkbenchTabs(saved, undefined, transient, [
-      { draftId: "a", title: "已更新", badge: "" },
-      { draftId: "b", title: "方案二", badge: "待处理" },
+      { draftId: "a", title: "已更新" },
+      { draftId: "b", title: "方案二" },
     ]);
     expect(renamed.tabs.map((t) => t.title)).toEqual(["已更新", "文件", "方案二"]);
     expect(closeLiveTab(saved, transient, "side-chat:a").layout.pinned).toEqual([

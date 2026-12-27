@@ -34,7 +34,6 @@ export interface ResolvedLiveTab {
   id: string;
   kind: "files" | "file" | "diff" | "side-chat" | "terminal" | "html";
   title: string;
-  sideStatus?: string;
   pinned: boolean;
   preview: boolean;
   path?: string;
@@ -253,7 +252,7 @@ export function resolveLiveWorkbenchTabs(
   layout: WorkspaceLayout,
   terminals: TerminalLayout | undefined,
   transient: LiveWorkbenchTransient,
-  sides: readonly { draftId: string; title: string; badge: string }[] = [],
+  sides: readonly { draftId: string; title: string }[] = [],
 ): {
   tabs: ResolvedLiveTab[];
   activeTabId: string | null;
@@ -283,7 +282,6 @@ export function resolveLiveWorkbenchTabs(
         id,
         kind: "side-chat",
         title: side?.title || "新侧聊",
-        sideStatus: side?.badge ?? "",
         pinned: true,
         preview: false,
       });
