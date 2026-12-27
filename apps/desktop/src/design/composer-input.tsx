@@ -9,7 +9,7 @@ export function useComposerDock() {
     const dock = dockRef.current;
     if (!dock) return;
     const syncDock = () => {
-      const chatEl = dock.closest<HTMLElement>(".chat");
+      const chatEl = dock.closest<HTMLElement>(".chat, .sideChat");
       if (chatEl) {
         const h = Math.ceil(dock.getBoundingClientRect().height);
         chatEl.style.setProperty("--composer-dock-height", `${h}px`);

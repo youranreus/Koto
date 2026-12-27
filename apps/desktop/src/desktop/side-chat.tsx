@@ -8,7 +8,7 @@ import {
 import { toolForHarnessId } from "../design/harness-meta.tsx";
 import { CodingTurnView } from "../design/message-views.tsx";
 import { DelayedStatus } from "../design/waiting.tsx";
-import { Choice, RuntimeModeSelect, thinkingLevelName } from "../session-options.tsx";
+import { thinkingLevelName } from "../session-options.tsx";
 import { HoistedRequests } from "./approval-card.tsx";
 import { ChildCards, ChildProvider } from "./children.tsx";
 import { useQuestionDrafts } from "./question-card.tsx";
@@ -189,7 +189,6 @@ export function SidePanel(props: Props) {
   const [view, update] = useState<View>();
   const [failed, fail] = useState(false);
   const draftId = side.current!.draftId;
-  const row = side.history.find((r) => r.draftId === draftId);
   const { sessionId, targetKey } = parent;
   const recoveryKey = "koto.side.unsaved." + JSON.stringify([parent.machineId, sessionId, draftId]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: retry opens a fresh subscription.
@@ -229,9 +228,6 @@ export function SidePanel(props: Props) {
   }, [targetKey, sessionId, draftId, bridge, retry]);
   return (
     <section className="sideChat" data-side-chat="" aria-label="侧聊">
-      {row?.limited && (
-        <div className="sideHint">只继承了主会话中可用的记录，部分上下文可能缺失。</div>
-      )}
       {failed && (
         <div className="sideHint" role="status">
           {parent.connected ? "暂时无法连接侧聊，仍可编辑草稿。" : "设备已离线，仍可编辑草稿。"}
@@ -280,15 +276,13 @@ function SideBody({
   const target = { projectId, ...(sessionId ? { sessionId } : {}) };
   type Settings = Pick<
     Extract<Intent, { kind: "strategy" }>,
-    "runtimeMode" | "model" | "thinkingLevel" | "interactionMode" | "fastMode"
+    "model" | "thinkingLevel" | "fastMode"
   >;
   const [settings, setSettings] = useState<Settings>(() => {
-    const { model, thinkingLevel, runtimeMode, interactionMode, fastMode } = view.composer ?? {};
+    const { model, thinkingLevel, fastMode } = view.composer ?? {};
     return {
       ...(model ? { model } : {}),
       ...(thinkingLevel ? { thinkingLevel } : {}),
-      ...(runtimeMode ? { runtimeMode } : {}),
-      ...(interactionMode ? { interactionMode } : {}),
       ...(fastMode !== undefined ? { fastMode } : {}),
     };
   });
@@ -448,6 +442,15 @@ function SideBody({
     const el = scroll.current;
     if (el) el.scrollTop = top.current === null ? el.scrollHeight : Number(top.current);
   });
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!el || !el.firstElementChild) return;
+    const observer = new ResizeObserver(() => {
+      if (top.current === null) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
   const preview =
     submission && !view.pending && !view.failed && latest === submission.last
       ? submission.row
@@ -493,73 +496,75 @@ function SideBody({
           else sessionStorage.setItem(position, top.current);
         }}
       >
-        {!sessionId && !view.pending && !sending && (
-          <div className="sideHint">
-            首次发送时继承主会话上下文。两边共用项目文件，同时修改可能产生冲突。
+        <div className="lane">
+          <div className="codingTranscript">
+            {!entries.length && <ChildCards />}
+            {entries.map((turn, index) => (
+              <CodingTurnView
+                key={turn.id}
+                sessionId={sessionId ?? targetKey}
+                turn={turn}
+                agentFontSize={15}
+                foldOverrides={folds}
+                onToggleFold={(key, next) => fold((old) => ({ ...old, [key]: next }))}
+                callbacks={{
+                  sessionKind: "coding",
+                  onQuoteReference: (label, snippet) =>
+                    append(quoteToken(source, snippet ?? label)),
+                }}
+                isLatestTurn={index === entries.length - 1}
+              />
+            ))}
           </div>
-        )}
-        <div className="codingTranscript">
-          {!entries.length && <ChildCards />}
-          {entries.map((turn, index) => (
-            <CodingTurnView
-              key={turn.id}
-              sessionId={sessionId ?? targetKey}
-              turn={turn}
-              agentFontSize={15}
-              foldOverrides={folds}
-              onToggleFold={(key, next) => fold((old) => ({ ...old, [key]: next }))}
-              callbacks={{
-                sessionKind: "coding",
-                onQuoteReference: (label, snippet) => append(quoteToken(source, snippet ?? label)),
-              }}
-              isLatestTurn={index === entries.length - 1}
-            />
-          ))}
         </div>
       </div>
-      {!targetKey ? null : !view.connected ? (
-        <div className="sideHint">设备已离线</div>
-      ) : view.detail === "failed" || view.historyTruncated ? (
-        <button type="button" onClick={() => void act({ kind: "refresh" })}>
-          {view.historyTruncated ? "加载更早的记录" : "重新同步"}
-        </button>
-      ) : view.detail === "loading" ? (
-        <DelayedStatus>正在同步…</DelayedStatus>
-      ) : null}
-      {unknown && (
-        <ReceiptBanner
-          view={view}
-          projectId={projectId}
-          busy={sending}
-          run={async (intent) =>
-            intent.kind === "returnToDraft" ? edit(intent) : !!(await act(intent))
-          }
-        />
-      )}
-      {failedId && (
-        <>
-          <button
-            type="button"
-            onClick={() => void edit({ kind: "editFailed", ...target, failedId })}
-          >
-            退回编辑
-          </button>
-          <button
-            type="button"
-            onClick={() => void act({ kind: "retryFailed", ...target, failedId })}
-          >
-            重试发送
-          </button>
-        </>
-      )}
-      <HoistedRequests
-        requests={requests}
-        questionDrafts={questions}
-        disabled={blocked}
-        offline={!view.connected}
-        onAnswer={(answer) => act({ kind: "answer", ...answer })}
-      />
       <ComposerPanel
+        aboveComposer={
+          <div className="sideNotices">
+            {!targetKey ? null : !view.connected ? (
+              <div className="sideHint">设备已离线</div>
+            ) : view.detail === "failed" || view.historyTruncated ? (
+              <button type="button" onClick={() => void act({ kind: "refresh" })}>
+                {view.historyTruncated ? "加载更早的记录" : "重新同步"}
+              </button>
+            ) : view.detail === "loading" ? (
+              <DelayedStatus>正在同步…</DelayedStatus>
+            ) : null}
+            {unknown && (
+              <ReceiptBanner
+                view={view}
+                projectId={projectId}
+                busy={sending}
+                run={async (intent) =>
+                  intent.kind === "returnToDraft" ? edit(intent) : !!(await act(intent))
+                }
+              />
+            )}
+            {failedId && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void edit({ kind: "editFailed", ...target, failedId })}
+                >
+                  退回编辑
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void act({ kind: "retryFailed", ...target, failedId })}
+                >
+                  重试发送
+                </button>
+              </>
+            )}
+            <HoistedRequests
+              requests={requests}
+              questionDrafts={questions}
+              disabled={blocked}
+              offline={!view.connected}
+              onAnswer={(answer) => act({ kind: "answer", ...answer })}
+            />
+          </div>
+        }
         sessionId={targetKey}
         sessionKind="coding"
         assistantName=""
@@ -631,42 +636,7 @@ function SideBody({
           problem: error || view.error,
           path,
           branchControl: null,
-          hideUsage: true,
-          footerLeft: strategy ? (
-            <>
-              <RuntimeModeSelect
-                view={view}
-                projectId={projectId}
-                sessionId={sessionId}
-                draft={{
-                  prompt,
-                  harnessId,
-                  runtimeMode: overrides.runtimeMode ?? strategy.runtimeMode,
-                }}
-                update={({ runtimeMode }) => configure({ runtimeMode })}
-                disabled={unavailable}
-                act={(i) => void act(i)}
-              />
-              {(strategy.interactionMode ||
-                (!sessionId && ["codex", "claude"].includes(harnessId))) && (
-                <Choice
-                  variant="composer"
-                  label="交互模式"
-                  value={overrides.interactionMode ?? strategy.interactionMode ?? "default"}
-                  items={[
-                    { id: "default", name: "默认" },
-                    { id: "plan", name: "计划" },
-                  ]}
-                  disabled={unavailable}
-                  onChange={(v) =>
-                    configure({
-                      interactionMode: v === "plan" ? "plan" : "default",
-                    })
-                  }
-                />
-              )}
-            </>
-          ) : null,
+          hideFooter: true,
           controls:
             tool && strategy ? (
               <CascadingModelPicker

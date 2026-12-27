@@ -1227,6 +1227,9 @@ body {
   z-index: 3;
   flex: none;
   pointer-events: none;
+}
+.chatBar,
+.sideChat::before {
   background: linear-gradient(var(--koto-bg-canvas), transparent);
 }
 .transcriptViewport {

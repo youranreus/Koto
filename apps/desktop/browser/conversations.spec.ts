@@ -39,7 +39,16 @@ test.beforeEach(async ({ page }) => {
                     targetKey: "other",
                     composer: { prompt: prompts.get("other") ?? "", attachments: [] },
                     sideLease: lease,
-                    rows: [{ id: "1", seq: 1, text: "只在侧聊", kind: "assistant" }],
+                    rows: [
+                      {
+                        id: "1",
+                        seq: 1,
+                        text: Reflect.get(window, "longSide")
+                          ? "这是侧聊中的一段长回复。\n\n".repeat(36) + "最后一行"
+                          : "只在侧聊",
+                        kind: "assistant",
+                      },
+                    ],
                     strategy: { ...initial.strategy, interactionMode: "default" },
                   }
                 : {
@@ -171,26 +180,35 @@ test("发起侧聊只插入草稿，确认发送命中独立目标", async ({ pa
   const side = page.locator("aside [data-lexical-editor]");
   await expect(side).toContainText("固定的页签");
   expect(calls.some((x) => x.kind === "send")).toBeFalsy();
-  await page.locator("aside").getByLabel("交互模式").click({ timeout: 1800 });
-  await page.getByRole("option", { name: "计划" }).click();
-  await expect
-    .poll(() => calls.some((i) => i.kind === "draft" && i.interactionMode === "plan"))
-    .toBe(true);
+  await expect(page.locator("aside .composerFooter")).toHaveCount(0);
+  await expect(page.getByText(/首次发送时继承/)).toHaveCount(0);
   await side.press("Enter");
   await expect
     .poll(() => calls.find((x) => x.kind === "send")?.prompt)
     .toContain("临时预览只在当前会话中保留。");
   expect(calls.find((x) => x.kind === "send")?.targetKey).not.toBe("desktop");
 });
-test("历史侧聊可以切换计划模式和引用到主会话", async ({ page }) => {
+test("历史侧聊使用浮动输入框和上下渐变，支持引用到主会话", async ({ page }) => {
   await openSideChat(page);
   const panel = page.locator("aside");
   await expect(panel).toContainText("只在侧聊");
-  await panel.getByLabel("交互模式").click({ timeout: 1500 });
-  await page.getByRole("option", { name: "计划" }).click();
-  await expect
-    .poll(() => calls.find((x) => x.kind === "strategy"))
-    .toMatchObject({ sessionId: "sid", targetKey: "other", interactionMode: "plan" });
+  await expect(panel.locator(".composerFooter")).toHaveCount(0);
+  await expect(panel.getByText(/只继承了主会话/)).toHaveCount(0);
+  const surface = panel.locator("[data-side-chat]");
+  await expect(surface.locator(".composerDock")).toHaveCSS("position", "absolute");
+  expect(
+    await surface.evaluate((el) => {
+      const dock = el.querySelector(".composerDock")!;
+      const scroll = el.querySelector(".sideScroll")!;
+      const lane = scroll.querySelector(".lane")!;
+      return (
+        getComputedStyle(el, "::before").backgroundImage.includes("linear-gradient") &&
+        getComputedStyle(dock, "::before").backgroundImage.includes("linear-gradient") &&
+        scroll.getBoundingClientRect().bottom >= dock.getBoundingClientRect().bottom - 1 &&
+        parseFloat(getComputedStyle(lane).paddingBottom) >= dock.getBoundingClientRect().height
+      );
+    }),
+  ).toBe(true);
   await panel.getByText("只在侧聊").evaluate((el) => window.getSelection()?.selectAllChildren(el));
   await page.getByText("添加到主会话").click();
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toContainText("只在侧聊");
@@ -350,4 +368,36 @@ test("读取失败仍可编辑侧聊，重新连接保留草稿", async ({ page 
   await page.getByText("重试连接").click();
   await expect(page.getByText("只在侧聊")).toBeVisible();
   await expect(editor).toHaveText("离线草稿");
+});
+
+test("侧聊长回复滚到末尾时不会被多行输入框挡住", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.evaluate(() => Reflect.set(window, "longSide", true));
+  await openSideChat(page);
+  const panel = page.locator("[data-side-chat]");
+  const editor = panel.getByRole("textbox", { name: "侧聊输入框" });
+  const dock = panel.locator(".composerDock");
+  const last = panel.getByText("最后一行", { exact: true });
+  await expect(last).toBeVisible();
+  const before = (await dock.boundingBox())!.height;
+  await editor.fill("第一行\n第二行\n第三行\n第四行");
+  await expect.poll(async () => (await dock.boundingBox())!.height).toBeGreaterThan(before);
+  await expect
+    .poll(async () => {
+      const bounds = (await last.boundingBox())!;
+      return (await dock.boundingBox())!.y - bounds.y - bounds.height;
+    })
+    .toBeGreaterThan(0);
+  await panel.locator(".sideScroll").evaluate((el) => {
+    el.scrollTop -= 180;
+  });
+  await expect
+    .poll(async () => (await last.boundingBox())!.y)
+    .toBeGreaterThan((await dock.boundingBox())!.y);
+  expect(
+    await dock.evaluate(
+      (el) =>
+        parseFloat(getComputedStyle(el, "::before").height) > el.getBoundingClientRect().height,
+    ),
+  ).toBe(true);
 });
