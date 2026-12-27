@@ -3941,6 +3941,7 @@ export class SessionManager {
       };
       const onTool = (tool: ToolCallSummary | HarnessToolCallUpdate, isUpdate: boolean) => {
         if (this.activeDrafts.get(session.sessionId) !== draft) return;
+        if (session.harnessId === "cursor" && tool.kind === "subagent") return;
         this.handleToolCallEvent(draft, tool, isUpdate);
         if (session.harnessId !== "antigravity") return;
         const merged = draft.toolCalls.get(tool.toolCallId);
@@ -3972,11 +3973,15 @@ export class SessionManager {
         },
         {
           // Background tasks may keep reporting after their launching turn ends.
-          onChildEvent: this.store.appendChildEvent.bind(
-            this.store,
-            session.sessionId,
-            turn.turnId,
-          ),
+          onChildEvent: (id, parent, event) =>
+            this.store.appendChildEvent(
+              session.sessionId,
+              turn.turnId,
+              id,
+              parent,
+              event,
+              draft.chunkIndex + 1,
+            ),
           onTextDelta: (delta, target) => this.queueMessage(draft, "text", delta, target),
           onThinkingDelta: (delta, target) => this.queueMessage(draft, "thinking", delta, target),
           onToolCall: (tool) => onTool(tool, false),

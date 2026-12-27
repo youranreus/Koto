@@ -57,6 +57,10 @@ export {
   parseProjectRequest,
 } from "./project-settings.ts";
 
+import { subagents } from "./subagents.ts";
+
+export type { SubagentReader } from "./subagents.ts";
+
 import { workspaceDiff } from "./workspace-diff.ts";
 
 export type { WorkspaceDiff } from "./workspace-diff.ts";
@@ -850,6 +854,9 @@ export class LocalClient {
   }
   workspaceFiles(sessionId: string) {
     return workspaceFiles(...this.workspaceTarget(sessionId));
+  }
+  subagents(sessionId: string) {
+    return subagents(...this.workspaceTarget(sessionId));
   }
   workspaceDiff(sessionId: string) {
     return workspaceDiff(...this.workspaceTarget(sessionId));

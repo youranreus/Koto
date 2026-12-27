@@ -418,3 +418,108 @@ it("keeps a plan at its first position when content changes after another messag
     });
   }
 });
+
+it("reopens nested tasks independently on direct and Hub routes without replaying parent text", async () => {
+  const { f, clients, cb, rows } = await start();
+  const emit = (thread: string, parent: string, delta: string) =>
+    cb.onChildEvent?.(thread, parent, {
+      method: "item/agentMessage/delta",
+      params: { itemId: "A", delta },
+    });
+  cb.onTextDelta("main", { itemId: "A" });
+  emit("a", "root", "first");
+  emit("b", "a", "nested");
+  const readers = clients.map((c) => c.subagents(f.streamId));
+  for (const r of readers) {
+    expect(await r.list()).toMatchObject([
+      { threadId: "a" },
+      { parentThreadId: "a", threadId: "b" },
+    ]);
+    expect((await r.detail("a")).items).toMatchObject([
+      { text: "first" },
+      { kind: "child", threadId: "b" },
+    ]);
+  }
+  emit("a", "root", " second");
+  cb.onChildEvent?.("b", "a", { method: "turn/completed", params: { turn: { status: "failed" } } });
+  for (const r of readers) {
+    expect((await r.detail("a")).items[0]?.text).toBe("first second");
+    expect(await r.detail("b")).toMatchObject({
+      summary: { status: "failed" },
+      items: [{ text: "nested" }],
+    });
+  }
+  await expect.poll(rows).toEqual([["main"], ["main"]]);
+  f.done.resolve();
+});
+
+it("exposes the delegated prompt, reasoning, tool results and final replacement once", async () => {
+  const { f, clients, cb } = await start();
+  const send = (method: string, params: object) =>
+    cb.onChildEvent?.("a", "root", { method, params });
+  send("item/started", {
+    threadId: "root",
+    item: { type: "collabAgentToolCall", receiverThreadIds: ["a"], prompt: "Read file" },
+  });
+  send("item/reasoning/summaryTextDelta", { itemId: "x", delta: "plan" });
+  send("item/completed", {
+    item: { id: "y", type: "commandExecution", command: "ls", aggregatedOutput: "known" },
+  });
+  send("item/agentMessage/delta", { itemId: "z", delta: "draft" });
+  for (let i = 0; i < 2; i++)
+    send("item/completed", { item: { id: "z", type: "agentMessage", text: "final" } });
+  send("turn/completed", { turn: { status: "completed" } });
+  for (const c of clients) {
+    expect(await c.subagents(f.streamId).detail("a")).toMatchObject({
+      summary: { title: "Read file", status: "completed" },
+      description: "Read file",
+      items: [
+        { kind: "thinking", text: "plan" },
+        { kind: "tool", text: expect.stringContaining("known") },
+        { kind: "text", text: "final" },
+      ],
+    });
+  }
+  f.done.resolve();
+});
+
+it("keeps concurrent Claude, Cursor and ACP records with identical message ids independent", async () => {
+  const { f, clients, cb } = await start();
+  const emit = (id: string, event: object) => cb.onChildEvent?.(id, "root", event);
+  emit("c", {
+    type: "tool_use",
+    name: "Agent",
+    input: { description: "Inspect", prompt: "Find errors" },
+  });
+  emit("c", { type: "stream_event", event: { type: "message_start", message: { id: "A" } } });
+  emit("c", {
+    type: "stream_event",
+    event: {
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "text_delta", text: "partial" },
+    },
+  });
+  emit("x", { type: "text-delta", text: "Cursor" });
+  emit("p", {
+    sessionUpdate: "agent_message_chunk",
+    messageId: "A",
+    content: { type: "text", text: "ACP" },
+  });
+  emit("c", {
+    type: "assistant",
+    message: { id: "A", content: [{ type: "text", text: "Claude" }] },
+  });
+  emit("c", { type: "system", subtype: "task_notification", status: "completed", summary: "Done" });
+  for (const c of clients) {
+    const r = c.subagents(f.streamId);
+    expect(await r.detail("c")).toMatchObject({
+      description: "Find errors",
+      summary: { title: "Inspect", status: "completed" },
+      items: [{ text: "Claude" }, { text: "Done" }],
+    });
+    expect((await r.detail("x")).items).toMatchObject([{ text: "Cursor" }]);
+    expect((await r.detail("p")).items).toMatchObject([{ text: "ACP" }]);
+  }
+  f.done.resolve();
+});
