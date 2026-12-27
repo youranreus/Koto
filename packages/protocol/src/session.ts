@@ -163,14 +163,20 @@ export const handoffSourceSummarySchema = z.object({
 });
 export type HandoffSourceSummary = z.infer<typeof handoffSourceSummarySchema>;
 
-export const sideChatOrigin = z.object({ parentSessionId: nonEmptyString, draftId: nonEmptyString });
+export const sideChatOrigin = z.object({
+  parentSessionId: nonEmptyString,
+  draftId: nonEmptyString,
+});
 export function sideChatActionId({ parentSessionId, draftId }: z.infer<typeof sideChatOrigin>) {
-  return "side:" + JSON.stringify([parentSessionId, draftId]);
+  return `side:${JSON.stringify([parentSessionId, draftId])}`;
 }
-export const sideChatContext=z.enum(["native","limited"])
-export const sideChatSchema=sideChatOrigin.extend({forkSeq:nonNegativeInt,context:sideChatContext})
+export const sideChatContext = z.enum(["native", "limited"]);
+export const sideChatSchema = sideChatOrigin.extend({
+  forkSeq: nonNegativeInt,
+  context: sideChatContext,
+});
 export const codingSessionSchema = z.object({
-  sideChat:sideChatSchema.optional(),
+  sideChat: sideChatSchema.optional(),
   sessionId: nonEmptyString,
   projectId: nonEmptyString,
   machineId: nonEmptyString,

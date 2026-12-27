@@ -1016,7 +1016,13 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     return input.kotoMcp;
   }
 
+  async forkSession(input: HarnessCreateSessionInput, sourceId: string) {
+    return this.startThread(input, sourceId);
+  }
   async createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle> {
+    return this.startThread(input);
+  }
+  private startThread(input: HarnessCreateSessionInput, sourceId?: string) {
     return this.openSession(input, async (proc) => {
       const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, input.cwd);
       const response = await registerSession(
@@ -1024,8 +1030,9 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         await this.availableServer(proc, input),
         (server) =>
           proc.client.request<CodexThreadStartResponse>(
-            "thread/start",
+            sourceId ? "thread/fork" : "thread/start",
             {
+              ...(sourceId ? { threadId: sourceId } : {}),
               cwd: input.cwd,
               approvalPolicy: policy.approvalPolicy,
               sandbox: policy.sandboxMode,

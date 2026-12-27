@@ -418,7 +418,7 @@ import {
   sessionHarnessLifecyclePayloadSchema,
   sessionListParamsSchema,
   sessionListResultSchema,
-  sideChatContext,sideChatOrigin,sideChatSchema,sessionOriginSchema,
+  sessionOriginSchema,
   sessionPlanStepSchema,
   sessionPlanUpdatedPayloadSchema,
   sessionPromptParamsSchema,
@@ -457,6 +457,9 @@ import {
   sessionTurnUpdateResultSchema,
   sessionUpdatedPayloadSchema,
   sessionUserMessagePayloadSchema,
+  sideChatContext,
+  sideChatOrigin,
+  sideChatSchema,
   timelineMessageSchema,
   toolCallStatusSchema,
   toolCallSummarySchema,
@@ -601,9 +604,9 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(harnessSkillEntrySchema, { id: "HarnessSkillEntry" });
   registry.add(harnessSkillsListParamsSchema, { id: "HarnessSkillsListParams" });
   registry.add(harnessSkillsListResultSchema, { id: "HarnessSkillsListResult" });
-  registry.add(sideChatContext,{id:"SideChatContext"})
-  registry.add(sideChatOrigin,{id:"SideChatOrigin"})
-  registry.add(sideChatSchema,{id:"SideChat"})
+  registry.add(sideChatContext, { id: "SideChatContext" });
+  registry.add(sideChatOrigin, { id: "SideChatOrigin" });
+  registry.add(sideChatSchema, { id: "SideChat" });
   registry.add(sessionOriginSchema, { id: "SessionOrigin" });
   registry.add(codingSessionStatusSchema, { id: "CodingSessionStatus" });
   registry.add(turnStatusSchema, { id: "TurnStatus" });

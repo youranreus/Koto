@@ -309,6 +309,7 @@ export interface HarnessAdapter {
     expected?: import("@koto/protocol").HarnessAccountInfo,
   ): Promise<import("@koto/protocol").SubscriptionWindow[] | null>;
   probe?(options?: HarnessProbeOptions): Promise<HarnessProbeResult>;
+  forkSession?(input: HarnessCreateSessionInput, sourceId: string): Promise<HarnessSessionHandle>;
   createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle>;
   resumeSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle>;
   loadSession?(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle>;
