@@ -170,3 +170,10 @@ test("relaunch is blocked when the rollback copy vanished during a successful pr
   expect(host.scheduleRestart).not.toHaveBeenCalled();
   expect(host.resume).not.toHaveBeenCalled();
 });
+
+test("starts both initial bundle checks before waiting for either", async () => {
+  const { host } = fixture();
+  const result = installUpdate(host);
+  expect(host.inspect.mock.calls).toEqual([["installed"], ["staged"]]);
+  expect((await result).ok).toBe(true);
+});

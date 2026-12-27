@@ -41,9 +41,11 @@ const invalid = { ok: false, message: "无法验证更新包，请重新下载�
 export async function installUpdate(
   host: UpdateHost,
 ): Promise<ServiceReport & { installed?: boolean; originalVerified?: boolean }> {
-  const previous = await host.inspect("installed").catch(() => undefined);
+  const [previous, next] = await Promise.all([
+    host.inspect("installed").catch(() => undefined),
+    host.inspect("staged").catch(() => undefined),
+  ]);
   if (!previous) return repair;
-  const next = await host.inspect("staged").catch(() => undefined);
   if (!next || !newer(next.version, previous.version)) return invalid;
   const changed = next.payload !== previous.payload;
   if (!host.current() || !host.confirm(next.version, changed) || !host.current())

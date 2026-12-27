@@ -7,6 +7,7 @@ import { sandboxFlag } from "./access.ts";
 import { checkStopped, discover } from "./managed.ts";
 import { enableEmbedded } from "./native.ts";
 import {
+  preflightUpdate,
   prepareForUpdate,
   type ServiceReport,
   serviceHost,
@@ -110,6 +111,11 @@ export async function manualUpdate(
       return { ok: false, message: "请重新打开 Koto，核对上次更新并确认恢复正常后再试。" };
     const selected = action === "local" ? await pick() : undefined;
     if (!current() || (action === "local" && !selected)) return cancel;
+    if (action === "install") {
+      const check = await preflightUpdate(host, signal);
+      if (!check.ok) return check;
+      if (!current()) return cancel;
+    }
     directory = await mkdtemp("/Applications/.koto-update-");
     const staged = join(directory, "KotoMac.app");
     let expected: string | undefined;

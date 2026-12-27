@@ -352,7 +352,11 @@ test.each(["activeTerminals", "activeTurns", "pendingApprovals", "inFlight"] as 
     host.busy.mockReturnValue("force");
     expect((await prepareForUpdate(host, false, true)).ok).toBe(true);
     expect(host.connect).not.toHaveBeenCalled();
-    expect((await prepareForUpdate(host, true, true)).ok).toBe(false);
+    const result = await prepareForUpdate(host, true, true);
+    expect(result.ok).toBe(false);
+    expect(result.message).not.toContain("审批");
+    expect(result.message.includes("待处理请求")).toBe(field === "pendingApprovals");
+    expect(result.message).toContain("1 ");
     expect(host.busy).not.toHaveBeenCalled();
     expect(host.unregister).not.toHaveBeenCalled();
     expect(drain.mock.calls.map(([request]) => request.action)).toEqual(["preflight"]);
@@ -514,4 +518,22 @@ test("dev reset cleans up Grok Build credentials under userdata/secrets/cursor-a
   expect(report.ok).toBe(true);
   expect(existsSync(cursorAuthPath)).toBe(false);
   expect(existsSync(secretsDir)).toBe(false);
+});
+
+test("a busy desktop child blocks before staging without requesting shutdown", async () => {
+  const { preflightUpdate } = await import("./service-settings.ts");
+  const { host, state, target, drain } = running();
+  host.status.mockReturnValue("notRegistered");
+  expect((await preflightUpdate(host)).ok).toBe(true);
+  expect(host.connect).not.toHaveBeenCalled();
+  const desktop = { ...host, child: () => target.pid };
+  expect((await preflightUpdate(desktop)).ok).toBe(true);
+  expect(drain.mock.calls.map(([request]) => request.action)).toEqual(["preflight"]);
+  drain.mockClear();
+  state.activeTurns = 2;
+  expect(await preflightUpdate({ ...host, child: () => target.pid })).toMatchObject({
+    ok: false,
+    message: expect.stringContaining("2 个任务"),
+  });
+  expect(drain.mock.calls.map(([request]) => request.action)).toEqual(["preflight"]);
 });

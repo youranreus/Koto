@@ -108,13 +108,19 @@ export function quitImpact(state?: MachineDrainPreflight): QuitImpact {
 function impactText(state: QuitImpact) {
   if (state === "unknown") return uncertain;
   if (!state) return "";
-  const work = [
+  const work = describeLocalWork(state);
+  return work ? `将中断 ${work}` : "";
+}
+
+export function describeLocalWork(state: Omit<MachineDrainPreflight, "draining">) {
+  return [
     state.activeTurns && `${state.activeTurns} 个任务`,
-    state.pendingApprovals && `${state.pendingApprovals} 项待审批操作`,
+    state.pendingApprovals && `${state.pendingApprovals} 项待处理请求`,
     state.activeTerminals && `${state.activeTerminals} 个活跃终端`,
     state.inFlight && `${state.inFlight} 项进行中的操作`,
-  ].filter(Boolean);
-  return work.length ? `将中断 ${work.join("、")}` : "";
+  ]
+    .filter(Boolean)
+    .join("、");
 }
 
 // Hold admission closed while comparing the live impact with the warning

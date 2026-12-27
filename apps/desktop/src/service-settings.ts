@@ -35,6 +35,7 @@ import {
   serviceStatus,
   unregisterEmbedded,
 } from "./native.ts";
+import { describeLocalWork } from "./quit.ts";
 
 type Registration = NativeStatus["service"];
 type Link = "installed" | "absent" | "conflict";
@@ -277,6 +278,13 @@ export async function migrateLoginService(host: Host) {
   return true;
 }
 
+// A desktop child always exits on relaunch. Login services can stay up
+// when their payload matches, so defer that decision until bundle inspection.
+export async function preflightUpdate(host: Host, signal?: AbortSignal) {
+  if (!host.child?.()) return { ok: true, message: "" };
+  return stop(host, "preflight", signal);
+}
+
 export async function prepareForUpdate(
   host: Host,
   changed: boolean,
@@ -320,16 +328,17 @@ async function stopForReplacement(
 
 async function stop(
   host: Host,
-  action: "disable" | "reset" | "update" | "migrate",
+  action: "disable" | "reset" | "update" | "migrate" | "preflight",
   signal?: AbortSignal,
   checkpoint?: (phase: StopPhase) => void,
 ): Promise<ServiceReport> {
   try {
-    const replacement = action === "update" || action === "migrate";
+    const replacement = action === "preflight" || action === "update" || action === "migrate";
     const current = () => host.current() && !signal?.aborted;
     const target = await discover(host.home);
     const status = host.status();
     const child = host.child?.();
+    if (action === "preflight" && !child) return { ok: true, message: "" };
     if (child && (target?.pid !== child || !unregisteredForUpdate(host))) return failed;
     if (status === "requiresApproval")
       return { ok: false, message: "请在系统设置的登录项中批准 Koto 后台运行。" };
@@ -355,10 +364,11 @@ async function stop(
           return {
             ok: false,
             message:
-              action === "update"
-                ? "仍有任务、审批或终端在使用，请稍后更新。"
+              action !== "migrate"
+                ? `本机还有 ${describeLocalWork(state)}。请处理完后再更新。`
                 : "仍有任务、审批或终端在使用，请稍后重新连接。",
           };
+        if (action === "preflight") return { ok: true, message: "" };
         const choice = machineDrainBusy(state) ? host.busy() : "defer";
         if (choice === "force" && !host.confirm("force")) return cancelled;
         if (choice === "defer" && machineDrainBusy(state))
@@ -396,7 +406,7 @@ async function stop(
         if (result === "cancelled") return cancelled;
         if (result === "unsupported") return deferred;
         if (result !== "accepted")
-          return { ok: false, message: "仍有任务、审批或终端在使用，已取消停止。" };
+          return { ok: false, message: "本机后台服务暂时无法停止，请稍后重试。" };
         checkpoint?.("stopCommitted");
       } finally {
         connection.close();

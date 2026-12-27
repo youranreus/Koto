@@ -9,6 +9,8 @@ const fake = vi.hoisted(() => ({
   inspect: vi.fn(),
   exchange: vi.fn(),
   prepare: vi.fn(),
+  preflight: vi.fn(),
+  stage: vi.fn(async () => "/fake/.koto-update-AbC123"),
   save: vi.fn(),
   showMessageBoxSync: vi.fn((_options: Electron.MessageBoxSyncOptions) => 0),
 }));
@@ -27,7 +29,7 @@ vi.mock("node:fs", () => ({
   lstatSync: () => ({ isDirectory: () => true }),
 }));
 vi.mock("node:fs/promises", () => ({
-  mkdtemp: async () => "/fake/.koto-update-AbC123",
+  mkdtemp: fake.stage,
   realpath: async (path: string) => path,
   rm: vi.fn(),
 }));
@@ -39,6 +41,7 @@ vi.mock("./service-settings.ts", () => ({
     owned: (pid: number) => pid === 432,
   }),
   prepareForUpdate: fake.prepare,
+  preflightUpdate: fake.preflight,
 }));
 vi.mock("./native.ts", () => ({
   enableEmbedded: fake.register,
@@ -247,5 +250,42 @@ test("unverified exchange blocks embedded auto-start until recovery is acknowled
     expect(pendingServiceRestart("/fake")).toBe(false);
   } finally {
     process.execPath = original;
+  }
+});
+
+test("a busy update returns before staging the downloaded image", async () => {
+  const old = process.execPath;
+  try {
+    process.execPath = "/Applications/KotoMac.app/Contents/MacOS/KotoMac";
+    fake.load.mockReturnValue(null);
+    fake.stage.mockClear();
+    const busy = { ok: false, message: "本机还有 2 个任务。请处理完后再更新。" };
+    fake.preflight.mockResolvedValueOnce(busy);
+    const result = await manualUpdate(
+      "install",
+      { isFocused: () => true } as Electron.BrowserWindow,
+      () => true,
+      true,
+      new AbortController().signal,
+      async () => undefined,
+      {
+        path: "/fake/update.dmg",
+        discard: vi.fn(),
+        feed: {
+          version: "1.0.2",
+          date: "2026-12-28",
+          notes: "",
+          size: 1,
+          sha: "",
+          arch: "arm64",
+          urls: [],
+          history: [],
+        },
+      },
+    );
+    expect(result).toEqual(busy);
+    expect(fake.stage).not.toHaveBeenCalled();
+  } finally {
+    process.execPath = old;
   }
 });

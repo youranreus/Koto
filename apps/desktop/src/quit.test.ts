@@ -72,7 +72,7 @@ test("menu quit lists only interrupted work and a cancelled quit leaves the chil
     close: vi.fn(),
   };
   expect(await allowQuit(connection, ask)).toBe(false);
-  expect(ask).toHaveBeenCalledWith("将中断 2 个任务、1 项待审批操作");
+  expect(ask).toHaveBeenCalledWith("将中断 2 个任务、1 项待处理请求");
   state.activeTurns = state.pendingApprovals = 0;
   expect(await allowQuit(connection, ask)).toBe(true);
   expect(ask).toHaveBeenCalledOnce();
