@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 export function quoteToken(source: string, text: string) {
@@ -37,8 +37,30 @@ export function SelectionTools({
   side?: boolean;
 }) {
   const [selection, set] = useState<{ token: string; x: number; y: number } | null>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = toolbar.current;
+    if (!el || !selection) return;
+    el.style.left = Math.max(8, Math.min(selection.x, innerWidth - el.offsetWidth - 8)) + "px";
+  }, [selection, actions]);
   useEffect(() => {
+    let dragging = false;
+    function start(event: PointerEvent) {
+      if (event.button !== 0 || toolbar.current?.contains(event.target as Node)) return;
+      dragging = true;
+      set(null);
+    }
+    function finish(event: PointerEvent) {
+      if (!dragging) return;
+      dragging = false;
+      read(event);
+    }
+    function cancel() {
+      dragging = false;
+      set(null);
+    }
     function read(event: Event) {
+      if (dragging) return;
       const s = window.getSelection();
       const range = s?.rangeCount ? s.getRangeAt(0) : null;
       const node = range?.commonAncestorContainer;
@@ -49,7 +71,9 @@ export function SelectionTools({
         set(null);
         return;
       }
-      const rect = range.getBoundingClientRect();
+      const rect =
+        Array.from(range.getClientRects()).find((r) => r.width > 0) ??
+        range.getBoundingClientRect();
       if (
         event instanceof MouseEvent &&
         event.type === "contextmenu" &&
@@ -62,14 +86,24 @@ export function SelectionTools({
       const token = quoteToken(thread ? JSON.stringify([source, thread]) : source, text);
       set({
         token,
-        x: Math.max(8, Math.min(innerWidth - 210, rect.left + rect.width / 2 - 90)),
+        x: rect.left,
         y: rect.top > 46 ? rect.top - 42 : Math.min(innerHeight - 40, rect.bottom + 6),
       });
     }
+    window.addEventListener("pointerdown", start, true);
+    window.addEventListener("pointerup", finish, true);
+    window.addEventListener("pointercancel", cancel, true);
+    window.addEventListener("resize", read, true);
+    window.addEventListener("blur", cancel);
     document.addEventListener("selectionchange", read);
     document.addEventListener("contextmenu", read, true);
     window.addEventListener("scroll", read, true);
     return () => {
+      window.removeEventListener("pointerdown", start, true);
+      window.removeEventListener("pointerup", finish, true);
+      window.removeEventListener("pointercancel", cancel, true);
+      window.removeEventListener("resize", read, true);
+      window.removeEventListener("blur", cancel);
       document.removeEventListener("selectionchange", read);
       document.removeEventListener("contextmenu", read, true);
       window.removeEventListener("scroll", read, true);
@@ -78,10 +112,11 @@ export function SelectionTools({
   if (!selection) return null;
   return createPortal(
     <div
+      ref={toolbar}
       role="toolbar"
       aria-label="选区操作"
       className="selectionTools"
-      style={{ left: selection.x, top: selection.y }}
+      style={{ top: selection.y, width: "max-content" }}
       onMouseDown={(e) => e.preventDefault()}
     >
       {actions.map(({ label, insert }) => (

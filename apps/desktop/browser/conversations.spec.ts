@@ -168,6 +168,40 @@ test.beforeEach(async ({ page }) => {
   );
   await page.goto(server.url + "/app?desktop=koto");
 });
+test("跨行拖选松开后操作框才出现，正反向都对齐选区首行", async ({ page }) => {
+  const text = page.getByText(/固定的页签会按/).first();
+  const [start, end] = await text.evaluate((el) => {
+    Object.assign((el as HTMLElement).style, { display: "block", maxWidth: "180px" });
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const lines = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+    const first = lines[0]!;
+    const last = lines.at(-1)!;
+    return [
+      { x: first.left + 45, y: first.top + first.height / 2 },
+      { x: last.right - 8, y: last.top + last.height / 2 },
+    ] as const;
+  });
+  expect(end.y).toBeGreaterThan(start.y);
+  const tools = page.getByRole("toolbar", { name: "选区操作" });
+  for (const [a, b] of [
+    [start, end],
+    [end, start],
+  ] as const) {
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 10 });
+    const left = await page.evaluate(
+      () => window.getSelection()!.getRangeAt(0).getClientRects()[0]!.left,
+    );
+    await expect(tools).toHaveCount(0);
+    await page.mouse.up();
+    await expect(tools).toBeVisible();
+    expect(Math.abs((await tools.boundingBox())!.x - left)).toBeLessThan(1);
+    await page.mouse.click(b.x, b.y);
+  }
+});
+
 test("选区原文与已有草稿一起发送", async ({ page }) => {
   const editor = page.locator("[data-lexical-editor]");
   await editor.fill("请解释");
