@@ -335,6 +335,7 @@ export interface CreateCodingSessionOutcome {
 }
 
 export interface UpdateCodingSessionPatch {
+  readonly nativeFork?: boolean;
   readonly harnessSessionId?: string | null;
   readonly title?: string;
   readonly branch?: string | null;
@@ -1982,6 +1983,12 @@ export class MachineStore {
         );
       }
 
+      if (patch.nativeFork)
+        this.db
+          .prepare(
+            "UPDATE coding_sessions SET side_chat_json=json_set(side_chat_json,'$.context','native'),inherited_context=NULL WHERE session_id=?",
+          )
+          .run(sessionId);
       const harnessSessionId =
         patch.harnessSessionId === undefined ? existing.harness_session_id : patch.harnessSessionId;
       const title = patch.title ?? existing.title;

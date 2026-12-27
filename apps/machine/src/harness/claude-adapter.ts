@@ -14,6 +14,7 @@ import {
   type Query as ClaudeSdkQuery,
   type ThinkingConfig as ClaudeSdkThinkingConfig,
   query as defaultClaudeQuery,
+  forkSession,
   type SDKMessage,
   type SDKResultError,
   type SDKResultSuccess,
@@ -1403,6 +1404,12 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
 
   isSessionLoaded(sessionId: string): boolean {
     return this.sessions.get(sessionId)?.alive ?? false;
+  }
+
+  async forkSession(input: HarnessCreateSessionInput, sourceId: string) {
+    const { sessionId } = await forkSession(sourceId, { dir: input.cwd });
+    if (sessionId === sourceId) throw Error("无法分叉会话");
+    return this.openSession(input, sessionId, true);
   }
 
   async createSession(input: HarnessCreateSessionInput): Promise<HarnessSessionHandle> {
