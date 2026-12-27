@@ -120,16 +120,13 @@ export function ChildProvider({
     scope: string;
     list: Summary[];
     thread?: string | undefined;
-    error?: boolean;
   }>();
-  const [retry, refresh] = useState(0);
   const current = state?.scope === scope ? state : undefined;
   const list = current?.list ?? [];
   const active = list.find((c) => c.threadId === current?.thread);
   function open(thread?: string) {
     set({ scope, list, thread });
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: retry explicitly refreshes the summary.
   useEffect(() => {
     if (
       view.detail !== "ready" ||
@@ -143,10 +140,12 @@ export function ChildProvider({
     const read = bridge.subagents;
     let live = true,
       timer: ReturnType<typeof setTimeout>;
+    let retryDelay = 1000;
     async function poll(sessionId: string, targetKey: string) {
       try {
         const result = await read({ sessionId, targetKey });
         if (!live || !Array.isArray(result)) return;
+        retryDelay = 1000;
         set((prev) => ({
           scope,
           list: result.filter((c) => c.sessionId === sessionId),
@@ -155,13 +154,10 @@ export function ChildProvider({
         if (view.turnActive || result.some((c) => c.status === "running"))
           timer = setTimeout(() => void poll(sessionId, targetKey), 1000);
       } catch {
-        if (live)
-          set((prev) => ({
-            ...prev,
-            scope,
-            list: prev?.scope === scope ? prev.list : [],
-            error: true,
-          }));
+        // Background discovery must never overlay unrelated workbench tabs.
+        if (!live || retryDelay > 8000) return;
+        timer = setTimeout(() => void poll(sessionId, targetKey), retryDelay);
+        retryDelay *= 2;
       }
     }
     void poll(sessionId, targetKey);
@@ -169,17 +165,7 @@ export function ChildProvider({
       live = false;
       clearTimeout(timer);
     };
-  }, [
-    scope,
-    visible,
-    sessionId,
-    targetKey,
-    bridge,
-    connected,
-    view.turnActive,
-    view.detail,
-    retry,
-  ]);
+  }, [scope, visible, sessionId, targetKey, bridge, connected, view.turnActive, view.detail]);
   return (
     <Children.Provider value={{ list: position(list, view.rows), open }}>
       {children}
@@ -194,11 +180,6 @@ export function ChildProvider({
           side={side}
           close={() => open()}
         />
-      )}
-      {current?.error && (
-        <button className="childRetry" type="button" onClick={() => refresh((v) => v + 1)}>
-          重新读取子会话
-        </button>
       )}
     </Children.Provider>
   );

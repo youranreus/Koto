@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopBridge, Intent, View } from "../access.ts";
 import {
   CascadingModelPicker,
@@ -27,11 +27,11 @@ export function activeSides(view: View, id: string, machineId = view.machineId) 
   );
 }
 
-export function useSideChat(view: View) {
+export function useSideChat(view: View, visible: boolean) {
   const scope = JSON.stringify([view.machineId, view.sessionId]);
   const last = "koto.side." + scope;
   const [opened, set] = useState<{ scope: string; draftId: string; tokens: string[] }>();
-  const current = opened?.scope === scope ? opened : undefined;
+  const current = visible && opened?.scope === scope ? opened : undefined;
   const history = (view.directory?.sides ?? []).filter(
     (row) => row.machineId === view.machineId && row.parentSessionId === view.sessionId,
   );
@@ -39,7 +39,7 @@ export function useSideChat(view: View) {
     localStorage.setItem(last, draftId);
     set({ scope, draftId, tokens });
   }
-  const close = useCallback(() => set(undefined), []);
+
   const pending = history.filter((row) => row.pending);
   const busy = history.filter(running);
   const attention = pending.length
@@ -47,16 +47,13 @@ export function useSideChat(view: View) {
     : busy.length
       ? `${busy.length} 条运行中`
       : "";
-  function toggle() {
-    if (current) close();
-    else
-      show(
-        localStorage.getItem(last) ??
-          pending[0]?.draftId ??
-          history[0]?.draftId ??
-          crypto.randomUUID(),
-      );
-  }
+  const preferred = pending[0]?.draftId ?? history[0]?.draftId;
+  useLayoutEffect(() => {
+    if (!visible || opened?.scope === scope) return;
+    const draftId = localStorage.getItem(last) ?? preferred ?? crypto.randomUUID();
+    localStorage.setItem(last, draftId);
+    set({ scope, draftId, tokens: [] });
+  }, [visible, opened?.scope, scope, last, preferred]);
   function add(token: string) {
     if (current)
       set((prev) =>
@@ -70,8 +67,6 @@ export function useSideChat(view: View) {
     current,
     history,
     attention,
-    toggle,
-    close,
     show,
     add,
     consume: () => set((prev) => (prev === opened ? { ...opened!, tokens: [] } : prev)),
@@ -105,9 +100,13 @@ export function SidePanel(props: Props) {
   const draftId = side.current!.draftId;
   const row = side.history.find((r) => r.draftId === draftId);
   const { sessionId, targetKey, projectId } = parent;
+  const recoveryKey = "koto.side.unsaved." + JSON.stringify([parent.machineId, sessionId, draftId]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: retry opens a fresh subscription.
   useEffect(() => {
-    if (!bridge.side || !sessionId || !targetKey) return;
+    if (!bridge.side || !sessionId || !targetKey) {
+      fail(true);
+      return;
+    }
     const query = { sessionId, targetKey, draftId, lease: crypto.randomUUID() };
     let live = true;
     function receive(v?: View) {
@@ -117,10 +116,20 @@ export function SidePanel(props: Props) {
         );
     }
     const off = bridge.listenSide?.(receive);
-    fail(false);
-    void bridge.side({ ...query, close: false }).then(receive, () => {
-      if (live) fail(true);
-    });
+    void bridge.side({ ...query, close: false }).then(
+      (initial) => {
+        if (!live) return;
+        if (initial?.sideLease !== query.lease) {
+          fail(true);
+          return;
+        }
+        receive(initial);
+        fail(false);
+      },
+      () => {
+        if (live) fail(true);
+      },
+    );
     return () => {
       live = false;
       off?.();
@@ -136,9 +145,6 @@ export function SidePanel(props: Props) {
         </button>
         <button type="button" aria-expanded={history} onClick={() => setHistory(!history)}>
           历史
-        </button>
-        <button type="button" aria-label="收起侧聊" onClick={side.close}>
-          收起
         </button>
       </header>
       {history && projectId && (
@@ -226,12 +232,31 @@ export function SidePanel(props: Props) {
       {row?.limited && (
         <div className="sideHint">只继承了主会话中可用的记录，部分上下文可能缺失。</div>
       )}
-      {failed ? (
-        <button type="button" onClick={() => refresh((n) => n + 1)}>
-          重新打开侧聊
-        </button>
-      ) : view ? (
-        <SideBody {...props} view={view} />
+      {failed && (
+        <div className="sideHint" role="status">
+          {parent.connected ? "暂时无法连接侧聊，仍可编辑草稿。" : "设备已离线，仍可编辑草稿。"}
+          <button type="button" onClick={() => refresh((n) => n + 1)}>
+            重试连接
+          </button>
+        </div>
+      )}
+      {view || failed ? (
+        <SideBody
+          {...props}
+          key={view?.sideLease ?? "offline"}
+          recoveryKey={recoveryKey}
+          view={
+            view ?? {
+              connected: false,
+              projects: [],
+              harnesses: parent.harnesses,
+              rows: [],
+              detail: "idle",
+              pending: false,
+              revision: 0,
+            }
+          }
+        />
       ) : (
         <DelayedStatus>正在打开侧聊…</DelayedStatus>
       )}
@@ -240,6 +265,7 @@ export function SidePanel(props: Props) {
 }
 
 function SideBody({
+  recoveryKey,
   side,
   parent,
   bridge,
@@ -249,7 +275,7 @@ function SideBody({
   turns,
   attachmentToken,
   ReceiptBanner,
-}: Props & { view: View }) {
+}: Props & { view: View; recoveryKey: string }) {
   const { sessionId, targetKey = "", projectId = "", requests = [], turnActive } = view;
   const target = { projectId, ...(sessionId ? { sessionId } : {}) };
   type Settings = Pick<
@@ -285,7 +311,9 @@ function SideBody({
     path,
     view.connected,
   );
-  const [prompt, setPrompt] = useState(view.composer?.prompt ?? "");
+  const [prompt, setPrompt] = useState(() =>
+    [view.composer?.prompt, sessionStorage.getItem(recoveryKey)].filter(Boolean).join(" "),
+  );
   const draft = useRef(prompt);
   const [expanded, expand] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -313,6 +341,7 @@ function SideBody({
     sending ||
     !!(sessionId && view.detail !== "ready");
   async function act(intent: Intent) {
+    if (!targetKey) return;
     try {
       const next = await bridge.local({ ...intent, targetKey });
       fail(next.error ?? "");
@@ -326,6 +355,11 @@ function SideBody({
     edits.current++;
     draft.current = value;
     setPrompt(value);
+    if (!targetKey) {
+      sessionStorage.setItem(recoveryKey, value);
+      return;
+    }
+    sessionStorage.removeItem(recoveryKey);
     void act({
       kind: "draft",
       ...target,
@@ -392,12 +426,14 @@ function SideBody({
       draft.current = prompt;
       setPrompt(prompt);
     }
+    if (next && !next.error && edits.current === version) sessionStorage.removeItem(recoveryKey);
     submitRow(undefined);
   }
   async function edit(intent: Intent) {
     const version = edits.current;
     const next = await act(intent);
     if (next && !next.error && edits.current === version) {
+      sessionStorage.removeItem(recoveryKey);
       draft.current = next.composer?.prompt ?? "";
       setPrompt(draft.current);
     }
@@ -481,7 +517,7 @@ function SideBody({
           ))}
         </div>
       </div>
-      {!view.connected ? (
+      {!targetKey ? null : !view.connected ? (
         <div className="sideHint">设备已离线</div>
       ) : view.detail === "failed" || view.historyTruncated ? (
         <button type="button" onClick={() => void act({ kind: "refresh" })}>
@@ -587,7 +623,7 @@ function SideBody({
           skillLabels: catalog.labels,
           skillCatalog: catalog,
           complete: async ({ query: text, kind }) =>
-            bridge.complete?.({ ...query, query: text, kind }) ?? [],
+            targetKey ? (bridge.complete?.({ ...query, query: text, kind }) ?? []) : [],
           canStop: !!view.stopTarget && !blocked,
           canSendOverride: blocked || !tool || view.importingAttachments ? false : undefined,
           disableAttachments: blocked,
