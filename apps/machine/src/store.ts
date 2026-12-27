@@ -2704,7 +2704,11 @@ export class MachineStore {
     event: unknown,
     firstChunk = 0,
   ) {
-    if (!this.getSession(sessionId)) return;
+    if (
+      this.closed ||
+      !this.db.prepare("SELECT 1 FROM coding_sessions WHERE session_id=?").get(sessionId)
+    )
+      return;
     this.withTransaction(() => {
       this.db
         .prepare(
@@ -2725,6 +2729,15 @@ export class MachineStore {
         event,
       );
     });
+  }
+
+  childTitle(sessionId: string, threadId: string) {
+    const row = this.db
+      .prepare(
+        "SELECT json_extract(state,'$.summary.title') AS title FROM subagents WHERE session=? AND thread=?",
+      )
+      .get(sessionId, threadId);
+    return typeof row?.title === "string" ? row.title : undefined;
   }
 
   subagentPage(params: Parameters<typeof readSubagents>[2]) {

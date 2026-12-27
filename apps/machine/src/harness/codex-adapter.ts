@@ -155,6 +155,7 @@ interface ActiveCodexProcess {
   pendingTurn: PendingTurnCompletion | null;
   earlyCompletedTurn: CodexTurn | null;
   activeCallbacks: HarnessPromptCallbacks | null;
+  childSink?: HarnessPromptCallbacks["onChildEvent"];
   readonly threadParents: Map<string, string>;
   readonly activeToolItems: Map<string, ActiveToolItemState>;
   sessionPermissionHandler?: HarnessPermissionHandler;
@@ -1185,6 +1186,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     proc.interactionMode = input.interactionMode;
     const timeline = summarizeQueries(callbacks, proc.kotoMcp ? "koto" : undefined);
     proc.activeCallbacks = timeline;
+    proc.childSink = timeline.onChildEvent;
     proc.earlyCompletedTurn = null;
 
     let resolveTurnStart!: (turnId: string | null) => void;
@@ -1689,7 +1691,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       }
     }
     if (thread !== proc.harnessSessionId || nativeItem?.type === "collabAgentToolCall") {
-      proc.activeCallbacks?.onChildEvent?.(
+      proc.childSink?.(
         thread !== proc.harnessSessionId ? thread : String(nativeItem?.id),
         typeof rec.parentThreadId === "string"
           ? rec.parentThreadId
@@ -2054,7 +2056,13 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     signal: AbortSignal,
   ): Promise<unknown> {
     const rec = asRecord(params) ?? {};
-    const handler = proc.activeCallbacks?.onPermissionRequest ?? proc.sessionPermissionHandler;
+    const target = proc.activeCallbacks?.onPermissionRequest ?? proc.sessionPermissionHandler;
+    const childThreadId =
+      typeof rec.threadId === "string" && rec.threadId !== proc.harnessSessionId
+        ? rec.threadId
+        : undefined;
+    const handler: HarnessPermissionHandler | undefined =
+      target && childThreadId ? (request) => target({ ...request, childThreadId }) : target;
 
     if (method === "item/commandExecution/requestApproval") {
       const req = rec as unknown as CodexCommandExecutionRequestApprovalParams;
@@ -2103,7 +2111,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
       const itemId =
         typeof req.itemId === "string" && req.itemId.length > 0 ? req.itemId : "file-approval";
-      const tracked = proc.activeToolItems.get(itemId);
+      const tracked = childThreadId ? undefined : proc.activeToolItems.get(itemId);
       const trackedChanges = asRecord(tracked?.rawInput)?.changes;
       const rawInputObj: Record<string, JsonValue> = {
         ...(typeof req.grantRoot === "string" ? { grantRoot: req.grantRoot } : {}),

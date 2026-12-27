@@ -521,7 +521,7 @@ final class KotoIOSModel {
         !store.isHubConfigured
             && store.mindSessions.isEmpty
             && store.kanbanTasks.isEmpty
-            && store.sessions.isEmpty
+            && mainSessions.isEmpty
             && store.dispatchProposals.isEmpty
     }
 
@@ -629,7 +629,7 @@ final class KotoIOSModel {
             query: query,
             machines: store.machines,
             projects: store.projects,
-            sessions: store.sessions,
+            sessions: mainSessions,
             tasks: store.kanbanTasks,
             excludingURIs: stagedURIs,
             limit: 40
@@ -662,7 +662,7 @@ final class KotoIOSModel {
         return KotoMindMachinePosturePresentation.build(
             machines: store.machines,
             projects: store.projects,
-            sessions: store.sessions,
+            sessions: mainSessions,
             localMachineId: nil,
             isLocalConnected: false,
             isHubConnected: store.isHubConnected,
@@ -754,7 +754,7 @@ final class KotoIOSModel {
             codingPath = []
             isApprovalSheetPresented = false
             selectedTab = .sessions
-            if let firstSession = store.sessions.first(where: { $0.projectId == projectId && (machineId == nil || $0.machineId == machineId) }) {
+            if let firstSession = mainSessions.first(where: { $0.projectId == projectId && (machineId == nil || $0.machineId == machineId) }) {
                 highlightedSessionId = firstSession.sessionId
             }
 
@@ -762,7 +762,7 @@ final class KotoIOSModel {
             codingPath = []
             isApprovalSheetPresented = false
             selectedTab = .sessions
-            if let firstSession = store.sessions.first(where: { $0.machineId == machineId }) {
+            if let firstSession = mainSessions.first(where: { $0.machineId == machineId }) {
                 highlightedSessionId = firstSession.sessionId
             }
         }

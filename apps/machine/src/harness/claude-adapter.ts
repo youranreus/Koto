@@ -1862,7 +1862,12 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         };
         signal.addEventListener("abort", onAbort, { once: true });
 
-        handler({ ...request, signal }).then(
+        const agentId = asRecord(toolOptions)?.agentID;
+        handler({
+          ...request,
+          signal,
+          ...(typeof agentId === "string" ? { childThreadId: agentId } : {}),
+        }).then(
           (res) => {
             if (!settled) {
               settled = true;

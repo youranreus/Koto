@@ -22,6 +22,7 @@ import {
   hubSessionTranscriptResultSchema,
   sessionCreateResultSchema,
   sessionSnapshotSchema,
+  subagentPageSchema,
 } from "../packages/protocol/src/index.ts";
 import { cleanup, fixture } from "./session-sync-fixture.ts";
 
@@ -148,9 +149,21 @@ for (const adapter of [
       );
     }
     if (adapter.harnessId === "codex") {
-      expect(f.b.machine.getStore().readChildTimeline(f.streamId, "grandchild")).toMatchObject([
-        { parentId: "child", event: { params: { delta: "nested" } } },
-      ]);
+      for (const conn of [f.b.local, f.remote]) {
+        await expect
+          .poll(async () =>
+            subagentPageSchema.parse(
+              await conn.request("session.subagents", {
+                sessionId: f.streamId,
+                threadId: "grandchild",
+              }),
+            ),
+          )
+          .toMatchObject({
+            summary: { parentThreadId: "child", status: "completed" },
+            changes: [{ text: "nested" }],
+          });
+      }
     }
   });
 }
@@ -171,6 +184,9 @@ it("retires only the old session generation in an isolated copy", async () => {
   hubSample.exec("PRAGMA user_version=12");
   hubSample.close();
   const sample = new DatabaseSync(dbPath);
+  sample.exec("DROP TABLE subagent_seen; DROP TABLE subagent_changes; DROP TABLE subagents");
+  sample.exec("ALTER TABLE coding_sessions DROP COLUMN side_chat_json");
+  sample.exec("ALTER TABLE coding_sessions DROP COLUMN inherited_context");
   sample.exec("ALTER TABLE session_turns DROP COLUMN fast_mode");
   sample.exec("ALTER TABLE coding_sessions DROP COLUMN fast_mode");
   sample.exec("ALTER TABLE coding_sessions DROP COLUMN awaiting_title");
@@ -257,6 +273,7 @@ it("keeps concurrent calls, thinking and one actionable child permission in plac
   await expect.poll(() => clients.map((c) => c.snapshot().runtimeRequests.length)).toEqual([1, 1]);
   const request = clients[0]?.snapshot().runtimeRequests[0];
   if (!request) throw Error("missing request");
+  expect(request.title).toContain("子会话");
   const answers = await Promise.allSettled(
     [f.remote, f.b.local].map((c) =>
       c.request(
@@ -521,5 +538,56 @@ it("keeps concurrent Claude, Cursor and ACP records with identical message ids i
     expect((await r.detail("x")).items).toMatchObject([{ text: "Cursor" }]);
     expect((await r.detail("p")).items).toMatchObject([{ text: "ACP" }]);
   }
+  f.done.resolve();
+});
+
+it("repairs a delayed delegation and ignores stale deltas after the authoritative message", async () => {
+  const { f, clients, cb } = await start();
+  const emit = (thread: string, parent: string, method: string, params: object) =>
+    cb.onChildEvent?.(thread, parent, { method, params });
+  emit("child", "root", "item/agentMessage/delta", { itemId: "A", delta: "draft" });
+  emit("parent", "root", "turn/started", {});
+  emit("parent", "root", "item/completed", {
+    threadId: "parent",
+    item: { type: "collabAgentToolCall", receiverThreadIds: ["child"], prompt: "test" },
+  });
+  emit("child", "parent", "item/completed", {
+    item: { id: "A", type: "agentMessage", text: "done" },
+  });
+  emit("child", "parent", "item/agentMessage/delta", { itemId: "A", delta: "draft" });
+  for (const c of clients) {
+    const r = c.subagents(f.streamId);
+    expect(await r.detail("child")).toMatchObject({
+      summary: { parentThreadId: "parent" },
+      items: [{ text: "done" }],
+    });
+    expect((await r.detail("parent")).items).toMatchObject([{ threadId: "child" }]);
+  }
+  f.done.resolve();
+});
+
+it("pages a large Unicode result, resets a stale epoch and sends no body after catch-up", async () => {
+  const { f, cb, clients } = await start();
+  const text = "中😀".repeat(55000);
+  cb.onChildEvent?.("a", "root", {
+    method: "item/completed",
+    params: { item: { id: "A", type: "agentMessage", text } },
+  });
+  const query = { sessionId: f.streamId, threadId: "a" };
+  const read = async (epochId: string, after: number) =>
+    subagentPageSchema.parse(
+      await f.remote.request("session.subagents", { ...query, epochId, after }),
+    );
+  const first = await read("retired", 1);
+  expect(first.after).toBe(0);
+  expect(first.more).toBe(true);
+  const client = clients[1];
+  if (!client) throw Error("missing client");
+  const reader = client.subagents(f.streamId);
+  const [a, b] = await Promise.all([reader.detail("a"), reader.detail("a")]);
+  expect(a.items[0]?.text === text && b.items[0]?.text === text).toBe(true);
+  let page = first;
+  while (page.more) page = await read(page.epochId, page.cursor);
+  expect((await read(page.epochId, page.cursor)).changes).toEqual([]);
   f.done.resolve();
 });
