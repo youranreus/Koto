@@ -1423,14 +1423,17 @@ private struct ChildSheet: View {
     @State private var retry = 0
 
     private var selected: KotoSubagentSummary { path.last ?? root }
+    private var online: Bool {
+        store.isHubConnected && store.machinesById[session.machineId]?.status == .online
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
             page(root)
                 .navigationDestination(for: KotoSubagentSummary.self) { child in page(child) }
         }
-        .task(id: [selected.id, String(retry), String(scenePhase == .active)]) {
-            guard scenePhase == .active else { return }
+        .task(id: [selected.id, String(retry), String(scenePhase == .active), String(online)]) {
+            guard scenePhase == .active, online else { return }
             let target = selected
             syncing = true
             failed = false
@@ -1461,10 +1464,12 @@ private struct ChildSheet: View {
             LazyVStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
                 ChildStatus(summary: detail?.summary ?? child)
                 if let description = detail?.description { Text(description).font(.headline) }
-                if failed {
+                if !online {
+                    Text("设备已离线").foregroundStyle(.secondary)
+                } else if failed {
                     Button("暂时无法同步，点此重试") { retry += 1 }
                 } else if syncing {
-                    ProgressView("正在同步")
+                    ChildSyncStatus().id(child.id)
                 }
                 if detail?.partial == true {
                     Text("智能体只提供了部分执行记录。").foregroundStyle(.secondary)
@@ -1479,7 +1484,14 @@ private struct ChildSheet: View {
                             Text(item.text).font(.system(.footnote, design: .monospaced))
                         }
                     } else if item.kind == "thinking" {
-                        DisclosureGroup("思考") { Text(item.text) }
+                        DisclosureGroup("思考") {
+                            KotoStreamingMarkdownView(markdown: item.text, sessionCwd: session.cwd)
+                        }
+                    } else if item.kind == "text" {
+                        KotoStreamingMarkdownView(
+                            markdown: item.text, isStreaming: detail?.summary.status == "running",
+                            sessionCwd: session.cwd
+                        )
                     } else {
                         Text(item.text)
                     }
@@ -1494,6 +1506,20 @@ private struct ChildSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }
+        }
+    }
+}
+
+
+private struct ChildSyncStatus: View {
+    @State private var visible = false
+    var body: some View {
+        VStack {
+            if visible { ProgressView("正在同步") }
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(200))
+            if !Task.isCancelled { visible = true }
         }
     }
 }

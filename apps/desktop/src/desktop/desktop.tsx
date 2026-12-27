@@ -3776,6 +3776,7 @@ function ConnectedWindow({
                       run={run}
                       shortcut={shortcut}
                       turns={turns}
+                      ReceiptBanner={PendingReceiptBanner}
                       attachmentToken={formatInlineAttachmentToken}
                     />
                   ) : null,

@@ -217,11 +217,16 @@ export function questionHistory(request: RuntimeRequest) {
 export function card(request: RuntimeRequest): RequestCard {
   const { sessionId, turnId, requestId, title, message, kind, toolCall } = request;
   const toolData = toolCall ? extractToolData(toolCall.rawInput, toolCall.rawOutput) : undefined;
+  const origin = request.requestedSchema?.childOrigin;
+  const child = origin && typeof origin === "object" && !Array.isArray(origin) ? origin : undefined;
   const header = {
+    ...(child && typeof child.threadId === "string" && typeof child.label === "string"
+      ? { childOrigin: { threadId: child.threadId, label: child.label } }
+      : {}),
     sessionId,
     turnId,
     requestId,
-    title: requestTitle(title),
+    title: requestTitle(typeof child?.actionTitle === "string" ? child.actionTitle : title),
     message,
     ...(toolCall
       ? {
@@ -1415,7 +1420,10 @@ export class LocalDesktop {
     const draft = checkedSelection(this.client.snapshot(), input);
     if (this.sideHarness) {
       if (input.harnessId !== this.sideHarness) throw Error("wrong_session");
-      await this.client.createSession({ prompt: input.prompt }, input.pastedTexts);
+      await this.client.createSession(
+        { prompt: input.prompt, ...options(draft), model: draft?.model, fastMode: draft?.fastMode },
+        input.pastedTexts,
+      );
       return;
     }
     const tool = this.catalog.find((entry) => entry.harnessId === input.harnessId);

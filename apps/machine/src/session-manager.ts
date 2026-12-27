@@ -1029,16 +1029,19 @@ export class SessionManager {
         prompt: params.prompt,
         attachmentIds: params.attachmentIds,
         harnessId: source.harnessId,
-        model: source.model,
-        thinkingLevel: source.thinkingLevel,
-        fastMode: source.fastMode ?? false,
-        runtimeMode: source.runtimeMode,
+        model: params.model ?? source.model,
+        thinkingLevel: params.thinkingLevel ?? source.thinkingLevel,
+        fastMode: params.fastMode ?? source.fastMode ?? false,
+        runtimeMode: params.runtimeMode ?? source.runtimeMode,
+        interactionMode: params.interactionMode ?? source.interactionMode,
       };
     }
     const harnessId: HarnessId = params.harnessId ?? this.defaultHarnessId;
     this.assertHarnessEnabled(harnessId);
     const adapter = this.getAdapterOrThrow(harnessId);
-    const interactionMode: InteractionMode = "default";
+    const interactionMode: InteractionMode = source
+      ? (params.interactionMode ?? "default")
+      : "default";
     const origin: SessionOrigin = params.origin ?? "user";
     const runtimeMode: RuntimeMode = this.resolveDefaultRuntimeMode(
       harnessId,
@@ -2928,45 +2931,7 @@ export class SessionManager {
     );
   }
 
-  private async executeDeleteSession(
-    params: SessionDeleteParams,
-    clientActionId?: string,
-  ): Promise<SessionDeleteResult> {
-    const session = this.store.getSession(params.sessionId);
-    if (session === undefined) {
-      throw new KotoTransportError(
-        createKotoError("not_found", `Coding Session "${params.sessionId}" not found`, false, {
-          sessionId: params.sessionId,
-        }),
-      );
-    }
-
-    const branches = this.sideChats(session);
-    // Check if the session exclusively owns an active managed Git Worktree
-    let exclusiveWorktreeId: string | undefined;
-    if (
-      params.removeWorktree === true &&
-      session.worktreeId !== undefined &&
-      this.worktrees !== undefined
-    ) {
-      const worktree = this.store.getWorktree(session.worktreeId);
-      if (worktree !== undefined && worktree.status === "active") {
-        const boundSessions = this.store.listSessionsByWorktree(worktree.worktreeId);
-        const otherSessions = boundSessions.filter(
-          (s) =>
-            s.sessionId !== session.sessionId && s.sideChat?.parentSessionId !== session.sessionId,
-        );
-        if (otherSessions.length === 0) {
-          exclusiveWorktreeId = worktree.worktreeId;
-          // Fast dirty pre-check before aborting a running session or deleting anything
-          if (params.forceRemoveWorktree !== true) {
-            await this.worktrees.assertWorktreeClean(worktree);
-          }
-        }
-      }
-    }
-
-    for (const branch of branches) await this.deleteSession({ sessionId: branch.sessionId });
+  private async stopForDeletion(session: CodingSession) {
     // Force-abort any running turn, pending runtime requests, harness subprocess, and bound PTYs
     this.clearIdleTimer(session.sessionId);
 
@@ -3008,7 +2973,47 @@ export class SessionManager {
     }
 
     await this.closeSessionPtys?.(session.sessionId);
+  }
 
+  private async executeDeleteSession(
+    params: SessionDeleteParams,
+    clientActionId?: string,
+  ): Promise<SessionDeleteResult> {
+    const session = this.store.getSession(params.sessionId);
+    if (session === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Coding Session "${params.sessionId}" not found`, false, {
+          sessionId: params.sessionId,
+        }),
+      );
+    }
+
+    const branches = this.sideChats(session);
+    // Check if the session exclusively owns an active managed Git Worktree
+    let exclusiveWorktreeId: string | undefined;
+    if (
+      params.removeWorktree === true &&
+      session.worktreeId !== undefined &&
+      this.worktrees !== undefined
+    ) {
+      const worktree = this.store.getWorktree(session.worktreeId);
+      if (worktree !== undefined && worktree.status === "active") {
+        const boundSessions = this.store.listSessionsByWorktree(worktree.worktreeId);
+        const otherSessions = boundSessions.filter(
+          (s) =>
+            s.sessionId !== session.sessionId && s.sideChat?.parentSessionId !== session.sessionId,
+        );
+        if (otherSessions.length === 0) {
+          exclusiveWorktreeId = worktree.worktreeId;
+          // Fast dirty pre-check before aborting a running session or deleting anything
+          if (params.forceRemoveWorktree !== true) {
+            await this.worktrees.assertWorktreeClean(worktree);
+          }
+        }
+      }
+    }
+
+    for (const member of [...branches, session]) await this.stopForDeletion(member);
     // Reclaim exclusive managed worktree (reusing WorktreeManager dirty check & prune logic) BEFORE deleting DB rows
     let removedWorktreeId: string | undefined;
     if (exclusiveWorktreeId !== undefined && this.worktrees !== undefined) {
@@ -3018,17 +3023,24 @@ export class SessionManager {
           force: params.forceRemoveWorktree === true,
         },
         undefined,
-        { excludeSessionId: session.sessionId },
+        { excludeSessionId: session.sessionId, excludeBranches: branches.map((b) => b.sessionId) },
       );
       removedWorktreeId = exclusiveWorktreeId;
     }
 
     const outcome = this.store.deleteSession({
+      branches,
       sessionId: session.sessionId,
       ...(removedWorktreeId !== undefined ? { removedWorktreeId } : {}),
       ...(clientActionId !== undefined ? { clientActionId } : {}),
     });
 
+    for (const event of outcome.branchEvents ?? []) {
+      const id = String(event.payload.sessionId);
+      this.cancelTitleGeneration(id);
+      this.onSessionDeleted?.(id);
+      this.onMachineEvent(event);
+    }
     this.cancelTitleGeneration(session.sessionId);
     this.onSessionDeleted?.(session.sessionId);
     if (!outcome.deduplicated && outcome.event !== undefined) {
@@ -3206,7 +3218,8 @@ export class SessionManager {
     const child = origin ? this.store.childTitle(sessionId, origin) : undefined;
     const label = child && child !== "子会话" ? child : origin?.slice(-8);
     const source = req.childThreadId || child ? `子会话（${label}）· ` : "";
-    const title = source + (req.title ?? req.toolCall?.title ?? "Approval Required");
+    const actionTitle = req.title ?? req.toolCall?.title ?? "Approval Required";
+    const title = source + actionTitle;
     const requestId = req.asyncSourceId
       ? `async:${createHash("sha256")
           .update(JSON.stringify([sessionId, req.asyncSourceId]))
@@ -3215,8 +3228,11 @@ export class SessionManager {
     if (requestId && this.store.getRuntimeRequest(requestId))
       return Promise.resolve({ outcome: "cancelled" });
     // Only adapter-owned source identity can mark a request asynchronous.
-    const requestedSchema = req.requestedSchema && { ...req.requestedSchema };
+    const requestedSchema = req.requestedSchema || source ? { ...req.requestedSchema } : undefined;
     if (requestedSchema) {
+      delete requestedSchema.childOrigin;
+      if (source && origin && label)
+        requestedSchema.childOrigin = { threadId: origin, label, actionTitle };
       if (requestId) requestedSchema.async = true;
       else delete requestedSchema.async;
     }

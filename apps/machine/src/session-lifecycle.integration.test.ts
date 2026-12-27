@@ -681,7 +681,9 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
   });
 
   it("handles exclusive vs shared managed Git Worktree reclamation and dirty protection on session.delete", async () => {
-    const { projectDir, daemon, discovery } = await startDaemon();
+    const { projectDir, daemon, discovery } = await startDaemon({
+      cursorOptions: createFakeCursorSdk(),
+    });
     initGitRepo(projectDir);
     const client = await connectClient(discovery.wsUrl, discovery.loopbackToken);
 
@@ -695,7 +697,7 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
       "session.create",
       {
         projectId: reg.project.projectId,
-        harnessId: "antigravity",
+        harnessId: "cursor",
         createWorktree: { branch: "feat/dirty-delete", createBranch: true },
       },
       { clientActionId: "act-wt-dirty-create" },
@@ -705,6 +707,28 @@ describe("Coding Session lifecycle: Settled, Reopen, Delete, Rename & Auto-Title
     if (dirtyWtId === undefined || dirtyWtPath === undefined) {
       throw new Error("Expected worktree metadata on created session");
     }
+    const side = (await client.mux.request(
+      "session.create",
+      {
+        projectId: reg.project.projectId,
+        prompt: "keep this history",
+        sideChat: { parentSessionId: sDirty.session.sessionId, draftId: "locked-side" },
+      },
+      { clientActionId: "act-locked-side" },
+    )) as SessionCreateResult;
+    execFileSync("git", ["worktree", "lock", dirtyWtPath], { cwd: projectDir });
+    await expect(
+      client.mux.request(
+        "session.delete",
+        { sessionId: sDirty.session.sessionId, removeWorktree: true },
+        { clientActionId: "act-locked-delete" },
+      ),
+    ).rejects.toMatchObject({ kotoError: { details: { reason: "worktree_remove_failed" } } });
+    execFileSync("git", ["worktree", "unlock", dirtyWtPath], { cwd: projectDir });
+    const restored = await client.mux.request("session.snapshot", {
+      sessionId: side.session.sessionId,
+    });
+    expect(JSON.stringify(restored)).toContain("keep this history");
     writeFileSync(join(dirtyWtPath, "uncommitted.txt"), "dirty work\n", "utf8");
 
     await expect(

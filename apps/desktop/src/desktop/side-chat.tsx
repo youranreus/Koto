@@ -7,6 +7,7 @@ import {
 } from "../design/composer-panel.tsx";
 import { toolForHarnessId } from "../design/harness-meta.tsx";
 import { CodingTurnView } from "../design/message-views.tsx";
+import { DelayedStatus } from "../design/waiting.tsx";
 import { Choice, RuntimeModeSelect, thinkingLevelName } from "../session-options.tsx";
 import { HoistedRequests } from "./approval-card.tsx";
 import { ChildCards, ChildProvider } from "./children.tsx";
@@ -85,6 +86,12 @@ type Props = {
   run: (intent: Intent) => Promise<boolean>;
   shortcut: ComposerPanelProps["sendShortcut"];
   turns: typeof import("./desktop.tsx").turns;
+  ReceiptBanner: React.ComponentType<{
+    view: View;
+    projectId: string;
+    busy: boolean;
+    run: (intent: Intent) => Promise<boolean>;
+  }>;
   attachmentToken: (id: string, name: string) => string;
 };
 export function SidePanel(props: Props) {
@@ -226,7 +233,7 @@ export function SidePanel(props: Props) {
       ) : view ? (
         <SideBody {...props} view={view} />
       ) : (
-        <div className="sideHint">正在打开侧聊…</div>
+        <DelayedStatus>正在打开侧聊…</DelayedStatus>
       )}
     </section>
   );
@@ -241,13 +248,35 @@ function SideBody({
   shortcut,
   turns,
   attachmentToken,
+  ReceiptBanner,
 }: Props & { view: View }) {
   const { sessionId, targetKey = "", projectId = "", requests = [], turnActive } = view;
   const target = { projectId, ...(sessionId ? { sessionId } : {}) };
-  const strategy = view.strategy ?? parent.strategy;
+  type Settings = Pick<
+    Extract<Intent, { kind: "strategy" }>,
+    "runtimeMode" | "model" | "thinkingLevel" | "interactionMode" | "fastMode"
+  >;
+  const [settings, setSettings] = useState<Settings>(() => {
+    const { model, thinkingLevel, runtimeMode, interactionMode, fastMode } = view.composer ?? {};
+    return {
+      ...(model ? { model } : {}),
+      ...(thinkingLevel ? { thinkingLevel } : {}),
+      ...(runtimeMode ? { runtimeMode } : {}),
+      ...(interactionMode ? { interactionMode } : {}),
+      ...(fastMode !== undefined ? { fastMode } : {}),
+    };
+  });
+  const strategy = sessionId ? view.strategy : parent.strategy;
+  function configure(patch: Settings) {
+    if (sessionId) return void act({ kind: "strategy", projectId, sessionId, ...patch });
+    const next = { ...settings, ...patch };
+    setSettings(next);
+    void act({ kind: "draft", projectId, harnessId, prompt: draft.current, ...next });
+  }
+  const overrides = sessionId ? {} : settings;
   const harnessId = strategy?.harnessId ?? "";
   const tool = parent.harnesses.find((t) => t.id === harnessId);
-  const model = strategy?.model ?? tool?.defaultModel;
+  const model = overrides.model ?? strategy?.model ?? tool?.defaultModel;
   const path = parent.session?.cwd ?? "";
   const query = { ...target, targetKey, harnessId };
   const catalog = useSkillCatalog(
@@ -261,7 +290,14 @@ function SideBody({
   const [expanded, expand] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const [error, fail] = useState("");
-  const [sending, sendPending] = useState(false);
+  const [submission, submitRow] = useState<{
+    row: View["rows"][number];
+    last: string | undefined;
+    steered: boolean;
+  }>();
+  const sending = !!submission;
+  const latest = view.rows.findLast((row) => row.kind === "user")?.id;
+  const edits = useRef(0);
   const [folds, fold] = useState<Record<string, boolean>>({});
   const questions = useQuestionDrafts(
     targetKey,
@@ -287,9 +323,15 @@ function SideBody({
     }
   }
   function save(value: string) {
+    edits.current++;
     draft.current = value;
     setPrompt(value);
-    void act({ kind: "draft", ...target, prompt: value });
+    void act({
+      kind: "draft",
+      ...target,
+      ...(!sessionId ? { harnessId, ...overrides } : {}),
+      prompt: value,
+    });
   }
   const insertion = useRef<((token: string) => void) | null>(null);
   function append(token: string) {
@@ -318,11 +360,24 @@ function SideBody({
   }, [files, attachmentToken]);
   async function submit() {
     if (blocked || !tool || (!prompt.trim() && !files.length)) return;
-    sendPending(true);
+    const version = edits.current;
+    draft.current = "";
+    setPrompt("");
     const message = {
       prompt: expandSelections(prompt),
       ...(files.length ? { attachmentIds: files.map((f) => f.id) } : {}),
     };
+    submitRow({
+      last: latest,
+      steered: !!turnActive,
+      row: {
+        kind: "user",
+        text: message.prompt,
+        id: "pending",
+        timestamp: Date.now(),
+        attachments: files.map(({ id, filename }) => ({ id, filename })),
+      },
+    });
     const next = await act(
       sessionId
         ? {
@@ -333,11 +388,20 @@ function SideBody({
           }
         : { kind: "send", projectId, harnessId, ...message },
     );
-    if (next && !next.error && !next.failed && draft.current === prompt) {
-      draft.current = "";
-      setPrompt("");
+    if ((!next || next.error) && !next?.failed && !next?.pending && edits.current === version) {
+      draft.current = prompt;
+      setPrompt(prompt);
     }
-    sendPending(false);
+    submitRow(undefined);
+  }
+  async function edit(intent: Intent) {
+    const version = edits.current;
+    const next = await act(intent);
+    if (next && !next.error && edits.current === version) {
+      draft.current = next.composer?.prompt ?? "";
+      setPrompt(draft.current);
+    }
+    return !!next && !next.error;
   }
   const scroll = useRef<HTMLDivElement>(null);
   const position =
@@ -348,12 +412,28 @@ function SideBody({
     const el = scroll.current;
     if (el) el.scrollTop = top.current === null ? el.scrollHeight : Number(top.current);
   });
-  const entries = turns(view, catalog.labels, {
-    watchedTurnIds: new Set(),
-    isStopping: false,
-    isSendingPending: view.pending,
-    busy: sending,
-  });
+  const preview =
+    submission && !view.pending && !view.failed && latest === submission.last
+      ? submission.row
+      : undefined;
+  const unknown =
+    view.pending && (!sending || !view.connected || !!view.returnableId || !!view.manualReturnId);
+  const failedId = view.failed?.id;
+  const entries = turns(
+    preview ? { ...view, rows: [...view.rows, preview] } : view,
+    catalog.labels,
+    {
+      optimisticSteerRowId: submission?.steered ? preview?.id : undefined,
+      startingLabel:
+        !sessionId || view.session?.harnessLoaded === false
+          ? `正在启动 ${tool?.name ?? "智能体"}`
+          : undefined,
+      watchedTurnIds: new Set(),
+      isStopping: false,
+      isSendingPending: !unknown && (sending || view.pending),
+      busy: sending,
+    },
+  );
   const source = JSON.stringify([view.machineId, sessionId]);
   const unavailable = blocked || !!turnActive;
   return (
@@ -377,7 +457,7 @@ function SideBody({
           else sessionStorage.setItem(position, top.current);
         }}
       >
-        {!sessionId && !view.pending && (
+        {!sessionId && !view.pending && !sending && (
           <div className="sideHint">
             首次发送时继承主会话上下文。两边共用项目文件，同时修改可能产生冲突。
           </div>
@@ -408,15 +488,33 @@ function SideBody({
           {view.historyTruncated ? "加载更早的记录" : "重新同步"}
         </button>
       ) : view.detail === "loading" ? (
-        <div className="sideHint">正在同步…</div>
+        <DelayedStatus>正在同步…</DelayedStatus>
       ) : null}
-      {view.failed?.id && (
-        <button
-          type="button"
-          onClick={() => void act({ kind: "retryFailed", ...target, failedId: view.failed!.id! })}
-        >
-          重试发送
-        </button>
+      {unknown && (
+        <ReceiptBanner
+          view={view}
+          projectId={projectId}
+          busy={sending}
+          run={async (intent) =>
+            intent.kind === "returnToDraft" ? edit(intent) : !!(await act(intent))
+          }
+        />
+      )}
+      {failedId && (
+        <>
+          <button
+            type="button"
+            onClick={() => void edit({ kind: "editFailed", ...target, failedId })}
+          >
+            退回编辑
+          </button>
+          <button
+            type="button"
+            onClick={() => void act({ kind: "retryFailed", ...target, failedId })}
+          >
+            重试发送
+          </button>
+        </>
       )}
       <HoistedRequests
         requests={requests}
@@ -433,11 +531,15 @@ function SideBody({
         draft={prompt}
         selectionStart={prompt.length}
         selectionEnd={prompt.length}
-        attachments={files.map((f) => ({ id: f.id, name: f.filename, kind: "file" }))}
+        attachments={(sending || view.pending ? [] : files).map((f) => ({
+          id: f.id,
+          name: f.filename,
+          kind: "file",
+        }))}
         references={[]}
         expanded={expanded}
         model={model ?? ""}
-        effort={strategy?.thinkingLevel ?? ""}
+        effort={overrides.thinkingLevel ?? strategy?.thinkingLevel ?? ""}
         usage={{}}
         isRunning={!!turnActive}
         disabled={sending || view.pending}
@@ -494,32 +596,34 @@ function SideBody({
           path,
           branchControl: null,
           hideUsage: true,
-          footerLeft: sessionId ? (
+          footerLeft: strategy ? (
             <>
               <RuntimeModeSelect
                 view={view}
                 projectId={projectId}
                 sessionId={sessionId}
-                draft={{ prompt }}
-                update={() => {}}
+                draft={{
+                  prompt,
+                  harnessId,
+                  runtimeMode: overrides.runtimeMode ?? strategy.runtimeMode,
+                }}
+                update={({ runtimeMode }) => configure({ runtimeMode })}
                 disabled={unavailable}
                 act={(i) => void act(i)}
               />
-              {strategy?.interactionMode && (
+              {(strategy.interactionMode ||
+                (!sessionId && ["codex", "claude"].includes(harnessId))) && (
                 <Choice
                   variant="composer"
                   label="交互模式"
-                  value={strategy.interactionMode}
+                  value={overrides.interactionMode ?? strategy.interactionMode ?? "default"}
                   items={[
                     { id: "default", name: "默认" },
                     { id: "plan", name: "计划" },
                   ]}
                   disabled={unavailable}
                   onChange={(v) =>
-                    void act({
-                      kind: "strategy",
-                      projectId,
-                      sessionId,
+                    configure({
                       interactionMode: v === "plan" ? "plan" : "default",
                     })
                   }
@@ -528,30 +632,26 @@ function SideBody({
             </>
           ) : null,
           controls:
-            sessionId && tool && strategy ? (
+            tool && strategy ? (
               <CascadingModelPicker
                 sessionKind="coding"
                 tool={toolForHarnessId(harnessId)}
                 model={model ?? ""}
-                effort={strategy.thinkingLevel ?? ""}
+                effort={overrides.thinkingLevel ?? strategy.thinkingLevel ?? ""}
                 disabled={unavailable}
                 {...(tool.models.some((m) => m.id === model && m.supportsFastMode)
-                  ? { fastMode: !!strategy.fastMode }
+                  ? { fastMode: overrides.fastMode ?? !!strategy.fastMode }
                   : {})}
                 catalog={tool.models.map((m) => ({ ...m, harness: tool.name, harnessId }))}
-                levels={strategy.levels.map((l) => ({
-                  value: l.value,
-                  label: thinkingLevelName(l.value, l.label),
-                }))}
-                onChangeFastMode={(fastMode) =>
-                  void act({ kind: "strategy", projectId, sessionId, fastMode })
-                }
-                onChangeModel={(model) =>
-                  void act({ kind: "strategy", projectId, sessionId, model })
-                }
-                onChangeEffort={(thinkingLevel) =>
-                  void act({ kind: "strategy", projectId, sessionId, thinkingLevel })
-                }
+                levels={(tool.models.find((m) => m.id === model)?.levels ?? strategy.levels).map(
+                  (l) => ({
+                    value: l.value,
+                    label: thinkingLevelName(l.value, l.label),
+                  }),
+                )}
+                onChangeFastMode={(fastMode) => configure({ fastMode })}
+                onChangeModel={(model) => configure({ model })}
+                onChangeEffort={(thinkingLevel) => configure({ thinkingLevel })}
               />
             ) : (
               tool?.name

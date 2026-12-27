@@ -182,9 +182,7 @@ export function ElicitationCard({
       data-request-id={request.requestId}
       aria-label="补充提问"
     >
-      {request.title.startsWith("子会话（") && (
-        <div className="tCardHeader">{request.title.split(" · ")[0]}</div>
-      )}
+      <RequestOrigin request={request} />
       <div className="tCardContent">
         <button
           type="button"
@@ -339,4 +337,10 @@ export function ElicitationCard({
       )}
     </section>
   );
+}
+
+export function RequestOrigin({ request }: { request: RequestCard }) {
+  return request.childOrigin ? (
+    <div className="tCardHeader">子会话（{request.childOrigin.label}）</div>
+  ) : null;
 }

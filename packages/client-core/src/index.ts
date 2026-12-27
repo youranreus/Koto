@@ -2122,6 +2122,11 @@ export class LocalClient {
       input = {
         prompt: input.prompt,
         ...(input.attachmentIds ? { attachmentIds: input.attachmentIds } : {}),
+        ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+        ...(input.fastMode !== undefined ? { fastMode: input.fastMode } : {}),
+        ...(input.runtimeMode !== undefined ? { runtimeMode: input.runtimeMode } : {}),
+        ...(input.interactionMode !== undefined ? { interactionMode: input.interactionMode } : {}),
         sideChat: this.sideOrigin,
       };
     const pending = {

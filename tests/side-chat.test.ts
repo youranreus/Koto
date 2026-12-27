@@ -167,7 +167,11 @@ it("applies plan restrictions to side follow-ups without changing the parent", a
   await main.requestSessions();
   await main.selectSession(f.streamId);
   const { client, release } = await main.openSideChat(f.streamId, "plan");
-  const { sessionId } = await client.createSession({ prompt: "ECHO_RUNTIME" });
+  const { sessionId } = await client.createSession({
+    prompt: "ECHO_RUNTIME",
+    interactionMode: "plan",
+  });
+  expect(client.snapshot().session?.interactionMode).toBe("plan");
   await expect.poll(() => client.snapshot().session?.status, { timeout: 4000 }).toBe("idle");
   await client.updateStrategy({ sessionId, interactionMode: "plan" });
   await client.promptSession({ sessionId, prompt: "ECHO_RUNTIME again" });

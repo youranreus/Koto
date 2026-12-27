@@ -280,6 +280,11 @@ it("keeps concurrent calls, thinking and one actionable child permission in plac
   const request = clients[0]?.snapshot().runtimeRequests[0];
   if (!request) throw Error("missing request");
   expect(request.title).toContain("子会话");
+  expect(request.requestedSchema?.childOrigin).toEqual({
+    threadId: "child",
+    label: "child",
+    actionTitle: "Approval",
+  });
   const answers = await Promise.allSettled(
     [f.remote, f.b.local].map((c) =>
       c.request(
@@ -476,6 +481,33 @@ it("reopens nested tasks independently on direct and Hub routes without replayin
   f.done.resolve();
 });
 
+it.each([true, false])(
+  "keeps distinct messages and shows the Codex result once, summary first %s",
+  async (first) => {
+    const { f, clients, cb } = await start();
+    const send = (item: object) =>
+      cb.onChildEvent?.("a", "root", {
+        method: "item/completed",
+        params: { threadId: "root", item },
+      });
+    const summary = () =>
+      send({
+        type: "collabAgentToolCall",
+        receiverThreadIds: ["a"],
+        agentsStates: { a: { status: "completed", message: "done" } },
+      });
+    if (first) summary();
+    for (const id of ["one", "two"]) send({ id, type: "agentMessage", text: "done" });
+    if (!first) summary();
+    for (const c of clients)
+      expect((await c.subagents(f.streamId).detail("a")).items.map((i) => i.id)).toEqual([
+        "text:one",
+        "text:two",
+      ]);
+    f.done.resolve();
+  },
+);
+
 it("exposes the delegated prompt, reasoning, tool results and final replacement once", async () => {
   const { f, clients, cb } = await start();
   const send = (method: string, params: object) =>
@@ -498,7 +530,7 @@ it("exposes the delegated prompt, reasoning, tool results and final replacement 
       description: "Read file",
       items: [
         { kind: "thinking", text: "plan" },
-        { kind: "tool", text: expect.stringContaining("known") },
+        { kind: "tool", title: "执行命令", text: "ls\nknown" },
         { kind: "text", text: "final" },
       ],
     });
@@ -543,6 +575,20 @@ it("keeps concurrent Claude, Cursor and ACP records with identical message ids i
     });
     expect((await r.detail("x")).items).toMatchObject([{ text: "Cursor" }]);
     expect((await r.detail("p")).items).toMatchObject([{ text: "ACP" }]);
+  }
+  f.done.resolve();
+});
+
+it("links a grandchild that arrives before its parent without another child event", async () => {
+  const { f, clients, cb } = await start();
+  cb.onChildEvent?.("grand", "parent", { type: "text-delta", text: "early" });
+  cb.onChildEvent?.("parent", "root", { type: "text-delta", text: "late" });
+  for (const c of clients) {
+    const r = c.subagents(f.streamId);
+    expect((await r.detail("grand")).summary.parentThreadId).toBe("parent");
+    expect((await r.detail("parent")).items.filter((i) => i.kind === "child")).toMatchObject([
+      { threadId: "grand" },
+    ]);
   }
   f.done.resolve();
 });

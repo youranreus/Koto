@@ -7,6 +7,7 @@ type State = {
   partial: boolean;
   cursor: number;
   messageId?: string;
+  pendingParent?: string;
 };
 type Anchor = Pick<
   SubagentSummary,
@@ -123,11 +124,13 @@ export function projectChild(
   // parent, but never infer a different parent from later monitor/wait calls.
   if (!state.summary.parentThreadId && threadId !== parent) {
     const owner = stateFor(db, sessionId, parent);
+    if (!owner) state.pendingParent = parent;
     let ancestor = owner;
     while (ancestor && ancestor.summary.threadId !== threadId && ancestor.summary.parentThreadId) {
       ancestor = stateFor(db, sessionId, ancestor.summary.parentThreadId);
     }
     if (owner && ancestor?.summary.threadId !== threadId) {
+      delete state.pendingParent;
       state.summary.parentThreadId = parent;
       change(db, owner, { id: `child:${threadId}`, threadId, kind: "child", text: "" });
       save(db, owner);
@@ -177,6 +180,32 @@ export function projectChild(
     },
     anchor.startedAt,
   );
+  if (!existing) {
+    const waiting = db
+      .prepare(
+        "SELECT state FROM subagents WHERE session=? AND json_extract(state,'$.pendingParent')=? ORDER BY rowid",
+      )
+      .all(sessionId, threadId);
+    for (const row of waiting) {
+      const child: State = JSON.parse(String(row.state));
+      let ancestor: State | undefined = state;
+      while (
+        ancestor?.summary.parentThreadId &&
+        ancestor.summary.threadId !== child.summary.threadId
+      )
+        ancestor = stateFor(db, sessionId, ancestor.summary.parentThreadId);
+      if (ancestor?.summary.threadId === child.summary.threadId) continue;
+      delete child.pendingParent;
+      child.summary.parentThreadId = threadId;
+      change(db, state, {
+        id: `child:${child.summary.threadId}`,
+        kind: "child",
+        threadId: child.summary.threadId,
+        text: "",
+      });
+      save(db, child);
+    }
+  }
   save(db, state);
 }
 
@@ -211,7 +240,7 @@ function normalize(
   }
   if (e.type === "delegate") {
     describe(state, e);
-    if (typeof e.message === "string") emit({ id: "final", kind: "text", text: e.message });
+    if (typeof e.message === "string") emit({ id: "codex:result", kind: "text", text: e.message });
     return;
   }
   if (e.method === "turn/started") {
@@ -248,7 +277,7 @@ function normalize(
       emit({
         id: `${kind}:${itemId}`,
         kind,
-        title: str(native.command) || str(native.tool) || native.type,
+        title: toolTitle(native.type),
         text: format(native),
       });
     }
@@ -307,7 +336,7 @@ function normalize(
       emit({
         id: `tool:${String(block.id)}`,
         kind: "tool",
-        title: str(block.name) || "工具",
+        title: toolTitle(block.name),
         text: format(block.input),
       });
     return;
@@ -322,7 +351,7 @@ function normalize(
         emit({
           id: `tool:${String(block.id)}`,
           kind: "tool",
-          title: str(block.name) || "工具",
+          title: toolTitle(block.name),
           text: format(block.input),
         });
       else if (block.type === "tool_result")
@@ -362,7 +391,7 @@ function normalize(
     emit({
       id: `tool:${String(e.callId ?? e.toolCallId)}`,
       kind: e.kind === "edit" ? "diff" : "tool",
-      title: str(e.title) || str(tool.type) || "工具",
+      title: toolTitle(e.kind ?? tool.type),
       text: format(e.toolCall ?? e),
     });
     return;
@@ -380,10 +409,72 @@ function describe(state: State, input: Record<string, unknown>) {
       .slice(0, 80)
       .join("");
 }
+function toolTitle(type: unknown) {
+  switch (type) {
+    case "commandExecution":
+    case "Bash":
+    case "execute":
+    case "shell":
+      return "执行命令";
+    case "Read":
+    case "read":
+      return "读取文件";
+    case "fileChange":
+    case "Edit":
+    case "Write":
+    case "edit":
+      return "文件变更";
+    case "Grep":
+    case "Glob":
+    case "search":
+      return "搜索文件";
+    case "webSearch":
+    case "WebSearch":
+      return "搜索网页";
+    default:
+      return "工具调用";
+  }
+}
 function format(value: unknown): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) return value.map((v) => str(object(v).text) ?? format(v)).join("\n");
-  return JSON.stringify(value, null, 2) ?? "";
+  const data = object(value);
+  const parts = [
+    "command",
+    "path",
+    "file_path",
+    "filePath",
+    "query",
+    "pattern",
+    "description",
+    "args",
+    "arguments",
+    "input",
+    "changes",
+    "diff",
+    "old_string",
+    "new_string",
+    "text",
+    "content",
+    "aggregatedOutput",
+    "output",
+    "stdout",
+    "stderr",
+    "result",
+    "value",
+    "resultSuffix",
+    "message",
+    "error",
+    "rawOutput",
+  ]
+    .map((key) => formatField(data[key]))
+    .filter(Boolean);
+  if (typeof data.exitCode === "number" && data.exitCode !== 0)
+    parts.push(`退出码 ${data.exitCode}`);
+  return parts.join("\n");
+}
+function formatField(value: unknown): string {
+  return value === undefined || value === null ? "" : format(value);
 }
 export function readSubagents(
   db: DatabaseSync,

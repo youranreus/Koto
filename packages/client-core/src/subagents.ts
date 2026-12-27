@@ -53,7 +53,18 @@ export function subagents(
         cache.set(threadId, { cursor, epochId, items });
         if (cache.size > 8) cache.delete(cache.keys().next().value ?? "");
         const { summary, description, partial } = page;
-        return { summary, description, partial, items: [...items.values()] };
+        // A wait result can arrive before the native message or its last delta.
+        // Keep both in the replay cache, hiding only the redundant wait result.
+        const all = [...items.values()];
+        const result = items.get("codex:result");
+        const mirrored =
+          result && all.some((i) => i.id.startsWith("text:") && i.text === result.text);
+        return {
+          summary,
+          description,
+          partial,
+          items: mirrored ? all.filter((i) => i !== result) : all,
+        };
       }
     }
   }

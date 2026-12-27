@@ -54,14 +54,26 @@ test.beforeEach(async ({ page }) => {
                   items:
                     threadId === "A"
                       ? [{ kind: "child", id: "b", threadId: "B" }]
-                      : [{ kind: "text", id: "c", text: "已核对版本" }],
+                      : [
+                          { kind: "text", id: "c", text: "**已核对版本**" },
+                          { kind: "thinking", id: "reason", text: "检查版本号" },
+                        ],
                   partial: true,
                 }
               : [summary, nested],
-          listen: () => () => {},
+          listen: (next: (v: View) => void) => {
+            Reflect.set(window, "offline", () =>
+              next({ ...initial, revision: ++initial.revision, connected: false }),
+            );
+            return () => {};
+          },
           complete: async () => [],
           local: async (intent: Intent) => {
             await Reflect.get(window, "record")(intent);
+            if (intent.kind === "prompt" && intent.prompt === "慢速发送") {
+              await new Promise<void>((resolve) => Reflect.set(window, "finishSend", resolve));
+              return { ...initial, error: "暂时无法发送" };
+            }
             return { ...initial, revision: ++initial.revision };
           },
         },
@@ -148,6 +160,11 @@ test("发起侧聊只插入草稿，确认发送命中独立目标", async ({ pa
   const side = page.locator("aside [data-lexical-editor]");
   await expect(side).toContainText("固定的页签");
   expect(calls.some((x) => x.kind === "send")).toBeFalsy();
+  await page.locator("aside").getByLabel("交互模式").click({ timeout: 1800 });
+  await page.getByRole("option", { name: "计划" }).click();
+  await expect
+    .poll(() => calls.some((i) => i.kind === "draft" && i.interactionMode === "plan"))
+    .toBe(true);
   await side.press("Enter");
   await expect
     .poll(() => calls.find((x) => x.kind === "send")?.prompt)
@@ -211,4 +228,37 @@ test("深色窄面板收起后恢复历史，侧聊引用只进入当前草稿",
   await toggle.click();
   await expect(panel).toContainText("只在侧聊");
   expect(calls.some((i) => i.kind === "send" || i.kind === "prompt")).toBeFalsy();
+});
+
+test("离线重开仍显示已读子会话的格式化正文和折叠思考", async ({ page }) => {
+  const dialog = page.getByRole("dialog");
+  async function open() {
+    await page.getByText("检查依赖", { exact: true }).click();
+    await dialog.getByText("验证版本", { exact: true }).click();
+  }
+  await open();
+  await expect(dialog).toContainText("已核对版本");
+  await dialog.getByText("关闭", { exact: true }).click();
+  await page.evaluate(() => Reflect.get(window, "offline")());
+  await open();
+  await expect(dialog).toContainText("设备已离线");
+  await expect(dialog.locator("strong").filter({ hasText: "已核对版本" })).toBeVisible({
+    timeout: 1000,
+  });
+  await expect(dialog.getByText("检查版本号")).toBeHidden();
+  await dialog.getByText("思考", { exact: true }).click();
+  await expect(dialog.getByText("检查版本号")).toBeVisible();
+});
+
+test("侧聊等待回执时先显示用户消息，未受理时恢复草稿", async ({ page }) => {
+  await page.getByRole("button", { name: "侧聊", exact: true }).click();
+  const panel = page.locator("aside");
+  const editor = panel.locator("[data-lexical-editor]");
+  await editor.fill("慢速发送");
+  await editor.press("Enter");
+  await expect(panel.locator(".codingTranscript")).toContainText("慢速发送", { timeout: 1200 });
+  await expect(editor).toHaveText("");
+  await page.evaluate(() => Reflect.get(window, "finishSend")());
+  await expect(editor).toHaveText("慢速发送");
+  await expect(panel.locator(".codingTranscript")).not.toContainText("慢速发送");
 });

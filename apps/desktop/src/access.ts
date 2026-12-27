@@ -184,7 +184,11 @@ export function parseIntent(request: unknown): Intent {
   const { targetKey, ...payload } = request as Record<string, unknown>;
   const intent = parsePayload(payload);
   if (!Object.hasOwn(request, "targetKey")) {
-    if (sessionIntent(payload) || optionFields.some((k) => k in payload))
+    if (
+      sessionIntent(payload) ||
+      "interactionMode" in payload ||
+      optionFields.some((k) => k in payload)
+    )
       throw new StatusDenied("拒绝访问");
     if (
       [
@@ -450,7 +454,12 @@ function parsePayload(request: Record<string, unknown>): Intent {
         keys.every(
           (key) =>
             (key === "attachmentIds" && kind === "send") ||
-            (kind === "draft" && !sessionId && optionFields.includes(key)) ||
+            (kind === "draft" &&
+              !sessionId &&
+              (optionFields.includes(key) ||
+                (key === "interactionMode" &&
+                  (request.interactionMode === "plan" ||
+                    request.interactionMode === "default")))) ||
             (key === "sessionId" && kind === "draft" && nonempty(sessionId)) ||
             ["kind", "projectId", "harnessId", "prompt", "model", "pastedTexts"].includes(key),
         ) &&
@@ -473,6 +482,9 @@ function parsePayload(request: Record<string, unknown>): Intent {
           return {
             kind,
             ...message,
+            ...(request.interactionMode === "plan" || request.interactionMode === "default"
+              ? { interactionMode: request.interactionMode }
+              : {}),
             ...(request.runtimeMode ? { runtimeMode: request.runtimeMode } : {}),
             ...(request.fastMode !== undefined ? { fastMode: request.fastMode } : {}),
             ...(request.thinkingLevel ? { thinkingLevel: request.thinkingLevel } : {}),
