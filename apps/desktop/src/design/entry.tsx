@@ -645,9 +645,11 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   const isAssistantDrawerOpen = Boolean(
     connected && connectedSurface === "assistant" && connected.assistantDrawerOpen,
   );
+  const side = current && connected?.side;
   const opened = live
     ? Boolean(
-        (current && liveWb?.available && liveWb.open) ||
+        side?.open ||
+          (current && liveWb?.available && liveWb.open) ||
           (connectedSurface === "assistant" && connected?.assistantDrawerOpen),
       )
     : !!current && wb.open;
@@ -655,7 +657,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   const overlay = width < 700;
   const nav = floating ? 0 : Math.min(left, width - (opened ? 700 : 360));
   const maximized = live
-    ? Boolean(opened && !overlay && !isAssistantDrawerOpen && liveWb?.maximized)
+    ? Boolean(opened && !overlay && !isAssistantDrawerOpen && !side?.open && liveWb?.maximized)
     : opened && !overlay && wb.maximized;
   const wbWidth = live
     ? isAssistantDrawerOpen
@@ -2023,10 +2025,22 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                 <Button
                   variant="ghost"
                   shape="circle"
+                  aria-label="侧聊"
+                  hidden={!side}
+                  title={side?.attention ? "侧聊 · " + side.attention : "侧聊"}
+                  aria-pressed={!!side?.open}
+                  onClick={side?.toggle}
+                >
+                  <Icon name="messages-square" />
+                  {side?.attention && <span className="sideBadge">{side.attention}</span>}
+                </Button>
+                <Button
+                  variant="ghost"
+                  shape="circle"
                   aria-disabled={live && !liveWb?.available}
                   title={live && !liveWb?.available ? "当前会话无法打开工作台" : "工作台"}
                   aria-label="工作台"
-                  aria-pressed={opened}
+                  aria-pressed={!side?.open && opened}
                   onClick={() => {
                     if (live) {
                       if (liveWb?.available) liveWb.toggleOpen();
@@ -2415,16 +2429,18 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               }}
             />
           )}
-          {isAssistantDrawerOpen
-            ? connected?.renderAssistantDrawer?.((tab) => settings(tab))
-            : liveWb?.available &&
-              liveWb.render({
-                panelWidth: panel,
-                overlay,
-                theme: resolvedTheme,
-                onNotify: notify,
-                onQuoteToDraft: quoteReference,
-              })}
+          {side?.open
+            ? side.render(prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter")
+            : isAssistantDrawerOpen
+              ? connected?.renderAssistantDrawer?.((tab) => settings(tab))
+              : liveWb?.available &&
+                liveWb.render({
+                  panelWidth: panel,
+                  overlay,
+                  theme: resolvedTheme,
+                  onNotify: notify,
+                  onQuoteToDraft: quoteReference,
+                })}
         </aside>
       </div>
 
@@ -2517,6 +2533,9 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                 确定要删除会话「<strong>{deleteTarget.title}</strong>
                 」吗？删除后将无法恢复对话记录。
               </p>
+              {connected?.side?.running(deleteTarget.id) && (
+                <p>仍有侧聊正在运行，删除会话也会删除这些侧聊。</p>
+              )}
               {deleteTarget.worktreeId ? (
                 <label className="deleteWorktreeOption">
                   <input

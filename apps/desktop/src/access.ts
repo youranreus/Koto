@@ -63,6 +63,7 @@ export type Intent = { targetKey?: string } & (
   | ({ kind: "send" } & FirstMessage)
 );
 export type View = LocalView & {
+  sideLease?: string;
   readProgress?: Record<string, import("./read-progress.ts").Progress>;
   installationPath?: string;
   backgroundTerminals?: import("./terminal-screens.ts").ScreenGroup[];
@@ -89,6 +90,11 @@ export type ProjectSettingsRequest =
   | import("@koto/client-core").ProjectRequest
   | { targetKey: string; kind: "copyLink" | "unpair" | "enrollLocal" };
 export interface DesktopBridge extends Partial<SystemBridge> {
+  side?(query: SideQuery): Promise<View | undefined>;
+  listenSide?(listener: (view: View) => void): () => void;
+  subagents?(
+    query: ChildQuery,
+  ): Promise<import("@koto/protocol").SubagentSummary[] | import("@koto/protocol").SubagentDetail>;
   copy?(text: string, html?: string): Promise<void>;
   terminal?: import("./terminal-access.ts").TerminalBridge;
   onTerminal?(
@@ -550,4 +556,40 @@ export function parseCompletion(args: unknown[]): CompletionQuery {
   )
     throw new StatusDenied("拒绝访问");
   return input;
+}
+
+export const childChannel = "desktop:subagents";
+type ChildQuery = { targetKey: string; sessionId: string; threadId?: string };
+export function parseChildQuery(args: unknown[]): ChildQuery {
+  const q = args[0] as ChildQuery;
+  if (
+    args.length !== 1 ||
+    !q ||
+    !nonempty(q.targetKey) ||
+    !nonempty(q.sessionId) ||
+    (q.threadId !== undefined && !nonempty(q.threadId)) ||
+    Object.keys(q).some((k) => !["targetKey", "sessionId", "threadId"].includes(k))
+  )
+    throw new StatusDenied();
+  return q;
+}
+export const sideChannel = "desktop:side-chat";
+export type SideQuery = {
+  targetKey: string;
+  sessionId: string;
+  draftId: string;
+  lease: string;
+  close: boolean;
+};
+export function parseSide(args: unknown[]): SideQuery {
+  const q = args[0] as SideQuery;
+  if (
+    args.length !== 1 ||
+    !q ||
+    Object.keys(q).length !== 5 ||
+    ![q.targetKey, q.sessionId, q.draftId, q.lease].every(nonempty) ||
+    typeof q.close !== "boolean"
+  )
+    throw new StatusDenied();
+  return q;
 }

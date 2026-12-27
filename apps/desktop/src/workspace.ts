@@ -231,6 +231,7 @@ export class DesktopWorkspace {
   private readonly terminalScopes = new TerminalScreens();
   private terminalTarget: Pick<TerminalRequest, "scope" | "targetKey" | "sessionId"> | undefined;
   close() {
+    this.dropSide();
     this.stopTerminal?.();
     this.readProgress.close();
     this.closed = true;
@@ -256,6 +257,7 @@ export class DesktopWorkspace {
     return entry;
   }
   private bind(id?: string) {
+    this.dropSide();
     this.review.close();
     this.stopReading();
     this.stopTerminal?.();
@@ -971,11 +973,84 @@ export class DesktopWorkspace {
       throw new StatusDenied();
     return result;
   }
+  private sideView:
+    | {
+        key: string;
+        lease: string;
+        desktop: LocalDesktop;
+        release: () => void;
+        pending: number;
+        closed: boolean;
+      }
+    | undefined;
+  private opening: string | undefined;
+  dropSide() {
+    const side = this.sideView;
+    this.opening = undefined;
+    this.sideView = undefined;
+    if (!side) return;
+    side.closed = true;
+    if (!side.pending) side.release();
+  }
+  async side({ targetKey, sessionId, draftId, lease, close }: import("./access.ts").SideQuery) {
+    if (this.closed || this.key !== targetKey) throw new StatusDenied();
+    if (close) {
+      if (this.opening === lease || this.sideView?.lease === lease) this.dropSide();
+      return;
+    }
+    this.dropSide();
+    this.opening = lease;
+    const key = randomUUID();
+    const cache = createHash("sha256")
+      .update(
+        JSON.stringify([
+          this.profile.current.pairing?.scope,
+          this.machine ?? this.active.view().machineId,
+          sessionId,
+          draftId,
+        ]),
+      )
+      .digest("hex");
+    const result = await this.active.side(
+      sessionId,
+      draftId,
+      new FileLocalStorage(join(this.root, "side-" + cache)),
+      (v) => {
+        if (this.sideView?.key === key) this.publish({ ...v, targetKey: key, sideLease: lease });
+      },
+    );
+    if (
+      this.opening !== lease ||
+      this.closed ||
+      this.key !== targetKey ||
+      this.active.view().sessionId !== sessionId
+    ) {
+      result.release();
+      return;
+    }
+    this.sideView = { ...result, lease, key, pending: 0, closed: false };
+    return { ...result.desktop.view(), targetKey: key, sideLease: lease };
+  }
+  private desktopFor(targetKey: string) {
+    if (this.closed) throw new StatusDenied();
+    if (targetKey === this.key) return this.active;
+    if (targetKey === this.sideView?.key) return this.sideView.desktop;
+    throw new StatusDenied();
+  }
+  async subagents({
+    targetKey,
+    sessionId,
+    threadId,
+  }: ReturnType<typeof import("./access.ts").parseChildQuery>) {
+    const desktop = this.desktopFor(targetKey);
+    const result = await desktop.subagents(sessionId, threadId);
+    this.desktopFor(targetKey);
+    return result;
+  }
   async complete(input: import("./access.ts").CompletionQuery) {
-    if (this.closed || this.key !== input.targetKey) throw new StatusDenied();
-    const active = this.active;
+    const active = this.desktopFor(input.targetKey);
     const results = await active.complete(input);
-    return this.closed || this.key !== input.targetKey || this.active !== active ? [] : results;
+    return this.desktopFor(input.targetKey) === active ? results : [];
   }
   async settings(
     input: SettingsRequest,
@@ -1152,6 +1227,41 @@ export class DesktopWorkspace {
       throw new StatusDenied();
     if (intent.kind === "read") return this.view();
     const { targetKey, ...action } = intent;
+    const side = this.sideView;
+    if (side && side.key === targetKey) {
+      if (
+        ![
+          "prompt",
+          "draft",
+          "send",
+          "answer",
+          "stop",
+          "strategy",
+          "attachFile",
+          "pasteAttachment",
+          "removeAttachment",
+          "retryAttachment",
+          "retryFailed",
+          "discardFailed",
+          "editFailed",
+          "refresh",
+          "returnToDraft",
+        ].includes(action.kind)
+      )
+        throw new StatusDenied();
+      side.pending++;
+      try {
+        const result = {
+          ...(await side.desktop.run(action, dropped)),
+          targetKey,
+          sideLease: side.lease,
+        };
+        if (!side.closed) this.publish(result);
+        return result;
+      } finally {
+        if (!--side.pending && side.closed) side.release();
+      }
+    }
     // Several clicks can leave the same rendered view before a new binding reaches it.
     // Only explicit, directory-validated session routes may continue that sequence.
     const continuing =
@@ -1379,6 +1489,7 @@ export class DesktopWorkspace {
                     s.machineId === machineId &&
                     s.projectId === projectId &&
                     s.sessionId === sessionId &&
+                    !s.sideChat &&
                     s.status !== "archived",
                 )
             )

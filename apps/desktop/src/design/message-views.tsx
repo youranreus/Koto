@@ -10,6 +10,7 @@ import {
   skillDisplayName,
 } from "@koto/design";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChildCards } from "../desktop/children.tsx";
 import {
   type AssistantMessage,
   type AssistantWaitingVariant,
@@ -1615,17 +1616,26 @@ export function CodingTurnView({
       ) : null}
 
       <div className="codingReplyLane">
+        <ChildCards turn={turn.id} />
         {rows.map((row) => {
-          return renderGroupedRow(
-            row,
-            sessionId,
-            turn.id,
-            foldOverrides,
-            onToggleFold,
-            agentFontSize,
-            callbacks,
-            planningInGroup,
-            animateEnter || turn.isGenerating,
+          return (
+            <Fragment key={row.id}>
+              {renderGroupedRow(
+                row,
+                sessionId,
+                turn.id,
+                foldOverrides,
+                onToggleFold,
+                agentFontSize,
+                callbacks,
+                planningInGroup,
+                animateEnter || turn.isGenerating,
+              )}
+              <ChildCards
+                turn={turn.id}
+                items={row.type === "activityGroup" ? row.items : [row.item]}
+              />
+            </Fragment>
           );
         })}
 

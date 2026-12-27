@@ -151,6 +151,9 @@ function PermissionCard({
       data-request-id={request.requestId}
       aria-label="权限请求"
     >
+      {request.title.startsWith("子会话（") && (
+        <div className="tCardHeader">{request.title.split(" · ")[0]}</div>
+      )}
       {/* ① Shell Approval: Header with terminal icon + description + muted keyword + 1px divider */}
       {cardKind === "shell" && (
         <>

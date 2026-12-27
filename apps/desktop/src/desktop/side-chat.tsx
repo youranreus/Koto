@@ -1,0 +1,556 @@
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import type { DesktopBridge, Intent, View } from "../access.ts";
+import {
+  CascadingModelPicker,
+  ComposerPanel,
+  type ComposerPanelProps,
+} from "../design/composer-panel.tsx";
+import { toolForHarnessId } from "../design/harness-meta.tsx";
+import { CodingTurnView } from "../design/message-views.tsx";
+import { Choice, RuntimeModeSelect, thinkingLevelName } from "../session-options.tsx";
+import { HoistedRequests } from "./approval-card.tsx";
+import { ChildProvider } from "./children.tsx";
+import { useQuestionDrafts } from "./question-card.tsx";
+import { expandSelections, quoteToken, SelectionTools } from "./selection.tsx";
+import { useSkillCatalog } from "./use-skill-catalog.ts";
+
+type HistoryItem = NonNullable<NonNullable<View["directory"]>["sides"]>[number];
+function running(row: HistoryItem) {
+  return row.status === "running" || !!row.pending || row.status === "awaiting_approval";
+}
+export function activeSides(view: View, id: string, machineId = view.machineId) {
+  return (
+    view.directory?.sides?.filter(
+      (r) => r.machineId === machineId && r.parentSessionId === id && running(r),
+    ).length ?? 0
+  );
+}
+
+export function useSideChat(view: View) {
+  const scope = JSON.stringify([view.machineId, view.sessionId]);
+  const last = "koto.side." + scope;
+  const [opened, set] = useState<{ scope: string; draftId: string; tokens: string[] }>();
+  const current = opened?.scope === scope ? opened : undefined;
+  const history = (view.directory?.sides ?? []).filter(
+    (row) => row.machineId === view.machineId && row.parentSessionId === view.sessionId,
+  );
+  function show(draftId: string, tokens: string[] = []) {
+    localStorage.setItem(last, draftId);
+    set({ scope, draftId, tokens });
+  }
+  const close = useCallback(() => set(undefined), []);
+  const pending = history.filter((row) => row.pending);
+  const busy = history.filter(running);
+  const attention = pending.length
+    ? `${pending.length} 条待处理`
+    : busy.length
+      ? `${busy.length} 条运行中`
+      : "";
+  function toggle() {
+    if (current) close();
+    else
+      show(
+        localStorage.getItem(last) ??
+          pending[0]?.draftId ??
+          history[0]?.draftId ??
+          crypto.randomUUID(),
+      );
+  }
+  function add(token: string) {
+    if (current)
+      set((prev) =>
+        prev && prev.scope === scope && prev.draftId === current.draftId
+          ? { ...prev, tokens: [...prev.tokens, token] }
+          : prev,
+      );
+    else show(crypto.randomUUID(), [token]);
+  }
+  return {
+    current,
+    history,
+    attention,
+    toggle,
+    close,
+    show,
+    add,
+    consume: () => set((prev) => (prev === opened ? { ...opened!, tokens: [] } : prev)),
+  };
+}
+
+type Props = {
+  side: ReturnType<typeof useSideChat>;
+  parent: View;
+  bridge: DesktopBridge;
+  insertMain: (token: string) => void;
+  run: (intent: Intent) => Promise<boolean>;
+  shortcut: ComposerPanelProps["sendShortcut"];
+  turns: typeof import("./desktop.tsx").turns;
+  attachmentToken: (id: string, name: string) => string;
+};
+export function SidePanel(props: Props) {
+  const { side, parent, bridge, run } = props;
+  const [history, setHistory] = useState(false);
+  const [rename, setRename] = useState<string>();
+  const [remove, setRemove] = useState<string>();
+  const [retry, refresh] = useState(0);
+  const [view, update] = useState<View>();
+  const [failed, fail] = useState(false);
+  const draftId = side.current!.draftId;
+  const row = side.history.find((r) => r.draftId === draftId);
+  const { sessionId, targetKey, projectId } = parent;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retry opens a fresh subscription.
+  useEffect(() => {
+    if (!bridge.side || !sessionId || !targetKey) return;
+    const query = { sessionId, targetKey, draftId, lease: crypto.randomUUID() };
+    let live = true;
+    function receive(v?: View) {
+      if (live && v?.sideLease === query.lease)
+        update((old) =>
+          !old || old.sideLease !== query.lease || v.revision >= old.revision ? v : old,
+        );
+    }
+    const off = bridge.listenSide?.(receive);
+    fail(false);
+    void bridge.side({ ...query, close: false }).then(receive, () => {
+      if (live) fail(true);
+    });
+    return () => {
+      live = false;
+      off?.();
+      void bridge.side?.({ ...query, close: true }).catch(() => {});
+    };
+  }, [targetKey, sessionId, draftId, bridge, retry]);
+  return (
+    <section className="sideChat" data-side-chat="" aria-label="侧聊">
+      <header className="sideBarControls">
+        <strong>{row?.title ?? "侧聊"}</strong>
+        <button type="button" onClick={() => side.show(crypto.randomUUID())}>
+          新建
+        </button>
+        <button type="button" aria-expanded={history} onClick={() => setHistory(!history)}>
+          历史
+        </button>
+        <button type="button" aria-label="收起侧聊" onClick={side.close}>
+          收起
+        </button>
+      </header>
+      {history && projectId && (
+        <div className="sideHistory">
+          {!side.history.length && "还没有侧聊记录"}
+          {side.history.map((r) => (
+            <div key={r.sessionId}>
+              {rename === r.sessionId ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const title = String(new FormData(e.currentTarget).get("title")).trim();
+                    if (title)
+                      void run({
+                        kind: "renameSession",
+                        sessionId: r.sessionId,
+                        projectId,
+                        title,
+                      }).then((ok) => {
+                        if (ok) setRename(undefined);
+                      });
+                  }}
+                >
+                  <input aria-label="侧聊名称" name="title" defaultValue={r.title} />
+                  <button type="submit">保存</button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistory(false);
+                    side.show(r.draftId);
+                  }}
+                >
+                  {r.title} ·{" "}
+                  {r.pending
+                    ? "待处理"
+                    : running(r)
+                      ? "运行中"
+                      : r.status === "failed"
+                        ? "失败"
+                        : r.status === "interrupted"
+                          ? "已中断"
+                          : "已结束"}
+                </button>
+              )}
+              {remove === r.sessionId ? (
+                <>
+                  <button type="button" onClick={() => setRemove(undefined)}>
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    data-delete-session={r.sessionId}
+                    data-target-key={targetKey}
+                    data-project-id={projectId}
+                    onClick={() =>
+                      void run({
+                        kind: "deleteSession",
+                        projectId,
+                        sessionId: r.sessionId,
+                        confirmed: true,
+                      }).then((ok) => {
+                        if (ok && draftId === r.draftId) side.show(crypto.randomUUID());
+                      })
+                    }
+                  >
+                    确认删除
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button type="button" onClick={() => setRename(r.sessionId)}>
+                    重命名
+                  </button>
+                  <button type="button" onClick={() => setRemove(r.sessionId)}>
+                    删除
+                  </button>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {row?.limited && (
+        <div className="sideHint">只继承了主会话中可用的记录，部分上下文可能缺失。</div>
+      )}
+      {failed ? (
+        <button type="button" onClick={() => refresh((n) => n + 1)}>
+          重新打开侧聊
+        </button>
+      ) : view ? (
+        <SideBody {...props} view={view} />
+      ) : (
+        <div className="sideHint">正在打开侧聊…</div>
+      )}
+    </section>
+  );
+}
+
+function SideBody({
+  side,
+  parent,
+  bridge,
+  view,
+  insertMain,
+  shortcut,
+  turns,
+  attachmentToken,
+}: Props & { view: View }) {
+  const { sessionId, targetKey = "", projectId = "", requests = [], turnActive } = view;
+  const target = { projectId, ...(sessionId ? { sessionId } : {}) };
+  const strategy = view.strategy ?? parent.strategy;
+  const harnessId = strategy?.harnessId ?? "";
+  const tool = parent.harnesses.find((t) => t.id === harnessId);
+  const model = strategy?.model ?? tool?.defaultModel;
+  const path = parent.session?.cwd ?? "";
+  const query = { ...target, targetKey, harnessId };
+  const catalog = useSkillCatalog(
+    bridge.complete,
+    { ...query, kind: "catalog", query: "" },
+    path,
+    view.connected,
+  );
+  const [prompt, setPrompt] = useState(view.composer?.prompt ?? "");
+  const draft = useRef(prompt);
+  const [expanded, expand] = useState(false);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const [error, fail] = useState("");
+  const [sending, sendPending] = useState(false);
+  const [folds, fold] = useState<Record<string, boolean>>({});
+  const questions = useQuestionDrafts(
+    targetKey,
+    requests,
+    view.connected && view.detail === "ready",
+  );
+  const files = view.composer?.attachments ?? [];
+  const blocked =
+    !view.connected ||
+    view.pending ||
+    !!view.strategy?.settled ||
+    !!parent.strategy?.settled ||
+    sending ||
+    !!(sessionId && view.detail !== "ready");
+  async function act(intent: Intent) {
+    try {
+      const next = await bridge.local({ ...intent, targetKey });
+      fail(next.error ?? "");
+      return next;
+    } catch {
+      fail("操作未确认，请重试。");
+      return;
+    }
+  }
+  function save(value: string) {
+    draft.current = value;
+    setPrompt(value);
+    void act({ kind: "draft", ...target, prompt: value });
+  }
+  function append(token: string) {
+    save([draft.current, token].filter(Boolean).join(" ") + " ");
+  }
+  const appendFromEvent = useEffectEvent(append);
+  const tokens = side.current!.tokens;
+  useLayoutEffect(() => {
+    if (tokens.length) {
+      appendFromEvent(tokens.join(" "));
+      side.consume();
+    }
+  }, [tokens, side.consume]);
+  const priorFiles = useRef(new Set<string>());
+  useEffect(() => {
+    for (const file of files) {
+      const token = attachmentToken(file.id, file.filename);
+      if (!priorFiles.current.has(file.id) && !draft.current.includes(token))
+        appendFromEvent(token);
+    }
+    priorFiles.current = new Set(files.map((f) => f.id));
+  }, [files, attachmentToken]);
+  async function submit() {
+    if (blocked || !tool || (!prompt.trim() && !files.length)) return;
+    sendPending(true);
+    const message = {
+      prompt: expandSelections(prompt),
+      ...(files.length ? { attachmentIds: files.map((f) => f.id) } : {}),
+    };
+    const next = await act(
+      sessionId
+        ? {
+            kind: "prompt",
+            sessionId,
+            ...message,
+            ...(turnActive ? { deliveryMode: "steer" } : {}),
+          }
+        : { kind: "send", projectId, harnessId, ...message },
+    );
+    if (next && !next.error && !next.failed && draft.current === prompt) {
+      draft.current = "";
+      setPrompt("");
+    }
+    sendPending(false);
+  }
+  const scroll = useRef<HTMLDivElement>(null);
+  const position =
+    "koto.side.scroll." +
+    JSON.stringify([parent.machineId, parent.sessionId, side.current!.draftId]);
+  const top = useRef(sessionStorage.getItem(position));
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (el) el.scrollTop = top.current === null ? el.scrollHeight : Number(top.current);
+  });
+  const entries = turns(view, catalog.labels, {
+    watchedTurnIds: new Set(),
+    isStopping: false,
+    isSendingPending: view.pending,
+    busy: sending,
+  });
+  const source = JSON.stringify([view.machineId, sessionId]);
+  const unavailable = blocked || !!turnActive;
+  return (
+    <ChildProvider view={view} bridge={bridge} visible side>
+      <SelectionTools
+        side
+        source={source}
+        actions={[
+          { label: "引用", insert: append },
+          { label: "添加到主会话", insert: insertMain },
+        ]}
+      />
+      <div
+        className="sideScroll"
+        ref={scroll}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          top.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight <= 20 ? null : String(el.scrollTop);
+          if (top.current === null) sessionStorage.removeItem(position);
+          else sessionStorage.setItem(position, top.current);
+        }}
+      >
+        {!sessionId && !view.pending && (
+          <div className="sideHint">
+            首次发送时继承主会话上下文。两边共用项目文件，同时修改可能产生冲突。
+          </div>
+        )}
+        <div className="codingTranscript">
+          {entries.map((turn, index) => (
+            <CodingTurnView
+              key={turn.id}
+              sessionId={sessionId ?? targetKey}
+              turn={turn}
+              agentFontSize={15}
+              foldOverrides={folds}
+              onToggleFold={(key, next) => fold((old) => ({ ...old, [key]: next }))}
+              callbacks={{
+                sessionKind: "coding",
+                onQuoteReference: (label, snippet) => append(quoteToken(source, snippet ?? label)),
+              }}
+              isLatestTurn={index === entries.length - 1}
+            />
+          ))}
+        </div>
+      </div>
+      {!view.connected ? (
+        <div className="sideHint">设备已离线</div>
+      ) : view.detail === "failed" || view.historyTruncated ? (
+        <button type="button" onClick={() => void act({ kind: "refresh" })}>
+          {view.historyTruncated ? "加载更早的记录" : "重新同步"}
+        </button>
+      ) : view.detail === "loading" ? (
+        <div className="sideHint">正在同步…</div>
+      ) : null}
+      {view.failed?.id && (
+        <button
+          type="button"
+          onClick={() => void act({ kind: "retryFailed", ...target, failedId: view.failed!.id! })}
+        >
+          重试发送
+        </button>
+      )}
+      <HoistedRequests
+        requests={requests}
+        questionDrafts={questions}
+        disabled={blocked}
+        offline={!view.connected}
+        onAnswer={(answer) => act({ kind: "answer", ...answer })}
+      />
+      <ComposerPanel
+        sessionId={targetKey}
+        sessionKind="coding"
+        assistantName=""
+        device=""
+        draft={prompt}
+        selectionStart={prompt.length}
+        selectionEnd={prompt.length}
+        attachments={files.map((f) => ({ id: f.id, name: f.filename, kind: "file" }))}
+        references={[]}
+        expanded={expanded}
+        model={model ?? ""}
+        effort={strategy?.thinkingLevel ?? ""}
+        usage={{}}
+        isRunning={!!turnActive}
+        disabled={sending || view.pending}
+        sendShortcut={shortcut}
+        pendingApproval={null}
+        queuedApprovalsBehind={0}
+        draftRef={editor}
+        onChangeDraft={(value) => {
+          for (const f of files)
+            if (
+              prompt.includes(attachmentToken(f.id, f.filename)) &&
+              !value.includes(attachmentToken(f.id, f.filename))
+            )
+              void act({ kind: "removeAttachment", ...target, attachmentId: f.id });
+          save(value);
+        }}
+        onChangeSelection={() => {}}
+        onChangeExpanded={expand}
+        onAddAttachment={() => {}}
+        onRemoveAttachment={() => {}}
+        onAddReference={append}
+        onRemoveReference={() => {}}
+        onChangeModel={() => {}}
+        onChangeEffort={() => {}}
+        onSend={() => void submit()}
+        onSteer={() => void submit()}
+        onStop={() => {
+          if (view.stopTarget) void act({ kind: "stop", ...view.stopTarget });
+        }}
+        onRespondApproval={() => {}}
+        connected={{
+          ...target,
+          targetKey,
+          editorLabel: "侧聊输入框",
+          attach: () => void act({ kind: "attachFile", ...target }),
+          onPaste: (e) => {
+            if (e.clipboardData.files.length || e.clipboardData.types.includes("image/png")) {
+              e.preventDefault();
+              void act({ kind: "pasteAttachment", ...target });
+            }
+          },
+          removeAttachment: (attachmentId) =>
+            void act({ kind: "removeAttachment", ...target, attachmentId }),
+          skillLabels: catalog.labels,
+          skillCatalog: catalog,
+          complete: async ({ query: text, kind }) =>
+            bridge.complete?.({ ...query, query: text, kind }) ?? [],
+          canStop: !!view.stopTarget && !blocked,
+          canSendOverride: blocked || !tool || view.importingAttachments ? false : undefined,
+          disableAttachments: blocked,
+          disableRunningSend: !!turnActive && !strategy?.capabilities?.steerTurn,
+          problem: error || view.error,
+          path,
+          branchControl: null,
+          hideUsage: true,
+          footerLeft: sessionId ? (
+            <>
+              <RuntimeModeSelect
+                view={view}
+                projectId={projectId}
+                sessionId={sessionId}
+                draft={{ prompt }}
+                update={() => {}}
+                disabled={unavailable}
+                act={(i) => void act(i)}
+              />
+              {strategy?.interactionMode && (
+                <Choice
+                  variant="composer"
+                  label="交互模式"
+                  value={strategy.interactionMode}
+                  items={[
+                    { id: "default", name: "默认" },
+                    { id: "plan", name: "计划" },
+                  ]}
+                  disabled={unavailable}
+                  onChange={(v) =>
+                    void act({
+                      kind: "strategy",
+                      projectId,
+                      sessionId,
+                      interactionMode: v === "plan" ? "plan" : "default",
+                    })
+                  }
+                />
+              )}
+            </>
+          ) : null,
+          controls:
+            sessionId && tool && strategy ? (
+              <CascadingModelPicker
+                sessionKind="coding"
+                tool={toolForHarnessId(harnessId)}
+                model={model ?? ""}
+                effort={strategy.thinkingLevel ?? ""}
+                disabled={unavailable}
+                {...(tool.models.some((m) => m.id === model && m.supportsFastMode)
+                  ? { fastMode: !!strategy.fastMode }
+                  : {})}
+                catalog={tool.models.map((m) => ({ ...m, harness: tool.name, harnessId }))}
+                levels={strategy.levels.map((l) => ({
+                  value: l.value,
+                  label: thinkingLevelName(l.value, l.label),
+                }))}
+                onChangeFastMode={(fastMode) =>
+                  void act({ kind: "strategy", projectId, sessionId, fastMode })
+                }
+                onChangeModel={(model) =>
+                  void act({ kind: "strategy", projectId, sessionId, model })
+                }
+                onChangeEffort={(thinkingLevel) =>
+                  void act({ kind: "strategy", projectId, sessionId, thinkingLevel })
+                }
+              />
+            ) : (
+              tool?.name
+            ),
+        }}
+      />
+    </ChildProvider>
+  );
+}

@@ -44,7 +44,7 @@ export type SessionIntent =
             note?: string;
             autoStartTurn?: boolean;
           } & SessionOptions)
-        | ({ kind: "strategy"; model?: string } & Pick<
+        | ({ kind: "strategy"; model?: string; interactionMode?: "plan" | "default" } & Pick<
             SessionOptions,
             "runtimeMode" | "thinkingLevel" | "fastMode"
           >)
@@ -225,14 +225,21 @@ export function sessionIntent(r: Record<string, unknown>): SessionIntent | undef
         "model",
         "thinkingLevel",
         "fastMode",
+        "interactionMode",
       ].includes(k),
     ) &&
     validOptions(r) &&
+    (!("interactionMode" in r) ||
+      r.interactionMode === "plan" ||
+      r.interactionMode === "default") &&
     (!("model" in r) || text(model))
   ) {
     return {
       kind,
       ...target,
+      ...(r.interactionMode === "plan" || r.interactionMode === "default"
+        ? { interactionMode: r.interactionMode }
+        : {}),
       ...(r.fastMode !== undefined ? { fastMode: r.fastMode } : {}),
       ...(text(model) ? { model } : {}),
       ...(r.runtimeMode ? { runtimeMode: r.runtimeMode } : {}),

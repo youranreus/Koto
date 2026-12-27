@@ -1,14 +1,18 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import {
+  childChannel,
   completionChannel,
   type DesktopBridge,
   dropChannel,
   localChannel,
+  parseChildQuery,
   parseCompletion,
   parseIntent,
+  parseSide,
   parseUsage,
   projectChannel,
   sandboxFlag,
+  sideChannel,
   statusChannel,
   updatesChannel,
   usageChannel,
@@ -94,7 +98,7 @@ window.addEventListener(
     if (!target) return;
     void importFiles(target, event.dataTransfer.files).then(
       (view: View) => {
-        for (const listener of listeners) listener(view);
+        if (!view.sideLease) for (const listener of listeners) listener(view);
       },
       () => {}, // A closed window or obsolete target cannot receive updates.
     );
@@ -411,8 +415,19 @@ contextBridge.exposeInMainWorld("koto", {
     }
     return ipcRenderer.invoke(localChannel, intent);
   },
+  side: async (...args: unknown[]) => ipcRenderer.invoke(sideChannel, parseSide(args)),
+  listenSide: (listener) => {
+    const handler = (_: Electron.IpcRendererEvent, v: View) => {
+      if (v.sideLease) listener(v);
+    };
+    ipcRenderer.on(updatesChannel, handler);
+    return () => ipcRenderer.off(updatesChannel, handler);
+  },
+  subagents: async (...args: unknown[]) => ipcRenderer.invoke(childChannel, parseChildQuery(args)),
   listen: (listener) => {
-    const handler = (_event: Electron.IpcRendererEvent, view: View) => listener(view);
+    const handler = (_event: Electron.IpcRendererEvent, view: View) => {
+      if (!view.sideLease) listener(view);
+    };
     listeners.add(listener);
     ipcRenderer.on(updatesChannel, handler);
     return () => {

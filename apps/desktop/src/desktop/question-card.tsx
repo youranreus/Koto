@@ -182,6 +182,9 @@ export function ElicitationCard({
       data-request-id={request.requestId}
       aria-label="补充提问"
     >
+      {request.title.startsWith("子会话（") && (
+        <div className="tCardHeader">{request.title.split(" · ")[0]}</div>
+      )}
       <div className="tCardContent">
         <button
           type="button"

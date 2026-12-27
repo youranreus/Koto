@@ -17,17 +17,21 @@ import {
   shell,
 } from "electron";
 import {
+  childChannel,
   completionChannel,
   dropChannel,
   localChannel,
   localIntent,
   page,
+  parseChildQuery,
   parseCompletion,
+  parseSide,
   parseUsage,
   projectChannel,
   readStatus,
   StatusDenied,
   sandboxFlag,
+  sideChannel,
   statusChannel,
   trusted,
   updatesChannel,
@@ -131,6 +135,7 @@ function publish(view: View) {
   const content = main?.webContents;
   if (content && !content.isDestroyed() && !content.isCrashed() && content.getURL() === page)
     content.send(updatesChannel, view);
+  if (view.sideLease) return;
   menu.service(view.machines?.some((m) => m.local && m.connected) ?? false);
 }
 
@@ -249,6 +254,7 @@ function present() {
   window.once("closed", () => {
     windowIpc.off(terminalConsumed, receiveTerminalReceipt);
     terminalOutput.reset();
+    workspace?.dropSide();
     main = undefined;
     routes.reset();
     menu.sync();
@@ -629,6 +635,14 @@ function start() {
       throw Error("无法完成设置，请检查连接后重试。");
     }
   });
+  ipcMain.handle(sideChannel, async (event, ...args: unknown[]) => {
+    if (sandboxCheck || !trusted(main?.webContents, event)) throw new StatusDenied();
+    return activeWorkspace().side(parseSide(args));
+  });
+  ipcMain.handle(childChannel, async (event, ...args: unknown[]) => {
+    if (sandboxCheck || !trusted(main?.webContents, event)) throw new StatusDenied();
+    return activeWorkspace().subagents(parseChildQuery(args));
+  });
   ipcMain.handle(localChannel, async (event, ...args: unknown[]) => {
     const intent = localIntent(main?.webContents, event, args);
     if (sandboxCheck && intent.kind !== "read") throw new StatusDenied("拒绝访问");
@@ -661,6 +675,7 @@ function start() {
             publish({ ...active.currentView(), notice });
         });
       }
+      if (result.sideLease) return result;
       menu.service(result.machines?.some((m) => m.local && m.connected) ?? false);
       return result;
     } catch {
