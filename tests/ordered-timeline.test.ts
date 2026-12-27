@@ -22,6 +22,7 @@ import {
   hubSessionTranscriptResultSchema,
   sessionCreateResultSchema,
   sessionSnapshotSchema,
+  subagentPageSchema,
 } from "../packages/protocol/src/index.ts";
 import { cleanup, fixture } from "./session-sync-fixture.ts";
 
@@ -148,9 +149,21 @@ for (const adapter of [
       );
     }
     if (adapter.harnessId === "codex") {
-      expect(f.b.machine.getStore().readChildTimeline(f.streamId, "grandchild")).toMatchObject([
-        { parentId: "child", event: { params: { delta: "nested" } } },
-      ]);
+      for (const conn of [f.b.local, f.remote]) {
+        await expect
+          .poll(async () =>
+            subagentPageSchema.parse(
+              await conn.request("session.subagents", {
+                sessionId: f.streamId,
+                threadId: "grandchild",
+              }),
+            ),
+          )
+          .toMatchObject({
+            summary: { parentThreadId: "child", status: "completed" },
+            changes: [{ text: "nested" }],
+          });
+      }
     }
   });
 }
@@ -171,6 +184,9 @@ it("retires only the old session generation in an isolated copy", async () => {
   hubSample.exec("PRAGMA user_version=12");
   hubSample.close();
   const sample = new DatabaseSync(dbPath);
+  sample.exec("DROP TABLE subagent_seen; DROP TABLE subagent_changes; DROP TABLE subagents");
+  sample.exec("ALTER TABLE coding_sessions DROP COLUMN side_chat_json");
+  sample.exec("ALTER TABLE coding_sessions DROP COLUMN inherited_context");
   sample.exec("ALTER TABLE session_turns DROP COLUMN fast_mode");
   sample.exec("ALTER TABLE coding_sessions DROP COLUMN fast_mode");
   sample.exec("ALTER TABLE coding_sessions DROP COLUMN awaiting_title");
@@ -257,6 +273,7 @@ it("keeps concurrent calls, thinking and one actionable child permission in plac
   await expect.poll(() => clients.map((c) => c.snapshot().runtimeRequests.length)).toEqual([1, 1]);
   const request = clients[0]?.snapshot().runtimeRequests[0];
   if (!request) throw Error("missing request");
+  expect(request.title).toContain("子会话");
   const answers = await Promise.allSettled(
     [f.remote, f.b.local].map((c) =>
       c.request(
@@ -417,4 +434,160 @@ it("keeps a plan at its first position when content changes after another messag
       explanation: "updated",
     });
   }
+});
+
+it("reopens nested tasks independently on direct and Hub routes without replaying parent text", async () => {
+  const { f, clients, cb, rows } = await start();
+  const emit = (thread: string, parent: string, delta: string) =>
+    cb.onChildEvent?.(thread, parent, {
+      method: "item/agentMessage/delta",
+      params: { itemId: "A", delta },
+    });
+  cb.onTextDelta("main", { itemId: "A" });
+  emit("a", "root", "first");
+  emit("b", "a", "nested");
+  const readers = clients.map((c) => c.subagents(f.streamId));
+  for (const r of readers) {
+    expect(await r.list()).toMatchObject([
+      { threadId: "a" },
+      { parentThreadId: "a", threadId: "b" },
+    ]);
+    expect((await r.detail("a")).items).toMatchObject([
+      { text: "first" },
+      { kind: "child", threadId: "b" },
+    ]);
+  }
+  emit("a", "root", " second");
+  cb.onChildEvent?.("b", "a", { method: "turn/completed", params: { turn: { status: "failed" } } });
+  for (const r of readers) {
+    expect((await r.detail("a")).items[0]?.text).toBe("first second");
+    expect(await r.detail("b")).toMatchObject({
+      summary: { status: "failed" },
+      items: [{ text: "nested" }],
+    });
+  }
+  await expect.poll(rows).toEqual([["main"], ["main"]]);
+  f.done.resolve();
+});
+
+it("exposes the delegated prompt, reasoning, tool results and final replacement once", async () => {
+  const { f, clients, cb } = await start();
+  const send = (method: string, params: object) =>
+    cb.onChildEvent?.("a", "root", { method, params });
+  send("item/started", {
+    threadId: "root",
+    item: { type: "collabAgentToolCall", receiverThreadIds: ["a"], prompt: "Read file" },
+  });
+  send("item/reasoning/summaryTextDelta", { itemId: "x", delta: "plan" });
+  send("item/completed", {
+    item: { id: "y", type: "commandExecution", command: "ls", aggregatedOutput: "known" },
+  });
+  send("item/agentMessage/delta", { itemId: "z", delta: "draft" });
+  for (let i = 0; i < 2; i++)
+    send("item/completed", { item: { id: "z", type: "agentMessage", text: "final" } });
+  send("turn/completed", { turn: { status: "completed" } });
+  for (const c of clients) {
+    expect(await c.subagents(f.streamId).detail("a")).toMatchObject({
+      summary: { title: "Read file", status: "completed" },
+      description: "Read file",
+      items: [
+        { kind: "thinking", text: "plan" },
+        { kind: "tool", text: expect.stringContaining("known") },
+        { kind: "text", text: "final" },
+      ],
+    });
+  }
+  f.done.resolve();
+});
+
+it("keeps concurrent Claude, Cursor and ACP records with identical message ids independent", async () => {
+  const { f, clients, cb } = await start();
+  const emit = (id: string, event: object) => cb.onChildEvent?.(id, "root", event);
+  emit("c", {
+    type: "tool_use",
+    name: "Agent",
+    input: { description: "Inspect", prompt: "Find errors" },
+  });
+  emit("c", { type: "stream_event", event: { type: "message_start", message: { id: "A" } } });
+  emit("c", {
+    type: "stream_event",
+    event: {
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "text_delta", text: "partial" },
+    },
+  });
+  emit("x", { type: "text-delta", text: "Cursor" });
+  emit("p", {
+    sessionUpdate: "agent_message_chunk",
+    messageId: "A",
+    content: { type: "text", text: "ACP" },
+  });
+  emit("c", {
+    type: "assistant",
+    message: { id: "A", content: [{ type: "text", text: "Claude" }] },
+  });
+  emit("c", { type: "system", subtype: "task_notification", status: "completed", summary: "Done" });
+  for (const c of clients) {
+    const r = c.subagents(f.streamId);
+    expect(await r.detail("c")).toMatchObject({
+      description: "Find errors",
+      summary: { title: "Inspect", status: "completed" },
+      items: [{ text: "Claude" }, { text: "Done" }],
+    });
+    expect((await r.detail("x")).items).toMatchObject([{ text: "Cursor" }]);
+    expect((await r.detail("p")).items).toMatchObject([{ text: "ACP" }]);
+  }
+  f.done.resolve();
+});
+
+it("repairs a delayed delegation and ignores stale deltas after the authoritative message", async () => {
+  const { f, clients, cb } = await start();
+  const emit = (thread: string, parent: string, method: string, params: object) =>
+    cb.onChildEvent?.(thread, parent, { method, params });
+  emit("child", "root", "item/agentMessage/delta", { itemId: "A", delta: "draft" });
+  emit("parent", "root", "turn/started", {});
+  emit("parent", "root", "item/completed", {
+    threadId: "parent",
+    item: { type: "collabAgentToolCall", receiverThreadIds: ["child"], prompt: "test" },
+  });
+  emit("child", "parent", "item/completed", {
+    item: { id: "A", type: "agentMessage", text: "done" },
+  });
+  emit("child", "parent", "item/agentMessage/delta", { itemId: "A", delta: "draft" });
+  for (const c of clients) {
+    const r = c.subagents(f.streamId);
+    expect(await r.detail("child")).toMatchObject({
+      summary: { parentThreadId: "parent" },
+      items: [{ text: "done" }],
+    });
+    expect((await r.detail("parent")).items).toMatchObject([{ threadId: "child" }]);
+  }
+  f.done.resolve();
+});
+
+it("pages a large Unicode result, resets a stale epoch and sends no body after catch-up", async () => {
+  const { f, cb, clients } = await start();
+  const text = "中😀".repeat(55000);
+  cb.onChildEvent?.("a", "root", {
+    method: "item/completed",
+    params: { item: { id: "A", type: "agentMessage", text } },
+  });
+  const query = { sessionId: f.streamId, threadId: "a" };
+  const read = async (epochId: string, after: number) =>
+    subagentPageSchema.parse(
+      await f.remote.request("session.subagents", { ...query, epochId, after }),
+    );
+  const first = await read("retired", 1);
+  expect(first.after).toBe(0);
+  expect(first.more).toBe(true);
+  const client = clients[1];
+  if (!client) throw Error("missing client");
+  const reader = client.subagents(f.streamId);
+  const [a, b] = await Promise.all([reader.detail("a"), reader.detail("a")]);
+  expect(a.items[0]?.text === text && b.items[0]?.text === text).toBe(true);
+  let page = first;
+  while (page.more) page = await read(page.epochId, page.cursor);
+  expect((await read(page.epochId, page.cursor)).changes).toEqual([]);
+  f.done.resolve();
 });

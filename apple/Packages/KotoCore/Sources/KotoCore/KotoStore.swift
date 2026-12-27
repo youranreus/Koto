@@ -3120,6 +3120,7 @@ public final class KotoStore {
                     updatedThinkingLevel = payload.thinkingLevel ?? existing.thinkingLevel
                 }
                 let updatedSession = KotoCodingSession(
+                    sideChat: existing.sideChat,
                     sessionId: existing.sessionId,
                     projectId: existing.projectId,
                     machineId: existing.machineId,
@@ -3173,6 +3174,7 @@ public final class KotoStore {
             }
             if let existing = sessionsById[detail.sessionId], frame.seq >= existing.sessionSeq {
                 let updatedSession = KotoCodingSession(
+                    sideChat: existing.sideChat,
                     sessionId: existing.sessionId,
                     projectId: existing.projectId,
                     machineId: existing.machineId,
@@ -3463,6 +3465,7 @@ public final class KotoStore {
                 // Keep authoritative `status` untouched and avoid speculative GRDB overwrites;
                 // authoritative `session.updated` will converge both status and persisted cache.
                 sessionsById[sessionId] = KotoCodingSession(
+                    sideChat: existing.sideChat,
                     sessionId: existing.sessionId,
                     projectId: existing.projectId,
                     machineId: existing.machineId,

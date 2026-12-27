@@ -60,8 +60,9 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 import { firstQuestionTitle } from "./session-title.ts";
+import { migrateSubagents, projectChild, readSubagents } from "./subagents.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 19;
+export const MACHINE_DB_SCHEMA_VERSION = 20;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -985,6 +986,7 @@ export class MachineStore {
           ALTER TABLE coding_sessions ADD COLUMN side_chat_json TEXT;
           ALTER TABLE coding_sessions ADD COLUMN inherited_context TEXT;
         `);
+        if (currentVersion < 20) migrateSubagents(this.db);
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -2707,12 +2709,47 @@ export class MachineStore {
     threadId: string,
     parentId: string,
     event: unknown,
+    firstChunk = 0,
   ) {
-    this.db
+    if (
+      this.closed ||
+      !this.db.prepare("SELECT 1 FROM coding_sessions WHERE session_id=?").get(sessionId)
+    )
+      return;
+    this.withTransaction(() => {
+      this.db
+        .prepare(
+          "INSERT INTO child_events(session_id,turn_id,thread_id,parent_id,event_json) VALUES (?,?,?,?,?)",
+        )
+        .run(sessionId, turnId, threadId, parentId, JSON.stringify(event));
+      projectChild(
+        this.db,
+        {
+          sessionId,
+          turnId,
+          startedAt: new Date().toISOString(),
+          afterSeq: this.getLatestSessionSeq(sessionId),
+          firstChunk,
+        },
+        threadId,
+        parentId,
+        event,
+      );
+    });
+  }
+
+  childTitle(sessionId: string, threadId: string) {
+    const row = this.db
       .prepare(
-        "INSERT INTO child_events(session_id,turn_id,thread_id,parent_id,event_json) VALUES (?,?,?,?,?)",
+        "SELECT json_extract(state,'$.summary.title') AS title FROM subagents WHERE session=? AND thread=?",
       )
-      .run(sessionId, turnId, threadId, parentId, JSON.stringify(event));
+      .get(sessionId, threadId);
+    return typeof row?.title === "string" ? row.title : undefined;
+  }
+
+  subagentPage(params: Parameters<typeof readSubagents>[2]) {
+    if (!this.getSession(params.sessionId)) return;
+    return readSubagents(this.db, this.getEpochId(), params);
   }
 
   readChildTimeline(sessionId: string, threadId: string) {

@@ -120,6 +120,7 @@ import {
   sessionStrategyUpdateParamsSchema,
   sessionSubscribeAckResultSchema,
   sessionTurnUpdateParamsSchema,
+  subagentParamsSchema,
   subscriptionUsageParamsSchema,
   type UnsubFrame,
   worktreeCreateParamsSchema,
@@ -3228,6 +3229,19 @@ export class MachineDaemon {
           }) as unknown as JsonObject;
         }
 
+        case "session.subagents": {
+          const params = subagentParamsSchema.safeParse(req.params);
+          if (!params.success)
+            throw new KotoTransportError(
+              createKotoError("invalid_request", "Invalid child session", false),
+            );
+          const result = this.store.subagentPage(params.data);
+          if (!result)
+            throw new KotoTransportError(
+              createKotoError("not_found", "Child session unavailable", false),
+            );
+          return result as unknown as JsonObject;
+        }
         case "session.diff.summary": {
           if (this.gitDiff === null) {
             throw new KotoTransportError(

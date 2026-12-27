@@ -30,6 +30,7 @@ extension KotoStore {
                              title: String? = nil, status: KotoCodingSessionStatus? = nil) -> KotoCodingSession {
         let switchingModel = edit?.model != nil && edit?.model != s.model
         return KotoCodingSession(
+            sideChat: s.sideChat,
             sessionId: s.sessionId, projectId: s.projectId, machineId: s.machineId,
             harnessId: s.harnessId, harnessSessionId: s.harnessSessionId, title: title ?? s.title,
             cwd: s.cwd, worktreeId: s.worktreeId, worktreePath: s.worktreePath, branch: s.branch,

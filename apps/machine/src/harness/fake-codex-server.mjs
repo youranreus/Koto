@@ -213,6 +213,14 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
         item: { type: "agentMessage", id: "A", text: "正文😀" },
       });
       delta(threadId, "C", "总结");
+      setTimeout(
+        () =>
+          notify("turn/completed", {
+            threadId: "grandchild",
+            turn: { id: turnId, status: "completed" },
+          }),
+        120,
+      );
       notify("turn/completed", { threadId, turn: { id: turnId, status: "completed" } });
       return;
     }

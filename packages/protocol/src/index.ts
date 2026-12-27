@@ -1046,6 +1046,7 @@ export {
   turnStreamDeltaPayloadSchema,
   turnToolCallDeltaPayloadSchema,
 } from "./session.ts";
+export * from "./subagents.ts";
 export {
   ENROLL_ROLES,
   type EnrollRole,

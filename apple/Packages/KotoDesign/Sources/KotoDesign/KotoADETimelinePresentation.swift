@@ -678,6 +678,7 @@ public enum KotoADETimelineSegment: Sendable, Equatable, Identifiable {
     case assistantTurn(KotoADEAssistantTurn)
     case turnStatus(TranscriptEntry)
     case handoffReceived(TranscriptEntry)
+    case subagent(KotoSubagentSummary)
 
     public var id: String {
         switch self {
@@ -687,6 +688,7 @@ public enum KotoADETimelineSegment: Sendable, Equatable, Identifiable {
             return turn.id
         case .turnStatus(let entry):
             return entry.id
+        case .subagent(let child): return "subagent-\(child.threadId)"
         case .handoffReceived(let entry):
             return entry.id
         }
@@ -704,7 +706,8 @@ public enum KotoADETimelineBuilder: Sendable {
     public static func build(
         entries: [TranscriptEntry],
         activeStream: KotoActiveStreamPresentation? = nil,
-        turns: [KotoSessionTurn] = []
+        turns: [KotoSessionTurn] = [],
+        subagents: [KotoSubagentSummary] = []
     ) -> [KotoADETimelineSegment] {
         let turnMetadataById = Dictionary(uniqueKeysWithValues: turns.map { ($0.turnId, $0) })
 
@@ -733,7 +736,17 @@ public enum KotoADETimelineBuilder: Sendable {
             currentBuffer = nil
         }
 
+        var pending = subagents.filter { $0.parentThreadId == nil }[...]
+        func insertChild(_ child: KotoSubagentSummary) {
+            flushBuffer(isRunning: false)
+            rawSegments.append(.subagent(child))
+        }
         for entry in entries {
+            let position = (entry.afterSeq ?? entry.seq ?? Int.max, entry.firstChunk ?? 0)
+            while let child = pending.first, (child.afterSeq, child.firstChunk) <= position {
+                insertChild(child)
+                pending.removeFirst()
+            }
             switch entry.kind {
             case .runtimeRequest(let request) where request.status != .resolved && request.status != .cancelled:
                 continue
@@ -773,6 +786,8 @@ public enum KotoADETimelineBuilder: Sendable {
                 }
             }
         }
+
+        for child in pending { insertChild(child) }
 
         // If an activeStream matches the trailing buffer's turnId (or follows a userMessage), attach it cleanly
         if let activeStream, activeStream.hasContent {

@@ -31,6 +31,34 @@ struct KotoIOSCodingSessionDetailView: View {
         return model.store.visibleReadTarget(id)
     }
 
+    @State private var children: [KotoSubagentSummary] = []
+    @State private var selectedChild: KotoSubagentSummary?
+    @State private var childCache: [String: KotoSubagentDetail] = [:]
+    @State private var childOwner: ChildTarget?
+
+    private var childTarget: ChildTarget? {
+        guard !isNewSessionMode, let session = model.activeCodingSession else { return nil }
+        return ChildTarget(machine: session.machineId, session: session.sessionId)
+    }
+
+    private func refreshChildren() async {
+        let target = childTarget
+        if childOwner != target {
+            children = []
+            selectedChild = nil
+            childCache = [:]
+            childOwner = target
+        }
+        guard let target, let session = model.activeCodingSession, scenePhase == .active else { return }
+        while !Task.isCancelled {
+            if let list = try? await model.store.subagents(in: session) {
+                guard !Task.isCancelled, childTarget == target else { return }
+                if children != list { children = list }
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
     @State private var history = KotoIOSMessageHistory()
     @State private var selected: Preview?
 
@@ -124,6 +152,12 @@ struct KotoIOSCodingSessionDetailView: View {
             _ = await model.store.fetchHarnessSkills(
                 machineId: source.machine, harnessId: source.harness, cwd: source.cwd
             )
+        }
+        .task(id: scenePhase == .active ? childTarget : nil) { await refreshChildren() }
+        .sheet(item: $selectedChild) { child in
+            if let session = model.activeCodingSession, childOwner == childTarget, session.sessionId == child.sessionId {
+                ChildSheet(store: model.store, session: session, root: child, summaries: children, cache: $childCache)
+            }
         }
         .sheet(item: $fileReference) { reference in
             filePreview(reference)
@@ -352,7 +386,9 @@ struct KotoIOSCodingSessionDetailView: View {
         let newProjection = isNewSessionMode
             ? NewCodingTimelineProjection.build(model: model, sentTimestampISO: newCreationSentISO)
             : nil
-        let all = newProjection?.segments ?? timeline.adeSegments
+        let all = newProjection?.segments ?? (children.isEmpty || childOwner != childTarget ? timeline.adeSegments :
+            KotoADETimelineBuilder.build(entries: timeline.entries, activeStream: timeline.activeStream,
+                turns: [model.activeCodingSessionDetail?.activeTurn].compactMap { $0 }, subagents: children))
         let ids = all.map(\.id)
         let sessionID = model.activeCodingSessionId
         let start = isNewSessionMode ? 0 : history.start(in: ids, session: sessionID)
@@ -522,6 +558,8 @@ struct KotoIOSCodingSessionDetailView: View {
         sourceMindSessionId: String?
     ) -> some View {
         switch segment {
+        case .subagent(let child):
+            ChildCard(summary: child) { selectedChild = child }
         case .userMessage(let entry):
             if case .userMessage(_, _, _, let deliveryState, _) = entry.kind {
                 userMessageBubble(
@@ -1302,6 +1340,145 @@ struct ComposerUploadStatus: View {
                 }
             }
             .font(.footnote)
+        }
+    }
+}
+
+private struct ChildTarget: Hashable {
+    let machine: String
+    let session: String
+}
+
+private struct ChildCard: View {
+    let summary: KotoSubagentSummary
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Text(summary.title).lineLimit(1)
+                Spacer()
+                ChildStatus(summary: summary)
+                KotoIcon(.chevronRight, size: 13)
+            }
+            .font(.subheadline)
+            .padding(12)
+            .overlay(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base)
+                .strokeBorder(KotoDesignTokens.Colors.borderSubtle))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct ChildStatus: View {
+    let summary: KotoSubagentSummary
+    private var label: String {
+        switch summary.status {
+        case "running": "运行中"
+        case "completed": "已完成"
+        case "failed": "失败"
+        case "interrupted": "已中断"
+        default: "状态未知"
+        }
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: summary.endedAt == nil ? 1 : 3600)) { context in
+            let start = KotoADETimestampFormatter.parseISO8601(summary.startedAt)
+            let end = summary.endedAt.flatMap { KotoADETimestampFormatter.parseISO8601($0) } ?? context.date
+            let duration = KotoADEDurationFormatter.formatNarrow(durationMs: start.map { end.timeIntervalSince($0) * 1000 })
+            Text([label, duration].compactMap { $0 }.joined(separator: " · "))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+        }
+    }
+}
+
+private struct ChildSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    let store: KotoStore
+    let session: KotoCodingSession
+    let root: KotoSubagentSummary
+    let summaries: [KotoSubagentSummary]
+    @Binding var cache: [String: KotoSubagentDetail]
+    @State private var path: [KotoSubagentSummary] = []
+    @State private var failed = false
+    @State private var syncing = true
+    @State private var retry = 0
+
+    private var selected: KotoSubagentSummary { path.last ?? root }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            page(root)
+                .navigationDestination(for: KotoSubagentSummary.self) { child in page(child) }
+        }
+        .task(id: [selected.id, String(retry), String(scenePhase == .active)]) {
+            guard scenePhase == .active else { return }
+            let target = selected
+            syncing = true
+            failed = false
+            while !Task.isCancelled {
+                do {
+                    let previous = cache[target.id] ?? .init(summary: target)
+                    let detail = try await store.subagentDetail(in: session, previous: previous)
+                    guard !Task.isCancelled, target.id == selected.id else { return }
+                    if cache.count >= 8, cache[target.id] == nil, let key = cache.keys.first {
+                        cache.removeValue(forKey: key)
+                    }
+                    if cache[target.id] != detail { cache[target.id] = detail }
+                    syncing = false
+                    failed = false
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    failed = true
+                    syncing = false
+                }
+                try? await Task.sleep(for: .milliseconds(failed ? 3000 : 400))
+            }
+        }
+    }
+
+    private func page(_ child: KotoSubagentSummary) -> some View {
+        let detail = cache[child.id]
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
+                ChildStatus(summary: detail?.summary ?? child)
+                if let description = detail?.description { Text(description).font(.headline) }
+                if failed {
+                    Button("暂时无法同步，点此重试") { retry += 1 }
+                } else if syncing {
+                    ProgressView("正在同步")
+                }
+                if detail?.partial == true {
+                    Text("智能体只提供了部分执行记录。").foregroundStyle(.secondary)
+                }
+                ForEach(detail?.items ?? []) { item in
+                    if item.kind == "child" {
+                        if let nested = summaries.first(where: { $0.threadId == item.threadId && $0.parentThreadId == child.id }) {
+                            ChildCard(summary: nested) { path.append(nested) }
+                        }
+                    } else if item.kind == "tool" || item.kind == "diff" {
+                        DisclosureGroup(item.title ?? (item.kind == "diff" ? "文件变更" : "工具调用")) {
+                            Text(item.text).font(.system(.footnote, design: .monospaced))
+                        }
+                    } else if item.kind == "thinking" {
+                        DisclosureGroup("思考") { Text(item.text) }
+                    } else {
+                        Text(item.text)
+                    }
+                }
+            }
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+        }
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .navigationTitle(child.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }
         }
     }
 }

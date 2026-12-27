@@ -492,3 +492,13 @@ struct KotoADETimelinePresentationTests {
         }
     }
 }
+
+@Test func directSubagentsSplitTheReplyAtLaunch() throws {
+    let children = try JSONDecoder().decode([KotoSubagentSummary].self, from: Data("""
+    [{"sessionId":"s","threadId":"a","turnId":"t","afterSeq":1,"firstChunk":2,"startedAt":"","title":"A","status":"running"},
+     {"sessionId":"s","threadId":"b","parentThreadId":"a","turnId":"t","afterSeq":1,"firstChunk":2,"startedAt":"","title":"B","status":"running"}]
+    """.utf8))
+    let entries = [1,2].map { i in TranscriptEntry(id: String(i), seq: i, turnId: "t", timestamp: "", kind: .assistantMessage(text: String(i))) }
+    let segments = KotoADETimelineBuilder.build(entries: entries, subagents: children)
+    #expect(segments.map(\.id) == ["ade-turn-t","subagent-a","ade-entry-2"])
+}
