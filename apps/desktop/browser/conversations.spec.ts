@@ -25,7 +25,7 @@ test.beforeEach(async ({ page }) => {
         afterSeq: 1,
       };
       const nested = { ...summary, threadId: "B", title: "验证版本", parentThreadId: "A" };
-      let sidePrompt = "";
+      const prompts = new Map<string, string>();
       Object.assign(window, {
         kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
         koto: {
@@ -37,7 +37,7 @@ test.beforeEach(async ({ page }) => {
                     ...initial,
                     sessionId: "sid",
                     targetKey: "other",
-                    composer: { prompt: sidePrompt, attachments: [] },
+                    composer: { prompt: prompts.get("other") ?? "", attachments: [] },
                     sideLease: lease,
                     rows: [{ id: "1", seq: 1, text: "只在侧聊", kind: "assistant" }],
                     strategy: { ...initial.strategy, interactionMode: "default" },
@@ -46,6 +46,7 @@ test.beforeEach(async ({ page }) => {
                     ...initial,
                     sideLease: lease,
                     targetKey: draftId,
+                    composer: { prompt: prompts.get(draftId) ?? "", attachments: [] },
                     rows: [],
                     sessionId: undefined,
                     composerTarget: { projectId: "repo" },
@@ -75,8 +76,8 @@ test.beforeEach(async ({ page }) => {
           },
           complete: async () => [],
           local: async (intent: Intent) => {
-            if (intent.kind === "draft" && intent.targetKey === "other")
-              sidePrompt = intent.prompt ?? "";
+            if (intent.kind === "draft" && intent.targetKey)
+              prompts.set(intent.targetKey, intent.prompt);
             await Reflect.get(window, "record")(intent);
             if (intent.kind === "prompt" && intent.prompt === "慢速发送") {
               await new Promise<void>((resolve) => Reflect.set(window, "finishSend", resolve));
@@ -165,6 +166,8 @@ test("发起侧聊只插入草稿，确认发送命中独立目标", async ({ pa
     .first()
     .evaluate((el) => window.getSelection()?.selectAllChildren(el));
   await page.getByText("发起侧聊", { exact: true }).click({ timeout: 2000 });
+  await expect(page.getByRole("tab", { selected: true })).toHaveText("新侧聊");
+  await expect(page.getByRole("tab")).toHaveCount(1);
   const side = page.locator("aside [data-lexical-editor]");
   await expect(side).toContainText("固定的页签");
   expect(calls.some((x) => x.kind === "send")).toBeFalsy();
@@ -270,29 +273,72 @@ test("侧聊等待回执时先显示用户消息，未受理时恢复草稿", as
   await expect(panel.locator(".codingTranscript")).not.toContainText("慢速发送");
 });
 
-async function openSideChat(page: Page) {
-  await page.getByRole("button", { name: "工作台", exact: true }).click();
-  await page.getByRole("button", { name: "侧聊", exact: true }).click();
+async function openPicker(page: Page, fromMenu = false) {
+  if (fromMenu) {
+    await page.getByLabel("打开工具").click();
+    await page.getByRole("menuitem", { name: /侧聊/ }).click();
+  } else {
+    await page.getByRole("button", { name: "工作台", exact: true }).click();
+    await page.getByRole("button", { name: "侧聊", exact: true }).click();
+  }
+  await expect(page.getByRole("tab", { selected: true })).toHaveText("侧聊");
+  await expect(page.getByRole("button", { name: "新建侧聊" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "侧聊输入框" })).toHaveCount(0);
 }
-test("侧聊与其他工作台页签切换、关闭重开时保留草稿", async ({ page }) => {
+
+async function openSideChat(page: Page, fromMenu = false) {
+  await openPicker(page, fromMenu);
+  await page.getByRole("button", { name: /^另一条侧聊/ }).click();
+  await expect(page.getByRole("tab", { selected: true })).toHaveText("另一条侧聊");
+}
+
+test("历史侧聊复用已有页签，关闭重开保留草稿", async ({ page }) => {
   await expect(page.getByRole("button", { name: "侧聊", exact: true })).toHaveCount(0);
   await openSideChat(page);
-  const editor = page.locator("[data-side-chat] [data-lexical-editor]");
+  const editor = page.getByRole("textbox", { name: "侧聊输入框" });
   await editor.fill("还未发送");
+  await expect(page.getByRole("tab")).toHaveCount(1);
   await page.getByLabel("打开工具").click();
   await page.getByRole("menuitem", { name: /更改/ }).click();
   await expect(editor).toHaveCount(0);
-  await page.getByLabel("打开工具").click();
-  await page.getByRole("menuitem", { name: /侧聊/ }).click();
-  await expect(page.getByRole("tab", { name: /侧聊/ })).toHaveCount(1);
+  await openSideChat(page, true);
+  await expect(page.getByRole("tab")).toHaveCount(2);
   await expect(editor).toHaveText("还未发送");
-  await page.getByRole("tab", { name: /侧聊/ }).hover();
-  await page.getByLabel("关闭页签 侧聊").click();
+  await page.getByRole("tab", { selected: true }).hover();
+  await page.getByLabel("关闭页签 另一条侧聊").click();
   await expect(editor).toHaveCount(0);
-  await page.getByLabel("打开工具").click();
-  await page.getByRole("menuitem", { name: /侧聊/ }).click();
+  await expect(page.getByRole("tab", { selected: true })).toHaveText("更改");
+  await openSideChat(page, true);
   await expect(editor).toHaveText("还未发送");
 });
+
+test("每个新侧聊独占一个页签，切换和关闭不覆盖其他草稿", async ({ page }) => {
+  const tabs = page.getByRole("tab");
+  const editor = page.getByRole("textbox", { name: "侧聊输入框" });
+  await openPicker(page);
+  await page.getByRole("button", { name: "新建侧聊" }).click();
+  await expect(tabs).toHaveText(["新侧聊"]);
+  await expect(page.locator("aside").getByRole("button", { name: /^(新建|历史)$/ })).toHaveCount(0);
+  await editor.fill("第一份草稿");
+  await openPicker(page, true);
+  await page.getByRole("button", { name: "新建侧聊" }).click();
+  await expect(tabs).toHaveText(["新侧聊", "新侧聊"]);
+  await expect(editor).toHaveText("");
+  await editor.fill("第二份草稿");
+  await tabs.first().click();
+  await expect(editor).toHaveText("第一份草稿");
+  await tabs.last().click();
+  await expect(editor).toHaveText("第二份草稿");
+  await tabs.last().hover();
+  await tabs
+    .last()
+    .getByRole("button", { name: /关闭页签/ })
+    .click();
+  await expect(tabs).toHaveCount(1);
+  await expect(editor).toHaveText("第一份草稿");
+  expect(calls.some((i) => i.kind === "send" || i.kind === "prompt")).toBeFalsy();
+});
+
 test("读取失败仍可编辑侧聊，重新连接保留草稿", async ({ page }) => {
   await page.evaluate(() => Reflect.set(window, "rejectRead", true));
   await openSideChat(page);
