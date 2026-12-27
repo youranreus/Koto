@@ -141,8 +141,27 @@ export function projectChild(
       .run(sessionId, threadId, identity).changes;
   }
   if (typeof e.uuid === "string" && seen(`uuid:${e.uuid}`)) return;
+  // Claude delivers nested tool results on the caller's user message.
+  // Only results matching an established delegation belong to the child.
+  const message = object(e.message);
+  let projected = e;
+  if (Array.isArray(message.content)) {
+    const content = message.content.filter((raw) => {
+      const block = object(raw);
+      const id = str(block.tool_use_id);
+      if (
+        block.type !== "tool_result" ||
+        !id ||
+        stateFor(db, sessionId, id)?.summary.parentThreadId !== threadId
+      )
+        return true;
+      projectChild(db, anchor, id, threadId, block);
+      return false;
+    });
+    projected = { ...e, message: { ...message, content } };
+  }
   normalize(
-    e,
+    projected,
     state,
     (item, append) => {
       const key = `final:${item.id}`;

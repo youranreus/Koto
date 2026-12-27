@@ -129,6 +129,12 @@ for (const adapter of [
       ).not.toContain("secret");
     }
     if (adapter instanceof ClaudeHarnessAdapter) {
+      const page = async (threadId: string) =>
+        subagentPageSchema.parse(
+          await f.remote.request("session.subagents", { sessionId: f.streamId, threadId }),
+        );
+      expect(JSON.stringify(await page("child"))).not.toContain("secret nested result");
+      expect((await page("nested")).changes).toMatchObject([{ text: "secret nested result" }]);
       await f.b.local.request(
         "session.prompt",
         { sessionId: f.streamId, prompt: "LATE_CHILD" },
@@ -589,5 +595,51 @@ it("pages a large Unicode result, resets a stale epoch and sends no body after c
   let page = first;
   while (page.more) page = await read(page.epochId, page.cursor);
   expect((await read(page.epochId, page.cursor)).changes).toEqual([]);
+  f.done.resolve();
+});
+
+it("isolates the same nested thread and item ids in the parent and two hidden side chats", async () => {
+  const { f, clients } = await start();
+  const main = clients[1];
+  if (!main) throw Error("missing Hub viewer");
+  const open = (key: string) =>
+    main.openSideChat(f.streamId, key, new FileLocalStorage(join(f.dir, key)));
+  const branches = [];
+  for (const key of ["alpha", "beta"]) {
+    const view = await open(key);
+    const { sessionId } = await view.client.createSession({ prompt: key });
+    branches.push({ key, sessionId, view });
+  }
+  await expect.poll(() => f.callbacks.size).toBe(3);
+  const emit = (key: string, marker: string) => {
+    const cb = [...f.callbacks].find(([prompt]) => prompt.endsWith(key))?.[1];
+    if (!cb) throw Error("missing callback");
+    for (const [id, parent] of [
+      ["a", "root"],
+      ["b", "a"],
+    ] as const) {
+      cb.onChildEvent?.(id, parent, {
+        method: "item/agentMessage/delta",
+        params: { itemId: "A", delta: marker + id },
+      });
+    }
+  };
+  emit("timeline", "P");
+  for (const { view, key } of branches) {
+    emit(key, key);
+    view.release();
+    emit(key, "hidden");
+  }
+  for (const { key, sessionId } of branches.reverse()) {
+    const view = await open(key);
+    const r = view.client.subagents(sessionId);
+    expect((await r.detail("b")).items).toMatchObject([{ text: `${key}bhiddenb` }]);
+    expect((await r.detail("a")).items).toMatchObject([
+      { text: `${key}ahiddena` },
+      { threadId: "b" },
+    ]);
+    view.release();
+  }
+  expect((await main.subagents(f.streamId).detail("b")).items).toMatchObject([{ text: "Pb" }]);
   f.done.resolve();
 });
