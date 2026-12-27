@@ -556,6 +556,9 @@ it("keeps concurrent Claude, Cursor and ACP records with identical message ids i
     },
   });
   emit("x", { type: "text-delta", text: "Cursor" });
+  for (const text of ["Inspect ", "dependencies"]) {
+    emit("p", { sessionUpdate: "user_message_chunk", content: { type: "text", text } });
+  }
   emit("p", {
     sessionUpdate: "agent_message_chunk",
     messageId: "A",
@@ -574,7 +577,10 @@ it("keeps concurrent Claude, Cursor and ACP records with identical message ids i
       items: [{ text: "Claude" }, { text: "Done" }],
     });
     expect((await r.detail("x")).items).toMatchObject([{ text: "Cursor" }]);
-    expect((await r.detail("p")).items).toMatchObject([{ text: "ACP" }]);
+    expect(await r.detail("p")).toMatchObject({
+      description: "Inspect dependencies",
+      items: [{ text: "ACP" }],
+    });
   }
   f.done.resolve();
 });
@@ -618,6 +624,7 @@ it("repairs a delayed delegation and ignores stale deltas after the authoritativ
     });
     expect(await r.detail("parent")).toMatchObject({
       summary: { title: "检查依赖" },
+      description: "检查依赖\n详细要求",
       items: [{ threadId: "child" }],
     });
   }

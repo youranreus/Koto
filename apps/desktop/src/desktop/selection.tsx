@@ -36,7 +36,9 @@ export function SelectionTools({
   actions: SelectionAction[];
   side?: boolean;
 }) {
-  const [selection, set] = useState<{ token: string; x: number; y: number } | null>(null);
+  const [selection, set] = useState<{ token: string; x: number; y: number; host: Element } | null>(
+    null,
+  );
   const toolbar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = toolbar.current;
@@ -86,6 +88,7 @@ export function SelectionTools({
       const token = quoteToken(thread ? JSON.stringify([source, thread]) : source, text);
       set({
         token,
+        host: region.closest(".childDialog") ?? document.body,
         x: rect.left,
         y: rect.top > 46 ? rect.top - 42 : Math.min(innerHeight - 40, rect.bottom + 6),
       });
@@ -133,6 +136,6 @@ export function SelectionTools({
         </button>
       ))}
     </div>,
-    document.body,
+    selection.host,
   );
 }

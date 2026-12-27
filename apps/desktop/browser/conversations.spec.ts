@@ -74,10 +74,22 @@ test.beforeEach(async ({ page }) => {
               ? Promise.reject(new Error())
               : threadId
                 ? {
-                    summary: threadId === "A" ? summary : nested,
+                    summary: threadId === "A" ? summary : { ...nested, status: "completed" },
+                    description: threadId === "A" ? "检查依赖的版本" : undefined,
                     items:
                       threadId === "A"
-                        ? [{ kind: "child", id: "b", threadId: "B" }]
+                        ? [
+                            { kind: "tool", id: "read", title: "读取文件", text: "package.json" },
+                            { kind: "text", id: "r", text: "**读取完成**，正在核对。" },
+                            { kind: "child", id: "b", threadId: "B" },
+                            {
+                              kind: "text",
+                              id: "live",
+                              text: Reflect.get(window, "nextChunk")
+                                ? "正在核对 `koto`"
+                                : "正在核对",
+                            },
+                          ]
                         : [
                             { kind: "text", id: "c", text: "**已核对版本**" },
                             { kind: "thinking", id: "reason", text: "检查版本号" },
@@ -234,14 +246,29 @@ test("选区原文与已有草稿一起发送", async ({ page }) => {
     .toContain("临时预览只在当前会话中保留。");
 });
 test("只显示直接子会话，逐级打开和返回且只读", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.getByText("验证版本")).toHaveCount(0);
   await page.getByText("检查依赖", { exact: true }).click({ timeout: 2000 });
   const dialog = page.getByRole("dialog");
+  await expect(dialog.locator(".userMessageWrap")).toContainText("检查依赖的版本");
+  await expect(dialog.locator(".codingProseBlock strong")).toHaveText("读取完成");
+  await dialog.locator(".stepRowTrigger").click();
+  await expect(dialog.locator(".stepDetail")).toHaveText("package.json");
+  await page.evaluate(() => Reflect.set(window, "nextChunk", true));
+  await expect(dialog.locator(".codingProseBlock code")).toHaveText("koto");
+  await expect(dialog.locator(".stepDetail")).toBeVisible();
+
+  await dialog
+    .locator(".codingProseBlock strong")
+    .evaluate((el) => window.getSelection()?.selectAllChildren(el));
+  await expect(dialog.getByRole("toolbar", { name: "选区操作" })).toBeVisible();
   await dialog.getByText("验证版本", { exact: true }).click();
   await expect(dialog).toContainText("已核对版本");
   await expect(dialog.locator("[contenteditable]")).toHaveCount(0);
-  await dialog.getByText("返回上一级").click();
+  await dialog.getByRole("button", { name: "返回上一级" }).click();
   await expect(dialog).toContainText("检查依赖");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
 });
 test("发起侧聊只插入草稿，确认发送命中独立目标", async ({ page }) => {
   await page
@@ -382,7 +409,7 @@ test("离线重开仍显示已读子会话的格式化正文和折叠思考", as
   }
   await open();
   await expect(dialog).toContainText("已核对版本");
-  await dialog.getByText("关闭", { exact: true }).click();
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
   await page.evaluate(() => Reflect.get(window, "offline")());
   await open();
   await expect(dialog).toContainText("设备已离线");
@@ -390,7 +417,7 @@ test("离线重开仍显示已读子会话的格式化正文和折叠思考", as
     timeout: 1000,
   });
   await expect(dialog.getByText("检查版本号")).toBeHidden();
-  await dialog.getByText("思考", { exact: true }).click();
+  await dialog.locator(".thinkingTrigger").click();
   await expect(dialog.getByText("检查版本号")).toBeVisible();
 });
 

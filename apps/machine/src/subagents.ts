@@ -225,13 +225,16 @@ function normalize(
     state.agentName = shortTitle(name);
     summary.title = state.agentName;
   }
-  if (
-    summary.title === "子会话" &&
-    native.type === "userMessage" &&
-    Array.isArray(native.content)
-  ) {
-    const task = native.content.map((part) => str(object(part).text)?.trim()).find(Boolean);
-    if (task) summary.title = shortTitle(task);
+  if (!state.description && native.type === "userMessage" && Array.isArray(native.content)) {
+    const task = native.content
+      .map((part) => str(object(part).text))
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+    if (task) {
+      state.description = task;
+      if (summary.title === "子会话") summary.title = shortTitle(task);
+    }
   }
   const itemId = str(p.itemId) ?? str(native.id) ?? String(state.cursor + 1);
   const status = str(turn.status) ?? (e.sessionUpdate ? undefined : str(e.status)) ?? str(e.type);
@@ -250,6 +253,17 @@ function normalize(
   if (e.method === "turn/completed") {
     const error = str(object(turn.error).message);
     if (error) emit({ id: `error:${itemId}`, kind: "error", text: error });
+    return;
+  }
+  // ACP can split the initial user message across chunks. Later turns must
+  // never replace the original delegation.
+  if (e.sessionUpdate === "user_message_chunk") {
+    const text = str(object(e.content).text);
+    if (text && state.cursor === 0) {
+      state.description = (state.description ?? "") + text;
+      if (!state.agentName && state.description.trim())
+        summary.title = shortTitle(state.description);
+    }
     return;
   }
   if (e.type === "delegate") {
@@ -421,8 +435,9 @@ function shortTitle(text: string) {
 }
 
 function describe(state: State, input: Record<string, unknown>) {
-  const description = str(input.prompt) || str(input.description);
-  if (description) state.description = description;
+  const prompt = str(input.prompt)?.trim();
+  const description = prompt || str(input.description)?.trim();
+  if (description && (prompt || !state.description)) state.description = description;
   const title =
     str(input.description)?.trim() ||
     description?.trim() ||

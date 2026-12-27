@@ -1,4 +1,4 @@
-import { Icon } from "@koto/design";
+import { Button, Dialog, Icon } from "@koto/design";
 import type { SubagentDetail as Detail, SubagentSummary as Summary } from "@koto/protocol";
 import {
   createContext,
@@ -9,12 +9,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import type { DesktopBridge, View } from "../access.ts";
 
-import { formatWorkDuration } from "../design/conversation-engine.ts";
+import { buildTurnRows, formatWorkDuration, type TurnItem } from "../design/conversation-engine.ts";
 import { HarnessMark } from "../design/harness-meta.tsx";
-import { RichMarkdown } from "../design/rich-content.tsx";
+import { renderGroupedRow, UserMessageBubble } from "../design/message-views.tsx";
 import type { Tool } from "../design/scenes.ts";
 import { DelayedStatus } from "../design/waiting.tsx";
 
@@ -300,16 +299,14 @@ function ChildDialog({
   useLayoutEffect(() => {
     if (scroll.current && bottom.current) scroll.current.scrollTop = scroll.current.scrollHeight;
   });
-  useEffect(() => {
-    function key(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        close();
-      }
-    }
-    window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
-  }, [close]);
+  const [folds, setFolds] = useState<Record<string, boolean>>({});
+  function toggle(key: string, next: boolean, ids?: readonly string[]) {
+    setFolds((previous) => {
+      const updated = { ...previous, [key]: next };
+      for (const id of ids ?? []) updated["src:" + id] = next;
+      return updated;
+    });
+  }
   // biome-ignore lint/correctness/useExhaustiveDependencies: retry resumes the detail stream.
   useEffect(() => {
     if (!connected) return;
@@ -344,21 +341,90 @@ function ChildDialog({
   }, [cacheKey, targetKey, sessionId, threadId, read, connected, status, retry]);
   const items = detail?.items ?? [];
   const nested = list.filter((c) => c.parentThreadId === threadId);
-  return createPortal(
-    <div role="presentation" className="childShade" data-side-chat={side ? "" : undefined}>
-      <button className="childBackdrop" type="button" aria-label="关闭子会话" onClick={close} />
-      <section className="childDialog" role="dialog" aria-label="子会话" aria-modal="true">
+  const generating = connected && !error && status === "running";
+  const content: ReactNode[] = [];
+  const batch: TurnItem[] = [];
+  const startMs = Date.parse(child.startedAt);
+  function flush(live: boolean) {
+    if (!batch.length) return;
+    for (const row of buildTurnRows(batch, { isGenerating: live })) {
+      content.push(
+        renderGroupedRow(row, sessionId, threadId, folds, toggle, 15, {
+          sessionKind: "coding",
+          offline: !connected,
+        }),
+      );
+    }
+    batch.length = 0;
+  }
+  const nestedById = new Map(nested.map((c) => [c.threadId, c]));
+  for (const [index, item] of items.entries()) {
+    if (item.kind === "child" || item.kind === "error") {
+      flush(false);
+      if (item.kind === "error") {
+        content.push(
+          <div key={item.id} role="alert" className="turnStatusTag technical">
+            {item.text}
+          </div>,
+        );
+      } else if (item.threadId) {
+        const sub = nestedById.get(item.threadId);
+        if (sub) content.push(<SummaryCard key={item.id} child={sub} />);
+        nestedById.delete(item.threadId);
+      }
+      continue;
+    }
+    const live = generating && index === items.length - 1;
+    if (item.kind === "text") {
+      batch.push({ id: item.id, kind: "markdown", text: item.text, streaming: live, startMs });
+    } else {
+      const diff = item.kind === "diff" && /^@@ /m.test(item.text);
+      batch.push({
+        id: item.id,
+        startMs,
+        status: live ? "running" : "done",
+        kind: item.kind === "thinking" ? "thinking" : diff ? "edit" : "other",
+        label: item.title ?? { thinking: "思考", tool: "工具调用", diff: "文件变更" }[item.kind],
+        detail: item.text,
+        diffText: diff ? item.text : undefined,
+      });
+    }
+  }
+  flush(generating);
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(value) => {
+        if (!value) close();
+      }}
+    >
+      <Dialog.Content
+        className="childDialog"
+        data-side-chat={side ? "" : undefined}
+        aria-describedby={undefined}
+      >
         <header className="childHeader">
           {child.parentThreadId && (
-            <button type="button" onClick={() => open(child.parentThreadId!)}>
-              返回上一级
-            </button>
+            <Button
+              size="sm"
+              shape="square"
+              variant="ghost"
+              aria-label="返回上一级"
+              title="返回上一级"
+              onClick={() => open(child.parentThreadId!)}
+            >
+              <Icon name="chevron-left" size="sm" />
+            </Button>
           )}
-          <strong>{child.title}</strong>
-          {labels[status]}
-          <button type="button" onClick={close}>
-            关闭
-          </button>
+          <Dialog.Title asChild>
+            <strong title={child.title}>{child.title}</strong>
+          </Dialog.Title>
+          <span>{labels[status]}</span>
+          <Dialog.Close asChild>
+            <Button variant="ghost" size="sm" shape="square" aria-label="关闭" title="关闭">
+              <Icon name="x" size="sm" />
+            </Button>
+          </Dialog.Close>
         </header>
         <div
           className="childBody"
@@ -378,46 +444,23 @@ function ChildDialog({
           ) : !detail ? (
             <DelayedStatus>正在同步…</DelayedStatus>
           ) : null}
-          {detail?.description && <p>{detail.description}</p>}
-          {detail && (detail.partial || !items.length) && <p>智能体只提供了部分执行记录。</p>}
-          {items.map((item) => {
-            if (item.kind === "child") {
-              const nestedChild = nested.find((c) => c.threadId === item.threadId);
-              return nestedChild ? <SummaryCard key={item.id} child={nestedChild} /> : null;
-            }
-            const markdown = (
-              <RichMarkdown
-                text={item.text}
-                streaming={status === "running"}
-                callbacks={{ sessionKind: "coding", offline: !connected }}
-              />
-            );
-            if (item.kind === "text") return <section key={item.id}>{markdown}</section>;
-            if (item.kind === "error")
-              return (
-                <section key={item.id}>
-                  <strong>出现错误</strong>
-                  <p>{item.text}</p>
-                </section>
-              );
-            return (
-              <details key={item.id}>
-                <summary>
-                  {item.title ??
-                    { thinking: "思考", tool: "工具调用", diff: "文件变更" }[item.kind]}
-                </summary>
-                {item.kind === "thinking" ? markdown : <pre>{item.text}</pre>}
-              </details>
-            );
-          })}
-          {nested
-            .filter((c) => !items.some((i) => i.kind === "child" && i.threadId === c.threadId))
-            .map((c) => (
-              <SummaryCard key={c.threadId} child={c} />
-            ))}
+          {detail && (
+            <div className="codingTurn" aria-busy={generating}>
+              {detail.description && <UserMessageBubble text={detail.description} />}
+              <div className="codingReplyLane">
+                {content}
+                {Array.from(nestedById.values(), (c) => (
+                  <SummaryCard key={c.threadId} child={c} />
+                ))}
+                {generating && !items.length && <DelayedStatus>正在处理…</DelayedStatus>}
+                {(detail.partial || (!items.length && !generating)) && (
+                  <div className="childNote">智能体只提供了部分执行记录。</div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
-      </section>
-    </div>,
-    document.body,
+      </Dialog.Content>
+    </Dialog.Root>
   );
 }

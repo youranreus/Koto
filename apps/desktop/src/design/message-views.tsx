@@ -1432,7 +1432,7 @@ function ActivityGroupView({
   );
 }
 
-function renderGroupedRow(
+export function renderGroupedRow(
   row: GroupedRow,
   sessionId: string,
   turnId: string,
