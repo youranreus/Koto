@@ -214,10 +214,13 @@ it("follows parent permissions on the next side turn and ignores independent mod
   await expect
     .poll(() => replies().at(-1)?.payload.text, { timeout: 4000 })
     .toContain('"type":"dangerFullAccess"');
-  expect(client.snapshot().session).toMatchObject({
-    runtimeMode: "full-access",
-    interactionMode: "default",
-  });
+  // The reply and the session snapshot arrive on separate updates.
+  await expect
+    .poll(() => client.snapshot().session, { timeout: 4000 })
+    .toMatchObject({
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    });
   release();
 }, 10000);
 

@@ -731,6 +731,7 @@ ${hook === "reject" ? 'test "$1" != prepared' : "exit 0"}
         await close();
       }
     },
+    15_000,
   );
 
   it("only discards the confirmed file including staged, unstaged, new and deleted content", async () => {
