@@ -1,0 +1,99 @@
+{
+  "baseline": {
+    "ms": 16,
+    "cpuMs": 6,
+    "heapDeltaKiB": 761,
+    "subscriptions": 1,
+    "bytes": [
+      33197
+    ]
+  },
+  "visible": {
+    "ms": 16,
+    "cpuMs": 5,
+    "heapDeltaKiB": 1804,
+    "subscriptions": 3,
+    "bytes": [
+      33201,
+      33197,
+      33197
+    ]
+  },
+  "hidden": {
+    "ms": 268,
+    "cpuMs": 8,
+    "heapDeltaKiB": 1715,
+    "subscriptions": 1,
+    "bytes": [
+      438,
+      0,
+      0
+    ]
+  },
+  "reopen0": {
+    "ms": 34,
+    "cpuMs": 10,
+    "heapDeltaKiB": 3639,
+    "subscriptions": 1,
+    "bytes": [
+      0,
+      0,
+      265442
+    ]
+  },
+  "reopen1": {
+    "ms": 20,
+    "cpuMs": 11,
+    "heapDeltaKiB": 3579,
+    "subscriptions": 1,
+    "bytes": [
+      0,
+      265474,
+      0
+    ]
+  },
+  "reopen2": {
+    "ms": 22,
+    "cpuMs": 18,
+    "heapDeltaKiB": 3794,
+    "subscriptions": 1,
+    "bytes": [
+      0,
+      0,
+      265442
+    ]
+  },
+  "reopen3": {
+    "ms": 16,
+    "cpuMs": 10,
+    "heapDeltaKiB": 3224,
+    "subscriptions": 1,
+    "bytes": [
+      0,
+      265474,
+      0
+    ]
+  },
+  "reopen4": {
+    "ms": 15,
+    "cpuMs": 11,
+    "heapDeltaKiB": 3489,
+    "subscriptions": 1,
+    "bytes": [
+      0,
+      0,
+      265442
+    ]
+  },
+  "reopen5": {
+    "ms": 16,
+    "cpuMs": 11,
+    "heapDeltaKiB": 3488,
+    "subscriptions": 1,
+    "bytes": [
+      0,
+      265474,
+      0
+    ]
+  }
+}
