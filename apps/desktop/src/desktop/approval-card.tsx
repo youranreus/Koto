@@ -9,7 +9,7 @@ import {
   stripShellWrapper,
 } from "../design/shell-highlight.tsx";
 import type { RequestCard } from "../onboarding-types.ts";
-import { ElicitationCard, type useQuestionDrafts } from "./question-card.tsx";
+import { ElicitationCard, RequestOrigin, type useQuestionDrafts } from "./question-card.tsx";
 
 export interface HoistedRequestsProps {
   requests: readonly RequestCard[];
@@ -151,9 +151,7 @@ function PermissionCard({
       data-request-id={request.requestId}
       aria-label="权限请求"
     >
-      {request.title.startsWith("子会话（") && (
-        <div className="tCardHeader">{request.title.split(" · ")[0]}</div>
-      )}
+      <RequestOrigin request={request} />
       {/* ① Shell Approval: Header with terminal icon + description + muted keyword + 1px divider */}
       {cardKind === "shell" && (
         <>

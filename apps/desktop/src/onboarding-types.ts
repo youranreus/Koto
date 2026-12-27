@@ -40,6 +40,7 @@ export interface LocalToolData {
 }
 
 export type RequestCard = TurnTarget & {
+  childOrigin?: { threadId: string; label: string };
   requestId: string;
   title: string;
   message?: string | undefined;

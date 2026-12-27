@@ -2377,11 +2377,12 @@ export class MachineStore {
   deleteSession(
     input: {
       readonly sessionId: string;
+      readonly branches?: readonly CodingSession[];
       readonly removedWorktreeId?: string;
       readonly clientActionId?: string;
     },
     nowMs: number = Date.now(),
-  ): DeleteCodingSessionOutcome {
+  ): DeleteCodingSessionOutcome & { branchEvents?: EventFrame[] } {
     this.assertOpen();
 
     if (input.clientActionId !== undefined) {
@@ -2421,20 +2422,42 @@ export class MachineStore {
     const worktreeRemoved = input.removedWorktreeId !== undefined;
     const payloadWorktreeId = input.removedWorktreeId ?? existing.worktreeId;
 
+    const branchEvents: EventFrame[] = [];
     const event = this.withTransaction(() => {
-      // Keep only the outcome for phones reconciling a lost receipt after deletion.
-      this.db
-        .prepare(`INSERT INTO deleted_session_creations (action_id, first_turn_accepted)
+      const deleteMember = (sessionId: string) => {
+        // Keep only the outcome for phones reconciling a lost receipt after deletion.
+        this.db
+          .prepare(`INSERT INTO deleted_session_creations (action_id, first_turn_accepted)
           SELECT creation_action_id, EXISTS (
             SELECT 1 FROM session_turns WHERE session_id = coding_sessions.session_id
               AND client_action_id = creation_action_id
           ) FROM coding_sessions WHERE session_id = ? AND creation_action_id IS NOT NULL`)
-        .run(input.sessionId);
-      this.db.prepare("DELETE FROM runtime_requests WHERE session_id = ?").run(input.sessionId);
-      this.db.prepare("DELETE FROM session_events WHERE session_id = ?").run(input.sessionId);
-      this.db.prepare("DELETE FROM session_turns WHERE session_id = ?").run(input.sessionId);
-      this.db.prepare("DELETE FROM coding_sessions WHERE session_id = ?").run(input.sessionId);
-
+          .run(sessionId);
+        this.db.prepare("DELETE FROM runtime_requests WHERE session_id = ?").run(sessionId);
+        this.db.prepare("DELETE FROM session_events WHERE session_id = ?").run(sessionId);
+        this.db.prepare("DELETE FROM session_turns WHERE session_id = ?").run(sessionId);
+        this.db.prepare("DELETE FROM coding_sessions WHERE session_id = ?").run(sessionId);
+      };
+      for (const branch of input.branches ?? []) {
+        if (branch.sideChat?.parentSessionId !== input.sessionId) throw Error("wrong_session");
+        deleteMember(branch.sessionId);
+        branchEvents.push(
+          this.insertEventInTx(
+            "session.deleted",
+            {
+              sessionId: branch.sessionId,
+              projectId: branch.projectId,
+              machineId: branch.machineId,
+              ...(branch.worktreeId ? { worktreeId: branch.worktreeId } : {}),
+              removedWorktree: false,
+            },
+            nowMs,
+            undefined,
+            this.latestSeq + branchEvents.length + 1,
+          ),
+        );
+      }
+      deleteMember(input.sessionId);
       const inserted = this.insertEventInTx(
         "session.deleted",
         {
@@ -2446,6 +2469,7 @@ export class MachineStore {
         },
         nowMs,
         input.clientActionId,
+        this.latestSeq + branchEvents.length + 1,
       );
 
       if (input.clientActionId !== undefined) {
@@ -2481,6 +2505,7 @@ export class MachineStore {
       epochId: this.epochId,
       machineSeq: event.seq,
       event,
+      branchEvents,
       deduplicated: false,
     };
   }
@@ -3560,8 +3585,8 @@ export class MachineStore {
     payload: JsonObject,
     nowMs: number,
     clientActionId?: string,
+    nextSeq = this.latestSeq + 1,
   ): EventFrame {
-    const nextSeq = this.latestSeq + 1;
     const timestamp = new Date(nowMs).toISOString();
     const frame = eventFrameSchema.parse({
       type: "event",

@@ -19,7 +19,13 @@ public struct KotoSubagentDetail: Sendable, Equatable {
     public fileprivate(set) var summary: KotoSubagentSummary
     public fileprivate(set) var description: String?
     public fileprivate(set) var partial = false
-    public fileprivate(set) var items: [KotoSubagentItem] = []
+    fileprivate var records: [KotoSubagentItem] = []
+    public var items: [KotoSubagentItem] {
+        guard let index = positions["codex:result"],
+              records.contains(where: { $0.id.hasPrefix("text:") && $0.text == records[index].text })
+        else { return records }
+        return records.filter { $0.id != "codex:result" }
+    }
     fileprivate var positions: [String: Int] = [:]
     fileprivate var epochId: String?
     fileprivate var cursor = 0
@@ -74,11 +80,11 @@ extension KotoStore {
             detail.cursor = page.cursor
             for change in page.changes {
                 if let index = detail.positions[change.id] {
-                    if change.append { detail.items[index].text += change.text }
-                    else { detail.items[index] = change }
+                    if change.append { detail.records[index].text += change.text }
+                    else { detail.records[index] = change }
                 } else {
-                    detail.positions[change.id] = detail.items.count
-                    detail.items.append(change)
+                    detail.positions[change.id] = detail.records.count
+                    detail.records.append(change)
                 }
             }
             if !page.more { return detail }

@@ -920,7 +920,7 @@ export class WorktreeManager {
   async removeWorktree(
     params: WorktreeRemoveParams,
     clientActionId?: string,
-    options?: { readonly excludeSessionId?: string },
+    options?: { readonly excludeSessionId?: string; readonly excludeBranches?: string[] },
   ): Promise<WorktreeRemoveResult> {
     if (clientActionId !== undefined) {
       const cached = this.store.getCachedClientAction(clientActionId, "worktree.remove");
@@ -957,6 +957,7 @@ export class WorktreeManager {
     const activeSessions = boundSessions.filter(
       (s) =>
         s.sessionId !== options?.excludeSessionId &&
+        !options?.excludeBranches?.includes(s.sessionId) &&
         (s.status === "running" || s.status === "awaiting_approval"),
     );
     if (activeSessions.length > 0 && !force) {
