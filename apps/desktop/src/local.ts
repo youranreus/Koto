@@ -1366,6 +1366,7 @@ export class LocalDesktop {
       completedSeq: state.events.findLast((event) => event.event === "session.turn.completed")?.seq,
       rows: transcript(state),
       detail: state.detail,
+      pendingCreations: state.pendingCreations,
       pending: !!state.pending,
       historyTruncated: state.historyTruncated,
       manualReturnId: state.manualReturnId,
@@ -1580,6 +1581,9 @@ export class LocalDesktop {
           }
           break;
         }
+        case "reviewCreation":
+          this.client.reviewCreation(intent.projectId, intent.actionId);
+          break;
         case "newSession":
           this.client.startSession(intent.projectId);
           void this.loadWorkspaceOptions(intent.projectId).catch(() => {});

@@ -85,6 +85,12 @@
   cursor: pointer;
 }
 
+.pendingCreationList {
+  max-height: 24vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
 .pendingReceiptBanner {
   display: flex;
   flex-direction: column;

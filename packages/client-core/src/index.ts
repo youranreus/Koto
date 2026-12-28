@@ -528,6 +528,15 @@ export class LocalClient {
       project: this.record?.project,
       session: session ? this.strategies.visible(this.visibleSession(session)) : undefined,
       queuedTurns: [...(this.feed?.queued ?? [])],
+      pendingCreations:
+        this.record?.inactive?.flatMap(({ project, pending }) =>
+          pending &&
+          !pending.sessionId &&
+          project.projectId === this.record?.project.projectId &&
+          project.rootPath === this.record.project.rootPath
+            ? [{ id: pending.clientActionId, prompt: pending.input.prompt.slice(0, 60) }]
+            : [],
+        ) ?? [],
       pending: this.record?.pending,
       manualReturnId: this.manualReturnId(),
       returnableId:
@@ -824,6 +833,20 @@ export class LocalClient {
     if (!project || !epochId || this.registering || (this.connection && !this.connected))
       throw Error("cannot_select");
     this.activateProject(project, epochId, null);
+  }
+  reviewCreation(projectId: string, actionId: string) {
+    const record = this.record;
+    if (
+      !record ||
+      record.project.projectId !== projectId ||
+      record.session ||
+      record.pending ||
+      record.failed ||
+      !this.listed(record) ||
+      !this.connected
+    )
+      throw Error("wrong_pending_target");
+    this.activateProject(record.project, this.online().epochId, null, actionId);
   }
   async selectSession(sessionId: string) {
     this.activateSession(sessionId);
@@ -1219,7 +1242,12 @@ export class LocalClient {
       return;
     this.activateProject(project, epochId);
   }
-  private activateProject(project: Project, epochId: string, target?: CodingSession | null) {
+  private activateProject(
+    project: Project,
+    epochId: string,
+    target?: CodingSession | null,
+    reviewId?: string,
+  ) {
     if (
       this.sideOrigin &&
       target &&
@@ -1231,19 +1259,25 @@ export class LocalClient {
     const inactive = [...(previous?.inactive ?? [])];
     if (previous) {
       const { project: old, session, pending, failed, epochId: oldEpoch } = previous;
-      inactive.push({ project: old, session, pending, failed, epochId: oldEpoch });
+      if (!reviewId) inactive.push({ project: old, session, pending, failed, epochId: oldEpoch });
     }
     const matches = (p: Pick<Project, "projectId" | "rootPath">) =>
       p.projectId === project.projectId && p.rootPath === project.rootPath;
-    const selected = inactive.findLastIndex(
-      (item) =>
-        matches(item.project) &&
-        (target === undefined ||
-          (!target
-            ? !item.session
-            : (item.session?.sessionId ?? item.failed?.sessionId ?? item.pending?.sessionId) ===
-              target.sessionId)),
-    );
+    const selected = inactive.findLastIndex((item) => {
+      if (!matches(item.project)) return false;
+      if (reviewId)
+        return (
+          !item.session && item.pending?.clientActionId === reviewId && !item.pending.sessionId
+        );
+      if (target === undefined) return true;
+      // A new composer must never implicitly resume an uncertain creation.
+      if (target === null) return !item.session && (!item.pending || !!item.pending.sessionId);
+      return (
+        (item.session?.sessionId ?? item.failed?.sessionId ?? item.pending?.sessionId) ===
+        target.sessionId
+      );
+    });
+    if (reviewId && selected < 0) throw Error("wrong_pending_target");
     const stored = selected < 0 ? undefined : inactive.splice(selected, 1)[0];
     this.retainRecent();
     this.clearFeed();
@@ -2147,6 +2181,7 @@ export class LocalClient {
       drafts: failed ? record.drafts : otherDrafts(record),
     };
     const wire = { ...pending.input, prompt: wirePrompt(pending) };
+    const submittedSelection = this.selection;
     this.save({ ...submitted, failed: undefined, pending });
     // The user can switch projects while the request is in flight. Apply its
     // result only to the original operation, even if it is no longer selected.
@@ -2164,7 +2199,8 @@ export class LocalClient {
         item.epochId === record.epochId &&
         item.pending?.clientActionId === pending.clientActionId;
       const update = (item: LocalRecord): LocalRecord => {
-        if ("session" in result) return this.confirmed(item, result.session);
+        if ("session" in result)
+          return this.confirmed(item, result.session, this.selection === submittedSelection);
         return { ...item, pending: undefined, failed: result.failed };
       };
       if (matches(current)) {
@@ -2270,7 +2306,9 @@ export class LocalClient {
   private confirmed(
     record: LocalRecord,
     session: NonNullable<LocalRecord["session"]>,
+    carryProjectDraft = true,
   ): LocalRecord {
+    // A recovered creation must not take the draft from a newer composer.
     // A directory refresh can expose the session before its create receipt.
     // If it already owns a draft, leave the project draft at its original target.
     const hasSessionDraft = record.drafts?.some(
@@ -2283,6 +2321,7 @@ export class LocalClient {
       draft.value.projectId === record.project.projectId &&
       draft.rootPath === record.project.rootPath &&
       !draft.value.sessionId &&
+      carryProjectDraft &&
       !hasSessionDraft &&
       !record.session
         ? { ...draft, value: { ...draft.value, sessionId: session.sessionId } }
@@ -2385,6 +2424,16 @@ export class LocalClient {
       () => ({ status: "incomplete" }) as const,
     );
     if (!current()) return "incomplete";
+    if (result.status === "created") {
+      const latest = this.record ?? record;
+      const { session, accepted } = result;
+      if (this.revisions.get(session.sessionId) === Number.POSITIVE_INFINITY) return "incomplete";
+      this.save({
+        ...this.confirmed(latest, session, false),
+        failed: accepted ? undefined : { ...pending, sessionId: session.sessionId },
+      });
+      return "confirmed";
+    }
     if (result.status !== "confirmed") {
       if (result.status === "missing" && this.sending.get(pending.clientActionId) !== connection)
         this.checkedPending = this.record?.pending;
@@ -2392,7 +2441,8 @@ export class LocalClient {
       return result.status;
     }
     const receipt = result.feed;
-    const next = localRecordSchema.parse(this.confirmed(this.record ?? record, receipt.session));
+    const latest = this.record ?? record;
+    const next = localRecordSchema.parse(this.confirmed(latest, receipt.session, false));
     this.commit(next);
     this.record = next;
     this.checkedPending = undefined;

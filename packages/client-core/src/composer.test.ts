@@ -215,7 +215,7 @@ test("restoring a missing receipt recovers creation settings and keeps every loc
   const request = link.request;
   link.request = async (method, params, id) => {
     if (method === "session.create") throw Error("lost");
-    if (method === "session.list") return { epochId: "epoch", machineSeq: 1, sessions: [] };
+    if (method === "session.creation.get") return { created: false };
     return request(method, params, id);
   };
   await client.connect(link);
@@ -247,7 +247,7 @@ test("an explicit resend after receipt review preserves a newer draft and both s
       sends.push({ params, id });
       throw Error("lost");
     }
-    if (method === "session.list") return { epochId: "epoch", machineSeq: 1, sessions: [] };
+    if (method === "session.creation.get") return { created: false };
     return request(method, params, id);
   };
   await client.connect(link);

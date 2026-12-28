@@ -391,16 +391,13 @@ it("reconciles a lost creation reply including a paste on a fresh client using o
       ...reopened,
       async request(method, params, action) {
         reads.push(method);
-        if (
-          action !== undefined ||
-          !["project.list", "session.list", "session.snapshot"].includes(method)
-        ) {
+        if (action !== undefined || !["project.list", "session.creation.get"].includes(method)) {
           throw Error("unexpected write");
         }
         return reopened.request(method, params);
       },
     });
-    expect(reads).toEqual(["project.list", "session.list", "session.snapshot"]);
+    expect(reads).toEqual(["project.list", "session.creation.get"]);
     expect(reader.snapshot().pending).toBeUndefined();
     expect(storage.load()?.pending).toBeUndefined();
     expect(reader.snapshot().detail).toBe("ready");

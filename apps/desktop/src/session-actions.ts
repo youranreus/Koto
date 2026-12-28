@@ -14,6 +14,7 @@ export type SessionOptions = Pick<
 type Target = { projectId: string; sessionId: string };
 export type SessionIntent =
   | (Target & { kind: "checkoutBranch"; branch: string })
+  | { kind: "reviewCreation"; projectId: string; actionId: string }
   | { kind: "newSession" | "workspaceOptions"; projectId: string }
   | {
       kind: "removeWorktree";
@@ -94,6 +95,8 @@ export function sessionIntent(r: Record<string, unknown>): SessionIntent | undef
   const { kind, projectId, sessionId, failedId, title, confirmedWorktreeId, model } = r;
   if (!text(projectId)) return;
   const keys = Object.keys(r);
+  if (kind === "reviewCreation" && keys.length === 3 && text(r.actionId))
+    return { kind, projectId, actionId: r.actionId };
   if ((kind === "newSession" || kind === "workspaceOptions") && keys.length === 2)
     return { kind, projectId };
   if (

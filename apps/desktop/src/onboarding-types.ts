@@ -284,6 +284,7 @@ export interface LocalView {
     diffHash?: string;
   }[];
   detail: "idle" | "loading" | "ready" | "failed";
+  pendingCreations?: { id: string; prompt: string }[];
   pending: boolean;
   historyTruncated?: boolean;
   manualReturnId?: string | undefined;

@@ -1,10 +1,12 @@
 import {
   type CodingSession,
   type Project,
+  sessionCreationGetResultSchema,
   sessionListResultSchema,
   sessionSnapshotSchema,
   sessionUserMessagePayloadSchema,
 } from "@koto/protocol";
+import { KotoTransportError } from "@koto/transport";
 import { type LocalCreate, type PendingCreate, wirePrompt } from "./record.ts";
 import { SessionFeed } from "./session.ts";
 import type { LocalConnection } from "./types.ts";
@@ -25,6 +27,7 @@ export function matchesCreation(session: CodingSession, project: Project, input:
 }
 
 type ReceiptResult =
+  | { status: "created"; session: CodingSession; accepted: boolean }
   | { status: "confirmed"; feed: SessionFeed }
   | { status: "missing" }
   | { status: "incomplete" };
@@ -36,6 +39,32 @@ export async function findReceipt(
   pending: PendingCreate,
   current: () => boolean,
 ): Promise<ReceiptResult> {
+  if (!pending.sessionId) {
+    // Only older machines without the lookup need the legacy history scan.
+    try {
+      const result = sessionCreationGetResultSchema.parse(
+        await connection.request("session.creation.get", {
+          clientActionId: pending.clientActionId,
+        }),
+      );
+      if (!current() || result.pending || result.deleted) return { status: "incomplete" };
+      const { session, firstTurnAccepted } = result;
+      if (!session)
+        return result.created === false && firstTurnAccepted === undefined
+          ? { status: "missing" }
+          : { status: "incomplete" };
+      if (
+        result.created === false ||
+        firstTurnAccepted === undefined ||
+        !matchesCreation(session, project, pending.input)
+      )
+        return { status: "incomplete" };
+      return { status: "created", session, accepted: firstTurnAccepted };
+    } catch (error) {
+      if (!(error instanceof KotoTransportError && error.code === "invalid_request" && current()))
+        return { status: "incomplete" };
+    }
+  }
   const listed = sessionListResultSchema.parse(
     await connection.request("session.list", { projectId: project.projectId }),
   );

@@ -621,6 +621,29 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
     }
   });
 
+  it("keeps the new composer available while offering review of a parked creation", async () => {
+    const initial = makeBaseView({ pendingCreations: [{ id: "old", prompt: "上一条消息" }] });
+    const app = mountWorkspace(initial, async (_, curr) => curr);
+    try {
+      await app.render();
+      const banner = document.querySelector(".pendingReceiptBanner");
+      expect(banner?.textContent).toContain("上一条消息");
+      expect(document.querySelector("[data-lexical-editor]")?.getAttribute("contenteditable")).toBe(
+        "true",
+      );
+      await act(async () => {
+        banner?.querySelector("button")?.click();
+      });
+      expect(app.calls.at(-1)).toMatchObject({
+        kind: "reviewCreation",
+        projectId: "p-1",
+        actionId: "old",
+      });
+    } finally {
+      app.unmount();
+    }
+  });
+
   it("shows optimistic bubble + 3 dots on Mind send, inline failure with 重试/退回编辑 without auto-refill, and removes 3 dots on unknown outcome", async () => {
     const sendGate = Promise.withResolvers<View>();
     const initial = makeBaseView();

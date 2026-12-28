@@ -4184,7 +4184,37 @@ function ConnectedWindow({
               ? Boolean(view.machines?.some((machine) => machine.local && machine.connected))
               : view.connected),
           disabled,
-          notice,
+          notice: (
+            <>
+              {notice}
+              {!sessionId &&
+                !view.pending &&
+                !view.failed &&
+                !submitting &&
+                !!view.pendingCreations?.length && (
+                  <div className="pendingCreationList">
+                    {view.pendingCreations.map(({ id, prompt }) => (
+                      <section className="pendingReceiptBanner" key={id}>
+                        <div>
+                          <strong>之前的消息仍在等待确认</strong> {prompt}
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={busy || !view.connected}
+                          onClick={() => {
+                            flushDirtyDraft();
+                            void run({ kind: "reviewCreation", projectId, actionId: id });
+                          }}
+                        >
+                          核对发送结果
+                        </Button>
+                      </section>
+                    ))}
+                  </div>
+                )}
+            </>
+          ),
           blockedPermission: !notice && view.connected ? draftPermissionBlockedReason : undefined,
           handoffBanner,
           sessionInfo: {

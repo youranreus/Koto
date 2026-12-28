@@ -675,6 +675,10 @@ function waiting() {
 function history(read: () => Promise<unknown>, methods: string[] = []) {
   return connection({
     request: async (method) => {
+      if (method === "session.creation.get")
+        throw new KotoTransportError(
+          createKotoError("invalid_request", "unsupported method", false),
+        );
       methods.push(method);
       if (method === "project.list") return directory;
       if (method === "session.list")
@@ -964,6 +968,10 @@ test("two failed history checks never authorize returning a pending action to ed
   await client.connect(
     connection({
       request: async (method) => {
+        if (method === "session.creation.get")
+          throw new KotoTransportError(
+            createKotoError("invalid_request", "unsupported method", false),
+          );
         methods.push(method);
         if (method === "project.list") return directory;
         if (method === "session.list") throw Error("timeout");
@@ -1018,6 +1026,10 @@ test("a partial scan cannot confirm a receipt or authorize another send", async 
   await client.connect(
     connection({
       request: async (method, params) => {
+        if (method === "session.creation.get")
+          throw new KotoTransportError(
+            createKotoError("invalid_request", "unsupported method", false),
+          );
         if (method === "project.list") return directory;
         if (method === "session.list")
           return { sessions: [session, other], machineSeq: 7, epochId: "epoch" };
@@ -2058,6 +2070,7 @@ test("a late creation receipt preserves both the new-project draft and the disco
   client.saveDraft(sessionDraft);
   delivered = true;
   client.startSession("p");
+  client.reviewCreation("p", "action");
   await client.refreshSession();
   expect(client.snapshot().pending).toBeUndefined();
   expect(client.snapshot().composer).toEqual(sessionDraft);
@@ -3006,4 +3019,205 @@ test("existing-session prompt rejection records failed delivery with errorCode a
     sessionId: "s",
     prompt: "follow up",
   });
+});
+
+test.each([true, false])(
+  "creation receipt resolves a lost first send without scanning history (accepted=%s)",
+  async (firstTurnAccepted) => {
+    const storage = waiting();
+    const client = new LocalClient({ storage });
+    const calls: string[] = [];
+    await client.connect(
+      connection({
+        request: async (method, params) => {
+          calls.push(method);
+          if (method === "project.list") return directory;
+          expect(params).toEqual({ clientActionId: "action" });
+          return { session, firstTurnAccepted };
+        },
+        subscribe: async (id, _, receive) => {
+          expect(id).toBe("s");
+          receive(snapshot);
+          return () => {};
+        },
+      }),
+    );
+    expect(calls).toEqual(["project.list", "session.creation.get"]);
+    expect(client.snapshot().pending).toBeUndefined();
+    expect(client.snapshot().session?.sessionId).toBe("s");
+    if (firstTurnAccepted) expect(client.snapshot().failed).toBeUndefined();
+    else {
+      expect(client.snapshot().failed).toMatchObject({ sessionId: "s", input: { prompt: "go" } });
+      client.editFailed("action");
+      expect(client.snapshot().composer).toMatchObject({ sessionId: "s", prompt: "go" });
+    }
+  },
+);
+
+test("new session parks an unresolved creation across restart and review preserves the new draft", async () => {
+  const storage = waiting();
+  let receipt: unknown = { pending: true };
+  const link = connection({
+    request: async (method) => (method === "project.list" ? directory : receipt),
+    subscribe: async (_, __, receive) => {
+      receive(snapshot);
+      return () => {};
+    },
+  });
+  const client = new LocalClient({ storage });
+  await client.connect(link);
+  client.startSession("p");
+  expect(client.snapshot().pending).toBeUndefined();
+  client.saveDraft({ projectId: "p", prompt: "next" });
+  client.disconnect();
+  const restored = new LocalClient({ storage });
+  await restored.connect(link);
+  expect(restored.snapshot().pendingCreations).toEqual([{ id: "action", prompt: "go" }]);
+  receipt = { session, firstTurnAccepted: true };
+  restored.reviewCreation("p", "action");
+  await vi.waitFor(() => expect(restored.snapshot().session?.sessionId).toBe("s"));
+  restored.startSession("p");
+  expect(restored.snapshot().composer?.prompt).toBe("next");
+});
+
+test.each([
+  { pending: true, session, firstTurnAccepted: false },
+  { session: { ...session, machineId: "other" }, firstTurnAccepted: true },
+  { session: { ...session, projectId: "other" }, firstTurnAccepted: false },
+  { session },
+  { deleted: true, firstTurnAccepted: true },
+  { created: false, session, firstTurnAccepted: false },
+  null,
+])("an inconclusive creation lookup preserves the pending action (%#)", async (result) => {
+  const storage = waiting();
+  const client = new LocalClient({ storage });
+  const methods: string[] = [];
+  await client.connect(
+    connection({
+      request: async (method) => {
+        methods.push(method);
+        if (method === "project.list") return directory;
+        if (result === null) throw Error("timeout");
+        return result;
+      },
+    }),
+  );
+  expect(methods).toEqual(["project.list", "session.creation.get"]);
+  expect(client.snapshot().pending?.clientActionId).toBe("action");
+  expect(client.snapshot().returnableId).toBeUndefined();
+  client.startSession("p");
+  expect(() => client.reviewCreation("p", "wrong")).toThrow("wrong_pending_target");
+  expect(client.snapshot().pending).toBeUndefined();
+});
+
+test("a late creation lookup cannot replace a fresh composer or a selected session", async () => {
+  const storage = waiting();
+  const client = new LocalClient({ storage });
+  const late = Promise.withResolvers<unknown>();
+  let checking = false;
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.list") return { ...directory, sessions: [session] };
+        return checking ? late.promise : { pending: true };
+      },
+      subscribe: async (_, __, receive) => {
+        receive(snapshot);
+        return () => {};
+      },
+    }),
+  );
+  await client.requestSessions();
+  checking = true;
+  const refresh = client.refreshSession();
+  client.startSession("p");
+  client.saveDraft({ projectId: "p", prompt: "keep" });
+  await client.selectSession("s");
+  late.resolve({ session, firstTurnAccepted: false });
+  await expect(refresh).rejects.toThrow("receipt_unavailable");
+  expect(client.snapshot().failed).toBeUndefined();
+  client.startSession("p");
+  expect(client.snapshot().composer?.prompt).toBe("keep");
+  expect(client.snapshot().pendingCreations).toHaveLength(1);
+});
+
+test("a parked first message retains its local attachment and retries only in the recovered session", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-first-receipt-"));
+  const storage = new FileLocalStorage(dir);
+  const client = new LocalClient({ storage, newId: () => "first" });
+  onTestFinished(() => {
+    client.disconnect();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const writes: string[] = [];
+  const link = connection({
+    uploadAttachment: ({ filename, bytes }) => uploadText(Buffer.from(bytes).toString(), filename),
+    request: async (method, params, id) => {
+      if (method === "project.list") return directory;
+      if (method === "session.creation.get") return { session, firstTurnAccepted: false };
+      writes.push(method);
+      if (method === "session.create") throw Error("lost");
+      expect(id).toBe("retry");
+      expect(params).toMatchObject({
+        sessionId: "s",
+        prompt: "go",
+        attachmentIds: [expect.any(String)],
+      });
+      return { sessionId: "s", turn, epochId: "epoch", sessionSeq: 2, queued: false };
+    },
+    subscribe: async (_, __, receive) => {
+      receive(snapshot);
+      return () => {};
+    },
+  });
+  await client.connect(link);
+  client.startSession("p");
+  client.attachBytes({ projectId: "p" }, textAttachment("原"));
+  await expect(client.createSession({ prompt: "go", harnessId: "codex" })).rejects.toThrow("lost");
+  const files = client.snapshot().pending?.attachments;
+  expect(files).toHaveLength(1);
+  client.startSession("p");
+  client.disconnect();
+  const restored = new LocalClient({ storage, newId: () => "retry" });
+  onTestFinished(() => restored.disconnect());
+  await restored.connect(link);
+  restored.reviewCreation("p", "first");
+  await vi.waitFor(() => expect(restored.snapshot().detail).toBe("ready"));
+  expect(restored.snapshot().failed?.attachments).toEqual(files);
+  expect(writes).toEqual(["session.create"]);
+  await restored.retryFailed("first");
+  expect(writes).toEqual(["session.create", "session.prompt"]);
+});
+
+test("the original create response arriving during review leaves the newer project draft alone", async () => {
+  const client = new LocalClient({ storage: memory(), newId: () => "first" });
+  const response = Promise.withResolvers<unknown>();
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.create") return response.promise;
+        if (method === "session.creation.get") return { pending: true };
+        throw Error("unexpected request");
+      },
+      subscribe: async (_, __, receive) => {
+        receive(snapshot);
+        return () => {};
+      },
+    }),
+  );
+  client.startSession("p");
+  const sending = client.createSession({ prompt: "old" });
+  client.startSession("p");
+  client.saveDraft({ projectId: "p", prompt: "new" });
+  client.reviewCreation("p", "first");
+  response.resolve(created);
+  await sending;
+  expect(client.snapshot().session?.sessionId).toBe("s");
+  expect(client.snapshot().composer).toBeUndefined();
+  client.startSession("p");
+  expect(client.snapshot().composer?.prompt).toBe("new");
 });

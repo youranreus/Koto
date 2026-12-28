@@ -125,6 +125,7 @@ describe("composer intents", () => {
       { ...followup, kind: "quoteMessage", seq: 2 },
       { ...followup, kind: "removeReference", seq: 2 },
       { ...target, kind: "retryFailed", failedId: "f" },
+      { ...target, kind: "reviewCreation", actionId: "a" },
       { ...followup, kind: "discardFailed", failedId: "f" },
     ]) {
       expect(parseIntent(request)).toEqual(request);

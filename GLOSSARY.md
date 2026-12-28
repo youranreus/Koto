@@ -52,6 +52,9 @@ _Avoid_: Workspace, Repo
 一次持续的对话与执行上下文；分为绑定特定 **Project** 与 **Harness** 的 **Coding Session**，以及承载 **Mind** 单一主对话流的 **Mind Session**。
 _Avoid_: Thread, Chat, Conversation
 
+**Creation Receipt**（会话创建回执）:
+用于核对一次新建 **Coding Session** 请求的结果。会话已创建和首条消息已被接收是两个独立事实。首条消息被接收后，智能体仍可能执行失败。
+
 **Session Title**（会话标题）:
 用于识别 **Coding Session** 的简短名称，可由用户指定，也可根据用户的首个问题自动生成。
 

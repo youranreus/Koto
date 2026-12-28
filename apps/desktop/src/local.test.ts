@@ -137,6 +137,9 @@ test("desktop exposes only user-facing catalog data, checks project and model, a
           },
         };
       if (method === "session.list") return { sessions: [], epochId: "e", machineSeq: 1 };
+      if (method === "session.creation.get") return { pending: true };
+      if (["project.branches.list", "worktree.list", "machine.config.get"].includes(method))
+        throw Error("not available");
       writes.push(params);
       await receipt.promise;
       throw Error("sensitive");
@@ -185,6 +188,13 @@ test("desktop exposes only user-facing catalog data, checks project and model, a
   expect(uncertain.pending).toBe(true);
   expect(JSON.stringify(uncertain)).not.toContain("sensitive");
   await desktop.run(message);
+  const fresh = await desktop.run({ kind: "newSession", projectId: "p" });
+  expect(fresh.pending).toBe(false);
+  expect(fresh.composer).toEqual(next);
+  const parked = fresh.pendingCreations?.[0];
+  if (!parked) throw Error("missing pending creation");
+  const review = await desktop.run({ kind: "reviewCreation", projectId: "p", actionId: parked.id });
+  expect(review.pending).toBe(true);
   expect(writes).toEqual([
     {
       projectId: "p",
