@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./history-auto-load": "./src/history-auto-load.ts",
     "./paste-upload-id": "./src/paste-upload-id.ts",
     ".": {
       "types": "./src/index.ts",

@@ -4,7 +4,7 @@ import {
   type HistoryAutoLoadState,
   INITIAL_HISTORY_AUTO_LOAD_STATE,
   transitionHistoryAutoLoad,
-} from "@koto/client-core";
+} from "@koto/client-core/history-auto-load";
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export interface HistoryPagingControls {
