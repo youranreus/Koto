@@ -3,69 +3,6 @@ import KotoProtocol
 import Testing
 @testable import KotoCore
 
-/// Controllable deterministic clock for testing the 10-second mobile background drain timer
-/// without any real-time sleep flakiness.
-private final class ControlledMobileClock: MobileLifecycleClock, @unchecked Sendable {
-    private struct PendingSleep {
-        let id: UUID
-        let duration: Duration
-        let continuation: CheckedContinuation<Void, Error>
-    }
-
-    private let lock = NSLock()
-    private var pending: [PendingSleep] = []
-    private var _requestedDurations: [Duration] = []
-    private var _cancelledCount: Int = 0
-
-    var requestedDurations: [Duration] {
-        lock.withLock { _requestedDurations }
-    }
-
-    var pendingSleepCount: Int {
-        lock.withLock { pending.count }
-    }
-
-    var cancelledCount: Int {
-        lock.withLock { _cancelledCount }
-    }
-
-    func sleep(for duration: Duration) async throws {
-        let id = UUID()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                let alreadyCancelled = Task.isCancelled
-                if alreadyCancelled {
-                    lock.withLock {
-                        _requestedDurations.append(duration)
-                        _cancelledCount += 1
-                    }
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
-                lock.withLock {
-                    _requestedDurations.append(duration)
-                    pending.append(PendingSleep(id: id, duration: duration, continuation: continuation))
-                }
-            }
-        } onCancel: {
-            let removed: PendingSleep? = lock.withLock {
-                guard let idx = pending.firstIndex(where: { $0.id == id }) else { return nil }
-                _cancelledCount += 1
-                return pending.remove(at: idx)
-            }
-            removed?.continuation.resume(throwing: CancellationError())
-        }
-    }
-
-    func fireNextSleep() {
-        let next: PendingSleep? = lock.withLock {
-            guard !pending.isEmpty else { return nil }
-            return pending.removeFirst()
-        }
-        next?.continuation.resume()
-    }
-}
-
 private final class ControlledNetworkPathMonitor: NetworkPathMonitoring, @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: AsyncStream<NetworkPathSnapshot>.Continuation?
@@ -103,96 +40,14 @@ private final class ControlledNetworkPathMonitor: NetworkPathMonitoring, @unchec
     }
 }
 
-private final class SpyBackgroundTaskAsserter: MobileBackgroundTaskAsserting, @unchecked Sendable {
-    private let lock = NSLock()
-    private var _begunTokens: [UUID] = []
-    private var _endedTokens: [UUID] = []
-    private var _expirationHandler: (@MainActor @Sendable () async -> Void)?
-
-    var begunCount: Int { lock.withLock { _begunTokens.count } }
-    var endedCount: Int { lock.withLock { _endedTokens.count } }
-
-    @MainActor
-    func beginBackgroundTask(
-        name: String,
-        expirationHandler: @escaping @MainActor @Sendable () async -> Void
-    ) -> UUID? {
-        let token = UUID()
-        lock.withLock {
-            _begunTokens.append(token)
-            _expirationHandler = expirationHandler
-        }
-        return token
-    }
-
-    @MainActor
-    func endBackgroundTask(_ token: UUID) {
-        lock.withLock {
-            _endedTokens.append(token)
-            _expirationHandler = nil
-        }
-    }
-
-    @MainActor
-    func simulateExpiration() async {
-        let handler = lock.withLock { _expirationHandler }
-        await handler?()
-    }
-}
-
-/// Deterministic close-gate wrapper around `MockLoopbackConnection` so tests can pause
-/// `disconnectHubForBackground()` mid-`await` inside `connection.close(...)`.
-private final class CloseGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var armed: Bool = false
-    private var entered: Bool = false
-    private var released: Bool = false
-    private var continuation: CheckedContinuation<Void, Never>?
-
-    var hasEnteredClose: Bool {
-        lock.withLock { entered }
-    }
-
-    func arm() {
-        lock.withLock {
-            armed = true
-            entered = false
-            released = false
-        }
-    }
-
-    func awaitReleaseIfArmed() async {
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            let resumeImmediately = lock.withLock { () -> Bool in
-                guard armed else { return true }
-                armed = false
-                entered = true
-                if released {
-                    return true
-                }
-                continuation = cont
-                return false
-            }
-            if resumeImmediately {
-                cont.resume()
-            }
-        }
-    }
-
-    func release() {
-        let cont = lock.withLock { () -> CheckedContinuation<Void, Never>? in
-            released = true
-            let c = continuation
-            continuation = nil
-            return c
-        }
-        cont?.resume()
-    }
-}
-
 /// Thread-safe recorder for Hub protocol interactions across reconnect attempts.
 private final class HubSyncServerStub: @unchecked Sendable {
     private let lock = NSLock()
+    private weak var connection: MockLoopbackConnection?
+    private var _checks = 0
+    var checks: Int { lock.withLock { _checks } }
+    func disconnect() { lock.withLock { connection }?.simulateDisconnect() }
+
     var currentEpochId: String
     var currentHubSeq: Int
     var serverKanbanTasks: [KotoKanbanTask] = []
@@ -217,6 +72,8 @@ private final class HubSyncServerStub: @unchecked Sendable {
     func setSubscribeBehavior(_ behavior: SubscribeBehavior) {
         lock.withLock { nextSubscribeMode = behavior }
     }
+
+    var hasHeldRename: Bool { lock.withLock { !holdMindRenameRequestIds.isEmpty } }
 
     func setHoldNextMindRename(_ hold: Bool) {
         lock.withLock { shouldHoldNextMindRename = hold }
@@ -279,7 +136,7 @@ private final class HubSyncServerStub: @unchecked Sendable {
     func handleFrame(_ frame: KotoWireFrame, on conn: MockLoopbackConnection) {
         switch frame {
         case .hello:
-            let epoch = lock.withLock { currentEpochId }
+            let epoch = lock.withLock { connection = conn; return currentEpochId }
             let ack = KotoHelloAckFrame(
                 protocolVersion: KotoProtocolMetadata.protocolVersion,
                 role: .hub,
@@ -332,6 +189,12 @@ private final class HubSyncServerStub: @unchecked Sendable {
 
         case .req(let req):
             switch req.method {
+            case "hub.status":
+                lock.withLock { _checks += 1 }
+                let status = KotoHubStatusResult(hub: makeHubState())
+                if let encoded = try? KotoJSONCodec.encodeToValue(status) {
+                    conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: encoded)))
+                }
             case "hub.directory.snapshot":
                 let snapshot = makeDirectorySnapshot()
                 if let encoded = try? KotoJSONCodec.encodeToValue(snapshot) {
@@ -424,7 +287,7 @@ private final class HubSyncServerStub: @unchecked Sendable {
     }
 }
 
-@Suite("MobileConnectionLifecycleController (iOS 10s Drain & NWPathMonitor Reconnect)")
+@Suite("MobileConnectionLifecycleController (iOS connection reuse and recovery)")
 struct MobileConnectionLifecycleTests {
     private func makeCredential() -> HubCredential {
         HubCredential(
@@ -443,26 +306,14 @@ struct MobileConnectionLifecycleTests {
     private func makeMobileHarness(
         server: HubSyncServerStub,
         credential: HubCredential? = nil,
-        cache: KotoCacheDatabase? = nil,
-        closeGate: CloseGate? = nil
-    ) -> (
-        store: KotoStore,
-        controller: MobileConnectionLifecycleController,
-        dialer: MockLoopbackDialer,
-        clock: ControlledMobileClock,
-        monitor: ControlledNetworkPathMonitor,
-        bgAsserter: SpyBackgroundTaskAsserter
-    ) {
+        cache: KotoCacheDatabase? = nil
+    ) -> (KotoStore, MobileConnectionLifecycleController, MockLoopbackDialer, ControlledNetworkPathMonitor) {
         let credStore = InMemoryHubCredentialStore(initialCredential: credential)
-        let beforeClose: (@Sendable () async -> Void)? = closeGate.map { gate in
-            { @Sendable in await gate.awaitReleaseIfArmed() }
-        }
         let dialer = MockLoopbackDialer { _, _, _ in
             MockLoopbackConnection(
                 onClientFrame: { frame, conn in
                     server.handleFrame(frame, on: conn)
-                },
-                onBeforeClose: beforeClose
+                }
             )
         }
         let hubRouter = HubConnectionRouter(
@@ -481,17 +332,9 @@ struct MobileConnectionLifecycleTests {
             credentialStore: credStore,
             cache: cache
         )
-        let clock = ControlledMobileClock()
         let monitor = ControlledNetworkPathMonitor()
-        let bgAsserter = SpyBackgroundTaskAsserter()
-        let controller = MobileConnectionLifecycleController(
-            store: store,
-            networkMonitor: monitor,
-            clock: clock,
-            drainGraceInterval: .seconds(10),
-            backgroundTaskAsserter: bgAsserter
-        )
-        return (store, controller, dialer, clock, monitor, bgAsserter)
+        let controller = MobileConnectionLifecycleController(store: store, networkMonitor: monitor)
+        return (store, controller, dialer, monitor)
     }
 
     @MainActor
@@ -509,40 +352,29 @@ struct MobileConnectionLifecycleTests {
         return await waitUntil { await store.hubInFlightRequestCount() == 0 }
     }
 
-    @Test @MainActor func backgroundWithZeroInFlightRequestsDisconnectsEarlyWithoutHoldingSocket10Seconds() async throws {
-        let server = HubSyncServerStub(epochId: "hub-epoch-1", hubSeq: 12)
-        let (store, controller, dialer, clock, monitor, bgAsserter) = makeMobileHarness(
-            server: server,
-            credential: makeCredential()
-        )
+    @Test @MainActor func shortBackgroundReusesHealthySocket() async throws {
+        let server = HubSyncServerStub(epochId: "hub-epoch-1")
+        let (store, controller, dialer, _) = makeMobileHarness(server: server, credential: makeCredential())
         defer { Task { await controller.stop() } }
-
         controller.start()
-        monitor.emit(NetworkPathSnapshot(isSatisfied: true, primaryInterface: .wifi))
-
-        let ready = await waitForInitialHubSyncIdle(store: store, server: server, expectedHubSeq: 12)
+        let ready = await waitForInitialHubSyncIdle(store: store, server: server)
         #expect(ready)
-        #expect(dialer.attempts.count == 1)
-
-        // Transition to background with 0 in-flight requests -> disconnects right away without sleeping 10s
+        controller.handleScenePhaseChange(.inactive)
         controller.handleScenePhaseChange(.background)
-
-        let suspended = await waitUntilMain {
-            controller.phase == .suspendedInBackground && !store.isHubConnected
-        }
-        #expect(suspended)
-        #expect(clock.requestedDurations.isEmpty)
-        #expect(controller.backgroundDisconnectCount == 1)
-        #expect(bgAsserter.begunCount == 1)
-        #expect(bgAsserter.endedCount == 1)
-        #expect(store.isReadOnly == true)
-        #expect(store.lastHubSeq == 12)
-        #expect(store.hubEpochId == "hub-epoch-1")
+        #expect(controller.isRecovering)
+        #expect(store.isHubConnected)
+        controller.handleScenePhaseChange(.inactive)
+        controller.handleScenePhaseChange(.active)
+        let resumed = await waitUntilMain { server.checks == 1 && !controller.isRecovering }
+        #expect(resumed)
+        #expect(store.isHubConnected)
+        #expect(dialer.attempts.count == 1)
+        #expect(server.subscribeRequests.count == 1)
     }
 
-    @Test @MainActor func backgroundDrainDisconnectsEarlyWhenInFlightRPCFinishesBefore10Seconds() async throws {
+    @Test @MainActor func backgroundRPCCompletionKeepsSocketOpen() async throws {
         let server = HubSyncServerStub(epochId: "hub-epoch-1", hubSeq: 12)
-        let (store, controller, dialer, clock, monitor, bgAsserter) = makeMobileHarness(
+        let (store, controller, dialer, monitor) = makeMobileHarness(
             server: server,
             credential: makeCredential()
         )
@@ -561,22 +393,11 @@ struct MobileConnectionLifecycleTests {
             try await store.renameMindSession(sessionId: "mind-1", title: "Background Drained Title")
         }
 
-        let rpcInFlight = await waitUntil { await store.hubInFlightRequestCount() == 1 }
+        let rpcInFlight = await waitUntil { server.hasHeldRename }
         #expect(rpcInFlight)
 
-        // Transition to background -> schedules bounded 10s drain window without immediately closing WS
         controller.handleScenePhaseChange(.background)
-
-        let drainScheduled = await waitUntilMain {
-            controller.isBackgroundDrainScheduled && clock.pendingSleepCount == 1
-        }
-        #expect(drainScheduled)
-        #expect(clock.requestedDurations == [.seconds(10)])
-        #expect(controller.phase == .drainingForBackground(inFlightCount: 1))
-        #expect(bgAsserter.begunCount == 1)
-        #expect(store.isHubConnected == true)
-
-        // In-flight RPC completes BEFORE 10s elapses -> cancels 10s timer and disconnects immediately!
+        #expect(store.isHubConnected)
         let updatedSession = KotoMindSession(
             sessionId: "mind-1",
             title: "Background Drained Title",
@@ -590,173 +411,13 @@ struct MobileConnectionLifecycleTests {
         let renamed = try await renameTask.value
         #expect(renamed.title == "Background Drained Title")
 
-        // Never fire clock.fireNextSleep() — early drain must cut the wait and disconnect right away!
-        let suspended = await waitUntilMain {
-            controller.phase == .suspendedInBackground && !store.isHubConnected
-        }
-        #expect(suspended)
-        #expect(clock.cancelledCount == 1)
-        #expect(controller.backgroundDisconnectCount == 1)
-        #expect(bgAsserter.endedCount == 1)
-        #expect(store.isReadOnly == true)
-        #expect(store.lastHubSeq == 12)
-        #expect(store.hubEpochId == "hub-epoch-1")
-    }
-
-    @Test @MainActor func hungInFlightRPCIsCutAt10SecondDeadline() async throws {
-        let server = HubSyncServerStub(epochId: "hub-epoch-1", hubSeq: 9)
-        let (store, controller, _, clock, monitor, bgAsserter) = makeMobileHarness(
-            server: server,
-            credential: makeCredential()
-        )
-        defer { Task { await controller.stop() } }
-
-        controller.start()
-        monitor.emit(NetworkPathSnapshot(isSatisfied: true, primaryInterface: .wifi))
-        let ready = await waitForInitialHubSyncIdle(store: store, server: server)
-        #expect(ready)
-
-        // Start a hung RPC that never receives a server response
-        server.setHoldNextMindRename(true)
-        let hungTask = Task { () -> Bool in
-            do {
-                _ = try await store.renameMindSession(sessionId: "mind-1", title: "Hung RPC")
-                return false
-            } catch {
-                return true
-            }
-        }
-        _ = await waitUntil { await store.hubInFlightRequestCount() == 1 }
-
-        controller.handleScenePhaseChange(.background)
-        let draining = await waitUntilMain {
-            controller.isBackgroundDrainScheduled
-                && controller.phase == .drainingForBackground(inFlightCount: 1)
-                && clock.pendingSleepCount == 1
-        }
-        #expect(draining)
-        #expect(store.isHubConnected == true)
-
-        // Fire the 10-second timeout -> disconnects gracefully and aborts the hung RPC
-        clock.fireNextSleep()
-
-        let suspended = await waitUntilMain {
-            !store.isHubConnected && controller.phase == .suspendedInBackground
-        }
-        #expect(suspended)
-        #expect(controller.backgroundDisconnectCount == 1)
-        #expect(bgAsserter.endedCount == 1)
-        let didAbortHungRPC = await hungTask.value
-        #expect(didAbortHungRPC == true)
-    }
-
-    @Test @MainActor func returningToForegroundBefore10SecondsCancelsPendingBackgroundDisconnect() async throws {
-        let server = HubSyncServerStub(epochId: "hub-epoch-1", hubSeq: 5)
-        let (store, controller, dialer, clock, monitor, bgAsserter) = makeMobileHarness(
-            server: server,
-            credential: makeCredential()
-        )
-        defer { Task { await controller.stop() } }
-
-        controller.start()
-        monitor.emit(NetworkPathSnapshot(isSatisfied: true, primaryInterface: .wifi))
-
-        let ready = await waitForInitialHubSyncIdle(store: store, server: server)
-        #expect(ready)
+        #expect(store.isHubConnected)
         #expect(dialer.attempts.count == 1)
-
-        // Keep one RPC in-flight so entering background enters the 10s drain window
-        server.setHoldNextMindRename(true)
-        let renameTask = Task {
-            try await store.renameMindSession(sessionId: "mind-1", title: "Kept Alive")
-        }
-        _ = await waitUntil { await store.hubInFlightRequestCount() == 1 }
-
-        // Enter background -> 10s drain scheduled
-        controller.handleScenePhaseChange(.background)
-        let scheduled = await waitUntilMain {
-            controller.isBackgroundDrainScheduled && clock.pendingSleepCount == 1
-        }
-        #expect(scheduled)
-
-        // Return to foreground BEFORE 10s timer fires -> cancels disconnect, zero redial
-        controller.handleScenePhaseChange(.active)
-
-        let cancelled = await waitUntilMain {
-            !controller.isBackgroundDrainScheduled && clock.cancelledCount == 1
-        }
-        #expect(cancelled)
-        #expect(controller.phase == .foregroundConnected)
-        #expect(controller.backgroundDisconnectCount == 0)
-        #expect(store.isHubConnected == true)
-        #expect(dialer.attempts.count == 1)
-        #expect(bgAsserter.endedCount == 1)
-
-        // In-flight RPC finishes cleanly on the untouched connection
-        server.completeHeldMindRename(session: KotoMindSession(
-            sessionId: "mind-1",
-            title: "Kept Alive",
-            status: .idle,
-            messageCount: 1,
-            linkedTaskIds: [],
-            createdAt: "2026-12-12T00:00:00Z",
-            updatedAt: "2026-12-12T00:03:00Z"
-        ))
-        let renamed = try await renameTask.value
-        #expect(renamed.title == "Kept Alive")
-    }
-
-    @Test @MainActor func returningToForegroundMidDisconnectSerializesAndReconnectsCleanly() async throws {
-        let server = HubSyncServerStub(epochId: "hub-epoch-1", hubSeq: 18)
-        let closeGate = CloseGate()
-        let (store, controller, dialer, _, monitor, _) = makeMobileHarness(
-            server: server,
-            credential: makeCredential(),
-            closeGate: closeGate
-        )
-        defer {
-            closeGate.release()
-            Task { await controller.stop() }
-        }
-
-        controller.start()
-        monitor.emit(NetworkPathSnapshot(isSatisfied: true, primaryInterface: .wifi))
-
-        let ready = await waitForInitialHubSyncIdle(store: store, server: server, expectedHubSeq: 18)
-        #expect(ready)
-        #expect(dialer.attempts.count == 1)
-
-        // Arm the close gate so disconnectHubForBackground() pauses mid-await inside hubRouter.stop()
-        closeGate.arm()
-        controller.handleScenePhaseChange(.background)
-
-        let midDisconnect = await waitUntil { closeGate.hasEnteredClose }
-        #expect(midDisconnect)
-
-        // Return to foreground WHILE hubRouter.stop() is still mid-await!
-        controller.handleScenePhaseChange(.active)
-        #expect(controller.phase == .foregroundConnecting)
-        #expect(controller.lastReconnectReason == .foregroundActivated)
-        // Reconnect MUST wait for stop() to finish rather than racing hubRouter.stop() vs restart()
-        try await Task.sleep(for: .milliseconds(40))
-        #expect(dialer.attempts.count == 1)
-
-        // Release close gate -> stop() finishes cleanly, then queued reconnect immediately dials!
-        closeGate.release()
-
-        let reconnected = await waitUntilMain {
-            dialer.attempts.count == 2
-                && store.isHubConnected
-                && controller.phase == .foregroundConnected
-        }
-        #expect(reconnected)
-        #expect(controller.backgroundDisconnectCount == 0)
-        #expect(server.subscribeRequests.last?.afterSeq == 18)
     }
 
     @Test @MainActor func returningToForegroundAfterBackgroundDisconnectImmediatelyReconnectsAndCatchesUpByLastHubSeq() async throws {
         let server = HubSyncServerStub(epochId: "hub-epoch-1", hubSeq: 10)
-        let (store, controller, dialer, _, monitor, _) = makeMobileHarness(
+        let (store, controller, dialer, monitor) = makeMobileHarness(
             server: server,
             credential: makeCredential()
         )
@@ -768,8 +429,8 @@ struct MobileConnectionLifecycleTests {
         let initialConnected = await waitUntilMain { store.isHubConnected && store.lastHubSeq == 10 }
         #expect(initialConnected)
 
-        // Background with 0 in-flight requests -> disconnects early without needing 10s wait
         controller.handleScenePhaseChange(.background)
+        server.disconnect()
         let disconnected = await waitUntilMain { !store.isHubConnected && controller.phase == .suspendedInBackground }
         #expect(disconnected)
 
@@ -818,7 +479,7 @@ struct MobileConnectionLifecycleTests {
 
     @Test @MainActor func epochRotationOnForegroundReconnectTriggersResyncRequiredSnapshotReset() async throws {
         let server = HubSyncServerStub(epochId: "hub-epoch-1", hubSeq: 20)
-        let (store, controller, _, _, monitor, _) = makeMobileHarness(
+        let (store, controller, _, monitor) = makeMobileHarness(
             server: server,
             credential: makeCredential()
         )
@@ -829,7 +490,7 @@ struct MobileConnectionLifecycleTests {
         _ = await waitUntilMain { store.isHubConnected && store.lastHubSeq == 20 }
 
         controller.handleScenePhaseChange(.background)
-        _ = await waitUntilMain { !store.isHubConnected && controller.phase == .suspendedInBackground }
+        #expect(store.isHubConnected)
 
         // Hub restored from backup -> rotated epochId triggers resync_required with fresh snapshot
         let rotatedMachine = TestFixtures.makeMachineState(
@@ -857,12 +518,14 @@ struct MobileConnectionLifecycleTests {
                 && store.machinesById["machine-remote-2"]?.name == "Mac Studio"
         }
         #expect(resynced)
+        #expect(server.checks == 1)
+        #expect(controller.lastReconnectReason == .foregroundActivated)
         #expect(store.lastNotice == .resyncedHubDirectory(reason: .epochMismatch))
     }
 
     @Test @MainActor func networkInterfaceSwitchAndOfflineRecoveryTriggerImmediateReconnectInForegroundOnly() async throws {
         let server = HubSyncServerStub(epochId: "hub-epoch-1", hubSeq: 15)
-        let (store, controller, dialer, _, monitor, _) = makeMobileHarness(
+        let (store, controller, dialer, monitor) = makeMobileHarness(
             server: server,
             credential: makeCredential()
         )
@@ -875,36 +538,32 @@ struct MobileConnectionLifecycleTests {
         }
         #expect(initiallySynced)
 
-        // 1. Wi-Fi -> Cellular switch in foreground immediately replaces socket and re-subscribes with lastHubSeq
         monitor.emit(NetworkPathSnapshot(isSatisfied: true, primaryInterface: .cellular, isExpensive: true))
-
-        let reconnectedAfterSwitch = await waitUntilMain {
-            dialer.attempts.count == 2
-                && store.isHubConnected
-                && controller.lastReconnectReason == .networkInterfaceChanged
-                && server.subscribeRequests.count >= 2
-        }
-        #expect(reconnectedAfterSwitch)
-        #expect(server.subscribeRequests.last?.afterSeq == 15)
+        let verified = await waitUntilMain { server.checks == 1 && !controller.isRecovering }
+        #expect(verified)
+        #expect(dialer.attempts.count == 1)
 
         // 2. Network drops offline -> phase moves to foregroundOffline, then recovers -> immediate reconnect
         monitor.emit(NetworkPathSnapshot(isSatisfied: false, primaryInterface: .none))
         let markedOffline = await waitUntilMain { controller.phase == .foregroundOffline }
         #expect(markedOffline)
 
+        server.disconnect()
+        _ = await waitUntilMain { !store.isHubConnected }
         monitor.emit(NetworkPathSnapshot(isSatisfied: true, primaryInterface: .wifi))
         let reconnectedAfterRestore = await waitUntilMain {
-            dialer.attempts.count == 3 && store.isHubConnected && controller.lastReconnectReason == .networkRestored
+            dialer.attempts.count == 2 && store.isHubConnected && controller.lastReconnectReason == .networkRestored
         }
         #expect(reconnectedAfterRestore)
 
         // 3. Network changes while suspended in background MUST NOT reconnect prematurely
         controller.handleScenePhaseChange(.background)
+        server.disconnect()
         _ = await waitUntilMain { !store.isHubConnected && controller.phase == .suspendedInBackground }
 
         monitor.emit(NetworkPathSnapshot(isSatisfied: true, primaryInterface: .cellular))
         try await Task.sleep(for: .milliseconds(60))
-        #expect(dialer.attempts.count == 3)
+        #expect(dialer.attempts.count == 2)
         #expect(!store.isHubConnected)
     }
 
@@ -1018,60 +677,24 @@ struct MobileConnectionLifecycleTests {
         #expect(offlineStore.composerDraft(for: "mind:mind-cached-1") == "Updated offline draft")
     }
 
-    @Test @MainActor func earlyBackgroundExpirationDisconnectsBeforeEndingAssertion() async throws {
-        let server = HubSyncServerStub(epochId: "hub-epoch-1", hubSeq: 7)
-        let closeGate = CloseGate()
-        let (store, controller, _, clock, monitor, bgAsserter) = makeMobileHarness(
-            server: server,
-            credential: makeCredential(),
-            closeGate: closeGate
-        )
-        defer {
-            closeGate.release()
-            Task { await controller.stop() }
+    @Test @MainActor func filteredReplayPublishesOnceAfterLastIncludedFrame() async throws {
+        let server = HubSyncServerStub(epochId: "hub-epoch-1")
+        let (store, controller, _, _) = makeMobileHarness(server: server, credential: makeCredential())
+        var published: [String] = []
+        controller.onRecoveryChange = { recovering in
+            if !recovering, let title = store.sessionsById["s"]?.title { published.append(title) }
         }
-
-        controller.start()
-        monitor.emit(NetworkPathSnapshot(isSatisfied: true, primaryInterface: .wifi))
-        let ready = await waitForInitialHubSyncIdle(store: store, server: server)
-        #expect(ready)
-
-        // Start a hung RPC that never receives a response
-        server.setHoldNextMindRename(true)
-        let hungTask = Task { () -> Bool in
-            do {
-                _ = try await store.renameMindSession(sessionId: "mind-1", title: "Never Completes")
-                return false
-            } catch {
-                return true
-            }
+        store.isSyncingDirectory = true
+        store.directoryReplay = (through: 15, remaining: 2)
+        for seq in [11, 13] {
+            let session = TestFixtures.makeSession(sessionId: "s", projectId: "p", machineId: "m", title: "Title \(seq)")
+            let payload = try KotoJSONCodec.encodeToObject(KotoSessionUpdatedPayload(session: session))
+            let frame = KotoEventFrame(channel: "events", event: "session.updated", seq: seq,
+                                       epochId: "hub-epoch-1", timestamp: "2026-12-28T00:00:00Z",
+                                       payload: payload)
+            await store.handleHubRouterIncoming(.event(frame))
+            if seq == 11 { #expect(published.isEmpty) }
         }
-        _ = await waitUntil { await store.hubInFlightRequestCount() == 1 }
-
-        // Enter background -> OS background task expiration fires early before 10s
-        controller.handleScenePhaseChange(.background)
-        _ = await waitUntilMain { controller.isBackgroundDrainScheduled && clock.pendingSleepCount == 1 }
-
-        // Arm close gate to verify endBackgroundTask does NOT fire before async disconnect completes
-        closeGate.arm()
-        let expirationTask = Task { @MainActor in
-            await bgAsserter.simulateExpiration()
-        }
-
-        let enteredClose = await waitUntil { closeGate.hasEnteredClose }
-        #expect(enteredClose)
-        #expect(bgAsserter.endedCount == 0)
-
-        closeGate.release()
-        await expirationTask.value
-
-        let suspended = await waitUntilMain {
-            !store.isHubConnected && controller.phase == .suspendedInBackground
-        }
-        #expect(suspended)
-        #expect(controller.backgroundDisconnectCount == 1)
-        #expect(bgAsserter.endedCount == 1)
-        let didAbortHungRPC = await hungTask.value
-        #expect(didAbortHungRPC == true)
+        #expect(published == ["Title 13"])
     }
 }

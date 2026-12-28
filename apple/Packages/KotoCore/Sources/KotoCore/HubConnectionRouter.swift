@@ -160,7 +160,7 @@ public actor HubConnectionRouter {
     }
     private var codingResumes: [String: CodingResume] = [:]
     private var pendingResponses: [String: PendingResponseEntry] = [:]
-    private var drainWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private var backgrounded = false
     private var eventSubscribers: [UUID: AsyncStream<HubRouterIncomingEvent>.Continuation] = [:]
 
     public init(
@@ -247,39 +247,10 @@ public actor HubConnectionRouter {
         pendingResponses.count
     }
 
-    /// Suspends until all currently in-flight Hub requests finish (or immediately if none are pending).
-    /// Safe to cancel: cancelling the awaiting task removes its waiter cleanly without leaking continuations.
-    public func waitForInFlightRequestsToDrain() async {
-        guard !pendingResponses.isEmpty else { return }
-        let waiterId = UUID()
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                if pendingResponses.isEmpty || Task.isCancelled {
-                    continuation.resume()
-                    return
-                }
-                drainWaiters[waiterId] = continuation
-            }
-        } onCancel: {
-            Task { [weak self] in
-                await self?.cancelDrainWaiter(id: waiterId)
-            }
-        }
-    }
-
-    private func cancelDrainWaiter(id: UUID) {
-        if let continuation = drainWaiters.removeValue(forKey: id) {
-            continuation.resume()
-        }
-    }
-
-    private func notifyDrainWaitersIfIdle() {
-        guard pendingResponses.isEmpty, !drainWaiters.isEmpty else { return }
-        let waiters = drainWaiters
-        drainWaiters.removeAll()
-        for (_, continuation) in waiters {
-            continuation.resume()
-        }
+    /// Leave an established socket alone, but do not start another dial while
+    /// suspended. The mobile controller explicitly restarts on foreground loss.
+    func setBackgrounded(_ value: Bool) {
+        backgrounded = value
     }
 
     /// Re-reads credentials (e.g. after fresh `enroll`) and restarts the Hub connection loop.
@@ -933,6 +904,11 @@ public actor HubConnectionRouter {
         var attempt = 0
 
         while isCurrentGeneration(generation) {
+            if backgrounded {
+                isStopped = true
+                transitionState(.disconnected)
+                return
+            }
             let credential: HubCredential
             do {
                 guard let loaded = try credentialStore.loadCredential() else {
@@ -1419,7 +1395,6 @@ public actor HubConnectionRouter {
         guard let entry = pendingResponses.removeValue(forKey: id) else { return }
         entry.timeoutTask.cancel()
         entry.continuation.resume(returning: response)
-        notifyDrainWaitersIfIdle()
     }
 
     private func cancelPendingResponse(id: String) {
@@ -1427,7 +1402,6 @@ public actor HubConnectionRouter {
         entry.timeoutTask.cancel()
         entry.sendTask.cancel()
         entry.continuation.resume(throwing: CancellationError())
-        notifyDrainWaitersIfIdle()
     }
 
     private func failPendingResponse(id: String, error: Error) {
@@ -1435,7 +1409,6 @@ public actor HubConnectionRouter {
         entry.timeoutTask.cancel()
         entry.sendTask.cancel()
         entry.continuation.resume(throwing: error)
-        notifyDrainWaitersIfIdle()
     }
 
     private func failAllPendingResponses(with error: Error) {
@@ -1447,7 +1420,6 @@ public actor HubConnectionRouter {
             entry.sendTask.cancel()
             entry.continuation.resume(throwing: error)
         }
-        notifyDrainWaitersIfIdle()
     }
 
     private func sendWireFrame(

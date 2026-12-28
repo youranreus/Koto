@@ -46,6 +46,19 @@ struct KotoIOSRootView: View {
                 KotoTopFeedback(model: model)
             }
         }
+        .overlay(alignment: .top) {
+            if showRecoveryTip && needsRecoveryTip && !model.store.isGlobalPanicActive && model.store.lastNotice == nil && model.transientFeedback == nil {
+                connectionTip
+                    .padding(.top, model.selectedTab == .mind ? conversationHeaderHeight : 6)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .task(id: needsRecoveryTip) {
+            showRecoveryTip = false
+            guard needsRecoveryTip else { return }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            showRecoveryTip = true
+        }
         .environment(\.kotoCopyFeedback, { model.showFeedback("已复制") })
         .sensoryFeedback(.selection, trigger: model.selectedTab)
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: model.isApprovalSheetPresented)
@@ -83,20 +96,18 @@ struct KotoIOSRootView: View {
 
     // MARK: - Main Tab Shell
 
+    @State private var showRecoveryTip = false
+    private var needsRecoveryTip: Bool {
+        model.lifecycleController.scenePhase == .active && !model.showsUnpairedOnboarding &&
+            (model.recovery != nil || !model.store.isHubConnected)
+    }
+
     private var mainShell: some View {
         GeometryReader { geometry in
             if geometry.size.width > 0, geometry.size.height > 0 {
                 pager(viewport: geometry.size)
             }
         }
-        .overlay(alignment: .top) {
-            if !model.store.isHubConnected && !model.store.isGlobalPanicActive && model.store.lastNotice == nil && model.transientFeedback == nil {
-                connectionTip
-                    .padding(.top, model.selectedTab == .mind ? conversationHeaderHeight : 6)
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.isHubConnected)
         .overlay(alignment: .bottom) {
             bottomControls
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
@@ -384,21 +395,26 @@ struct KotoIOSRootView: View {
         let state = model.store.hubConnectionState
         let summary = KotoHubConnectionPresentation.summary(for: state)
         return HStack(spacing: 7) {
-            switch state {
-            case .connecting, .reconnecting:
+            if state.isConnected {
                 ProgressView().controlSize(.small)
-            default:
-                KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.sm, color: summary.tint)
-            }
-            Text(summary.label)
-                .font(.subheadline.weight(.medium))
-                .accessibilityHint("本地内容只读，草稿已保留")
-            if case .connecting = state {
-                EmptyView()
-            } else if model.store.isHubConfigured {
-                Button("重连") { model.lifecycleController.triggerManualReconnect() }
+                Text("正在同步会话…")
             } else {
-                Button("配对") { model.isSettingsSheetPresented = true }
+                switch state {
+                case .connecting, .reconnecting:
+                    ProgressView().controlSize(.small)
+                default:
+                    KotoIcon(.wifiOff, size: KotoDesignTokens.Icon.Size.sm, color: summary.tint)
+                }
+                Text(summary.label)
+                    .font(.subheadline.weight(.medium))
+                    .accessibilityHint("本地内容只读，草稿已保留")
+                if case .connecting = state {
+                    EmptyView()
+                } else if model.store.isHubConfigured {
+                    Button("重连") { model.lifecycleController.triggerManualReconnect() }
+                } else {
+                    Button("配对") { model.isSettingsSheetPresented = true }
+                }
             }
         }
         .font(.subheadline.weight(.semibold))

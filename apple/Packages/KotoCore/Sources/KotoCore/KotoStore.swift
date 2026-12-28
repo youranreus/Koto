@@ -50,6 +50,11 @@ public final class KotoStore {
     // MARK: - Multi-Machine, Hub, Mind & Task Kanban State
 
     public internal(set) var hubConnectionState: HubConnectionState = .unconfigured
+    @ObservationIgnored internal var onDirectorySyncChange: (() -> Void)?
+    @ObservationIgnored internal var directoryReplay: (through: Int, remaining: Int?)?
+    @ObservationIgnored internal var isSyncingDirectory = false {
+        didSet { if oldValue != isSyncingDirectory { onDirectorySyncChange?() } }
+    }
     public internal(set) var hubIncompatibleError: KotoError?
     public internal(set) var hubEpochId: String?
     public internal(set) var lastHubSeq: Int = 0
@@ -522,6 +527,13 @@ public final class KotoStore {
     @ObservationIgnored internal var hubResyncInFlight: Bool = false
     @ObservationIgnored internal var sessionResyncInFlight: Set<String> = []
     @ObservationIgnored internal var remoteSessionRefreshTasks: [String: Task<Void, Never>] = [:]
+    // Keep the last displayed transcript until the ordered V2 boundary.
+    internal var resumingDetails: [String: SessionDetailState] = [:]
+
+    public func timelineDetail(for id: String) -> SessionDetailState? {
+        resumingDetails[id] ?? sessionDetailsById[id]
+    }
+
     @ObservationIgnored internal var remoteResumeTasks: [String: (id: String, task: Task<Void, Never>)] = [:]
     @ObservationIgnored internal var remoteSubscriptionIds: [String: String] = [:]
     @ObservationIgnored internal var remoteStreamEpochs: [String: String] = [:]
@@ -693,6 +705,8 @@ public final class KotoStore {
         routerEventsTask = nil
         hubEventsTask?.cancel()
         hubEventsTask = nil
+        directoryReplay = nil
+        isSyncingDirectory = false
         machineConfigTask?.cancel()
         machineConfigTask = nil
         cancelAllRemoteSessionRefreshTasks()

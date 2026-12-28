@@ -31,6 +31,30 @@ final class KotoIOSModel {
     let lifecycleController: MobileConnectionLifecycleController
     let apnsCoordinator: ApnsNotificationCoordinator
 
+    struct RecoveryPresentation {
+        let list: KotoIOSSessionsListPresentation
+        let unread: Set<String>
+        let turns: [String: KotoSessionTurn]
+        let codingID: String?
+        let coding: SessionDetailState?
+        let mindID: String?
+        let mind: MindSessionDetailState?
+    }
+
+    private(set) var recovery: RecoveryPresentation?
+
+    private func updateRecoveryPresentation(_ recovering: Bool) {
+        guard recovering else { recovery = nil; return }
+        let list = sessionsListPresentation
+        let ids = list.sections.flatMap(\.rows).map(\.id)
+        recovery = RecoveryPresentation(
+            list: list, unread: Set(ids.filter { store.hasUnreadReply($0) }),
+            turns: store.sessionDetailsById.compactMapValues(\.activeTurn),
+            codingID: activeCodingSessionId, coding: activeCodingSessionDetail,
+            mindID: activeMindSessionId, mind: activeMindSessionDetail
+        )
+    }
+
     // MARK: - Navigation & Global Sheets
 
     var selectedTab: KotoIOSTab = .mind
@@ -248,6 +272,7 @@ final class KotoIOSModel {
         self.lifecycleController = lifecycleController
         self.apnsCoordinator = apnsCoordinator
         self.selectedMindSessionId = store.mindSessions.first?.sessionId
+        lifecycleController.onRecoveryChange = { [weak self] in self?.updateRecoveryPresentation($0) }
         configureApnsCoordinatorCallbacks()
     }
 

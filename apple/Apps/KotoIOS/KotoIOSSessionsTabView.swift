@@ -15,7 +15,7 @@ struct KotoIOSSessionsTabView: View {
     @State private var actionError: String?
 
     var body: some View {
-        let sections = model.sessionsListPresentation.sections
+        let sections = model.recovery?.list.sections ?? model.sessionsListPresentation.sections
         let pendingIDs = model.store.pendingSessionEditIDs.union(deletingIDs)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -58,6 +58,10 @@ struct KotoIOSSessionsTabView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 32)
         }
+        .transaction(value: model.recovery != nil) { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
         .alert("重命名会话", isPresented: presented($renameTarget), presenting: renameTarget) { row in
             TextField("会话标题", text: $titleDraft)
             Button("取消", role: .cancel) {}
@@ -76,8 +80,8 @@ struct KotoIOSSessionsTabView: View {
             Button("好", role: .cancel) {}
         } message: { message in Text(message) }
         .refreshable { await model.refreshSessionsTab() }
-        .task(id: model.selectedTab == .sessions && model.store.isHubConnected && model.codingPath.isEmpty) {
-            guard model.selectedTab == .sessions, model.codingPath.isEmpty else { return }
+        .task(id: model.selectedTab == .sessions && model.store.isHubConnected && model.recovery == nil && model.codingPath.isEmpty) {
+            guard model.selectedTab == .sessions, model.recovery == nil, model.codingPath.isEmpty else { return }
             await model.hydrateVisibleSessionsOverview()
         }
     }
@@ -101,9 +105,11 @@ struct KotoIOSSessionsTabView: View {
                 if menu.pending {
                     ProgressView().controlSize(.small)
                 } else if group == .working {
-                    KotoIOSWorkingTime(turn: model.store.sessionDetailsById[session.sessionId]?.activeTurn)
+                    KotoIOSWorkingTime(turn: model.recovery == nil
+                        ? model.store.sessionDetailsById[session.sessionId]?.activeTurn
+                        : model.recovery?.turns[session.sessionId])
                         .task(id: session.activeTurnId) {
-                            guard model.selectedTab == .sessions, row.isTargetMachineOnline,
+                            guard model.recovery == nil, model.selectedTab == .sessions, row.isTargetMachineOnline,
                                   model.store.sessionDetailsById[session.sessionId]?.activeTurn?.startedAt == nil else { return }
                             await model.store.hydrateActiveSessionOverviews(sessionIds: [session.sessionId])
                         }
@@ -116,7 +122,7 @@ struct KotoIOSSessionsTabView: View {
                 }
                 if group == .needsAttention {
                     Circle().fill(KotoDesignTokens.Colors.statusAttention).frame(width: 7, height: 7)
-                } else if model.store.hasUnreadReply(session.sessionId) {
+                } else if model.recovery?.unread.contains(row.id) ?? model.store.hasUnreadReply(row.id) {
                     Circle().fill(KotoDesignTokens.Colors.accentFill).frame(width: 7, height: 7)
                         .accessibilityLabel("有未读回复")
                 }
@@ -129,7 +135,7 @@ struct KotoIOSSessionsTabView: View {
         .contextMenu {
             let iconSize = KotoDesignTokens.Icon.Size.lg
             let settled = menu.settled
-            let writable = menu.writable
+            let writable = menu.writable && model.recovery == nil
             Button {
                 perform(settled ? .reopen : .settle, on: row)
             } label: {

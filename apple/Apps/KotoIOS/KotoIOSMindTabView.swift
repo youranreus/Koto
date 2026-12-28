@@ -58,7 +58,8 @@ struct KotoIOSMindTabView: View {
 
     private var mindTimelineScrollView: some View {
         let session = model.activeMindSessionId
-        let detail = model.activeMindSessionDetail
+        let previous = model.recovery?.mindID == session ? model.recovery?.mind : nil
+        let detail = previous ?? model.activeMindSessionDetail
         let conversation = KotoIOSMindConversation(
             transcript: detail?.transcript ?? [],
             draft: detail?.activeDraft,

@@ -1001,30 +1001,12 @@ extension KotoStore {
         )
     }
 
-    // MARK: - Mobile Background Drain & Immediate Reconnect Helpers
+    // MARK: - Mobile Connection Helpers
 
     /// Returns the number of currently in-flight Hub RPC / subscribe requests.
     public func hubInFlightRequestCount() async -> Int {
         guard let hubRouter else { return 0 }
         return await hubRouter.inFlightRequestCount
-    }
-
-    /// Waits for all currently in-flight Hub requests to complete before background disconnect.
-    public func waitForHubInFlightRequestsToDrain() async {
-        guard let hubRouter else { return }
-        await hubRouter.waitForInFlightRequestsToDrain()
-    }
-
-    /// Gracefully disconnects the Hub WebSocket for mobile background suspension while preserving
-    /// device credentials, `hubEpochId`, `lastHubSeq`, GRDB cache, and the Hub event consumer loop
-    /// so returning to foreground seamlessly resumes with `lastHubSeq` catchup.
-    public func disconnectHubForBackground() async {
-        cancelAllRemoteSessionRefreshTasks()
-        ephemeralBatcher?.flushNow()
-        if let hubRouter {
-            await hubRouter.stop(preserveTerminalError: true)
-        }
-        markAllMindSubscriptionsInactive()
     }
 
     /// Immediately (re-)connects the Hub WebSocket, bypassing any sleeping reconnect backoff timer
@@ -1072,6 +1054,13 @@ extension KotoStore {
     internal func handleHubRouterIncoming(_ incoming: HubRouterIncomingEvent) async {
         switch incoming {
         case .stateChanged(let newState):
+            directoryReplay = nil
+            switch newState {
+            case .connected, .connecting, .reconnecting, .disconnected:
+                isSyncingDirectory = isHubConfigured
+            case .incompatible, .unauthorized, .unconfigured:
+                isSyncingDirectory = false
+            }
             hubConnectionState = newState
             switch newState {
             case .connected(let info):
@@ -1097,6 +1086,15 @@ extension KotoStore {
         case .event(let eventFrame):
             if eventFrame.channel == "events" {
                 applyHubEvent(eventFrame)
+                if var replay = directoryReplay {
+                    replay.remaining = replay.remaining.map { $0 - 1 }
+                    if replay.remaining == 0 || eventFrame.seq >= replay.through || eventFrame.epochId != hubEpochId {
+                        directoryReplay = nil
+                        finishDirectorySync()
+                    } else {
+                        directoryReplay = replay
+                    }
+                }
             } else if let id = Self.sessionId(fromChannel: eventFrame.channel),
                       activeSubscribedSessionIds.contains(id),
                       acceptsRemoteFrame(eventFrame.subscriptionId, sessionId: id),
@@ -1119,6 +1117,7 @@ extension KotoStore {
                       let machine = sessionsById[id]?.machineId, !isLocalMachine(machine) else { return }
                 if ephemeralFrame.event == "session.resync_required" {
                     remoteResumeTasks.removeValue(forKey: id)?.task.cancel()
+                    resumingDetails[id] = nil
                     remoteSubscriptionIds[id] = nil
                     remoteStreamEpochs[id] = nil
                     sessionDetailsById[id]?.isSubscribed = false
@@ -1130,6 +1129,7 @@ extension KotoStore {
                           ephemeralFrame.payload["subscriptionId"] == .string(pending.id) else { return }
                     ephemeralBatcher?.flushNow()
                     remoteResumeTasks[id] = nil
+                    resumingDetails[id] = nil
                     guard let detail = sessionDetailsById[id], !detail.isStale,
                           detail.epochId == remoteStreamEpochs[id],
                           case .int(let throughSeq) = ephemeralFrame.payload["throughSeq"],
@@ -1144,6 +1144,18 @@ extension KotoStore {
                 }
             }
             enqueueEphemeral(ephemeralFrame)
+        }
+    }
+
+    private func finishDirectorySync() {
+        guard onDirectorySyncChange != nil, let reads = readListTask else {
+            isSyncingDirectory = false
+            return
+        }
+        Task { @MainActor [weak self] in
+            await reads.value
+            guard let self, self.readListTask == reads, self.isHubConnected, self.directoryReplay == nil else { return }
+            self.isSyncingDirectory = false
         }
     }
 
@@ -1197,6 +1209,14 @@ extension KotoStore {
             }
 
             loadReadProgress(hubRouter)
+            // Only the serial event consumer advances this count. Filtered
+            // subscriptions can have zero events or end before the Hub cursor.
+            if case .subscribed(let ack) = outcome, ack.mode == .incremental,
+               ack.replayCount != 0, lastHubSeq < ack.hubSeq {
+                directoryReplay = (ack.hubSeq, ack.replayCount)
+            } else {
+                finishDirectorySync()
+            }
             for id in activeSubscribedSessionIds {
                 if let machine = sessionsById[id]?.machineId, !isLocalMachine(machine) {
                     scheduleRemoteSessionRefresh(sessionId: id, machineId: machine, immediate: true)
@@ -1216,6 +1236,7 @@ extension KotoStore {
             // Refresh Mind Sessions & Task Kanban snapshots asynchronously on connect/resync
             refreshHubMindAndKanbanSnapshotsIfConnected()
         } catch {
+            isSyncingDirectory = false
             // Connection dropped mid-sync; HubConnectionRouter reconnect loop will retry
         }
     }
@@ -1371,6 +1392,12 @@ extension KotoStore {
         try Task.checkCancellation()
         guard sessionsById[session.sessionId]?.machineId == session.machineId else { return }
         // Publish the tail and attach the live listener before loading the prefix.
+        if activeSubscribedSessionIds.contains(session.sessionId),
+           remoteStreamEpochs[session.sessionId] != snapshot.epochId,
+           hubConnectionState.connectedInfo?.negotiatedCapabilities.contains("sessionResumeV2") == true,
+           let cached, !cached.events.isEmpty || !cached.transcript.isEmpty {
+            resumingDetails[session.sessionId] = cached
+        }
         applySessionSnapshot(snapshot, history: [])
         await resumeRemoteStream(snapshot)
         if snapshot.recentEvents.count >= 200, let first = snapshot.recentEvents.map(\.seq).min(), first > 1,
@@ -1416,6 +1443,7 @@ extension KotoStore {
                                                         epochId: snapshot.epochId, subscriptionId: generation)
             } catch {
                 guard let self, self.remoteResumeTasks[id]?.id == generation else { return }
+                self.resumingDetails[id] = nil
                 self.remoteSubscriptionIds[id] = nil
                 self.remoteStreamEpochs[id] = nil
                 if !Task.isCancelled, (error as? KotoCoreError)?.kotoError?.retryable != false {
@@ -1465,6 +1493,7 @@ extension KotoStore {
     }
 
     internal func cancelRemoteSessionRefreshTask(for sessionId: String) {
+        resumingDetails[sessionId] = nil
         remoteResumeTasks.removeValue(forKey: sessionId)?.task.cancel()
         remoteSubscriptionIds[sessionId] = nil
         remoteStreamEpochs[sessionId] = nil
@@ -1476,6 +1505,7 @@ extension KotoStore {
     internal func cancelAllRemoteSessionRefreshTasks() {
         for pending in remoteResumeTasks.values { pending.task.cancel() }
         remoteResumeTasks.removeAll()
+        resumingDetails.removeAll()
         for id in remoteStreamEpochs.keys { sessionDetailsById[id]?.isSubscribed = false }
         remoteSubscriptionIds.removeAll()
         remoteStreamEpochs.removeAll()
@@ -1649,6 +1679,8 @@ extension KotoStore {
     }
 
     private func clearHubOnlyStatePreservingLocal() {
+        directoryReplay = nil
+        isSyncingDirectory = false
         resetReadProgress()
         let localId = effectiveLocalMachineId
 

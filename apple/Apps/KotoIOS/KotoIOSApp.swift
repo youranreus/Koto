@@ -4,43 +4,6 @@ import KotoDesign
 import SwiftUI
 import UIKit
 
-/// Bridges `UIApplication.beginBackgroundTask` / `endBackgroundTask` into `KotoCore`'s
-/// `MobileConnectionLifecycleController` so iOS grants up to 10 seconds to drain in-flight
-/// Hub requests cleanly when moving to background.
-private final class UIApplicationBackgroundTaskAsserter: MobileBackgroundTaskAsserting, @unchecked Sendable {
-    private let lock = NSLock()
-    private var taskIdsByToken: [UUID: UIBackgroundTaskIdentifier] = [:]
-
-    @MainActor
-    func beginBackgroundTask(
-        name: String,
-        expirationHandler: @escaping @MainActor @Sendable () async -> Void
-    ) -> UUID? {
-        let token = UUID()
-        let taskId = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
-            Task { @MainActor in
-                await expirationHandler()
-                self?.endBackgroundTask(token)
-            }
-        }
-        guard taskId != .invalid else { return nil }
-        lock.withLock {
-            taskIdsByToken[token] = taskId
-        }
-        return token
-    }
-
-    @MainActor
-    func endBackgroundTask(_ token: UUID) {
-        let taskId: UIBackgroundTaskIdentifier? = lock.withLock {
-            taskIdsByToken.removeValue(forKey: token)
-        }
-        if let taskId, taskId != .invalid {
-            UIApplication.shared.endBackgroundTask(taskId)
-        }
-    }
-}
-
 enum IOSAppearance: String, CaseIterable {
     case system, dark, light
 
@@ -79,12 +42,7 @@ struct KotoIOSApp: App {
             enrollmentClient: enrollmentClient,
             cache: cache
         )
-        let lifecycleController = MobileConnectionLifecycleController(
-            store: store,
-            networkMonitor: NWPathMonitorAdapter(),
-            drainGraceInterval: MobileConnectionLifecycleController.defaultDrainGraceInterval,
-            backgroundTaskAsserter: UIApplicationBackgroundTaskAsserter()
-        )
+        let lifecycleController = MobileConnectionLifecycleController(store: store)
         let approvalsHTTPClient = HubApprovalsHTTPClient(credentialStore: credentialStore)
         #if canImport(ActivityKit)
         let liveActivityController: any LiveActivityControlling = ActivityKitLiveActivityController()

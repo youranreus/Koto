@@ -126,8 +126,10 @@ extension KotoIOSModel {
     }
 
     var activeCodingTimeline: KotoTimelinePresentation {
-        KotoTimelinePresentation.build(
-            from: activeCodingSessionDetail,
+        let id = activeCodingSessionId
+        let previous = recovery?.codingID == id ? recovery?.coding : nil
+        return KotoTimelinePresentation.build(
+            from: previous ?? id.flatMap { store.timelineDetail(for: $0) },
             session: activeCodingSession
         )
     }
