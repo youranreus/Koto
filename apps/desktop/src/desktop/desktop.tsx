@@ -1796,6 +1796,17 @@ function ConnectedWindow({
     ? view.directory?.items.find((row) => row.sessionId === sessionId)
     : undefined;
 
+  // Directory updates continue even when no side chat panel is mounted.
+  const sideStarts = new Map<string, number>();
+  const parentKey = (machine: string, parent: string) => JSON.stringify([machine, parent]);
+  for (const side of view.directory?.sides ?? []) {
+    if (side.status !== "running") continue;
+    const key = parentKey(side.machineId, side.parentSessionId);
+    const updated = Date.parse(side.updatedAt);
+    const start = Number.isFinite(updated) ? updated : Date.now();
+    sideStarts.set(key, Math.min(sideStarts.get(key) ?? start, start));
+  }
+
   const sessions: Session[] = (view.directory?.items ?? [])
     .slice()
     .sort((a, b) => {
@@ -1840,6 +1851,7 @@ function ConnectedWindow({
         worktreeId: row.worktreeId,
         running,
         runningSinceMs,
+        sideRunningSinceMs: sideStarts.get(parentKey(row.machineId, row.sessionId)),
         attention,
         online: row.online !== false,
       };
@@ -1864,7 +1876,12 @@ function ConnectedWindow({
     attention: currentAttention,
     online: view.connected,
   };
-  if (sessionId && !sessions.some((s) => s.id === sessionId)) sessions.unshift(current);
+  if (sessionId && !sessions.some((s) => s.id === sessionId)) {
+    sessions.unshift({
+      ...current,
+      sideRunningSinceMs: sideStarts.get(parentKey(location.machineId, sessionId)),
+    });
+  }
 
   // Commit picker changes after the turn finishes, never before a guide.
   const [nextStrategy, setNextStrategy] = useState<{

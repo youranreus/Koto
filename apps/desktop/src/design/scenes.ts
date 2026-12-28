@@ -94,6 +94,7 @@ export type Session = ReturnType<typeof session> & {
   syncedUnread?: boolean | undefined;
   running?: boolean | undefined;
   runningSinceMs?: number | undefined;
+  sideRunningSinceMs?: number | undefined;
   attention?: boolean | undefined;
   online?: boolean | undefined;
   worktreeId?: string | undefined;

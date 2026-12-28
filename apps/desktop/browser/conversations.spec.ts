@@ -122,6 +122,45 @@ test.beforeEach(async ({ page }) => {
                 directory: { ...directory, sides },
               });
             });
+            Reflect.set(window, "sideActivity", (ages: number[], mainRunning = false) => {
+              const directory = initial.directory!;
+              const parent = {
+                machineId: "one",
+                machine: "工作室",
+                projectId: "repo",
+                project: "Koto",
+                path: "/workspace/koto",
+                sessionId: "background",
+                title: "后台对话",
+                tool: "Codex",
+                online: true,
+                settled: false,
+                running: mainRunning,
+                updatedAt: new Date().toISOString(),
+              };
+              const sides = ages.map((age, i) => ({
+                ...directory.sides![0]!,
+                parentSessionId: parent.sessionId,
+                sessionId: `side-${i}`,
+                draftId: `draft-${i}`,
+                status: age ? "running" : "idle",
+                updatedAt: new Date(Date.now() - age * 1000).toISOString(),
+              }));
+              next({
+                ...initial,
+                revision: ++initial.revision,
+                directory: { ...directory, items: [parent], sides },
+                readProgress: {
+                  background: {
+                    machineId: "one",
+                    sessionId: "background",
+                    epochId: "epoch",
+                    completedSeq: 1,
+                    readSeq: 1,
+                  },
+                },
+              });
+            });
             Reflect.set(window, "offline", () =>
               next({ ...initial, revision: ++initial.revision, connected: false }),
             );
@@ -523,6 +562,41 @@ test("历史侧聊整行高亮，操作按需显示且不挤动标题", async ({
   await page.evaluate(() => Reflect.get(window, "setSideHistory")("running"));
   await title.click();
   await expect(page.getByRole("tab", { selected: true })).toHaveText("另一条侧聊");
+});
+
+test("侧聊在面板关闭时仍显示工作状态，主会话可以独立输入", async ({ page }) => {
+  const input = page.getByRole("textbox", { name: "消息", exact: true });
+  await expect(input).toBeVisible();
+  await page.evaluate(() => Reflect.get(window, "setSideHistory")("running"));
+  const row = page.locator('[data-session-group="工作中"] [data-session-id="session"]');
+  await expect(row.locator(".sessionWorkingSpinner")).toBeVisible();
+  await input.fill("主会话继续");
+  await expect(input).toContainText("主会话继续");
+  await row.hover();
+  await expect(row.locator(".sessionStatusAction")).toBeEnabled();
+  await expect(row.locator(".sessionWorkingTime")).toHaveCSS("opacity", "0");
+});
+
+test("后台侧聊与主会话共用左栏计时，最后一个侧聊结束后提醒", async ({ page }) => {
+  await expect(page.locator('[data-session-id="session"]').first()).toBeVisible();
+  const update = (ages: number[], main = false) =>
+    page.evaluate(({ ages, main }) => Reflect.get(window, "sideActivity")(ages, main), {
+      ages,
+      main,
+    });
+  const working = page.locator('[data-session-group="工作中"] [data-session-id="background"]');
+  await update([130, 0]);
+  await expect(working).toContainText("工作中 2 分钟");
+  await update([130, 5], true);
+  await expect(working).toContainText("工作中 2 分钟");
+  await update([0, 6]);
+  await expect(working).toContainText("工作中 2 分钟");
+  await update([0, 0]);
+  await expect(working).toHaveCount(0);
+  const row = page.locator('[data-session-id="background"]');
+  await expect(row).toContainText("已生成");
+  await row.click();
+  await expect(row).not.toContainText("已生成");
 });
 
 test("空历史直接新建侧聊", async ({ page }) => {

@@ -17,6 +17,15 @@ export type SessionStatusAction = "settle" | "reopen";
 
 const UNREAD_COMPLETED_STORAGE_KEY = "koto:unread-completed-sessions";
 
+function isWorking(session: Session) {
+  return session.running || session.sideRunningSinceMs !== undefined;
+}
+
+// Main-session read progress cannot acknowledge a separate side chat.
+function sideUnreadKey(id: string) {
+  return JSON.stringify(["side", id]);
+}
+
 function readStoredUnreadIds(): Set<string> {
   try {
     const raw = window.localStorage.getItem(UNREAD_COMPLETED_STORAGE_KEY);
@@ -145,14 +154,14 @@ export function Navigation({
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const runningSinceRef = useRef(new Map<string, number>());
-  const prevRunningIdsRef = useRef<Set<string> | null>(null);
+  const prevRunningIdsRef = useRef<Map<string, boolean> | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Sessions needing approval, answer, or intervention always belong to "需要关注"
   // even while their turn is actively waiting on user input.
   const attentionRows = sessions.filter((s) => s.group === "需要关注");
-  const activeRows = sessions.filter((s) => s.group === "进行中" && !s.running);
-  const workingRows = sessions.filter((s) => s.group === "进行中" && s.running);
+  const activeRows = sessions.filter((s) => s.group === "进行中" && !isWorking(s));
+  const workingRows = sessions.filter((s) => s.group === "进行中" && isWorking(s));
   // Keep the last displayed order across activity updates. New arrivals share first
   // place so stable sort preserves their directory order within the incoming batch.
   const workingOrder = useRef(new Map<string, number>());
@@ -169,9 +178,10 @@ export function Navigation({
   const markSessionRead = useCallback(
     (id: string) => {
       setUnreadCompletedIds((prev) => {
-        if (!prev.has(id)) return prev;
+        if (!prev.has(id) && !prev.has(sideUnreadKey(id))) return prev;
         const next = new Set(prev);
         next.delete(id);
+        next.delete(sideUnreadKey(id));
         if (connected) writeStoredUnreadIds(next);
         return next;
       });
@@ -180,7 +190,9 @@ export function Navigation({
   );
 
   useEffect(() => {
-    const currentRunning = new Set(workingRows.map((s) => s.id));
+    const currentRunning = new Map(
+      workingRows.map((s) => [s.id, s.sideRunningSinceMs !== undefined] as const),
+    );
     const prevRunning = prevRunningIdsRef.current;
     prevRunningIdsRef.current = currentRunning;
     if (prevRunning === null) return;
@@ -188,7 +200,7 @@ export function Navigation({
     const windowUnfocused =
       typeof document !== "undefined" &&
       (document.visibilityState !== "visible" || !document.hasFocus());
-    const validIds = new Set(sessions.map((s) => s.id));
+    const validIds = new Set(sessions.flatMap((s) => [s.id, sideUnreadKey(s.id)]));
 
     setUnreadCompletedIds((prev) => {
       let changed = false;
@@ -200,14 +212,17 @@ export function Navigation({
         }
       }
       for (const s of sessions) {
-        if (s.running || s.group === "已完成") {
+        const sideKey = sideUnreadKey(s.id);
+        if (isWorking(s) || s.group === "已完成") {
+          if (next.delete(sideKey)) changed = true;
           if (next.delete(s.id)) changed = true;
           continue;
         }
         if (prevRunning.has(s.id)) {
           const shouldMarkUnread = s.id !== active || windowUnfocused;
-          if (shouldMarkUnread && !next.has(s.id)) {
-            next.add(s.id);
+          const key = prevRunning.get(s.id) ? sideKey : s.id;
+          if (shouldMarkUnread && !next.has(key)) {
+            next.add(key);
             changed = true;
           }
         }
@@ -229,7 +244,9 @@ export function Navigation({
 
   // If the currently active session finished while the window was unfocused,
   // clear its unread badge once the user interacts inside the focused window.
-  const activeIsUnread = Boolean(active && unreadCompletedIds.has(active));
+  const activeIsUnread = Boolean(
+    active && (unreadCompletedIds.has(active) || unreadCompletedIds.has(sideUnreadKey(active))),
+  );
   useEffect(() => {
     if (!activeIsUnread) return;
     const clearActiveOnInteract = () => {
@@ -247,16 +264,21 @@ export function Navigation({
 
   // Keep a stable start timestamp for each working session so intermediate activity updates
   // never reset the elapsed timer, and tick once per second only while sessions are working.
-  const workingIds = new Set(workingRows.map((s) => s.id));
+  const timedRows = sessions.filter(isWorking);
+  const workingIds = new Set(timedRows.map((s) => s.id));
   for (const id of runningSinceRef.current.keys()) {
     if (!workingIds.has(id)) runningSinceRef.current.delete(id);
   }
-  for (const s of workingRows) {
+  for (const s of timedRows) {
     const existing = runningSinceRef.current.get(s.id);
-    const candidate =
+    const mainStart =
       typeof s.runningSinceMs === "number" && Number.isFinite(s.runningSinceMs)
         ? s.runningSinceMs
         : undefined;
+    const candidate =
+      s.sideRunningSinceMs === undefined
+        ? mainStart
+        : Math.min(mainStart ?? Infinity, s.sideRunningSinceMs);
     if (existing === undefined) {
       runningSinceRef.current.set(s.id, candidate ?? Date.now());
     } else if (candidate !== undefined && candidate < existing) {
@@ -264,7 +286,7 @@ export function Navigation({
     }
   }
 
-  const hasWorking = workingRows.length > 0;
+  const hasWorking = timedRows.length > 0;
   useEffect(() => {
     if (!hasWorking) return;
     setNowMs(Date.now());
@@ -366,9 +388,12 @@ export function Navigation({
     const actionTitle = isSettled ? "重新打开" : "标记为已完成";
     const canTransition = Boolean(onToggleStatus);
     const hasContextMenu = Boolean(onToggleStatus || onRenameSession || onDeleteSession);
-    const runningSince = s.running ? (runningSinceRef.current.get(s.id) ?? nowMs) : undefined;
+    const runningSince = isWorking(s) ? (runningSinceRef.current.get(s.id) ?? nowMs) : undefined;
     const isUnreadCompleted =
-      !s.running && !isSettled && (s.syncedUnread ?? unreadCompletedIds.has(s.id));
+      !isWorking(s) &&
+      !isSettled &&
+      (unreadCompletedIds.has(sideUnreadKey(s.id)) ||
+        (s.syncedUnread ?? unreadCompletedIds.has(s.id)));
 
     const rowBody = (
       <>
@@ -395,8 +420,8 @@ export function Navigation({
           ) : (
             <span>{displayTitle}</span>
           )}
-          {s.running && runningSince !== undefined ? (
-            <small className="sessionWorkingTime">
+          {runningSince !== undefined ? (
+            <small className="sessionTime sessionWorkingTime">
               <span className="sessionWorkingSpinner" aria-hidden="true">
                 <Icon name="circle-dashed" size="xs" />
               </span>
