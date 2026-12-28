@@ -375,6 +375,7 @@ function SideBody({
     last: string | undefined;
     steered: boolean;
   }>();
+  const submittingRef = useRef(false);
   const sending = !!submission;
   const latest = view.rows.findLast((row) => row.kind === "user")?.id;
   const edits = useRef(0);
@@ -445,41 +446,46 @@ function SideBody({
     priorFiles.current = new Set(files.map((f) => f.id));
   }, [files, attachmentToken]);
   async function submit() {
-    if (blocked || !tool || (!prompt.trim() && !files.length)) return;
-    const version = edits.current;
-    draft.current = "";
-    setPrompt("");
-    const message = {
-      prompt: expandSelections(prompt),
-      ...(files.length ? { attachmentIds: files.map((f) => f.id) } : {}),
-    };
-    submitRow({
-      last: latest,
-      steered: !!turnActive,
-      row: {
-        kind: "user",
-        text: message.prompt,
-        id: "pending",
-        timestamp: Date.now(),
-        attachments: files.map(({ id, filename }) => ({ id, filename })),
-      },
-    });
-    const next = await act(
-      sessionId
-        ? {
-            kind: "prompt",
-            sessionId,
-            ...message,
-            ...(turnActive ? { deliveryMode: "steer" } : {}),
-          }
-        : { kind: "send", projectId, harnessId, ...message },
-    );
-    if ((!next || next.error) && !next?.failed && !next?.pending && edits.current === version) {
-      draft.current = prompt;
-      setPrompt(prompt);
+    if (submittingRef.current || blocked || !tool || (!prompt.trim() && !files.length)) return;
+    submittingRef.current = true;
+    try {
+      const version = edits.current;
+      draft.current = "";
+      setPrompt("");
+      const message = {
+        prompt: expandSelections(prompt),
+        ...(files.length ? { attachmentIds: files.map((f) => f.id) } : {}),
+      };
+      submitRow({
+        last: latest,
+        steered: !!turnActive,
+        row: {
+          kind: "user",
+          text: message.prompt,
+          id: "pending",
+          timestamp: Date.now(),
+          attachments: files.map(({ id, filename }) => ({ id, filename })),
+        },
+      });
+      const next = await act(
+        sessionId
+          ? {
+              kind: "prompt",
+              sessionId,
+              ...message,
+              ...(turnActive ? { deliveryMode: "steer" } : {}),
+            }
+          : { kind: "send", projectId, harnessId, ...message },
+      );
+      if ((!next || next.error) && !next?.failed && !next?.pending && edits.current === version) {
+        draft.current = prompt;
+        setPrompt(prompt);
+      }
+      if (next && !next.error && edits.current === version) sessionStorage.removeItem(recoveryKey);
+    } finally {
+      submitRow(undefined);
+      submittingRef.current = false;
     }
-    if (next && !next.error && edits.current === version) sessionStorage.removeItem(recoveryKey);
-    submitRow(undefined);
   }
   async function edit(intent: Intent) {
     const version = edits.current;

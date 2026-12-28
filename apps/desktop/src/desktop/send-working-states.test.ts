@@ -791,4 +791,245 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
       app.unmount();
     }
   });
+
+  it("ignores rapid double-Enter on Coding Session without restoring the sent text into the composer", async () => {
+    const promptGate = Promise.withResolvers<View>();
+    const initial = makeBaseView({
+      detail: "ready",
+      sessionId: "s-1",
+      turnActive: false,
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+        capabilities: { steerTurn: true },
+      },
+      session: { title: "测试会话", cwd: "/tmp/koto", harnessLoaded: true },
+      rows: [{ id: "1", kind: "user", text: "历史消息", seq: 1, timestamp: 1000 }],
+    });
+    const app = mountWorkspace(initial, async (intent, curr) => {
+      if (intent.kind === "prompt") return promptGate.promise;
+      return curr;
+    });
+    try {
+      await app.render();
+      const input = requireEditor();
+      const message = "确认一下，相关 harness 已经全部更新，改动也已经全部提到 dev 环境了吧?";
+      act(() => {
+        editDraft(input, message);
+      });
+
+      // Fire two rapid distinct Enter presses in the same tick before React commits disabled=true
+      act(() => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+        );
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+        );
+      });
+
+      const promptCalls = app.calls.filter((call) => call.kind === "prompt");
+      expect(promptCalls).toHaveLength(1);
+      expect(requireEditor().textContent).toBe("");
+      expect(
+        Array.from(document.querySelectorAll(".userBubbleBody")).at(-1)?.textContent,
+      ).toContain(message);
+
+      await act(async () => {
+        promptGate.resolve({
+          ...initial,
+          revision: 2,
+          turnActive: true,
+          stopTarget: { sessionId: "s-1", turnId: "t-2" },
+          composer: undefined,
+          rows: [
+            ...initial.rows,
+            { id: "2", kind: "user", text: message, seq: 2, timestamp: 2000 },
+          ],
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      expect(requireEditor().textContent).toBe("");
+      expect(document.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe(
+        "正在规划下一步",
+      );
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("does not passively resurrect stale server composer text after sending or clearing, while returnToDraft hydrates explicitly", async () => {
+    const initial = makeBaseView({
+      detail: "ready",
+      sessionId: "s-1",
+      turnActive: false,
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+        capabilities: { steerTurn: true },
+      },
+      session: { title: "测试会话", cwd: "/tmp/koto", harnessLoaded: true },
+      composer: { projectId: "p-1", sessionId: "s-1", prompt: "旧草稿内容" },
+      rows: [{ id: "1", kind: "user", text: "历史消息", seq: 1, timestamp: 1000 }],
+    });
+    const app = mountWorkspace(initial, async (intent, curr) => {
+      if (intent.kind === "prompt") {
+        return {
+          ...curr,
+          revision: curr.revision + 1,
+          turnActive: true,
+          composer: undefined,
+          rows: [
+            ...curr.rows,
+            { id: "2", kind: "user", text: "旧草稿内容", seq: 2, timestamp: 2000 },
+          ],
+        };
+      }
+      if (intent.kind === "returnToDraft") {
+        return {
+          ...curr,
+          revision: curr.revision + 1,
+          pending: false,
+          returnableId: undefined,
+          composer: { projectId: "p-1", sessionId: "s-1", prompt: "退回的消息" },
+        };
+      }
+      return curr;
+    });
+    try {
+      await app.render();
+      expect(requireEditor().textContent).toBe("旧草稿内容");
+
+      await act(async () => {
+        findButton("发送")?.click();
+      });
+      expect(requireEditor().textContent).toBe("");
+
+      // Even if a subsequent view push carries a fresh composer object with stale text,
+      // the emptied composer must NOT auto-resurrect it.
+      app.emit({
+        ...initial,
+        revision: 5,
+        turnActive: true,
+        composer: { projectId: "p-1", sessionId: "s-1", prompt: "旧草稿内容" },
+        rows: [
+          ...initial.rows,
+          { id: "2", kind: "user", text: "旧草稿内容", seq: 2, timestamp: 2000 },
+        ],
+      });
+      expect(requireEditor().textContent).toBe("");
+
+      // Explicit returnToDraft still hydrates the composer as expected.
+      app.emit({
+        ...initial,
+        revision: 6,
+        pending: true,
+        turnActive: false,
+        returnableId: "pending-op-2",
+        rows: [
+          ...initial.rows,
+          { id: "pending", kind: "user", text: "退回的消息", timestamp: 3000 },
+        ],
+      });
+      const banner = document.querySelector('[data-pending-receipt="true"]');
+      const returnBtn = Array.from(banner?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "退回编辑",
+      );
+      act(() => {
+        returnBtn?.click();
+      });
+      const confirmBtn = Array.from(banner?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "确认退回编辑",
+      );
+      await act(async () => {
+        confirmBtn?.click();
+      });
+      expect(requireEditor().textContent).toBe("退回的消息");
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("ignores rapid double-Enter on Mind Session without clearing the optimistic send or duplicating requests", async () => {
+    const sendGate = Promise.withResolvers<View>();
+    const initial = makeBaseView();
+    const initialAssistant = initial.assistant;
+    if (!initialAssistant) throw Error("missing assistant fixture");
+    const app = mountWorkspace(initial, async (intent, curr) => {
+      if (intent.kind === "assistant" && intent.action.kind === "send") {
+        return sendGate.promise;
+      }
+      return curr;
+    });
+    try {
+      await app.render();
+      const mindNav = document.querySelector<HTMLButtonElement>("button.mind");
+      if (!mindNav) throw Error("missing mind nav button");
+      act(() => {
+        mindNav.click();
+      });
+
+      const input = requireEditor();
+      act(() => {
+        editDraft(input, "帮我看一下今天进度");
+      });
+      act(() => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+        );
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+        );
+      });
+
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const sendCalls = app.calls.filter(
+        (call) => call.kind === "assistant" && call.action.kind === "send",
+      );
+      expect(sendCalls).toHaveLength(1);
+      expect(requireEditor().textContent).toBe("");
+
+      await act(async () => {
+        sendGate.resolve({
+          ...initial,
+          revision: 2,
+          assistant: {
+            ...initialAssistant,
+            status: "running",
+            draft: { text: "", references: [], attachments: [] },
+            groups: [
+              {
+                role: "user",
+                messages: [
+                  {
+                    messageId: "m-1",
+                    sessionId: "mind-1",
+                    role: "user",
+                    text: "帮我看一下今天进度",
+                    status: "complete",
+                    createdAt: "2026-12-28T00:00:00.000Z",
+                    attachments: [],
+                    references: [],
+                  },
+                ],
+              },
+            ],
+          },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(requireEditor().textContent).toBe("");
+    } finally {
+      app.unmount();
+    }
+  });
 });

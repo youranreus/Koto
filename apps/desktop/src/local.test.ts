@@ -1760,3 +1760,162 @@ test("LocalDesktop projects Grok Build capabilities/authSource, converges draft 
   expect(blockedRes.error).toContain("当前设备或项目的权限上限低于自动执行，无法使用 Grok Build");
   desktop.close();
 });
+
+test("rejects stale draft writes targeting a session with an in-flight prompt", async () => {
+  const createdAt = "2026-12-28T00:00:00.000Z";
+  const promptGate = Promise.withResolvers<void>();
+  const activeSession = {
+    sessionId: "s-1",
+    machineId: "m",
+    projectId: "p",
+    harnessId: "codex" as const,
+    cwd: "/project",
+    title: "测试会话",
+    status: "idle" as const,
+    origin: "user" as const,
+    harnessLoaded: true,
+    sessionSeq: 1,
+    queuedTurnCount: 0,
+    pendingRuntimeRequestCount: 0,
+    model: "gpt-5",
+    runtimeMode: "approval-required" as const,
+    interactionMode: "default" as const,
+    createdAt,
+    updatedAt: createdAt,
+    lastActivityAt: createdAt,
+    capabilities: { ...caps, steerTurn: true },
+  };
+  const connection: LocalConnection = {
+    connected: true,
+    machineId: "m",
+    epochId: "e",
+    onClose: () => () => {},
+    close() {},
+    subscribe: async (_id, _seq, receive) => {
+      receive({
+        epochId: "e",
+        sessionSeq: 1,
+        session: activeSession,
+        queuedTurns: [],
+        pendingRuntimeRequests: [],
+        recentEvents: [],
+        generatedAt: createdAt,
+      });
+      return () => {};
+    },
+    request: async (method) => {
+      if (method === "project.list")
+        return {
+          epochId: "e",
+          machineSeq: 1,
+          projects: [
+            {
+              projectId: "p",
+              machineId: "m",
+              rootPath: "/project",
+              name: "Koto",
+              createdAt,
+              updatedAt: createdAt,
+            },
+          ],
+        };
+      if (method === "machine.config.get")
+        return {
+          epochId: "e",
+          machineSeq: 1,
+          config: {
+            machineId: "m",
+            name: "Mac",
+            localCeiling: "auto-dispatch",
+            maxRuntimeMode: "full-access",
+            mindMaxRuntimeMode: "full-access",
+            allowRemoteTerminal: false,
+            harnesses: [],
+          },
+        };
+      if (method === "session.list")
+        return { epochId: "e", machineSeq: 1, sessions: [activeSession] };
+      if (method === "session.snapshot")
+        return {
+          epochId: "e",
+          sessionSeq: 1,
+          session: activeSession,
+          recentEvents: [],
+          queuedTurns: [],
+          pendingRuntimeRequests: [],
+          generatedAt: createdAt,
+        };
+      if (method === "harness.catalog.get" || method === "harness.catalog.refresh")
+        return {
+          epochId: "e",
+          machineSeq: 1,
+          catalog: {
+            updatedAt: createdAt,
+            harnesses: [
+              {
+                harnessId: "codex",
+                displayName: "Codex",
+                enabled: true,
+                status: "ready",
+                capabilities: { ...caps, steerTurn: true },
+                models: [{ id: "gpt-5", name: "GPT-5", supportedThinkingLevels: [] }],
+              },
+            ],
+          },
+        };
+      if (method === "session.prompt") {
+        await promptGate.promise;
+        return {
+          epochId: "e",
+          sessionId: "s-1",
+          turn: {
+            turnId: "t-1",
+            sessionId: "s-1",
+            prompt: "纯文本消息",
+            status: "running",
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            createdAt,
+            updatedAt: createdAt,
+          },
+        };
+      }
+      if (method === "project.branches.list")
+        return { projectId: "p", isGitRepository: false, branches: [] };
+      if (method === "worktree.list") return { epochId: "e", machineSeq: 1, worktrees: [] };
+      throw Error(`unexpected:${method}`);
+    },
+  };
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  const desktop = new LocalDesktop(
+    client,
+    { connect: async () => connection, enable: () => "blocked", pick: async () => undefined },
+    () => {},
+  );
+  await desktop.run({ kind: "connect" });
+  await client.requestSessions();
+  await client.selectSession("s-1");
+  await vi.waitFor(() => expect(desktop.view().detail).toBe("ready"));
+
+  await desktop.run({ kind: "draft", projectId: "p", sessionId: "s-1", prompt: "纯文本消息" });
+  expect(desktop.view().composer?.prompt).toBe("纯文本消息");
+
+  const prompting = desktop.run({ kind: "prompt", sessionId: "s-1", prompt: "纯文本消息" });
+  await vi.waitFor(() => expect(desktop.view().pending).toBe(true));
+
+  const staleDraft = await desktop.run({
+    kind: "draft",
+    projectId: "p",
+    sessionId: "s-1",
+    prompt: "纯文本消息",
+  });
+  expect(staleDraft.error).toContain("操作进行中");
+  expect(desktop.view().composer).toBeUndefined();
+
+  promptGate.resolve();
+  const done = await prompting;
+  expect(done.error).toBeUndefined();
+  expect(done.composer).toBeUndefined();
+  desktop.close();
+  client.disconnect();
+});

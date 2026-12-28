@@ -307,6 +307,7 @@ export default function Desktop({
   const [mode, setMode] = useState(control ? "正在连接" : live ? "本机" : "模拟");
   const [devRuntime, setDevRuntime] = useState<DevRuntimeMeta | undefined>(undefined);
   const lock = useRef(false);
+  const draftPersistSeqRef = useRef(0);
   // Project creation can emit intermediate selections. Existing sessions
   // publish their own cached or loading view and never take the action lock.
   const navigation = useRef<{ latest?: View } | null>(null);
@@ -327,7 +328,7 @@ export default function Desktop({
     async (
       actions: readonly Intent[],
       reportErrors = true,
-    ): Promise<{ ok: boolean; last?: View | undefined }> => {
+    ): Promise<{ ok: boolean; last?: View | undefined; ignored?: boolean | undefined }> => {
       const route = actions[0];
       if (actions.length === 1 && route?.kind === "loadSessions") {
         const next = await bridge
@@ -367,8 +368,9 @@ export default function Desktop({
         if (!next || error) pushToast({ message: error ?? "无法粘贴，请重试。", tone: "danger" });
         return { ok: !!next && !error, last: next };
       }
-      if (lock.current) return { ok: false };
+      if (lock.current) return { ok: false, ignored: true };
       lock.current = true;
+      draftPersistSeqRef.current++;
       if (
         actions.some(
           ({ kind }) =>
@@ -433,16 +435,24 @@ export default function Desktop({
     [executeIntents],
   );
 
+  const isLocked = useCallback(() => lock.current, []);
+
   const saveDraftQuiet = useCallback(
     (intent: Extract<Intent, { kind: "draft" }>) => {
       if (!targetKey) return;
+      const seq = ++draftPersistSeqRef.current;
       void bridge
         .local({ ...intent, targetKey })
-        .then(receive)
+        .then((next) => {
+          if (draftPersistSeqRef.current === seq) receive(next);
+        })
         .catch(() => {});
     },
     [bridge, receive, targetKey],
   );
+  const invalidateDraftPersist = useCallback(() => {
+    draftPersistSeqRef.current++;
+  }, []);
 
   const refreshWorkspaceOptionsQuiet = useCallback(
     (targetProjectId: string) => {
@@ -779,7 +789,9 @@ export default function Desktop({
             runResult,
             runWithView,
             runQuiet,
+            isLocked,
             saveDraftQuiet,
+            invalidateDraftPersist,
             refreshWorkspaceOptionsQuiet,
             probe,
             runHarnessAuth: bridge.settings && targetKey ? runHarnessAuth : undefined,
@@ -1529,7 +1541,9 @@ function ConnectedWindow({
   runResult,
   runWithView,
   runQuiet,
+  isLocked,
   saveDraftQuiet,
+  invalidateDraftPersist,
   refreshWorkspaceOptionsQuiet,
   probe,
   runHarnessAuth,
@@ -1556,10 +1570,14 @@ function ConnectedWindow({
   view: View;
   receive: (next: View) => void;
   run: Run;
-  runResult: (...actions: Intent[]) => Promise<{ ok: boolean; last?: View | undefined }>;
+  runResult: (
+    ...actions: Intent[]
+  ) => Promise<{ ok: boolean; last?: View | undefined; ignored?: boolean | undefined }>;
   runWithView: (intent: Intent) => Promise<View | undefined>;
   runQuiet: (sessionId: string, intent: Intent) => Promise<boolean>;
+  isLocked: () => boolean;
   saveDraftQuiet: (intent: Extract<Intent, { kind: "draft" }>) => void;
+  invalidateDraftPersist: () => void;
   refreshWorkspaceOptionsQuiet: (projectId: string) => void;
   probe: () => Promise<boolean>;
   runHarnessAuth?:
@@ -1654,6 +1672,7 @@ function ConnectedWindow({
   };
 
   const [draft, update] = useState<Draft>(initialDraft);
+  const sendingRef = useRef(false);
   const [submission, setSubmission] = useState<{
     scope: string;
     lastUserId: string | undefined;
@@ -2028,6 +2047,7 @@ function ConnectedWindow({
   const [assistantExpanded, setAssistantExpanded] = useState(false);
   const [assistantComposerProblem, setAssistantComposerProblem] = useState("");
   const [assistantSubmission, setAssistantSubmission] = useState<OptimisticAssistantSubmission>();
+  const assistantSendingRef = useRef(false);
   const assistantSubmitting = Boolean(assistantSubmission);
 
   const assistantName = view.assistantName?.trim() || "助理";
@@ -2341,8 +2361,16 @@ function ConnectedWindow({
     setWorkspaceSelection(undefined);
   }
 
-  // Hydrate composer prompt if saved draft arrives asynchronously from LocalClient (e.g. after editFailed or reload)
+  const hydratedScopeRef = useRef<string>(
+    projectId ? JSON.stringify([view.targetKey, projectId, sessionId]) : "",
+  );
+  // Hydrate persisted draft once when a scope first gains a projectId after boot;
+  // explicit restore actions (editFailed / returnToDraft) hydrate via restoreComposerDraft.
   useEffect(() => {
+    if (!projectId) return;
+    const scopeKey = JSON.stringify([view.targetKey, projectId, sessionId]);
+    if (hydratedScopeRef.current === scopeKey) return;
+    hydratedScopeRef.current = scopeKey;
     if (dirtyDraftRef.current || view.pending || submitting) return;
     if (view.composer?.projectId === projectId && view.composer?.sessionId === sessionId) {
       const savedPrompt = view.composer.prompt;
@@ -2350,7 +2378,39 @@ function ConnectedWindow({
         prev.prompt === "" && savedPrompt ? { ...prev, prompt: savedPrompt } : prev,
       );
     }
-  }, [view.composer, view.pending, projectId, sessionId, submitting]);
+  }, [view.targetKey, view.composer, view.pending, projectId, sessionId, submitting]);
+
+  const restoreComposerDraft = useCallback(
+    async (intent: Extract<Intent, { kind: "editFailed" | "returnToDraft" }>) => {
+      const { ok, last } = await runResult(intent);
+      if (
+        ok &&
+        last?.composer &&
+        last.composer.projectId === projectId &&
+        last.composer.sessionId === sessionId
+      ) {
+        const saved = last.composer;
+        if (draftTimerRef.current !== undefined) {
+          clearTimeout(draftTimerRef.current);
+          draftTimerRef.current = undefined;
+        }
+        dirtyDraftRef.current = null;
+        update((prev) => ({
+          ...prev,
+          prompt: saved.prompt,
+          pastedTexts: saved.pastedTexts?.length ? [...saved.pastedTexts] : undefined,
+        }));
+        setSelection({
+          selectionStart: saved.prompt.length,
+          selectionEnd: saved.prompt.length,
+          expanded: false,
+        });
+        requestAnimationFrame(focusComposerEnd);
+      }
+      return ok;
+    },
+    [projectId, runResult, sessionId],
+  );
 
   const catalogReady = view.harnesses.some((h) => h.id === activeHarnessId && h.enabled !== false);
   const skillWorktree =
@@ -2596,6 +2656,7 @@ function ConnectedWindow({
   };
 
   async function send() {
+    if (sendingRef.current || isLocked()) return;
     if (view.turnActive && !canSteer) {
       pushToast({ message: "暂时无法补充消息，请等本次回复结束后再发送。" });
       return;
@@ -2622,64 +2683,71 @@ function ConnectedWindow({
       !hasDraftPayload
     )
       return;
-    if (draftTimerRef.current !== undefined) {
-      clearTimeout(draftTimerRef.current);
-      draftTimerRef.current = undefined;
-    }
-    dirtyDraftRef.current = null;
-    let outboundPrompt = expandSelections(stripInternalComposerTokens(prompt));
-    // Bind only the exact chip produced by a Finder import. Keep the path
-    // as a Markdown title so the agent still sees the original workspace link.
-    for (const file of files) {
-      const token = file.inlineToken;
-      if (!token || !outboundPrompt.includes(token)) continue;
-      const path = token.slice(token.indexOf("](") + 2, -1);
-      const encoded = encodeURI(path).replaceAll(")", "%29");
-      const link = formatInlineAttachmentToken(file.id, file.filename).slice(0, -1);
-      outboundPrompt = outboundPrompt.replace(token, () => `${link} "path:${encoded}")`);
-    }
-    const first = { projectId, harnessId: tool.id, model: model.id, prompt: outboundPrompt };
-    const worktreePatch = workspaceChoiceToPatch(workspaceChoice);
-    const cleared = { ...draft, prompt: "", pastedTexts: undefined };
-    update(cleared);
-    setSelection({ selectionStart: 0, selectionEnd: 0, expanded: false });
-    const isSteerSend = Boolean(sessionId && view.turnActive);
-    setSubmission({
-      scope: composerKey,
-      lastUserId: latestUserRowId,
-      steered: isSteerSend,
-      row: {
-        id: "pending",
-        kind: "user",
-        text: outboundPrompt,
-        timestamp: Date.now(),
-        attachments: uploadItems.map(({ id, filename }) => ({ id, filename })),
-      },
-    });
-    const { ok, last } = sessionId
-      ? await runResult({
-          kind: "prompt",
-          sessionId,
-          prompt: outboundPrompt,
-          ...selectedFollowup,
-          ...(view.turnActive ? { deliveryMode: "steer" as const } : {}),
-        })
-      : await runResult(
-          {
-            kind: "draft",
-            ...first,
-            runtimeMode: resolvedDraftRuntimeMode,
-            ...worktreePatch,
-            ...(pastedTexts.length ? { pastedTexts } : {}),
-            ...(fastMode ? { fastMode: true } : {}),
-            ...(draft.thinkingLevel ? { thinkingLevel: draft.thinkingLevel } : {}),
-          },
-          { kind: "send", ...first, ...selected },
-        );
-    setSubmission(undefined);
-    // Never auto-refill composer when the failed/pending message is retained in the timeline.
-    if (!ok && !last?.failed && !last?.pending) {
-      update((curr) => (curr === cleared ? draft : curr));
+    sendingRef.current = true;
+    try {
+      if (draftTimerRef.current !== undefined) {
+        clearTimeout(draftTimerRef.current);
+        draftTimerRef.current = undefined;
+      }
+      dirtyDraftRef.current = null;
+      invalidateDraftPersist();
+      let outboundPrompt = expandSelections(stripInternalComposerTokens(prompt));
+      // Bind only the exact chip produced by a Finder import. Keep the path
+      // as a Markdown title so the agent still sees the original workspace link.
+      for (const file of files) {
+        const token = file.inlineToken;
+        if (!token || !outboundPrompt.includes(token)) continue;
+        const path = token.slice(token.indexOf("](") + 2, -1);
+        const encoded = encodeURI(path).replaceAll(")", "%29");
+        const link = formatInlineAttachmentToken(file.id, file.filename).slice(0, -1);
+        outboundPrompt = outboundPrompt.replace(token, () => `${link} "path:${encoded}")`);
+      }
+      const first = { projectId, harnessId: tool.id, model: model.id, prompt: outboundPrompt };
+      const worktreePatch = workspaceChoiceToPatch(workspaceChoice);
+      const cleared = { ...draft, prompt: "", pastedTexts: undefined };
+      update(cleared);
+      setSelection({ selectionStart: 0, selectionEnd: 0, expanded: false });
+      const isSteerSend = Boolean(sessionId && view.turnActive);
+      setSubmission({
+        scope: composerKey,
+        lastUserId: latestUserRowId,
+        steered: isSteerSend,
+        row: {
+          id: "pending",
+          kind: "user",
+          text: outboundPrompt,
+          timestamp: Date.now(),
+          attachments: uploadItems.map(({ id, filename }) => ({ id, filename })),
+        },
+      });
+      const { ok, last, ignored } = sessionId
+        ? await runResult({
+            kind: "prompt",
+            sessionId,
+            prompt: outboundPrompt,
+            ...selectedFollowup,
+            ...(view.turnActive ? { deliveryMode: "steer" as const } : {}),
+          })
+        : await runResult(
+            {
+              kind: "draft",
+              ...first,
+              runtimeMode: resolvedDraftRuntimeMode,
+              ...worktreePatch,
+              ...(pastedTexts.length ? { pastedTexts } : {}),
+              ...(fastMode ? { fastMode: true } : {}),
+              ...(draft.thinkingLevel ? { thinkingLevel: draft.thinkingLevel } : {}),
+            },
+            { kind: "send", ...first, ...selected },
+          );
+      setSubmission(undefined);
+      // Never auto-refill composer when a duplicate trigger was ignored or when
+      // the failed/pending message is retained in the timeline.
+      if (!ok && !ignored && !last?.failed && !last?.pending) {
+        update((curr) => (curr === cleared ? draft : curr));
+      }
+    } finally {
+      sendingRef.current = false;
     }
   }
 
@@ -3266,7 +3334,14 @@ function ConnectedWindow({
   const requests = (
     <>
       {showPendingReceiptBanner && (
-        <PendingReceiptBanner view={view} projectId={projectId} busy={busy} run={run} />
+        <PendingReceiptBanner
+          view={view}
+          projectId={projectId}
+          busy={busy}
+          run={(intent) =>
+            intent.kind === "returnToDraft" ? restoreComposerDraft(intent) : run(intent)
+          }
+        />
       )}
       {view.failed && !view.pending && view.failed.unconfirmed && (
         <Failure
@@ -3275,7 +3350,9 @@ function ConnectedWindow({
           failed={view.failed}
           projectId={projectId}
           onComposerAction={run}
-          onSessionAction={run}
+          onSessionAction={(intent) =>
+            intent.kind === "editFailed" ? restoreComposerDraft(intent) : run(intent)
+          }
         />
       )}
       {pendingRequest?.kind !== "elicitation" && pendingCard}
@@ -3527,7 +3604,8 @@ function ConnectedWindow({
   );
 
   const handleAssistantSend = useCallback(() => {
-    if (!assistantSendable || !view.assistant) return;
+    if (assistantSendingRef.current || !assistantSendable || !view.assistant) return;
+    assistantSendingRef.current = true;
     setAssistantComposerProblem("");
     const textToSend = assistantDraftText;
     const attachmentIds = assistantAttachments.map((file) => file.id);
@@ -3575,7 +3653,10 @@ function ConnectedWindow({
         setAssistantEdit(undefined);
         setAssistantExpanded(false);
       }
-    })().finally(() => setAssistantSubmission(undefined));
+    })().finally(() => {
+      assistantSendingRef.current = false;
+      setAssistantSubmission(undefined);
+    });
   }, [
     assistantSendable,
     view.assistant,
@@ -3928,7 +4009,7 @@ function ConnectedWindow({
             void run({ ...target, kind: "retryFailed", failedId });
           },
           onEditFailed: (failedId) => {
-            void run({
+            void restoreComposerDraft({
               kind: "editFailed",
               projectId,
               ...(sessionId ? { sessionId } : {}),

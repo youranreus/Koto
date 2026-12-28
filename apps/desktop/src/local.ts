@@ -1530,7 +1530,11 @@ export class LocalDesktop {
     let previous = this.busy;
     if (
       previous &&
-      ((intent.kind !== "select" && intent.kind !== "draft") || !this.client.snapshot().pending)
+      ((intent.kind !== "select" && intent.kind !== "draft") ||
+        !this.client.snapshot().pending ||
+        (previous.kind === "prompt" &&
+          intent.kind === "draft" &&
+          intent.sessionId === previous.sessionId))
     )
       return { ...this.view(), error: "操作进行中，请稍后重试" };
     const answering =
