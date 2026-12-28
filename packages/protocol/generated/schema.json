@@ -11437,6 +11437,66 @@
       ],
       "type": "string"
     },
+    "SessionEventsPageParams": {
+      "$id": "#/$defs/SessionEventsPageParams",
+      "additionalProperties": false,
+      "properties": {
+        "beforeSeq": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "limit": {
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "beforeSeq"
+      ],
+      "type": "object"
+    },
+    "SessionEventsPageResult": {
+      "$id": "#/$defs/SessionEventsPageResult",
+      "additionalProperties": false,
+      "properties": {
+        "epochId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "events": {
+          "items": {
+            "$ref": "#/$defs/EventFrame"
+          },
+          "type": "array"
+        },
+        "hasMore": {
+          "type": "boolean"
+        },
+        "oldestSeq": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "epochId",
+        "events",
+        "hasMore"
+      ],
+      "type": "object"
+    },
     "SessionGetParams": {
       "$id": "#/$defs/SessionGetParams",
       "additionalProperties": false,

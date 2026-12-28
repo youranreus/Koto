@@ -110,7 +110,19 @@ export { orderedSessionFrames } from "./session.ts";
 
 import { draftOrder, SessionFeed } from "./session.ts";
 import { SessionStrategies } from "./strategy.ts";
+import type { TranscriptPageResult } from "./transcript-paging.ts";
 import type { LocalConnection } from "./types.ts";
+
+const PERSISTED_HISTORY_MAX_EVENTS = 500;
+
+export type OfflineHistoryReader = (input: {
+  readonly sessionId: string;
+  readonly machineId: string;
+  readonly epochId?: string | undefined;
+  readonly beforeSeq?: number | undefined;
+  readonly expectedSessionSeq?: number | undefined;
+  readonly limit?: number | undefined;
+}) => Promise<TranscriptPageResult | undefined>;
 
 export { preflightLocalStop, requestLocalStop } from "./local-stop.ts";
 export { connectLoopback } from "./loopback.ts";
@@ -165,6 +177,7 @@ export interface LocalClientOptions {
   storage: LocalStorage;
   now?: () => number;
   newId?: () => string;
+  offlineHistory?: OfflineHistoryReader | undefined;
 }
 function restoreNextFailure(record: LocalRecord) {
   if (record.session || record.pending || record.failed || !record.otherFailures) return record;
@@ -247,6 +260,7 @@ export class LocalClient {
     if (!view) {
       const client = new LocalClient({
         storage: storage ?? { load: () => undefined, save: () => {} },
+        offlineHistory: this.offlineHistory,
       });
       client.sideOrigin = origin;
       view = { client, refs: 0, ready: this.attachSide(client) };
@@ -274,12 +288,25 @@ export class LocalClient {
 
   private readonly storage: LocalStorage;
   private readonly now: () => number;
+  private readonly offlineHistory: OfflineHistoryReader | undefined;
   private readonly listeners = new Set<(snapshot: LocalSnapshot) => void>();
   private detail: "idle" | "loading" | "ready" | "failed" = "idle";
+  private historyLoading = false;
+  private historyError: string | undefined;
+  private historyExhausted = false;
+  private historyIncomplete = false;
+  private historyRequestId = 0;
   private feed: SessionFeed | undefined;
   private readonly recent = new Map<
     string,
-    { feed: SessionFeed; history: History | undefined; generation: number; close: () => void }
+    {
+      feed: SessionFeed;
+      history: History | undefined;
+      historyExhausted: boolean;
+      historyIncomplete: boolean;
+      generation: number;
+      close: () => void;
+    }
   >();
   private retainRecent() {
     const feed = this.feed,
@@ -294,7 +321,14 @@ export class LocalClient {
     };
     const timer = setTimeout(close, 5 * 60_000);
     timer.unref?.();
-    this.recent.set(id, { feed, history: this.savedHistory, generation: this.generation, close });
+    this.recent.set(id, {
+      feed,
+      history: this.savedHistory,
+      historyExhausted: this.historyExhausted,
+      historyIncomplete: this.historyIncomplete,
+      generation: this.generation,
+      close,
+    });
     this.unsubscribe = undefined;
     if (this.recent.size > 2) this.recent.values().next().value?.close();
   }
@@ -338,6 +372,7 @@ export class LocalClient {
     }, options.storage.terminals);
     this.now = options.now ?? Date.now;
     this.newId = options.newId ?? randomUUID;
+    this.offlineHistory = options.offlineHistory;
     const record = this.storage.load();
     this.record =
       record === undefined ? undefined : restoreNextFailure(localRecordSchema.parse(record));
@@ -388,16 +423,21 @@ export class LocalClient {
     )
       return;
     const { session, events } = feed;
+    const bounded =
+      events.length > PERSISTED_HISTORY_MAX_EVENTS
+        ? events.slice(-PERSISTED_HISTORY_MAX_EVENTS)
+        : events;
     if (
       this.savedHistory?.session.sessionId === session.sessionId &&
       this.savedHistory.session.sessionSeq === session.sessionSeq &&
-      this.savedHistory.events.length === events.length
+      this.savedHistory.events.length === bounded.length &&
+      this.savedHistory.events[0]?.seq === bounded[0]?.seq
     )
       return;
     const history = {
       epochId: this.record.epochId,
       session: { ...session },
-      events: events.map(transcriptEvent),
+      events: bounded.map(transcriptEvent),
       plan: feed.plan,
     };
     try {
@@ -547,7 +587,16 @@ export class LocalClient {
       runtimeRequests: [...(this.feed?.runtime.values() ?? [])],
       events,
       plan: this.feed ? this.feed.plan : this.savedHistory?.plan,
-      historyTruncated: events.length < (session?.sessionSeq ?? 0),
+      oldestSeq: events[0]?.seq,
+      historyTruncated:
+        !this.historyExhausted &&
+        (session?.sessionSeq ?? 0) > 0 &&
+        (events[0]?.seq !== undefined
+          ? events[0].seq > 1
+          : events.length < (session?.sessionSeq ?? 0)),
+      historyLoading: this.historyLoading,
+      historyError: this.historyError,
+      historyIncomplete: this.historyIncomplete,
       order: this.feed?.order ?? [],
       draft: this.feed?.draft,
       detail: this.detail,
@@ -726,6 +775,9 @@ export class LocalClient {
     this.ready = false;
     this.syncedDirectory = false;
     this.checkedPending = undefined;
+    this.historyRequestId++;
+    this.historyLoading = false;
+    this.historyError = undefined;
     this.endSubscription();
     this.stopUpdates?.();
     this.stopUpdates = undefined;
@@ -1312,10 +1364,20 @@ export class LocalClient {
       ) {
         this.feed = recent.feed;
         this.savedHistory = recent.history;
+        this.historyExhausted = recent.historyExhausted;
+        this.historyIncomplete = recent.historyIncomplete;
       }
     }
     if (!this.feed) this.restoreHistory();
     this.publish();
+    if (
+      !this.connected &&
+      this.offlineHistory &&
+      this.record?.session &&
+      !this.savedHistory?.events.length
+    ) {
+      void this.loadOlderHistory().catch(() => {});
+    }
     if (
       !target &&
       this.connected &&
@@ -2398,6 +2460,11 @@ export class LocalClient {
   }
   private clearFeed() {
     this.selection++;
+    this.historyRequestId++;
+    this.historyLoading = false;
+    this.historyError = undefined;
+    this.historyExhausted = false;
+    this.historyIncomplete = false;
     this.endSubscription();
     this.feed = undefined;
     this.savedHistory = undefined;
@@ -2507,6 +2574,171 @@ export class LocalClient {
       if (outcome === "missing") return;
     }
     await this.subscribeSession(fullHistory, fullHistory);
+  }
+  ensureOfflineHistory() {
+    if (
+      this.connected ||
+      !this.offlineHistory ||
+      this.historyLoading ||
+      this.historyExhausted ||
+      this.historyError ||
+      !this.record?.session ||
+      this.savedHistory?.events.length
+    )
+      return;
+    void this.loadOlderHistory().catch(() => {});
+  }
+  async loadOlderHistory(limit?: number): Promise<boolean> {
+    if (this.historyLoading) return false;
+    if (this.connected && this.connection && this.feed) {
+      const connection = this.connection;
+      const feed = this.feed;
+      const session = feed.session;
+      const sessionId = session.sessionId;
+      const beforeSeq = feed.events[0]?.seq;
+      if (beforeSeq === undefined || beforeSeq <= 1 || this.historyExhausted) {
+        this.historyExhausted = true;
+        this.historyError = undefined;
+        this.publish();
+        return false;
+      }
+      if (!connection.loadOlderEvents) {
+        await this.refreshSession(true);
+        return true;
+      }
+      const requestId = ++this.historyRequestId;
+      const generation = this.generation;
+      const epochId = connection.epochId;
+      this.historyLoading = true;
+      this.historyError = undefined;
+      this.publish();
+      try {
+        const page = await connection.loadOlderEvents(sessionId, beforeSeq, limit ?? 500);
+        if (
+          this.historyRequestId !== requestId ||
+          this.generation !== generation ||
+          this.connection !== connection ||
+          !connection.connected ||
+          this.feed !== feed
+        )
+          return false;
+        // Cursor match guard: discard if a resync snapshot replaced the feed boundary in flight.
+        if (feed.events[0]?.seq !== beforeSeq || page.epochId !== epochId) return false;
+        const channel = `session:${sessionId}`;
+        const valid: History["events"] = [];
+        let lastSeq = 0;
+        for (const frame of page.events) {
+          if (
+            frame.channel !== channel ||
+            frame.epochId !== epochId ||
+            frame.seq >= beforeSeq ||
+            frame.seq <= lastSeq
+          )
+            continue;
+          lastSeq = frame.seq;
+          valid.push(frame);
+        }
+        const hasGap =
+          Boolean(page.incomplete) ||
+          (valid.length > 0 && valid[valid.length - 1]!.seq !== beforeSeq - 1);
+        if (hasGap) this.historyIncomplete = true;
+        if (valid.length > 0) feed.events.unshift(...valid);
+        this.historyExhausted =
+          !page.hasMore || (feed.events[0]?.seq ?? 1) <= 1 || valid.length === 0;
+        this.historyLoading = false;
+        this.historyError = undefined;
+        this.publish();
+        return valid.length > 0;
+      } catch {
+        if (
+          this.historyRequestId === requestId &&
+          this.generation === generation &&
+          this.feed === feed
+        ) {
+          this.historyLoading = false;
+          this.historyError = "加载更早记录失败";
+          this.publish();
+        }
+        return false;
+      }
+    }
+    if (!this.connected && this.offlineHistory) {
+      const session = this.savedHistory?.session ?? this.record?.session;
+      if (!session) return false;
+      const existing = this.savedHistory?.events ?? [];
+      const beforeSeq = existing[0]?.seq;
+      if (beforeSeq !== undefined && (beforeSeq <= 1 || this.historyExhausted)) {
+        this.historyExhausted = true;
+        this.historyError = undefined;
+        this.publish();
+        return false;
+      }
+      const requestId = ++this.historyRequestId;
+      const selection = this.selection;
+      const expectedEpochId =
+        this.savedHistory?.epochId ??
+        (this.record?.epochId && this.record.epochId !== "retired"
+          ? this.record.epochId
+          : undefined);
+      this.historyLoading = true;
+      this.historyError = undefined;
+      this.publish();
+      try {
+        const result = await this.offlineHistory({
+          sessionId: session.sessionId,
+          machineId: session.machineId,
+          epochId: expectedEpochId,
+          beforeSeq,
+          expectedSessionSeq: session.sessionSeq,
+          limit: Math.min(limit ?? 200, 200),
+        });
+        if (this.historyRequestId !== requestId || this.selection !== selection || this.connected)
+          return false;
+        if (!result) {
+          this.historyLoading = false;
+          this.publish();
+          return false;
+        }
+        if (this.savedHistory?.events[0]?.seq !== beforeSeq) return false;
+        if (result.incomplete) this.historyIncomplete = true;
+        if (beforeSeq === undefined) {
+          this.savedHistory = {
+            epochId: result.epochId || this.record?.epochId || "offline",
+            session: { ...session },
+            events: result.events.map(transcriptEvent),
+            plan: this.savedHistory?.plan,
+          };
+        } else {
+          const valid = result.events.filter((frame) => frame.seq < beforeSeq).map(transcriptEvent);
+          if (this.savedHistory && valid.length > 0) {
+            this.savedHistory = {
+              ...this.savedHistory,
+              events: [...valid, ...this.savedHistory.events],
+            };
+          }
+        }
+        this.historyExhausted =
+          !result.hasMore ||
+          (this.savedHistory?.events[0]?.seq ?? 1) <= 1 ||
+          result.events.length === 0;
+        this.historyLoading = false;
+        this.historyError = undefined;
+        this.publish();
+        return result.events.length > 0;
+      } catch {
+        if (
+          this.historyRequestId === requestId &&
+          this.selection === selection &&
+          !this.connected
+        ) {
+          this.historyLoading = false;
+          this.historyError = "加载更早记录失败";
+          this.publish();
+        }
+        return false;
+      }
+    }
+    return false;
   }
   private async subscribeSession(forceSnapshot: boolean, requestHistory = false) {
     const connection = this.online();
@@ -2653,6 +2885,11 @@ export class LocalClient {
           } else {
             this.feed = next;
           }
+          this.historyRequestId++;
+          this.historyLoading = false;
+          this.historyError = undefined;
+          this.historyIncomplete = false;
+          this.historyExhausted = false;
           this.syncListedSession(this.feed?.session);
           if (this.detail === "ready") this.publish();
         },
@@ -2684,8 +2921,10 @@ export {
 } from "@koto/protocol";
 export * from "./dispatch-client.ts";
 export { DualClient } from "./dual.ts";
+export * from "./history-auto-load.ts";
 export * from "./hub.ts";
 export type { HubServices, LocalPresenceUpdate } from "./hub-services.ts";
 export * from "./mind.ts";
 export { FileLocalStorage, PrivateJsonFile } from "./storage.ts";
 export * from "./tasks.ts";
+export * from "./transcript-paging.ts";

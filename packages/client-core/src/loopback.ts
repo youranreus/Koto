@@ -4,6 +4,7 @@ import {
   jsonObjectSchema,
   machineStatusResultSchema,
   PROTOCOL_VERSION,
+  sessionEventsPageResultSchema,
   sessionResyncRequiredPayloadSchema,
   sessionSubscribeAckResultSchema,
 } from "@koto/protocol";
@@ -117,6 +118,20 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
               ? { timeoutMs: 30000 }
               : {}),
         });
+      },
+      async loadOlderEvents(sessionId, beforeSeq, limit = 500) {
+        if (!connected()) throw invalidTarget();
+        const result = sessionEventsPageResultSchema.parse(
+          await mux.request("session.events.page", { sessionId, beforeSeq, limit }),
+        );
+        if (!connected() || result.sessionId !== sessionId || result.epochId !== epochId) {
+          throw invalidTarget();
+        }
+        return {
+          epochId: result.epochId,
+          events: result.events,
+          hasMore: result.hasMore,
+        };
       },
       subscribe: subscriptions(
         mux,

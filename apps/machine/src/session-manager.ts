@@ -27,6 +27,8 @@ import {
   type SessionCreationGetResult,
   type SessionDeleteParams,
   type SessionDeleteResult,
+  type SessionEventsPageParams,
+  type SessionEventsPageResult,
   type SessionEventType,
   type SessionHandoffParams,
   type SessionHandoffPreviewParams,
@@ -55,6 +57,7 @@ import {
   sessionCreateResultSchema,
   sessionDeleteResultSchema,
   sessionDiffUpdatedPayloadSchema,
+  sessionEventsPageResultSchema,
   sessionHandoffPreviewResultSchema,
   sessionHandoffResultSchema,
   sessionPlanUpdatedPayloadSchema,
@@ -99,6 +102,11 @@ import {
 import { LocalMcpService } from "./mcp/service.ts";
 import { answerText } from "./questions.ts";
 import { captureReplyImages } from "./reply-images.ts";
+import {
+  OLDER_HISTORY_PAGE_POLICY,
+  SNAPSHOT_HISTORY_PAGE_POLICY,
+  selectBoundedSessionEventsPage,
+} from "./session-history-paging.ts";
 import {
   firstQuestionTitle,
   formatDefaultSessionTitle,
@@ -3321,7 +3329,7 @@ export class SessionManager {
     return this.activeDrafts.has(sessionId);
   }
 
-  getSessionSnapshot(sessionId: string, recentEventLimit = 200): SessionSnapshot {
+  getSessionSnapshot(sessionId: string, recentEventLimit?: number): SessionSnapshot {
     const session = this.store.getSession(sessionId);
     if (session === undefined) {
       throw new KotoTransportError(
@@ -3336,7 +3344,13 @@ export class SessionManager {
       sessionId,
       status: "pending",
     });
-    const recentEvents = this.store.getRecentSessionEvents(sessionId, recentEventLimit);
+    const recentEvents =
+      recentEventLimit !== undefined
+        ? this.store.getRecentSessionEvents(sessionId, recentEventLimit)
+        : selectBoundedSessionEventsPage(
+            this.store.getSessionEventsDesc(sessionId, SNAPSHOT_HISTORY_PAGE_POLICY.maxEvents + 1),
+            SNAPSHOT_HISTORY_PAGE_POLICY,
+          ).events;
     const plan = this.store.getSessionPlan(sessionId);
     const draftSnapshot = this.getTurnDraftSnapshot(sessionId);
 
@@ -3351,6 +3365,35 @@ export class SessionManager {
       ...(plan ? { plan } : {}),
       ...(draftSnapshot !== undefined ? { draftSnapshot } : {}),
       generatedAt: new Date().toISOString(),
+    });
+  }
+
+  getSessionEventsPage(params: SessionEventsPageParams): SessionEventsPageResult {
+    const session = this.store.getSession(params.sessionId);
+    if (session === undefined) {
+      throw new KotoTransportError(
+        createKotoError("not_found", `Coding Session "${params.sessionId}" not found`, false, {
+          sessionId: params.sessionId,
+        }),
+      );
+    }
+    const maxEvents = Math.min(
+      params.limit ?? OLDER_HISTORY_PAGE_POLICY.maxEvents,
+      OLDER_HISTORY_PAGE_POLICY.maxEvents,
+    );
+    const policy = { ...OLDER_HISTORY_PAGE_POLICY, maxEvents };
+    const descRows = this.store.getSessionEventsDesc(
+      params.sessionId,
+      maxEvents + 1,
+      params.beforeSeq,
+    );
+    const page = selectBoundedSessionEventsPage(descRows, policy);
+    return sessionEventsPageResultSchema.parse({
+      sessionId: session.sessionId,
+      epochId: this.store.getEpochId(),
+      events: page.events,
+      hasMore: page.hasMore,
+      ...(page.oldestSeq !== undefined ? { oldestSeq: page.oldestSeq } : {}),
     });
   }
 

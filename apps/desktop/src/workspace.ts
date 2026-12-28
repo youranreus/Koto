@@ -3,6 +3,7 @@ import { join } from "node:path";
 import {
   DualClient,
   FileLocalStorage,
+  fetchHubTranscriptPage,
   type HubClient,
   type HubCredentials,
   LocalClient,
@@ -167,6 +168,14 @@ export class DesktopWorkspace {
           .digest("hex");
         return new LocalClient({
           storage: new FileLocalStorage(join(this.root, `remote-${cache}`)),
+          offlineHistory: async (input) => {
+            const services = this.dual?.services();
+            if (!services?.connected) return undefined;
+            return fetchHubTranscriptPage(
+              (method, params) => services.request(method, params),
+              input,
+            );
+          },
         });
       },
     });
@@ -554,7 +563,13 @@ export class DesktopWorkspace {
         const first = dual.snapshot().machines[0];
         if (first) this.select(first.machineId);
       }
-      if (this.machine) await this.openRemote(this.machine);
+      if (this.machine) {
+        try {
+          await this.openRemote(this.machine);
+        } catch {
+          this.dual.select(this.machine).ensureOfflineHistory();
+        }
+      }
       this.hubDelay = 1000;
     };
     this.linking = task()
@@ -1247,6 +1262,7 @@ export class DesktopWorkspace {
           "discardFailed",
           "editFailed",
           "refresh",
+          "loadOlderHistory",
           "returnToDraft",
         ].includes(action.kind)
       )

@@ -3030,6 +3030,46 @@ export class MachineStore {
     );
   }
 
+  getSessionEventsDesc(sessionId: string, limit: number, beforeSeq?: number): EventFrame[] {
+    this.assertOpen();
+    const channel = sessionChannel(sessionId);
+    const rows = (beforeSeq !== undefined
+      ? this.db
+          .prepare(
+            `SELECT seq, epoch_id, event, payload_json, client_action_id, timestamp
+               FROM session_events
+               WHERE session_id = ? AND epoch_id = ? AND seq < ?
+               ORDER BY seq DESC
+               LIMIT ?`,
+          )
+          .all(sessionId, this.epochId, beforeSeq, limit)
+      : this.db
+          .prepare(
+            `SELECT seq, epoch_id, event, payload_json, client_action_id, timestamp
+               FROM session_events
+               WHERE session_id = ? AND epoch_id = ?
+               ORDER BY seq DESC
+               LIMIT ?`,
+          )
+          .all(sessionId, this.epochId, limit)) as unknown as EventRow[];
+
+    return rows.map((row) =>
+      eventFrameSchema.parse({
+        type: "event",
+        channel,
+        event: row.event,
+        seq: row.seq,
+        epochId: row.epoch_id,
+        timestamp: row.timestamp,
+        payload: this.hydrateSessionEventPayload(
+          row.event,
+          JSON.parse(row.payload_json) as JsonObject,
+        ),
+        ...(row.client_action_id !== null ? { clientActionId: row.client_action_id } : {}),
+      }),
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Runtime Requests & Atomic CAS Approval
   // ---------------------------------------------------------------------------

@@ -11069,6 +11069,44 @@ public struct KotoSessionDiffUpdatedPayload: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoSessionEventsPageParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let beforeSeq: Int
+    public let limit: Int?
+
+    public init(
+        sessionId: String,
+        beforeSeq: Int,
+        limit: Int? = nil
+    ) {
+        self.sessionId = sessionId
+        self.beforeSeq = beforeSeq
+        self.limit = limit
+    }
+}
+
+public struct KotoSessionEventsPageResult: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let epochId: String
+    public let events: [KotoEventFrame]
+    public let hasMore: Bool
+    public let oldestSeq: Int?
+
+    public init(
+        sessionId: String,
+        epochId: String,
+        events: [KotoEventFrame],
+        hasMore: Bool,
+        oldestSeq: Int? = nil
+    ) {
+        self.sessionId = sessionId
+        self.epochId = epochId
+        self.events = events
+        self.hasMore = hasMore
+        self.oldestSeq = oldestSeq
+    }
+}
+
 public struct KotoSessionGetParams: Codable, Sendable, Equatable {
     public let sessionId: String
 

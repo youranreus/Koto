@@ -117,6 +117,44 @@
   margin-bottom: 12px;
 }
 
+.historyDivider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--koto-text-tertiary);
+}
+
+.historyDivider::before,
+.historyDivider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--koto-border-tertiary);
+}
+
+.historyDividerText {
+  white-space: nowrap;
+}
+
+.historyDividerAction {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 120ms ease-out;
+}
+
+.historyDividerAction:hover {
+  color: var(--koto-text-primary);
+}
+
 .harnessSettingsRoot {
   display: flex;
   flex-direction: column;

@@ -31,6 +31,7 @@ export {
 const nonEmptyString = z.string().min(1);
 const isoTimestamp = z.iso.datetime();
 const nonNegativeInt = z.number().int().nonnegative();
+const positiveInt = z.number().int().positive();
 
 export const SESSION_ORIGINS = ["user", "mind", "handoff"] as const;
 export const sessionOriginSchema = z.enum(SESSION_ORIGINS);
@@ -776,6 +777,22 @@ export const sessionSnapshotParamsSchema = z.object({
   sessionId: nonEmptyString,
 });
 export type SessionSnapshotParams = z.infer<typeof sessionSnapshotParamsSchema>;
+
+export const sessionEventsPageParamsSchema = z.object({
+  sessionId: nonEmptyString,
+  beforeSeq: positiveInt,
+  limit: z.number().int().min(1).max(500).optional(),
+});
+export type SessionEventsPageParams = z.infer<typeof sessionEventsPageParamsSchema>;
+
+export const sessionEventsPageResultSchema = z.object({
+  sessionId: nonEmptyString,
+  epochId: nonEmptyString,
+  events: z.array(eventFrameSchema),
+  hasMore: z.boolean(),
+  oldestSeq: positiveInt.optional(),
+});
+export type SessionEventsPageResult = z.infer<typeof sessionEventsPageResultSchema>;
 
 export const sessionRuntimeRequestRespondParamsSchema = z.object({
   sessionId: nonEmptyString,

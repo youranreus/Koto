@@ -14,6 +14,7 @@ import { HoistedRequests } from "./approval-card.tsx";
 import { ChildCards, ChildProvider } from "./children.tsx";
 import { useQuestionDrafts } from "./question-card.tsx";
 import { expandSelections, quoteToken, SelectionTools } from "./selection.tsx";
+import { HistoryTopDivider, useHistoryAutoLoad } from "./use-history-auto-load.tsx";
 import { useSkillCatalog } from "./use-skill-catalog.ts";
 
 type HistoryItem = NonNullable<NonNullable<View["directory"]>["sides"]>[number];
@@ -517,6 +518,31 @@ function SideBody({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+  const loadOlderSideHistory = useCallback(() => {
+    if (!targetKey) return;
+    void bridge.local({ kind: "loadOlderHistory", targetKey }).catch(() => {});
+  }, [bridge, targetKey]);
+  const sideHistoryControls =
+    sessionId && targetKey
+      ? {
+          hasMore: Boolean(view.historyTruncated),
+          loading: Boolean(view.historyLoading),
+          error: view.historyError,
+          incomplete: Boolean(view.historyIncomplete),
+          oldestSeq: view.oldestSeq,
+          onLoadOlder: loadOlderSideHistory,
+        }
+      : undefined;
+  const sideHistoryAutoLoad = useHistoryAutoLoad({
+    sessionKey: position,
+    scrollRef: scroll,
+    controls: sideHistoryControls,
+    isPinnedToBottom: () => top.current === null,
+    onAnchorAdjusted: (nextScrollTop) => {
+      top.current = String(nextScrollTop);
+      sessionStorage.setItem(position, top.current);
+    },
+  });
   const preview =
     submission && !view.pending && !view.failed && latest === submission.last
       ? submission.row
@@ -554,16 +580,30 @@ function SideBody({
       <div
         className="sideScroll"
         ref={scroll}
+        onWheel={(e) => {
+          if (e.deltaY < 0) sideHistoryAutoLoad.onIntentUp();
+        }}
         onScroll={(e) => {
           const el = e.currentTarget;
           top.current =
             el.scrollHeight - el.scrollTop - el.clientHeight <= 20 ? null : String(el.scrollTop);
           if (top.current === null) sessionStorage.removeItem(position);
           else sessionStorage.setItem(position, top.current);
+          sideHistoryAutoLoad.onScroll();
         }}
       >
         <div className="lane">
           <div className="codingTranscript">
+            {sideHistoryControls && (
+              <HistoryTopDivider
+                hasMore={sideHistoryControls.hasMore}
+                delayedLoading={sideHistoryAutoLoad.delayedLoading}
+                error={sideHistoryControls.error}
+                incomplete={sideHistoryControls.incomplete}
+                reachedBurstLimit={sideHistoryAutoLoad.reachedBurstLimit}
+                onRetry={sideHistoryAutoLoad.onManualRetry}
+              />
+            )}
             {!entries.length && <ChildCards />}
             {entries.map((turn, index) => (
               <CodingTurnView
@@ -589,9 +629,9 @@ function SideBody({
           <div className="sideNotices">
             {!targetKey ? null : !view.connected ? (
               <div className="sideHint">设备已离线</div>
-            ) : view.detail === "failed" || view.historyTruncated ? (
+            ) : view.detail === "failed" ? (
               <button type="button" onClick={() => void act({ kind: "refresh" })}>
-                {view.historyTruncated ? "加载更早的记录" : "重新同步"}
+                重新同步
               </button>
             ) : view.detail === "loading" ? (
               <DelayedStatus>正在同步…</DelayedStatus>

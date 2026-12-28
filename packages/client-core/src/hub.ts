@@ -13,6 +13,7 @@ import {
   mindSettingsSchema,
   PROTOCOL_VERSION,
   parseKotoUri,
+  sessionEventsPageResultSchema,
   sessionSnapshotSchema,
 } from "@koto/protocol";
 import {
@@ -29,6 +30,7 @@ import { applyDirectoryEvent, sameScope, subscribeDirectory } from "./hub-direct
 import { type HubServices, hubServices, type LocalPresenceUpdate } from "./hub-services.ts";
 import { subscriptions } from "./loopback.ts";
 import { postAttachment, postFileParts, textInput } from "./pastes.ts";
+import { fetchHubTranscriptPage } from "./transcript-paging.ts";
 import type { LocalConnection } from "./types.ts";
 
 export type HubCredentials = HubEnrollResponse & { role: "client" };
@@ -644,6 +646,49 @@ async function remoteMachine(
     terminalScope: JSON.stringify([auth.hubUrl, auth.hubId, auth.deviceId]),
     openPty: (id) => mux.claimPty(id),
     request,
+    async loadOlderEvents(sessionId, beforeSeq, limit = 500) {
+      try {
+        const result = sessionEventsPageResultSchema.parse(
+          await request("session.events.page", { sessionId, beforeSeq, limit }),
+        );
+        if (result.sessionId !== sessionId || result.epochId !== epochId) throw invalid();
+        return {
+          epochId: result.epochId,
+          events: result.events,
+          hasMore: result.hasMore,
+        };
+      } catch (error) {
+        const unsupportedMethod =
+          error instanceof KotoTransportError &&
+          (error.code === "invalid_request" ||
+            ((error.code === "not_found" || error.code === "forbidden") &&
+              error.kotoError.details?.method === "session.events.page"));
+        if (!unsupportedMethod) {
+          throw error;
+        }
+        // Rolling upgrade fallback: older Hubs or remote Machines without `session.events.page`
+        // transparently read older pages from the Hub transcript index.
+        const fallback = await fetchHubTranscriptPage(
+          (method, params) => mux.request(method, jsonObjectSchema.parse(params)),
+          {
+            sessionId,
+            machineId,
+            epochId,
+            beforeSeq,
+            limit: Math.min(limit, 200),
+          },
+        );
+        if (!connected()) throw invalid();
+        return (
+          fallback ?? {
+            epochId,
+            events: [],
+            hasMore: false,
+            incomplete: beforeSeq > 1,
+          }
+        );
+      }
+    },
     attachmentImage: imageReader(auth.hubUrl, auth.credential),
     uploadAttachment,
     uploadFileParts: postFileParts(auth.hubUrl, auth.credential),

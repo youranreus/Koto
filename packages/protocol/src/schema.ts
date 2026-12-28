@@ -406,6 +406,8 @@ import {
   sessionDiffFileSummarySchema,
   sessionDiffUpdatedPayloadSchema,
   sessionEphemeralEventTypeSchema,
+  sessionEventsPageParamsSchema,
+  sessionEventsPageResultSchema,
   sessionEventTypeSchema,
   sessionGetParamsSchema,
   sessionGetResultSchema,
@@ -684,6 +686,8 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionCancelParamsSchema, { id: "SessionCancelParams" });
   registry.add(sessionCancelResultSchema, { id: "SessionCancelResult" });
   registry.add(sessionSnapshotParamsSchema, { id: "SessionSnapshotParams" });
+  registry.add(sessionEventsPageParamsSchema, { id: "SessionEventsPageParams" });
+  registry.add(sessionEventsPageResultSchema, { id: "SessionEventsPageResult" });
   registry.add(sessionRuntimeRequestRespondParamsSchema, {
     id: "SessionRuntimeRequestRespondParams",
   });

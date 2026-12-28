@@ -201,6 +201,7 @@ function rpcLane(method: string, params?: JsonObject): RpcLane {
     case "session.diff.patch":
       return "files";
     case "hub.session.transcript":
+    case "session.events.page":
       return "history";
     case "hub.machine.sync.push":
       return params?.priority === "backfill" ? "backup" : "control";
@@ -310,6 +311,16 @@ function isWorktreeRpc(method: string, params?: JsonObject): boolean {
     return createWorktree !== undefined && createWorktree !== null;
   }
   return false;
+}
+
+function isSessionViewRpc(method: string, params?: JsonObject): boolean {
+  const target =
+    method === "hub.machine.proxy" && typeof params?.method === "string" ? params.method : method;
+  return (
+    target === "session.snapshot" ||
+    target === "session.events.page" ||
+    target === "hub.session.transcript"
+  );
 }
 
 // A snapshot or transcript page can exceed one frame even if each stored
@@ -1952,10 +1963,9 @@ export class StreamMux implements PtyStreamHost {
         ok: true,
         ...(result !== undefined ? { result } : {}),
       });
-      const serialized =
-        req.method === "session.snapshot" || req.method === "hub.session.transcript"
-          ? serializeSessionView(resFrame)
-          : JSON.stringify(resFrame);
+      const serialized = isSessionViewRpc(req.method, req.params)
+        ? serializeSessionView(resFrame)
+        : JSON.stringify(resFrame);
       assertTextFrameWithinLimit(serialized);
       enqueue(this.rpcQueues[rpcLane(req.method, req.params)], {
         frame: { kind: "text", data: serialized },

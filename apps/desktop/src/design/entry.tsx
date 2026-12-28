@@ -15,6 +15,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AssistantAvatar } from "../desktop/assistant-avatar.tsx";
 import type { ConnectedDesktop } from "../desktop/desktop.tsx";
+import { HistoryTopDivider, useHistoryAutoLoad } from "../desktop/use-history-auto-load.tsx";
 import type { AssistantMessage, AssistantWaitingVariant } from "./assistant-bubble.ts";
 import { type ComposerAttachment, ComposerPanel } from "./composer-panel.tsx";
 import { extractPendingApprovals, type TurnItem } from "./conversation-engine.ts";
@@ -646,6 +647,26 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   const wb = w.workbench;
   const liveWb = live ? connected?.workbench : undefined;
   const isKanban = Boolean(connected && connectedSurface === "kanban");
+  const codingHistoryPaging = current ? connected?.historyPaging : undefined;
+  const historyAutoLoad = useHistoryAutoLoad({
+    sessionKey: scrollKey,
+    scrollRef,
+    controls: codingHistoryPaging,
+    suppressed: !current || isKanban,
+    isPinnedToBottom: () => caughtUpRef.current,
+    onAnchorAdjusted: (nextScrollTop) => {
+      prevScrollTopRef.current = Math.round(nextScrollTop);
+      const el = scrollRef.current;
+      if (el) {
+        const distance = Math.max(0, Math.round(el.scrollHeight - nextScrollTop - el.clientHeight));
+        scrollPositionsRef.current[scrollKey] = {
+          scrollTop: Math.round(nextScrollTop),
+          distanceFromBottom: distance,
+          caughtUp: false,
+        };
+      }
+    },
+  });
   const isAssistantDrawerOpen = Boolean(
     connected && connectedSurface === "assistant" && connected.assistantDrawerOpen,
   );
@@ -2111,7 +2132,10 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                   onWheel={(e) => {
                     lastUserScrollInputRef.current = Date.now();
                     programmaticFollowUntilRef.current = 0;
-                    if (e.deltaY < 0) settleUntilRef.current = 0;
+                    if (e.deltaY < 0) {
+                      settleUntilRef.current = 0;
+                      historyAutoLoad.onIntentUp();
+                    }
                   }}
                   onTouchMove={() => {
                     lastUserScrollInputRef.current = Date.now();
@@ -2163,6 +2187,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                       distanceFromBottom,
                       caughtUp: nextCaughtUp,
                     };
+                    historyAutoLoad.onScroll();
                   }}
                 >
                   <div ref={laneRef} className="lane" style={{ maxWidth: prefs.wide ? 1200 : 780 }}>
@@ -2222,6 +2247,16 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                         <div className="codingTranscript" data-transcript-kind="coding">
                           {connected?.handoffBanner}
                           {connected?.historyNotice}
+                          {codingHistoryPaging && (
+                            <HistoryTopDivider
+                              hasMore={codingHistoryPaging.hasMore}
+                              delayedLoading={historyAutoLoad.delayedLoading}
+                              error={codingHistoryPaging.error}
+                              incomplete={codingHistoryPaging.incomplete}
+                              reachedBurstLimit={historyAutoLoad.reachedBurstLimit}
+                              onRetry={historyAutoLoad.onManualRetry}
+                            />
+                          )}
                           {w.codingTurns.map((turn, idx) => (
                             <CodingTurnView
                               key={turn.id}

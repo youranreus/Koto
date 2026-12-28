@@ -98,6 +98,7 @@ import {
   sessionDiffChunkParamsSchema,
   sessionDiffPatchParamsSchema,
   sessionDiffSummaryParamsSchema,
+  sessionEventsPageParamsSchema,
   sessionGetParamsSchema,
   sessionGetResultSchema,
   sessionGitCheckoutParamsSchema,
@@ -3119,6 +3120,21 @@ export class MachineDaemon {
             );
           }
           return this.sessions.getSessionSnapshot(parsed.data.sessionId) as unknown as JsonObject;
+        }
+
+        case "session.events.page": {
+          if (this.sessions === null) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "Session manager is not initialized", true),
+            );
+          }
+          const parsed = sessionEventsPageParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", parsed.error.message, false),
+            );
+          }
+          return this.sessions.getSessionEventsPage(parsed.data) as unknown as JsonObject;
         }
 
         case "session.strategy.update": {

@@ -54,7 +54,16 @@ export type Intent = { targetKey?: string } & (
   | SessionIntent
   | ComposerAction
   | ({ kind: "prompt" } & Followup)
-  | { kind: "read" | "enable" | "connect" | "pick" | "refresh" | "refreshWorkspace" }
+  | {
+      kind:
+        | "read"
+        | "enable"
+        | "connect"
+        | "pick"
+        | "refresh"
+        | "refreshWorkspace"
+        | "loadOlderHistory";
+    }
   | { kind: "select"; projectId: string }
   | { kind: "returnToDraft"; projectId: string; pendingId: string }
   | ({ kind: "draft" } & LocalDraft)
@@ -437,6 +446,7 @@ function parsePayload(request: Record<string, unknown>): Intent {
     case "pick":
     case "refreshWorkspace":
     case "refresh":
+    case "loadOlderHistory":
       if (keys.length === 1) return { kind };
       break;
     case "returnToDraft": {

@@ -1368,7 +1368,11 @@ export class LocalDesktop {
       detail: state.detail,
       pendingCreations: state.pendingCreations,
       pending: !!state.pending,
+      ...(state.oldestSeq !== undefined ? { oldestSeq: state.oldestSeq } : {}),
       historyTruncated: state.historyTruncated,
+      historyLoading: state.historyLoading,
+      ...(state.historyError !== undefined ? { historyError: state.historyError } : {}),
+      historyIncomplete: state.historyIncomplete,
       manualReturnId: state.manualReturnId,
       returnableId: state.returnableId,
       attachmentUploads: state.attachmentUploads,
@@ -1516,6 +1520,10 @@ export class LocalDesktop {
   }
   async run(intent: Intent, dropped?: readonly string[]): Promise<View> {
     if (intent.kind === "read") return this.view();
+    if (intent.kind === "loadOlderHistory") {
+      await this.client.loadOlderHistory();
+      return this.view();
+    }
     if (intent.kind === "workspaceOptions") {
       try {
         await this.loadWorkspaceOptions(intent.projectId);
@@ -1858,7 +1866,7 @@ export class LocalDesktop {
           break;
         }
         case "refresh":
-          await this.client.refreshSession(this.client.snapshot().historyTruncated);
+          await this.client.refreshSession(false);
           break;
       }
       return this.view();

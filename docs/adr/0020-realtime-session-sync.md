@@ -16,6 +16,14 @@ Client 打开时先显示本地缓存，无缓存时先取最新一段。断线�
 
 参考 T3 Code 的[服务端回放](https://github.com/pingdotgg/t3code/blob/3f4e5a218213c8885d9fe10f2c4478829385e5fc/apps/server/src/ws.ts#L1752-L1768)与[客户端增量合并](https://github.com/pingdotgg/t3code/blob/3f4e5a218213c8885d9fe10f2c4478829385e5fc/packages/client-runtime/src/state/environmentThreads.ts#L812-L870)。事件回放只用于恢复数据。缺失增量无法恢复时用快照校准数据，恢复后的新输出继续实时显示。
 
+## 历史分页与自动预取
+
+2026-12-28 确认设计，参考 T3 Code（`1a5a62c0`）的[双维度分页预算](https://github.com/pingdotgg/t3code/blob/1a5a62c062ab0ce43be960164951dac9851a2a52/apps/server/src/orchestration-v2/threadHistoryPaging.ts)、[跨机透传](https://github.com/pingdotgg/t3code/blob/1a5a62c062ab0ce43be960164951dac9851a2a52/apps/server/src/peer/PeerThreadRelay.ts)与[滚动自动预取状态机](https://github.com/pingdotgg/t3code/blob/1a5a62c062ab0ce43be960164951dac9851a2a52/packages/client-runtime/src/state/threadHistoryAutoLoad.ts)。历史翻页不再复用受 500 条 `maxLag` 限制的 `session:<id>` 增量订阅回放，改为实时流与历史分页彻底解耦：
+
+- **统一分页协议与双维度预算**：Machine 新增按 `beforeSeq` 游标向前分页的 `session.events.page` RPC，本机直连与远端经 Hub 代理共用同一协议；`hub.machine.proxy` 转发 `session.snapshot` / `session.events.page` 时同样执行超 4 MiB 省略工具原始输入输出的裁剪兜底。首屏快照与历史翻页均采用「轮次优先 + 事件条数 + 序列化字节」预算（首屏最多 10 个用户轮次 / 500 条事件 / 1 MiB，超长单轮内至少保留 200 条；翻页最多 40 个用户轮次 / 500 条事件 / 2 MiB，均保证至少返回 1 条）。客户端合入历史页前校验 `epochId` 与当前游标，过期响应静默丢弃。
+- **离线与滚动升级降级**：在线时以目标 Machine 为权威分页源；远端 Machine 离线（含未曾在本机打开过的会话）或旧版远端 Machine 尚未支持 `session.events.page` 时，Client 透明降级读取 Hub 的 `hub.session.transcript`。离线索引存在未回填缺口时不整页报错，尽量展示已有记录并在顶部提示部分记录尚未同步，待设备上线后自动切回 Machine 权威源收敛。
+- **自动预取与本地缓存边界**：macOS Client 的 Coding Session 与 Side Chat 取消常规手动「加载更早的记录」按钮，改由纯状态机驱动速度前瞻预取（仅上滑/向上意图触发，会话切换与定位恢复期间抑制；默认提前 `max(700px, 1.25 × 视口)`，快速上滑按速度前瞻至最多 `min(2400px, 3 × 视口)` 且不超过可滚高度 65%，前插时补偿滚动位置并在布局稳定后最多连续自动拉取 4 页），仅在加载超过 300ms、撞顶满 4 页或失败暂停时在顶部显示极轻量分割线状态/重试入口。内存中保留已加载的全部连续历史，磁盘缓存仅持久化最新有界尾部窗口（最多 500 条）。暂不引入中段跳读缺口（`historyGap`）与折叠组按需延迟拉取（`deferredWork`）。
+
 ## 多端操作与阅读
 
 标题以 Machine 最后接受的修改为准，完成和重新打开按最新状态校验。消息按 Machine 接收顺序去重处理，审批接受首个有效操作，停止生成只作用于指定轮次。Hub 分发裁决结果并同步已读进度。滚动位置和未发送的输入草稿留在各设备，附件预上传不意味着共享草稿。

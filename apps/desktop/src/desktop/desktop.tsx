@@ -961,6 +961,7 @@ export interface ConnectedDesktop {
     | undefined;
   sessionInfoExtra?: ReactNode;
   historyNotice?: ReactNode;
+  historyPaging?: import("./use-history-auto-load.tsx").HistoryPagingControls | undefined;
   composer: NonNullable<ComposerPanelProps["connected"]>;
   notice: ReactNode;
   blockedPermission?: string | undefined;
@@ -3281,6 +3282,27 @@ function ConnectedWindow({
       <ConversationSkeleton key={sessionId} />
     ) : null;
 
+  const loadOlderHistory = useCallback(() => {
+    const scope = targetKey;
+    void bridge
+      .local({ kind: "loadOlderHistory", ...(scope ? { targetKey: scope } : {}) })
+      .then((next) => {
+        if (next) receive(next);
+      })
+      .catch(() => {});
+  }, [bridge, receive, targetKey]);
+
+  const historyPaging = sessionId
+    ? {
+        hasMore: Boolean(view.historyTruncated),
+        loading: Boolean(view.historyLoading),
+        error: view.historyError,
+        incomplete: Boolean(view.historyIncomplete),
+        oldestSeq: view.oldestSeq,
+        onLoadOlder: loadOlderHistory,
+      }
+    : undefined;
+
   const historyNotice =
     view.connected && view.detail === "failed" ? (
       <div className="historyLoadMore">
@@ -3291,17 +3313,6 @@ function ConnectedWindow({
       </div>
     ) : view.connected && view.detail === "loading" ? (
       <div className="historyLoadMore">正在更新会话…</div>
-    ) : view.historyTruncated ? (
-      <div className="historyLoadMore">
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={busy || !view.connected}
-          onClick={() => void run({ kind: "refresh" })}
-        >
-          加载更早的记录
-        </Button>
-      </div>
     ) : null;
 
   const mindQuestions = view.assistant?.questions ?? [];
@@ -4386,6 +4397,7 @@ function ConnectedWindow({
           },
           sessionInfoExtra,
           historyNotice,
+          historyPaging,
           requests,
           question: pendingRequest?.kind === "elicitation" && pendingCard,
           loading,

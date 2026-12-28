@@ -286,7 +286,11 @@ export interface LocalView {
   detail: "idle" | "loading" | "ready" | "failed";
   pendingCreations?: { id: string; prompt: string }[];
   pending: boolean;
+  oldestSeq?: number | undefined;
   historyTruncated?: boolean;
+  historyLoading?: boolean;
+  historyError?: string | undefined;
+  historyIncomplete?: boolean;
   manualReturnId?: string | undefined;
   returnableId?: string | undefined;
   importingAttachments?: number | undefined;

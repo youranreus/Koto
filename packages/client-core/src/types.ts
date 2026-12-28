@@ -33,6 +33,16 @@ export interface LocalConnection {
     params: Record<string, unknown>,
     clientActionId?: string,
   ): Promise<unknown>;
+  loadOlderEvents?(
+    sessionId: string,
+    beforeSeq: number,
+    limit?: number,
+  ): Promise<{
+    readonly epochId: string;
+    readonly events: EventFrame[];
+    readonly hasMore: boolean;
+    readonly incomplete?: boolean;
+  }>;
   subscribe(
     sessionId: string,
     onFrame: (frame: EventFrame | EphemeralFrame) => void,
