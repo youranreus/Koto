@@ -526,80 +526,102 @@ function start() {
       trusted(owner.webContents, event);
     try {
       const input = parseSettings(args);
+      // Closing the download dialog only revokes permission, including on Escape.
+      if (input.kind === "update" && input.action === "background") {
+        updates.background();
+        return { update: { ok: true, message: "" } };
+      }
       const allowUnfocused = input.kind === "harnessAuth" && input.action === "poll";
       if (!allowUnfocused && !owner.isFocused()) throw new StatusDenied("拒绝访问");
       if (updating && input.kind === "service" && input.action !== "inspect") throw Error();
+      const runUpdate: NonNullable<Parameters<DesktopWorkspace["settings"]>[3]> = async (
+        action,
+        valid,
+        embedded,
+      ) => {
+        if (updating || quitting || !valid() || input.kind !== "update") throw Error();
+        const version = input.version ?? "";
+        const done = { ok: true, message: "" };
+        const state = updates.state;
+        switch (action) {
+          case "check": {
+            const ok = await updates.check();
+            if (!ok) return { ok: false, message: "无法检查更新，请稍后重试。" };
+            return {
+              ok: true,
+              message: state.latest ? "发现 Koto " + state.latest.version : "已是最新版本。",
+            };
+          }
+          case "history":
+            await shell.openExternal(website + "/changelog/");
+            return done;
+          case "enable":
+          case "disable":
+            updates.automatic(action === "enable");
+            return done;
+          case "skip":
+            updates.skip(version);
+            return done;
+          case "download":
+          case "resume": {
+            if (!(await updates.download(version, action === "resume"))) return done;
+            // Acquire the workspace stop guard only after verification, never during transfer.
+            if (!valid() || panels) throw Error();
+            const result = await activeWorkspace().settings(
+              { ...input, action: "install" },
+              current,
+              undefined,
+              runUpdate,
+            );
+            if (!("update" in result)) throw Error();
+            return result.update;
+          }
+          case "background":
+            return done;
+          case "cancel":
+            updates.cancel();
+            return done;
+        }
+        if (state.stage !== "idle") throw Error();
+        const ready = state.ready;
+        if (action === "install" && ready?.version !== version) throw Error();
+        updates.installing(true);
+        const controller = new AbortController();
+        updating = controller;
+        try {
+          const updateResult = await manualUpdate(
+            action,
+            owner,
+            () => valid() && !controller.signal.aborted,
+            embedded,
+            controller.signal,
+            async () => {
+              const { canceled, filePaths } = await choose(owner, {
+                title: "选择 Koto 更新包",
+                properties: ["openFile", "noResolveAliases"],
+                filters: [{ name: "Koto", extensions: ["app"] }],
+              });
+              return !canceled && filePaths.length === 1 ? filePaths[0] : undefined;
+            },
+            ready && action === "install"
+              ? { feed: ready, path: updates.image(ready), discard: updates.discardReady }
+              : undefined,
+          );
+          if (updateResult.installed) {
+            restarting = true;
+            app.quit();
+          }
+          return updateResult;
+        } finally {
+          updating = undefined;
+          updates.installing(false);
+        }
+      };
       const result = await activeWorkspace().settings(
         input,
         current,
         (action, active, prepareReset) => serviceAction(action, owner, active, prepareReset),
-        async (action, valid, embedded) => {
-          if (updating || quitting || !valid() || input.kind !== "update") throw Error();
-          const version = input.version ?? "";
-          const done = { ok: true, message: "" };
-          const state = updates.state;
-          switch (action) {
-            case "check": {
-              const ok = await updates.check();
-              if (!ok) return { ok: false, message: "无法检查更新，请稍后重试。" };
-              return {
-                ok: true,
-                message: state.latest ? "发现 Koto " + state.latest.version : "已是最新版本。",
-              };
-            }
-            case "history":
-              await shell.openExternal(website + "/changelog/");
-              return done;
-            case "enable":
-            case "disable":
-              updates.automatic(action === "enable");
-              return done;
-            case "skip":
-              updates.skip(version);
-              return done;
-            case "download":
-            case "resume":
-              updates.download(version, action === "resume");
-              return done;
-            case "cancel":
-              updates.cancel();
-              return done;
-          }
-          if (state.stage !== "idle") throw Error();
-          const ready = state.ready;
-          if (action === "install" && ready?.version !== version) throw Error();
-          updates.installing(true);
-          const controller = new AbortController();
-          updating = controller;
-          try {
-            const updateResult = await manualUpdate(
-              action,
-              owner,
-              () => valid() && !controller.signal.aborted,
-              embedded,
-              controller.signal,
-              async () => {
-                const { canceled, filePaths } = await choose(owner, {
-                  title: "选择 Koto 更新包",
-                  properties: ["openFile", "noResolveAliases"],
-                  filters: [{ name: "Koto", extensions: ["app"] }],
-                });
-                return !canceled && filePaths.length === 1 ? filePaths[0] : undefined;
-              },
-              ready && action === "install"
-                ? { feed: ready, path: updates.image(ready), discard: updates.discardReady }
-                : undefined,
-            );
-            if (updateResult.installed) {
-              restarting = true;
-              app.quit();
-            }
-            return updateResult;
-          } finally {
-            updating = undefined;
-            updates.installing(false);
-          }
-        },
+        runUpdate,
         async (field) => {
           const directory = field === "homeDir";
           const { canceled, filePaths } = await choose(owner, {

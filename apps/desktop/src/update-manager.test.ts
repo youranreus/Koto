@@ -93,8 +93,8 @@ test("a failed replacement never discards a previously verified image", async ()
   expect(restored.state.ready).toEqual(original);
   request.mockResolvedValueOnce(Response.json(next)).mockResolvedValueOnce(new Response("wrong"));
   await restored.check();
-  restored.download(next.version, false);
-  await vi.waitFor(() => expect(restored.state.error).toContain("验证"));
+  expect(await restored.download(next.version, false)).toBe(false);
+  expect(restored.state.error).toContain("验证");
   expect(restored.state.ready).toEqual(original);
   expect(existsSync(restored.image(next))).toBe(false);
   expect(existsSync(restored.image(original))).toBe(true);
@@ -105,3 +105,22 @@ test("a failed replacement never discards a previously verified image", async ()
   expect(restarted.state.completed).toEqual(original);
   expect(restarted.state.latest).toEqual(next);
 });
+
+test.each(["foreground", "background", "cancel"])(
+  "only a verified foreground download authorizes installation: %s",
+  async (mode) => {
+    const { request, start } = fixture();
+    const updates = start();
+    const feed = release("1.0.2");
+    request
+      .mockResolvedValueOnce(Response.json(feed))
+      .mockResolvedValueOnce(new Response(feed.version));
+    await updates.check();
+    const done = updates.download(feed.version, false);
+    if (mode === "background") updates.background();
+    if (mode === "cancel") updates.cancel();
+    expect(await done).toBe(mode === "foreground");
+    expect(updates.state.ready).toEqual(mode === "cancel" ? null : feed);
+    expect(updates.state.stage).toBe("idle");
+  },
+);

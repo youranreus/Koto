@@ -520,20 +520,81 @@ test("dev reset cleans up Grok Build credentials under userdata/secrets/cursor-a
   expect(existsSync(secretsDir)).toBe(false);
 });
 
-test("a busy desktop child blocks before staging without requesting shutdown", async () => {
-  const { preflightUpdate } = await import("./service-settings.ts");
-  const { host, state, target, drain } = running();
-  host.status.mockReturnValue("notRegistered");
-  expect((await preflightUpdate(host)).ok).toBe(true);
-  expect(host.connect).not.toHaveBeenCalled();
-  const desktop = { ...host, child: () => target.pid };
-  expect((await preflightUpdate(desktop)).ok).toBe(true);
-  expect(drain.mock.calls.map(([request]) => request.action)).toEqual(["preflight"]);
-  drain.mockClear();
-  state.activeTurns = 2;
-  expect(await preflightUpdate({ ...host, child: () => target.pid })).toMatchObject({
-    ok: false,
-    message: expect.stringContaining("2 个任务"),
-  });
-  expect(drain.mock.calls.map(([request]) => request.action)).toEqual(["preflight"]);
+test.each(["idle", "busy", "unknown", "cancel", "unknown-cancel", "ownership"])(
+  "online update holds admission closed and checks interruption consent: %s",
+  async (scenario) => {
+    const { prepareForUpdate } = await import("./service-settings.ts");
+    const { host, state, target, drain, descriptor } = running();
+    host.status.mockReturnValue("notRegistered");
+    const normal = drain.getMockImplementation();
+    if (!normal) throw Error();
+    drain.mockImplementation(async (params) => {
+      if (params.action === "preflight") {
+        expect(state.draining).toBe(true);
+        if (scenario.startsWith("unknown")) throw Error();
+        if (scenario !== "idle") state.activeTurns = 2;
+      }
+      return normal(params);
+    });
+    const confirmUpdateInterrupt = vi.fn(() => {
+      if (scenario === "ownership") host.owned.mockReturnValue(false);
+      return !scenario.endsWith("cancel");
+    });
+    const result = await prepareForUpdate(
+      { ...host, child: () => target.pid, confirmUpdateInterrupt },
+      false,
+      true,
+    );
+    expect(host.busy).not.toHaveBeenCalled();
+    expect(host.confirm).not.toHaveBeenCalled();
+    if (scenario === "idle") expect(confirmUpdateInterrupt).not.toHaveBeenCalled();
+    else {
+      expect(confirmUpdateInterrupt).toHaveBeenCalledOnce();
+      expect(confirmUpdateInterrupt).toHaveBeenCalledWith(
+        scenario.startsWith("unknown") ? undefined : "2 个任务",
+      );
+    }
+    const calls = drain.mock.calls.map(([params]) => params);
+    if (scenario.endsWith("cancel") || scenario === "ownership") {
+      expect(result.ok).toBe(false);
+      if (scenario.endsWith("cancel")) expect(result.cancelled).toBe(true);
+      expect(calls.map((p) => p.action)).toEqual(["begin", "preflight", "cancel"]);
+      expect(state.draining).toBe(false);
+      expect(existsSync(descriptor)).toBe(true);
+    } else {
+      expect(result.ok).toBe(true);
+      expect(calls.map((p) => p.action)).toEqual(["begin", "preflight", "commit"]);
+      expect(calls[2]).toEqual({
+        action: "commit",
+        lease: expect.any(String),
+        ...(scenario === "idle" ? {} : { confirmInterrupt: true }),
+      });
+    }
+  },
+);
+
+test("an expired interruption prompt releases admission without committing a stop", async () => {
+  const { prepareForUpdate } = await import("./service-settings.ts");
+  const { host, state, drain } = running();
+  state.pendingApprovals = 1;
+  const clock = vi.spyOn(Date, "now");
+  try {
+    const result = await prepareForUpdate(
+      {
+        ...host,
+        confirmUpdateInterrupt: () => {
+          clock.mockReturnValue(Date.now() + 61_000);
+          return true;
+        },
+      },
+      true,
+      true,
+    );
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("超时");
+    expect(state.draining).toBe(false);
+    expect(drain.mock.calls.map(([p]) => p.action)).toEqual(["begin", "preflight", "cancel"]);
+  } finally {
+    clock.mockRestore();
+  }
 });

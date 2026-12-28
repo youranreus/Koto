@@ -7624,6 +7624,8 @@ test("软件更新从设置红点打开，稍后仍提醒，跳过后手动可�
             return { update: { ok: false, message: "无法检查更新，请稍后重试。" } };
           }
           if (action === "skip") state.skipped = latest.version;
+          if (action === "background" || action === "install")
+            document.body.dataset.updateAction = action;
           if (action === "download")
             Object.assign(state, { stage: "download", partial: latest, skipped: "" });
           send();
@@ -7663,11 +7665,13 @@ test("软件更新从设置红点打开，稍后仍提醒，跳过后手动可�
   await popup.getByText("查看详细信息").click();
   await expect(popup).toContainText("HTTP 439");
   await popup.getByText("重新检查").click();
-  await popup.getByText("下载更新").click();
+  await popup.getByText("立即更新").click();
   await popup.getByText("后台下载").click();
+  await expect(page.locator("body")).toHaveAttribute("data-update-action", "background");
   await page.keyboard.press("Escape");
   await expect(page.locator(".updateRing")).toBeVisible();
   await page.evaluate(() => (window as unknown as { finishDownload: () => void }).finishDownload());
   await page.getByRole("button", { name: "重启更新" }).click();
-  await expect(popup.getByText("安装并重启")).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-update-action", "install");
+  await expect(popup).not.toBeVisible();
 });

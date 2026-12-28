@@ -39,9 +39,15 @@ export function UpdateShortcut() {
       </Button>
     );
   }
+  if (s.stage === "install")
+    return (
+      <Button size="sm" variant="secondary" disabled>
+        正在安装…
+      </Button>
+    );
   if (s.ready)
     return (
-      <Button size="sm" variant="secondary" onClick={ctx.show}>
+      <Button size="sm" variant="secondary" {...ctx.command("install", s.ready.version)}>
         重启更新
       </Button>
     );
@@ -56,6 +62,10 @@ export function SoftwareSettings() {
   const automatic = s?.automatic ?? true;
   const active = s?.stage === "download" || s?.stage === "verify";
   const available = s?.latest?.version !== s?.skipped ? s?.latest : null;
+  const ready =
+    !active && !s?.partial && s?.ready && (!available || available.version === s.ready.version)
+      ? s.ready
+      : null;
   const actionable = active || !!s?.ready || !!available;
   const status = () => {
     if (s?.stage === "download" && s.partial)
@@ -88,12 +98,12 @@ export function SoftwareSettings() {
         </span>
         <div className="updateControls">
           {actionable ? (
-            <Button size="sm" variant={active ? "secondary" : "primary"} onClick={show}>
-              {active
-                ? "查看进度"
-                : s?.ready && s.ready.version === s.latest?.version
-                  ? "安装并重启"
-                  : "查看更新"}
+            <Button
+              size="sm"
+              variant={active ? "secondary" : "primary"}
+              {...(ready ? command("install", ready.version) : { onClick: show })}
+            >
+              {active ? "查看进度" : ready ? "安装并重启" : "查看更新"}
             </Button>
           ) : (
             <Button
@@ -200,6 +210,8 @@ export function UpdateProvider({
         const previous = last.current;
         last.current = next;
         set(next);
+        if (next.stage === "download")
+          wait((action) => (action === "download" || action === "resume" ? null : action));
         if (next.completed && !previous?.completed)
           toast({
             message: "已更新到 Koto " + next.completed.version,
@@ -242,7 +254,7 @@ export function UpdateProvider({
           if (!res || !("update" in res)) throw Error();
           const result = res.update;
           if (result.cancelled) {
-            if (action === "install") report("安装已取消，请保持窗口在前台后重试。");
+            if (action !== "local") open(null);
             return;
           }
           if (action === "check" && last.current) {
@@ -278,7 +290,7 @@ export function UpdateProvider({
           if (visible.current) report(message);
           else toast({ message, tone: "danger" });
         } finally {
-          wait(null);
+          wait((active) => (active === action ? null : active));
         }
       },
     };
@@ -308,6 +320,10 @@ export function UpdateProvider({
     open("update");
   };
   const close = () => {
+    if (downloading || pending === "download" || pending === "resume")
+      void bridge
+        .settings?.({ kind: "update", targetKey, action: "background" })
+        .catch(() => toast({ message: "未能切换到后台下载，请检查更新进度。", tone: "danger" }));
     report("");
     open(null);
   };
@@ -357,7 +373,10 @@ export function UpdateProvider({
                   </small>
                 </div>
               )}
-              {s.ready && !downloading && (
+              {!downloading && !installing && feed && feed.version !== s.ready?.version && (
+                <p>验证通过后将自动安装并重启 Koto。如果会中断本机工作，会先询问你。</p>
+              )}
+              {s.ready && s.ready.version === feed?.version && !downloading && !installing && (
                 <p>
                   已验证 Koto {s.ready.version}
                   。安装时将重新启动应用，必要时会先安全停止本机后台服务。项目和会话会保留。
@@ -427,14 +446,14 @@ export function UpdateProvider({
                 )}
                 {s?.partial && (
                   <Button {...command("resume", s.partial.version)}>
-                    继续下载 {s.partial.version}
+                    继续更新 {s.partial.version}
                   </Button>
                 )}
                 {feed &&
                   feed.version !== s?.ready?.version &&
                   feed.version !== s?.partial?.version && (
                     <Button variant="primary" {...command("download", feed.version)}>
-                      {s?.ready ? "下载 " + feed.version : "下载更新"}
+                      {s?.ready ? "立即更新至 " + feed.version : "立即更新"}
                     </Button>
                   )}
               </>

@@ -123,9 +123,12 @@ export function createUpdates(
     return checking;
   }
   let controller: AbortController | undefined;
+  // Authorization belongs only to this download. Never restore it from disk.
+  let installAfterDownload = false;
   async function download(feed: Feed) {
     const task = new AbortController();
     controller = task;
+    installAfterDownload = true;
     const signal = task.signal;
     const path = image(feed);
     state.stage = "download";
@@ -169,6 +172,7 @@ export function createUpdates(
       if (state.ready && state.ready.sha !== feed.sha) rmSync(image(state.ready), { force: true });
       state.ready = feed;
       state.partial = null;
+      return installAfterDownload;
     } catch (error) {
       if (signal.aborted || state.stage === "verify") {
         state.partial = null;
@@ -187,7 +191,9 @@ export function createUpdates(
             ? "更新包完整性或签名验证失败"
             : "GitHub · " + describeUpdateFailure(error);
       }
+      return false;
     } finally {
+      installAfterDownload = false;
       controller = undefined;
       state.stage = "idle";
       publish(true);
@@ -217,7 +223,10 @@ export function createUpdates(
       )
         throw Error();
       state.skipped = "";
-      void download(feed);
+      return download(feed);
+    },
+    background() {
+      installAfterDownload = false;
     },
     cancel() {
       controller?.abort();

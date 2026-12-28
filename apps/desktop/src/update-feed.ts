@@ -88,6 +88,7 @@ export const updateCommands = [
   "skip",
   "download",
   "resume",
+  "background",
   "cancel",
   "install",
   "history",

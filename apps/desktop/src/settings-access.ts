@@ -236,6 +236,7 @@ export function parseSettings(args: unknown[]): SettingsRequest {
 }
 export function settingsGesture(input: SettingsRequest) {
   if (
+    (input.kind === "update" && input.action === "background") ||
     input.kind === "assistant" ||
     input.kind === "tools" ||
     (input.kind === "service" && input.action === "inspect") ||

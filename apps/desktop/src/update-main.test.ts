@@ -9,7 +9,6 @@ const fake = vi.hoisted(() => ({
   inspect: vi.fn(),
   exchange: vi.fn(),
   prepare: vi.fn(),
-  preflight: vi.fn(),
   stage: vi.fn(async () => "/fake/.koto-update-AbC123"),
   save: vi.fn(),
   showMessageBoxSync: vi.fn((_options: Electron.MessageBoxSyncOptions) => 0),
@@ -19,6 +18,7 @@ vi.mock("electron", () => ({
   dialog: fake,
 }));
 vi.mock("./update-macos.ts", () => ({
+  verifyImage: vi.fn(),
   updateReceipt: () => fake,
   bundleInspector: () => fake.inspect,
   exchangeBundles: fake.exchange,
@@ -29,9 +29,11 @@ vi.mock("node:fs", () => ({
   lstatSync: () => ({ isDirectory: () => true }),
 }));
 vi.mock("node:fs/promises", () => ({
+  copyFile: vi.fn(),
+  mkdir: vi.fn(),
   mkdtemp: fake.stage,
   realpath: async (path: string) => path,
-  rm: vi.fn(),
+  rm: vi.fn(async () => {}),
 }));
 vi.mock("./service-settings.ts", () => ({
   serviceRecovery: "请点「启用服务」",
@@ -41,8 +43,8 @@ vi.mock("./service-settings.ts", () => ({
     owned: (pid: number) => pid === 432,
   }),
   prepareForUpdate: fake.prepare,
-  preflightUpdate: fake.preflight,
 }));
+vi.mock("./update-source.ts", () => ({ verifyDigest: vi.fn() }));
 vi.mock("./native.ts", () => ({
   enableEmbedded: fake.register,
 }));
@@ -253,17 +255,25 @@ test("unverified exchange blocks embedded auto-start until recovery is acknowled
   }
 });
 
-test("a busy update returns before staging the downloaded image", async () => {
+test("online update retains its authorization after focus loss and prompts only for interruption", async () => {
   const old = process.execPath;
   try {
     process.execPath = "/Applications/KotoMac.app/Contents/MacOS/KotoMac";
     fake.load.mockReturnValue(null);
-    fake.stage.mockClear();
-    const busy = { ok: false, message: "本机还有 2 个任务。请处理完后再更新。" };
-    fake.preflight.mockResolvedValueOnce(busy);
+    vi.clearAllMocks();
+    const busy = { ok: false, cancelled: true, message: "操作已取消。" };
+    fake.inspect.mockImplementation(async (path: string) => ({
+      version: path.startsWith("/Applications/") ? "1.0.1" : "1.0.2",
+      payload: "same",
+      seal: path,
+    }));
+    fake.prepare.mockImplementationOnce(async (host) => {
+      expect(host.confirmUpdateInterrupt("2 个任务")).toBe(false);
+      return busy;
+    });
     const result = await manualUpdate(
       "install",
-      { isFocused: () => true } as Electron.BrowserWindow,
+      { isFocused: () => false } as Electron.BrowserWindow,
       () => true,
       true,
       new AbortController().signal,
@@ -284,7 +294,16 @@ test("a busy update returns before staging the downloaded image", async () => {
       },
     );
     expect(result).toEqual(busy);
-    expect(fake.stage).not.toHaveBeenCalled();
+    expect(fake.showMessageBoxSync).toHaveBeenCalledOnce();
+    expect(fake.showMessageBoxSync).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        buttons: ["取消", "强制安装并重启"],
+        detail: expect.stringContaining("2 个任务"),
+      }),
+    );
+    expect(fake.exchange).not.toHaveBeenCalled();
+    expect(fake.save).toHaveBeenLastCalledWith(null);
   } finally {
     process.execPath = old;
   }

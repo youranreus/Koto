@@ -7,7 +7,6 @@ import { sandboxFlag } from "./access.ts";
 import { checkStopped, discover } from "./managed.ts";
 import { enableEmbedded } from "./native.ts";
 import {
-  preflightUpdate,
   prepareForUpdate,
   type ServiceReport,
   serviceHost,
@@ -72,7 +71,7 @@ export async function manualUpdate(
     return { ok: false, message: "请先将正式版 Koto 安装到应用程序文件夹。" };
   const prompt = (message: string, detail: string, label: string) =>
     current() &&
-    parent.isFocused() &&
+    (action === "install" || parent.isFocused()) &&
     dialog.showMessageBoxSync(parent, {
       message,
       detail,
@@ -82,6 +81,13 @@ export async function manualUpdate(
     }) === 1 &&
     current();
   const host = serviceHost(parent, current);
+  if (action === "install")
+    host.confirmUpdateInterrupt = (work) =>
+      prompt(
+        work ? "本机仍有工作正在进行" : "无法确认本机任务状态",
+        work ? `立即更新将中断 ${work}。` : "继续更新可能会中断正在进行的工作。",
+        "强制安装并重启",
+      );
   let directory: string | undefined;
   let swapped = false;
   let changed = false;
@@ -111,11 +117,6 @@ export async function manualUpdate(
       return { ok: false, message: "请重新打开 Koto，核对上次更新并确认恢复正常后再试。" };
     const selected = action === "local" ? await pick() : undefined;
     if (!current() || (action === "local" && !selected)) return cancel;
-    if (action === "install") {
-      const check = await preflightUpdate(host, signal);
-      if (!check.ok) return check;
-      if (!current()) return cancel;
-    }
     directory = await mkdtemp("/Applications/.koto-update-");
     const staged = join(directory, "KotoMac.app");
     let expected: string | undefined;
@@ -166,7 +167,7 @@ export async function manualUpdate(
         changed = changes || Boolean(host.child?.());
         const confirmed =
           action === "install"
-            ? current() && parent.isFocused() && version === expected
+            ? current() && version === expected
             : prompt(
                 `安装 Koto ${version} 并重新启动？`,
                 (changed

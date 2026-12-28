@@ -1,4 +1,5 @@
 import { execFile, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   accessSync,
   constants,
@@ -23,7 +24,11 @@ import {
   preflightLocalStop,
   requestLocalStop,
 } from "@koto/client-core";
-import { type DaemonDiscoveryInfo, machineDrainBusy } from "@koto/protocol";
+import {
+  type DaemonDiscoveryInfo,
+  MACHINE_DRAIN_TIMEOUT_MS,
+  machineDrainBusy,
+} from "@koto/protocol";
 import type { BrowserWindow } from "electron";
 import signature from "../native/signature.json" with { type: "json" };
 import { checkStopped, discover, ManagedError, pendingExit } from "./managed.ts";
@@ -70,6 +75,7 @@ interface Host {
   unregister(): boolean;
   connect(target: DaemonDiscoveryInfo): Promise<LocalConnection>;
   prepareReset(): void;
+  confirmUpdateInterrupt?(work: string | undefined): boolean;
   busy(): "defer" | "wait" | "force";
 }
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
@@ -278,11 +284,37 @@ export async function migrateLoginService(host: Host) {
   return true;
 }
 
-// A desktop child always exits on relaunch. Login services can stay up
-// when their payload matches, so defer that decision until bundle inspection.
-export async function preflightUpdate(host: Host, signal?: AbortSignal) {
-  if (!host.child?.()) return { ok: true, message: "" };
-  return stop(host, "preflight", signal);
+// Freeze admission before taking the snapshot so a new task cannot slip
+// between the warning and the stop. Only the online updater supplies this prompt.
+async function stopForOnlineUpdate(
+  connection: LocalConnection,
+  confirm: NonNullable<Host["confirmUpdateInterrupt"]>,
+  current: () => boolean,
+) {
+  const send = connection.requestDrain?.bind(connection);
+  if (!send || !connection.connected) return "unsupported";
+  const lease = randomUUID();
+  const deadline = Date.now() + MACHINE_DRAIN_TIMEOUT_MS;
+  let accepted = false;
+  try {
+    if ((await send({ action: "begin", lease, wait: true })) !== "started") return "busy";
+    const state = await preflightLocalStop(connection);
+    if (!current()) return "cancelled";
+    if (!connection.connected || (state && !state.draining)) return "unsupported";
+    const force = !state || machineDrainBusy(state);
+    if (force && !confirm(state && describeLocalWork(state))) return "cancelled";
+    if (!current()) return "cancelled";
+    if (Date.now() >= deadline) return "timeout";
+    const result = await send({
+      action: "commit",
+      lease,
+      ...(force ? { confirmInterrupt: true as const } : {}),
+    });
+    accepted = result === "accepted";
+    return accepted ? "accepted" : "busy";
+  } finally {
+    if (!accepted && connection.connected) await send({ action: "cancel", lease }).catch(() => {});
+  }
 }
 
 export async function prepareForUpdate(
@@ -328,17 +360,16 @@ async function stopForReplacement(
 
 async function stop(
   host: Host,
-  action: "disable" | "reset" | "update" | "migrate" | "preflight",
+  action: "disable" | "reset" | "update" | "migrate",
   signal?: AbortSignal,
   checkpoint?: (phase: StopPhase) => void,
 ): Promise<ServiceReport> {
   try {
-    const replacement = action === "preflight" || action === "update" || action === "migrate";
+    const replacement = action === "update" || action === "migrate";
     const current = () => host.current() && !signal?.aborted;
     const target = await discover(host.home);
     const status = host.status();
     const child = host.child?.();
-    if (action === "preflight" && !child) return { ok: true, message: "" };
     if (child && (target?.pid !== child || !unregisteredForUpdate(host))) return failed;
     if (status === "requiresApproval")
       return { ok: false, message: "请在系统设置的登录项中批准 Koto 后台运行。" };
@@ -357,22 +388,27 @@ async function stop(
       try {
         if (connection.machineId !== target.machineId || connection.epochId !== target.epochId)
           return failed;
-        const state = await preflightLocalStop(connection);
-        if (!state || state.draining) return deferred;
-        if (!current() || (!replacement && !host.confirm(action)) || !current()) return cancelled;
-        if (replacement && machineDrainBusy(state))
-          return {
-            ok: false,
-            message:
-              action !== "migrate"
-                ? `本机还有 ${describeLocalWork(state)}。请处理完后再更新。`
-                : "仍有任务、审批或终端在使用，请稍后重新连接。",
-          };
-        if (action === "preflight") return { ok: true, message: "" };
-        const choice = machineDrainBusy(state) ? host.busy() : "defer";
-        if (choice === "force" && !host.confirm("force")) return cancelled;
-        if (choice === "defer" && machineDrainBusy(state))
-          return { ok: false, message: "仍有任务、审批或终端在使用，已推迟停止。" };
+        const ask = action === "update" ? host.confirmUpdateInterrupt : undefined;
+        let choice: "force" | "wait" | "defer" = "defer";
+        if (!ask) {
+          const state = await preflightLocalStop(connection);
+          if (!state || state.draining) return deferred;
+          if (!current() || (!replacement && !host.confirm(action)) || !current()) return cancelled;
+          if (machineDrainBusy(state)) {
+            if (replacement)
+              return {
+                ok: false,
+                message:
+                  action === "update"
+                    ? `本机还有 ${describeLocalWork(state)}。请处理完后再更新。`
+                    : "仍有任务、审批或终端在使用，请稍后重新连接。",
+              };
+            choice = host.busy();
+            if (choice === "force" && !host.confirm("force")) return cancelled;
+            if (choice === "defer")
+              return { ok: false, message: "仍有任务、审批或终端在使用，已推迟停止。" };
+          }
+        }
         const same = async () => {
           const now = await discover(host.home);
           return (
@@ -399,12 +435,16 @@ async function stop(
           }
           return send(params);
         };
-        const result = await requestLocalStop(connection, {
-          mode: choice === "force" ? "confirmed-force" : choice,
-          ...(signal ? { signal } : {}),
-        });
-        if (result === "cancelled") return cancelled;
+        const result = ask
+          ? await stopForOnlineUpdate(connection, ask, current)
+          : await requestLocalStop(connection, {
+              mode: choice === "force" ? "confirmed-force" : choice,
+              ...(signal ? { signal } : {}),
+            });
+        if (result === "cancelled") return ask ? { ...cancelled, cancelled: true } : cancelled;
         if (result === "unsupported") return deferred;
+        if (ask && result === "timeout")
+          return { ok: false, message: "确认已超时，更新包已保留。请再次点击「安装并重启」。" };
         if (result !== "accepted")
           return { ok: false, message: "本机后台服务暂时无法停止，请稍后重试。" };
         checkpoint?.("stopCommitted");

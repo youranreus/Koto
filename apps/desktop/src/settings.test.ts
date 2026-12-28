@@ -92,6 +92,9 @@ test("unsupported and conflicting key targets never reach a legacy Hub", async (
 });
 
 test("update controls reject paths, URLs and unbound installation requests", () => {
+  const background = { kind: "update", targetKey: "device", action: "background" } as const;
+  expect(settingsGesture(parseSettings([background]))).toBeUndefined();
+  expect(() => parseSettings([{ ...background, version: "1.0.9" }])).toThrow();
   for (const action of ["skip", "install", "download", "resume"] as const) {
     const input = { kind: "update" as const, action, targetKey: "device", version: "1.0.9" };
     expect(parseSettings([input])).toEqual(input);
