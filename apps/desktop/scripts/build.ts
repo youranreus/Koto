@@ -36,7 +36,7 @@ await copyFile(
 );
 await copyFile("src/index.html", `${out}/renderer/index.html`);
 await build({
-  entryPoints: ["src/main.ts", "src/preload.ts", "src/tool-preload.ts"],
+  entryPoints: ["src/main.ts", "src/update-helper.ts", "src/preload.ts", "src/tool-preload.ts"],
   loader: { ".css": "text" },
   outdir: out,
   outExtension: { ".js": ".cjs" },

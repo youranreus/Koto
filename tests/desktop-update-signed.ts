@@ -125,9 +125,9 @@ async function exerciseTransactions() {
     ["decline", "confirm"],
     ["timeout", "confirm drain"],
     ["swap failure", "confirm keep swap"],
-    ["service recovery", "confirm drain swap probe swap resume"],
-    ["interrupted", "confirm keep swap probe swap resume"],
-    ["compatible", "confirm keep swap probe restart"],
+    ["service recovery", "confirm drain swap restart swap resume"],
+    ["interrupted", "confirm keep swap restart swap resume"],
+    ["compatible", "confirm keep swap restart"],
   ] as const) {
     if (scenario === "tampered") {
       await copy("installed");
@@ -174,19 +174,16 @@ async function exerciseTransactions() {
         exchangeBundles(process.execPath, paths.installed, paths.staged);
         checkData();
       },
-      async launch() {
-        events.push("probe");
-        if (scenario === "interrupted" || scenario === "service recovery")
-          throw Error("injected launch failure");
-      },
       resume() {
         events.push("resume");
         if (changedPayload) assert.equal(service, "stopped");
         service = "accepting";
         return true;
       },
-      scheduleRestart() {
+      async scheduleRestart() {
         events.push("restart");
+        if (scenario === "interrupted" || scenario === "service recovery")
+          throw Error("injected restart handoff failure");
       },
     });
     assert.equal(events.join(" "), expected);

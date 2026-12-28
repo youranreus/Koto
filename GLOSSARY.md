@@ -142,3 +142,6 @@ _Avoid_: Plugin, Preset, Prompt Template
 
 **Available Desktop Update**:
 已公开、适配本机且版本高于当前安装版本的 Koto 桌面正式版。跳过某个版本只关闭该版本的提醒，用户仍可手动发现并安装它。
+
+**Prepared Desktop Update**:
+已在本机完成安装准备的 **Available Desktop Update**。本机工作允许重启且准备结果仍然有效时，可直接替换当前应用。

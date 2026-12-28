@@ -26,9 +26,10 @@ function fixture() {
   roots.push(root);
   const request = vi.fn();
   vi.stubGlobal("fetch", request);
+  const prepare = vi.fn(async () => vi.fn());
   const start = (installed = "1.0.0", auto = false) =>
-    createUpdates(root, installed, () => {}, auto, "arm64");
-  return { request, start };
+    createUpdates(root, installed, () => {}, auto, "arm64", prepare);
+  return { request, start, prepare };
 }
 afterEach(() => {
   vi.useRealTimers();
@@ -90,6 +91,7 @@ test("a failed replacement never discards a previously verified image", async ()
   updates.download(original.version, false);
   await vi.waitFor(() => expect(updates.state.ready).toEqual(original));
   const restored = start();
+  await restored.restoring;
   expect(restored.state.ready).toEqual(original);
   request.mockResolvedValueOnce(Response.json(next)).mockResolvedValueOnce(new Response("wrong"));
   await restored.check();
@@ -124,3 +126,33 @@ test.each(["foreground", "background", "cancel"])(
     expect(updates.state.stage).toBe("idle");
   },
 );
+
+test("backgrounding during preparation revokes automatic install and relaunch rechecks before ready", async () => {
+  const { request, start, prepare } = fixture();
+  const feed = release("1.0.2");
+  const updates = start();
+  request
+    .mockResolvedValueOnce(Response.json(feed))
+    .mockResolvedValueOnce(new Response(feed.version));
+  await updates.check();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof prepare>>>();
+  prepare.mockImplementationOnce(() => pending.promise);
+  const download = updates.download(feed.version, false);
+  await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+  expect(updates.state.ready).toBeNull();
+  expect(updates.state.stage).toBe("verify");
+  updates.background();
+  pending.resolve(vi.fn());
+  expect(await download).toBe(false);
+  const restored = start();
+  expect(restored.state.ready).toBeNull();
+  expect(restored.state.stage).toBe("verify");
+  await restored.restoring;
+  expect(restored.state.ready).toEqual(feed);
+  expect(prepare).toHaveBeenLastCalledWith(
+    feed,
+    restored.image(feed),
+    expect.any(AbortSignal),
+    true,
+  );
+});

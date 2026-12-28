@@ -14,7 +14,6 @@ function fixture() {
     swap: vi.fn(() => {
       versions.reverse();
     }),
-    launch: vi.fn(async () => {}),
     scheduleRestart: vi.fn(),
     resume: vi.fn(() => true),
   };
@@ -29,12 +28,14 @@ test("only a verified newer Electron release confirmed by the user can replace a
   expect((await installUpdate(host)).ok).toBe(true);
   expect(host.prepare).toHaveBeenCalledWith(false);
   expect(versions[0]?.version).toBe("1.0.1");
-  expect(host.launch).toHaveBeenCalledOnce();
+  expect(host.scheduleRestart).toHaveBeenCalledOnce();
 });
 test("failed launch restores the verified previous Electron bundle and service", async () => {
   const { host, versions } = fixture();
   Object.assign(versions[1] ?? {}, { payload: "two" });
-  host.launch.mockRejectedValueOnce(Error());
+  host.scheduleRestart.mockImplementationOnce(() => {
+    throw Error();
+  });
   expect((await installUpdate(host)).ok).toBe(false);
   expect(host.prepare).toHaveBeenCalledWith(true);
   expect(host.resume).toHaveBeenCalledOnce();
@@ -62,7 +63,7 @@ test.each([
       return { ok: true, message: "" };
     });
   if (reason === "lost backup")
-    host.launch.mockImplementationOnce(async () => {
+    host.scheduleRestart.mockImplementationOnce(async () => {
       versions.pop();
       throw Error();
     });
@@ -73,9 +74,10 @@ test.each([
   if (reason === "lost backup") expect(host.swap).toHaveBeenCalledOnce();
   else expect(host.swap).not.toHaveBeenCalled();
 });
-test("installation cannot commit if the initiating window disappears during the launch check", async () => {
+test("installation cannot commit if the initiating window disappears after exchange", async () => {
   const { host, versions } = fixture();
-  host.launch.mockImplementationOnce(async () => {
+  host.swap.mockImplementationOnce(() => {
+    versions.reverse();
     host.current = () => false;
   });
   expect((await installUpdate(host)).ok).toBe(false);
@@ -90,9 +92,10 @@ test("a failed request to restart the installed version reverts the exchange", a
   expect((await installUpdate(host)).ok).toBe(false);
   expect(versions[0]?.version).toBe("1.0.0");
 });
-test("a different release cannot replace the approved app between the probe and relaunch", async () => {
+test("a different release cannot replace the approved app between exchange and relaunch", async () => {
   const { host, versions } = fixture();
-  host.launch.mockImplementationOnce(async () => {
+  host.swap.mockImplementationOnce(() => {
+    versions.reverse();
     versions[0] = { version: "1.0.1", payload: "one", seal: "unapproved" };
   });
   expect((await installUpdate(host)).ok).toBe(false);
@@ -143,14 +146,15 @@ test.each([
   expect(host.swap).toHaveBeenCalledTimes(
     ["confirmed", "post-swap damage"].includes(scenario) ? 1 : 0,
   );
-  expect(host.launch).not.toHaveBeenCalled();
-  expect(host.resume).not.toHaveBeenCalled();
   expect(host.scheduleRestart).not.toHaveBeenCalled();
+  expect(host.resume).not.toHaveBeenCalled();
 });
 
 test("failed rollback never claims the previous version is missing when exchange is uncertain", async () => {
   const { host, versions } = fixture();
-  host.launch.mockRejectedValueOnce(Error());
+  host.scheduleRestart.mockImplementationOnce(() => {
+    throw Error();
+  });
   host.swap
     .mockImplementationOnce(() => {
       versions.reverse();
@@ -161,9 +165,10 @@ test("failed rollback never claims the previous version is missing when exchange
   expect((await installUpdate(host)).message).toContain("无法确认");
   expect(host.resume).not.toHaveBeenCalled();
 });
-test("relaunch is blocked when the rollback copy vanished during a successful probe", async () => {
+test("relaunch is blocked when the rollback copy vanished during exchange", async () => {
   const { host, versions } = fixture();
-  host.launch.mockImplementationOnce(async () => {
+  host.swap.mockImplementationOnce(() => {
+    versions.reverse();
     versions.pop();
   });
   expect((await installUpdate(host)).ok).toBe(false);

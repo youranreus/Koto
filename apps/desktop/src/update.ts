@@ -7,8 +7,7 @@ export interface UpdateHost {
   confirm(version: string, changed: boolean): boolean;
   prepare(changed: boolean): Promise<ServiceReport>;
   swap(): void;
-  launch(): Promise<void>;
-  scheduleRestart(): void;
+  scheduleRestart(): void | Promise<void>;
   resume(): boolean;
 }
 export function newer(candidate: string, installed: string) {
@@ -59,28 +58,20 @@ export async function installUpdate(
       if (!same(await host.inspect("installed").catch(() => undefined), previous)) return repair;
       return { ...result, originalVerified: true };
     }
-    if (
-      !same(await host.inspect("installed"), previous) ||
-      !same(await host.inspect("staged"), next) ||
-      !host.current()
-    )
-      throw Error();
+    const [active, staged] = await Promise.all([host.inspect("installed"), host.inspect("staged")]);
+    if (!same(active, previous) || !same(staged, next) || !host.current()) throw Error();
     try {
       host.swap();
     } catch {
       return uncertainExchange;
     }
     swapped = true;
-    if (!same(await host.inspect("installed"), next)) throw Error();
-    await host.launch();
-    if (
-      !host.current() ||
-      !same(await host.inspect("staged"), previous) ||
-      !same(await host.inspect("installed"), next) ||
-      !host.current()
-    )
-      throw Error();
-    host.scheduleRestart();
+    const [updated, backup] = await Promise.all([
+      host.inspect("installed"),
+      host.inspect("staged"),
+    ]);
+    if (!same(updated, next) || !same(backup, previous) || !host.current()) throw Error();
+    await host.scheduleRestart();
     return { ok: true, installed: true, message: "更新已安装，等待重新启动。" };
   } catch {
     if (swapped) {

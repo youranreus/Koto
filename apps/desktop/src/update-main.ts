@@ -1,9 +1,8 @@
-import { lstatSync, realpathSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { app, type BrowserWindow, dialog } from "electron";
-import { sandboxFlag } from "./access.ts";
 import { checkStopped, discover } from "./managed.ts";
 import { enableEmbedded } from "./native.ts";
 import {
@@ -18,45 +17,15 @@ import type { Feed } from "./update-feed.ts";
 import {
   bundleInspector,
   exchangeBundles,
-  systemTool,
   type UpdatePhase,
   updateReceipt,
-  verifyImage,
 } from "./update-macos.ts";
+import { copyBundle, installed, stagedPath } from "./update-preparation.ts";
 import { matchRestart, restartTicket } from "./update-restart.ts";
-import { verifyDigest } from "./update-source.ts";
+import { superviseRestart } from "./update-supervisor.ts";
 
-const installed = "/Applications/KotoMac.app";
 const executable = join(installed, "Contents/MacOS/KotoMac");
 const cancel = { ok: false, cancelled: true, message: "已取消更新。" };
-
-async function copyBundle(source: string, destination: string) {
-  if (
-    basename(source) !== "KotoMac.app" ||
-    (await realpath(source)) !== source ||
-    !lstatSync(source).isDirectory()
-  )
-    throw Error();
-  await systemTool("/usr/bin/ditto", ["--noacl", source, destination]);
-}
-async function copyImage(image: string, staged: string) {
-  const mount = join(dirname(image), "volume");
-  await mkdir(mount, { mode: 0o700 });
-  await systemTool("/usr/bin/hdiutil", [
-    "attach",
-    "-readonly",
-    "-nobrowse",
-    "-noautoopen",
-    "-mountpoint",
-    mount,
-    image,
-  ]);
-  try {
-    await copyBundle(join(mount, "KotoMac.app"), staged);
-  } finally {
-    await systemTool("/usr/bin/hdiutil", ["detach", mount]);
-  }
-}
 
 export async function manualUpdate(
   action: "install" | "local",
@@ -65,22 +34,45 @@ export async function manualUpdate(
   embedded: boolean,
   signal: AbortSignal,
   pick: () => Promise<string | undefined>,
-  cached?: { feed: Feed; path: string; discard: () => void },
+  cached?: {
+    feed: Feed;
+    path: string;
+    inspect: ReturnType<typeof bundleInspector>;
+    timing: { verifyMs: number; prepareMs: number };
+    discard: () => void;
+  },
 ): Promise<ServiceReport & { installed?: boolean }> {
   if (!app.isPackaged || process.execPath !== executable || realpathSync(executable) !== executable)
     return { ok: false, message: "请先将正式版 Koto 安装到应用程序文件夹。" };
-  const prompt = (message: string, detail: string, label: string) =>
-    current() &&
-    (action === "install" || parent.isFocused()) &&
-    dialog.showMessageBoxSync(parent, {
-      message,
-      detail,
-      buttons: ["取消", label],
-      defaultId: 0,
-      cancelId: 0,
-    }) === 1 &&
-    current();
-  const host = serviceHost(parent, current);
+  let waitingMs = 0;
+  const prompt = (message: string, detail: string, label: string) => {
+    const before = Date.now();
+    const confirmed =
+      current() &&
+      (action === "install" || parent.isFocused()) &&
+      dialog.showMessageBoxSync(parent, {
+        message,
+        detail,
+        buttons: ["取消", label],
+        defaultId: 0,
+        cancelId: 0,
+      }) === 1 &&
+      current();
+    waitingMs += Date.now() - before;
+    return confirmed;
+  };
+  let originalSeal = "";
+  const host = serviceHost(
+    parent,
+    current,
+    undefined,
+    cached
+      ? async () => {
+          const active = await cached.inspect(installed);
+          return active.version === app.getVersion() && active.seal === originalSeal;
+        }
+      : undefined,
+  );
   if (action === "install")
     host.confirmUpdateInterrupt = (work) =>
       prompt(
@@ -92,7 +84,7 @@ export async function manualUpdate(
   let swapped = false;
   let changed = false;
   let restore = false;
-  let mounted = false;
+  const started = Date.now();
   let exchanged = false;
   const receipt = updateReceipt(join(app.getPath("userData"), "system"));
   let targetVersion = "";
@@ -118,31 +110,13 @@ export async function manualUpdate(
     const selected = action === "local" ? await pick() : undefined;
     if (!current() || (action === "local" && !selected)) return cancel;
     directory = await mkdtemp("/Applications/.koto-update-");
-    const staged = join(directory, "KotoMac.app");
-    let expected: string | undefined;
-    if (selected) {
-      await copyBundle(selected, staged);
-    } else {
+    const backupPath = join(directory, "KotoMac.app");
+    let staged = backupPath;
+    const expected = cached?.feed.version;
+    if (selected) await copyBundle(selected, staged);
+    else {
       if (!cached || !current()) return cancel;
-      expected = cached.feed.version;
-      const image = join(directory, "update.dmg");
-      try {
-        await copyFile(cached.path, image);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") cached.discard();
-        throw error;
-      }
-      try {
-        await verifyDigest(cached.feed, image);
-        await verifyImage(image);
-      } catch {
-        cached.discard();
-        return { ok: false, message: "无法验证更新包，请重新下载。" };
-      }
-      mounted = true;
-      await copyImage(image, staged);
-      mounted = false;
-      await rm(image);
+      staged = stagedPath(cached.path);
     }
     const resume = () => {
       if (!restore) return true;
@@ -153,14 +127,26 @@ export async function manualUpdate(
         }) === "enabled"
       );
     };
-    const inspectBundle = bundleInspector();
+    const inspectBundle = cached?.inspect ?? bundleInspector();
+    const script = readFileSync(join(__dirname, "update-helper.cjs"));
+    let installedSeal = "";
     const result = await installUpdate({
       current,
       async inspect(slot) {
         const active = slot === "installed";
-        const release = await inspectBundle(active ? installed : staged);
+        const release = await inspectBundle(active ? installed : staged).catch((error) => {
+          if (!active && !swapped && !exchanged) cached?.discard();
+          throw error;
+        });
+        if (!swapped) {
+          if (active) originalSeal = release.seal;
+          else installedSeal = release.seal;
+        }
         const expectedVersion = active !== swapped ? app.getVersion() : expected;
-        if (expectedVersion && release.version !== expectedVersion) throw Error();
+        if (expectedVersion && release.version !== expectedVersion) {
+          if (!active && !swapped && !exchanged) cached?.discard();
+          throw Error();
+        }
         return release;
       },
       confirm(version, changes) {
@@ -194,6 +180,10 @@ export async function manualUpdate(
         }
         const previous = swapped ? staged : installed;
         checkpoint(swapped ? "rollingBack" : "exchanging");
+        if (staged !== backupPath) {
+          renameSync(staged, backupPath);
+          staged = backupPath;
+        }
         exchanged = true;
         exchangeBundles(
           join(previous, "Contents/Resources/koto-machine/bin/node"),
@@ -208,11 +198,7 @@ export async function manualUpdate(
         if (phase === "rollingBack") checkpoint("rolledBack");
         return resume();
       },
-      async launch() {
-        const { stdout } = await systemTool(executable, [sandboxFlag]);
-        if (!stdout.includes("Koto sandbox passed")) throw Error();
-      },
-      scheduleRestart() {
+      async scheduleRestart() {
         const backup = basename(dirname(staged));
         const action = restore
           ? "restore"
@@ -222,7 +208,22 @@ export async function manualUpdate(
         const ticket = restartTicket(action, targetVersion, backup);
         receipt.save({ backup, version: targetVersion, phase: "restarting", proof: ticket.proof });
         phase = "restarting";
-        app.relaunch({ execPath: executable, args: [ticket.argument] });
+        await superviseRestart(
+          {
+            backup,
+            argument: ticket.argument,
+            proof: ticket.proof,
+            version: targetVersion,
+            originalSeal,
+            installedSeal,
+            started,
+            waitingMs,
+            ...(cached && { preparation: cached.timing }),
+            unchanged: !changed,
+            system: join(app.getPath("userData"), "system"),
+          },
+          script,
+        );
       },
     });
     // Until the real workspace opens, keep a changed service stopped so a
@@ -248,8 +249,8 @@ export async function manualUpdate(
     if (signal.aborted) return cancel;
     return { ok: false, message: "更新未完成，请检查网络、更新包和应用程序文件夹的写入权限。" };
   } finally {
-    // Never recurse through a possibly mounted volume, or remove a retained previous release.
-    if (directory && !exchanged && !mounted && !recoveryNeeded())
+    // The exchanged directory may be the only surviving backup.
+    if (directory && !exchanged && !recoveryNeeded())
       await rm(directory, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -294,6 +295,7 @@ export async function finishUpdate(
     if (!marker) return;
     const action = matchRestart(process.argv, app.getVersion(), marker);
     if (!action) return showUpdateReceipt(directory);
+    const workspaceAt = Date.now();
     // Consume before registration. A crash leaves only manual recovery available.
     file.save({ backup: marker.backup, version: marker.version, phase: "restarting" });
     if (!current()) throw Error();
@@ -331,6 +333,16 @@ export async function finishUpdate(
         throw Error();
     }
     file.save(null);
+    if (marker.proof) {
+      try {
+        writeFileSync(join(directory, marker.proof + ".complete"), String(workspaceAt), {
+          flag: "wx",
+          mode: 0o600,
+        });
+      } catch {
+        /* Retain the backup on cleanup failure. */
+      }
+    }
     return `已更新到 Koto ${marker.version}`;
   } catch {
     if (current()) showUpdateReceipt(directory, true);
@@ -355,8 +367,8 @@ export function showUpdateReceipt(directory: string, failed = false) {
       ].includes(marker.phase);
     let message = "无法确认上次更新是否已替换应用";
     if (beforeSwap) message = "上次更新在替换应用前中断";
-    if (marker.phase === "rolledBack" || marker.phase === "retained")
-      message = "请确认原版本运行正常";
+    if (marker.phase === "rolledBack") message = "更新失败，已恢复原版本，请确认运行正常";
+    if (marker.phase === "retained") message = "请确认原版本运行正常";
     if (marker.phase === "restarting") message = "请确认更新后的工作台和会话是否正常";
     if (failed) message = "更新后未能确认本机后台服务已恢复";
     const detail =

@@ -7,11 +7,13 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { newer } from "./update.ts";
 import { type Feed, parseFeed, type UpdateState } from "./update-feed.ts";
 import { verifyImage } from "./update-macos.ts";
+import { prepareBundles } from "./update-preparation.ts";
 import { describeUpdateFailure, readFeed, receiveImage, verifyDigest } from "./update-source.ts";
 
 const interval = 6 * 3600000;
@@ -21,10 +23,21 @@ export function createUpdates(
   notify: (state: UpdateState) => void,
   automaticAllowed: boolean,
   arch: string = process.arch,
+  prepare: typeof prepareBundles = prepareBundles,
 ) {
   const directory = join(root, "downloads");
   const storage = join(directory, "updates.json");
   const image = (feed: Feed) => join(directory, feed.sha.slice(7) + ".dmg");
+  let timing = { verifyMs: 0, prepareMs: 0 };
+  let inspector: Awaited<ReturnType<typeof prepareBundles>> | undefined;
+  function remove(feed: Feed) {
+    try {
+      rmSync(image(feed), { force: true });
+    } catch {
+      /* Orphaned cache, never used as authorization. */
+    }
+    void rm(image(feed) + ".prepared", { force: true, recursive: true }).catch(() => {});
+  }
   const state: UpdateState = {
     installed,
     automatic: true,
@@ -54,13 +67,13 @@ export function createUpdates(
       const feed = parseFeed(saved[key]);
       if (key === "ready" && feed.version === installed) restarted = feed;
       if (!compatible(feed)) {
-        if (key !== "latest") rmSync(image(feed), { force: true });
+        if (key !== "latest") remove(feed);
         continue;
       }
       if (key === "latest" || existsSync(image(feed))) state[key] = feed;
     }
     if (state.ready && statSync(image(state.ready)).size !== state.ready.size) {
-      rmSync(image(state.ready), { force: true });
+      remove(state.ready);
       state.ready = null;
     }
     if (state.partial) state.bytes = statSync(image(state.partial)).size;
@@ -74,7 +87,14 @@ export function createUpdates(
         const { automatic, checked, skipped, latest, ready, partial } = state;
         writeFileSync(
           storage + ".tmp",
-          JSON.stringify({ automatic, checked, skipped, latest, ready, partial }),
+          JSON.stringify({
+            automatic,
+            checked,
+            skipped,
+            latest,
+            ready: ready ?? state.preparing ?? null,
+            partial,
+          }),
           { mode: 0o600 },
         );
         renameSync(storage + ".tmp", storage);
@@ -125,6 +145,43 @@ export function createUpdates(
   let controller: AbortController | undefined;
   // Authorization belongs only to this download. Never restore it from disk.
   let installAfterDownload = false;
+  async function verify(feed: Feed, signal: AbortSignal, reuse: boolean) {
+    const path = image(feed);
+    const started = Date.now();
+    const results = await Promise.allSettled([verifyDigest(feed, path), verifyImage(path)]);
+    for (const result of results) if (result.status === "rejected") throw result.reason;
+    signal.throwIfAborted();
+    const verified = Date.now();
+    const inspect = await prepare(feed, path, signal, reuse);
+    signal.throwIfAborted();
+    timing = {
+      verifyMs: verified - started,
+      prepareMs: Date.now() - verified,
+    };
+    return inspect;
+  }
+  async function restore(feed: Feed) {
+    const task = new AbortController();
+    controller = task;
+    state.stage = "verify";
+    state.preparing = feed;
+    try {
+      inspector = await verify(feed, task.signal, true);
+      state.ready = feed;
+    } catch {
+      if (!task.signal.aborted) state.error = "无法准备更新，请重新下载。";
+      if (task.signal.aborted) remove(feed);
+      else if (!state.partial) state.partial = feed;
+    } finally {
+      delete state.preparing;
+      controller = undefined;
+      state.stage = "idle";
+      publish(true);
+    }
+  }
+  const savedReady = state.ready;
+  if (savedReady) state.ready = null;
+  const restoring = savedReady ? restore(savedReady) : Promise.resolve();
   async function download(feed: Feed) {
     const task = new AbortController();
     controller = task;
@@ -137,8 +194,7 @@ export function createUpdates(
     state.rate = 0;
     try {
       mkdirSync(directory, { recursive: true, mode: 0o700 });
-      if (state.partial && state.partial.sha !== feed.sha)
-        rmSync(image(state.partial), { force: true });
+      if (state.partial && state.partial.sha !== feed.sha) remove(state.partial);
       state.partial = feed;
       state.bytes = 0;
       publish(true);
@@ -166,10 +222,9 @@ export function createUpdates(
       signal.throwIfAborted();
       state.stage = "verify";
       publish();
-      await verifyDigest(feed, path);
-      await verifyImage(path);
-      signal.throwIfAborted();
-      if (state.ready && state.ready.sha !== feed.sha) rmSync(image(state.ready), { force: true });
+      const checked = await verify(feed, signal, false);
+      if (state.ready && state.ready.sha !== feed.sha) remove(state.ready);
+      inspector = checked;
       state.ready = feed;
       state.partial = null;
       return installAfterDownload;
@@ -177,18 +232,16 @@ export function createUpdates(
       if (signal.aborted || state.stage === "verify") {
         state.partial = null;
         state.bytes = 0;
-        try {
-          rmSync(path, { force: true });
-        } catch {
-          /* No longer referenced. */
-        }
+        remove(feed);
       }
       if (!signal.aborted) {
         state.error =
-          state.stage === "verify" ? "无法验证更新包，请重新下载。" : "下载中断，请重试。";
+          state.stage === "verify"
+            ? "无法验证或准备更新，请检查存储空间后重试。"
+            : "下载中断，请重试。";
         state.detail =
           state.stage === "verify"
-            ? "更新包完整性或签名验证失败"
+            ? "更新包验证或展开失败"
             : "GitHub · " + describeUpdateFailure(error);
       }
       return false;
@@ -202,6 +255,14 @@ export function createUpdates(
   return {
     state,
     image,
+    restoring,
+    get timing() {
+      return timing;
+    },
+    inspect(path: string) {
+      if (!inspector) throw Error();
+      return inspector(path);
+    },
     check,
     automatic(value: boolean) {
       state.automatic = value;
@@ -241,7 +302,7 @@ export function createUpdates(
     discardReady() {
       const ready = state.ready;
       state.ready = null;
-      if (ready) rmSync(image(ready), { force: true });
+      if (ready) remove(ready);
       publish(true);
     },
     installing(value: boolean) {

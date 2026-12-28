@@ -32,10 +32,14 @@ export function UpdateShortcut() {
     const percent = Math.min(100, (100 * s.bytes) / (s.partial?.size || 1));
     return (
       <Button shape="circle" variant="ghost" aria-label="查看更新进度" onClick={ctx.show}>
-        <span
-          className="updateRing"
-          style={{ background: "conic-gradient(currentColor " + percent + "%, transparent 0)" }}
-        />
+        {s.stage === "verify" ? (
+          <progress aria-label="正在准备更新" className="updateRing" />
+        ) : (
+          <span
+            className="updateRing"
+            style={{ background: "conic-gradient(currentColor " + percent + "%, transparent 0)" }}
+          />
+        )}
       </Button>
     );
   }
@@ -76,8 +80,8 @@ export function SoftwareSettings() {
         Math.floor((s.bytes * 100) / s.partial.size) +
         "%"
       );
-    if (s?.stage === "verify") return "正在验证更新包";
-    if (s?.stage === "install") return "正在准备安装";
+    if (s?.stage === "verify") return "正在准备更新";
+    if (s?.stage === "install") return "正在安装并重启";
     if (available && available.version !== s?.ready?.version)
       return "有新版本 " + available.version + " 可用";
     if (s?.ready) return "Koto " + s.ready.version + " 已准备就绪";
@@ -220,6 +224,7 @@ export function UpdateProvider({
           });
         if (
           previous?.stage === "verify" &&
+          !previous.preparing &&
           next.ready &&
           next.ready.version !== previous.ready?.version &&
           !visible.current
@@ -302,16 +307,16 @@ export function UpdateProvider({
   const feed = readOnly
     ? s?.completed
     : downloading
-      ? s.partial
+      ? (s.preparing ?? s.partial)
       : (s?.latest ?? s?.ready ?? s?.partial);
   const failure = mode === "failure";
   const installing = s?.stage === "install";
   function title() {
     if (failure) return "无法检查更新";
     if (readOnly) return "更新内容";
-    if (installing) return "正在准备安装";
+    if (installing) return "正在安装并重启";
     if (s?.stage === "download") return "正在下载更新";
-    if (s?.stage === "verify") return "正在验证更新包";
+    if (s?.stage === "verify") return "正在准备更新";
     if (s?.ready && s.ready.version === feed?.version) return "更新已准备就绪";
     return "发现新版本";
   }
@@ -364,7 +369,8 @@ export function UpdateProvider({
           </div>
           {!failure && !readOnly && s && (
             <>
-              {downloading && feed && (
+              {s.stage === "verify" && <progress aria-label="正在准备更新" />}
+              {s.stage === "download" && feed && (
                 <div role="status">
                   <progress max={feed.size} value={s.bytes} />
                   <small>
@@ -374,12 +380,12 @@ export function UpdateProvider({
                 </div>
               )}
               {!downloading && !installing && feed && feed.version !== s.ready?.version && (
-                <p>验证通过后将自动安装并重启 Koto。如果会中断本机工作，会先询问你。</p>
+                <p>准备完成后将自动安装并重启 Koto。如果会中断本机工作，会先询问你。</p>
               )}
               {s.ready && s.ready.version === feed?.version && !downloading && !installing && (
                 <p>
-                  已验证 Koto {s.ready.version}
-                  。安装时将重新启动应用，必要时会先安全停止本机后台服务。项目和会话会保留。
+                  Koto {s.ready.version}{" "}
+                  已准备就绪。安装时将重新启动应用，必要时会先安全停止本机后台服务。项目和会话会保留。
                 </p>
               )}
             </>
@@ -409,7 +415,7 @@ export function UpdateProvider({
           )}
           <div className="updateFooter">
             {installing ? (
-              <span role="status">正在核对安装包和本机任务，请稍候…</span>
+              <span role="status">正在安装并重启…</span>
             ) : failure ? (
               <>
                 <Button onClick={close}>关闭</Button>
@@ -421,9 +427,11 @@ export function UpdateProvider({
               <Button onClick={close}>完成</Button>
             ) : downloading ? (
               <>
-                <Button {...command("cancel")}>取消下载</Button>
+                <Button {...command("cancel")}>
+                  {s?.stage === "verify" ? "取消更新" : "取消下载"}
+                </Button>
                 <Button variant="primary" onClick={close}>
-                  后台下载
+                  {s?.stage === "verify" ? "后台准备" : "后台下载"}
                 </Button>
               </>
             ) : (

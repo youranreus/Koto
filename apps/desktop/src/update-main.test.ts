@@ -2,6 +2,7 @@ import { expect, test, vi } from "vitest";
 import { finishUpdate, manualUpdate, showUpdateReceipt } from "./update-main.ts";
 
 const fake = vi.hoisted(() => ({
+  move: vi.fn(),
   load: vi.fn(),
   register: vi.fn(() => "enabled"),
   discover: vi.fn(async () => ({ managedBy: "app", pid: 432, ownerId: "a", epochId: "e" })),
@@ -12,6 +13,11 @@ const fake = vi.hoisted(() => ({
   stage: vi.fn(async () => "/fake/.koto-update-AbC123"),
   save: vi.fn(),
   showMessageBoxSync: vi.fn((_options: Electron.MessageBoxSyncOptions) => 0),
+}));
+vi.mock("./update-supervisor.ts", () => ({
+  superviseRestart: vi.fn(async () => {
+    throw Error();
+  }),
 }));
 vi.mock("electron", () => ({
   app: { isPackaged: true, getVersion: () => "1.0.1", getPath: () => "/fake" },
@@ -25,6 +31,9 @@ vi.mock("./update-macos.ts", () => ({
   systemTool: async () => ({ stdout: "probe failed" }),
 }));
 vi.mock("node:fs", () => ({
+  renameSync: fake.move,
+  readFileSync: vi.fn(() => Buffer.from("")),
+  writeFileSync: vi.fn(),
   realpathSync: (path: string) => path,
   lstatSync: () => ({ isDirectory: () => true }),
 }));
@@ -280,6 +289,8 @@ test("online update retains its authorization after focus loss and prompts only 
       async () => undefined,
       {
         path: "/fake/update.dmg",
+        inspect: fake.inspect,
+        timing: { verifyMs: 1, prepareMs: 2 },
         discard: vi.fn(),
         feed: {
           version: "1.0.2",
@@ -304,6 +315,74 @@ test("online update retains its authorization after focus loss and prompts only 
     );
     expect(fake.exchange).not.toHaveBeenCalled();
     expect(fake.save).toHaveBeenLastCalledWith(null);
+  } finally {
+    process.execPath = old;
+  }
+});
+
+test("online installation moves the prepared app once and hands off a single real restart", async () => {
+  const { superviseRestart } = await import("./update-supervisor.ts");
+  const old = process.execPath;
+  try {
+    process.execPath = "/Applications/KotoMac.app/Contents/MacOS/KotoMac";
+    vi.clearAllMocks();
+    fake.load.mockReturnValue(null);
+    fake.prepare.mockResolvedValueOnce({ ok: true });
+    vi.mocked(superviseRestart).mockResolvedValueOnce(undefined);
+    let swapped = false;
+    fake.exchange.mockImplementation(() => {
+      swapped = !swapped;
+    });
+    const inspect = vi.fn(async (path: string) => {
+      const original = (path === "/Applications/KotoMac.app") !== swapped;
+      return {
+        version: original ? "1.0.1" : "1.0.2",
+        payload: "same",
+        seal: original ? "old" : "new",
+      };
+    });
+    const result = await manualUpdate(
+      "install",
+      {} as Electron.BrowserWindow,
+      () => true,
+      false,
+      new AbortController().signal,
+      async () => undefined,
+      {
+        path: "/fake/update.dmg",
+        inspect,
+        timing: { verifyMs: 20, prepareMs: 40 },
+        discard: vi.fn(),
+        feed: {
+          version: "1.0.2",
+          date: "2026-12-28",
+          notes: "更新",
+          size: 1,
+          sha: "",
+          arch: "arm64",
+          urls: [],
+          history: [],
+        },
+      },
+    );
+    expect(result.installed).toBe(true);
+    expect(fake.move).toHaveBeenCalledExactlyOnceWith(
+      "/fake/update.dmg.prepared/KotoMac.app",
+      "/fake/.koto-update-AbC123/KotoMac.app",
+    );
+    expect(fake.exchange).toHaveBeenCalledOnce();
+    expect(fake.inspect).not.toHaveBeenCalled();
+    expect(superviseRestart).toHaveBeenCalledOnce();
+    expect(superviseRestart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        version: "1.0.2",
+        originalSeal: "old",
+        installedSeal: "new",
+        unchanged: true,
+        argument: expect.stringMatching(/^--koto-update-restart=none-/),
+      }),
+      expect.any(Buffer),
+    );
   } finally {
     process.execPath = old;
   }

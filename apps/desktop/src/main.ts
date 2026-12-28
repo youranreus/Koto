@@ -78,6 +78,7 @@ import { TerminalOutput } from "./terminal-output.ts";
 import { updateChannel, website } from "./update-feed.ts";
 import { finishUpdate, manualUpdate, pendingServiceRestart } from "./update-main.ts";
 import { createUpdates } from "./update-manager.ts";
+import { enterWorkspace } from "./update-supervisor.ts";
 import { DesktopWorkspace } from "./workspace.ts";
 
 const sandboxCheck = process.argv.includes(sandboxFlag);
@@ -211,6 +212,7 @@ function loadWorkspace(window: BrowserWindow) {
 function present() {
   if (!app.isReady()) return;
   if (main) {
+    if (sandboxCheck) return;
     if (main.isMinimized()) main.restore();
     main.show();
     main.focus();
@@ -260,7 +262,7 @@ function present() {
     menu.sync();
   });
   window.once("ready-to-show", () => {
-    window.show();
+    if (!sandboxCheck) window.show();
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-frame-navigate", (event) => event.preventDefault());
@@ -604,7 +606,13 @@ function start() {
               return !canceled && filePaths.length === 1 ? filePaths[0] : undefined;
             },
             ready && action === "install"
-              ? { feed: ready, path: updates.image(ready), discard: updates.discardReady }
+              ? {
+                  feed: ready,
+                  path: updates.image(ready),
+                  inspect: updates.inspect,
+                  timing: updates.timing,
+                  discard: updates.discardReady,
+                }
               : undefined,
           );
           if (updateResult.installed) {
@@ -832,6 +840,8 @@ function start() {
     })();
   });
   if (sandboxCheck) {
+    // Older updaters can still request the release probe during the first upgrade.
+    app.dock?.hide();
     setTimeout(() => app.exit(1), 20_000);
   }
   present();
@@ -890,6 +900,7 @@ if (sandboxCheck && process.argv.filter((arg) => arg.startsWith("--koto-test-"))
     void app.whenReady().then(runLegacyMigration);
   }
 } else if (app.requestSingleInstanceLock()) {
+  if (!sandboxCheck && app.isPackaged) enterWorkspace(directory);
   app.on("open-url", (event, url) => {
     event.preventDefault();
     if (!sandboxCheck) routes.open(url);

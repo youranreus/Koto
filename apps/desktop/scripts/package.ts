@@ -28,6 +28,7 @@ const [folder] = await packager({
   protocols: [{ name: "Koto", schemes: ["koto"] }],
 
   extendInfo: {
+    KotoUpdateProtocol: "1",
     LSMinimumSystemVersion: "13.5",
   },
 });

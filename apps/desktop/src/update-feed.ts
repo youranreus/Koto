@@ -71,6 +71,7 @@ export type UpdateState = {
   skipped: string;
   latest: Feed | null;
   ready: Feed | null;
+  preparing?: Feed;
   partial: Feed | null;
   completed: Feed | null;
   checking: boolean;

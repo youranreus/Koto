@@ -663,6 +663,7 @@ export function serviceHost(
   prepareReset: () => void = () => {
     throw Error();
   },
+  verifyPreparedInstallation?: () => Promise<boolean>,
 ): Host {
   const { app, dialog }: typeof import("electron") = createRequire(process.execPath)("electron");
   const prompt = (message: string, detail: string, buttons: string[]) =>
@@ -693,6 +694,11 @@ export function serviceHost(
         realpathSync(process.resourcesPath) !== process.resourcesPath
       )
         return "wrong-install";
+      if (verifyPreparedInstallation)
+        return verifyPreparedInstallation().then<Installation, Installation>(
+          (valid) => (valid ? "verified" : "invalid-signature"),
+          () => "invalid-signature",
+        );
       return new Promise<Installation>((resolve) => {
         execFile(
           "/usr/bin/codesign",
