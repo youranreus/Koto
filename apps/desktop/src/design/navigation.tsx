@@ -1,5 +1,13 @@
 import { Button, ContextMenu, Icon, MachineIcon } from "@koto/design";
-import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { AssistantAvatar } from "../desktop/assistant-avatar.tsx";
 import { UpdateBadge, UpdateShortcut } from "../desktop/software-update.tsx";
 import { HarnessMark } from "./harness-meta.tsx";
@@ -145,6 +153,14 @@ export function Navigation({
   const attentionRows = sessions.filter((s) => s.group === "需要关注");
   const activeRows = sessions.filter((s) => s.group === "进行中" && !s.running);
   const workingRows = sessions.filter((s) => s.group === "进行中" && s.running);
+  // Keep the last displayed order across activity updates. New arrivals share first
+  // place so stable sort preserves their directory order within the incoming batch.
+  const workingOrder = useRef(new Map<string, number>());
+  const ranks = workingOrder.current;
+  workingRows.sort((a, b) => (ranks.get(a.id) ?? -1) - (ranks.get(b.id) ?? -1));
+  useLayoutEffect(() => {
+    workingOrder.current = new Map(workingRows.map((row, index) => [row.id, index]));
+  }, [workingRows]);
   const settledRows = sessions.filter((s) => s.group === "已完成");
 
   // Track read/unread completion state when a generating session finishes and returns

@@ -2214,6 +2214,7 @@ test("侧栏稳定排序、hover 切换不闪时间、当前会话完成后自�
     let activeId = "s1";
     let turnActive = true;
     let s1RowRunning = true;
+    let s2Running = false;
     const settledMap: Record<string, boolean> = { s1: false, s2: false, s3: false };
     // Intentionally return unsorted items (older s2 before newer s1) to verify deterministic sort
     const buildView = () => ({
@@ -2244,10 +2245,11 @@ test("侧栏稳定排序、hover 切换不闪时间、当前会话完成后自�
             sessionId: "s2",
             title: "旧会话",
             tool: "Codex",
-            running: false,
+            running: s2Running,
             settled: Boolean(settledMap.s2),
             attention: false,
-            updatedAt: "2026-12-17T09:00:00Z",
+            updatedAt:
+              s2Running && activeId === "s2" ? "2026-12-17T13:00:00Z" : "2026-12-17T09:00:00Z",
           },
           {
             machineId: "m1",
@@ -2280,7 +2282,8 @@ test("侧栏稳定排序、hover 切换不闪时间、当前会话完成后自�
             running: s1RowRunning,
             settled: false,
             attention: false,
-            updatedAt: "2026-12-17T12:00:00Z",
+            updatedAt:
+              s2Running && activeId === "s1" ? "2026-12-17T13:00:00Z" : "2026-12-17T12:00:00Z",
           },
         ],
       },
@@ -2302,6 +2305,10 @@ test("侧栏稳定排序、hover 切换不闪时间、当前会话完成后自�
 
     Object.assign(window, {
       kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      setSecondRunning: (running: boolean) => {
+        s2Running = running;
+        listener?.(buildView());
+      },
       finishActiveTurn: () => {
         turnActive = false;
         listener?.(buildView());
@@ -2352,6 +2359,25 @@ test("侧栏稳定排序、hover 切换不闪时间、当前会话完成后自�
     .locator(".historyDock")
     .evaluate((el) => getComputedStyle(el).borderTopWidth);
   expect(dockBorderTop).toBe("0px");
+
+  // A new working row goes first even with an older timestamp. Refreshing s1 on
+  // selection must not move it above s2.
+  const setSecondRunning = (running: boolean) =>
+    page.evaluate((value) => {
+      (window as unknown as { setSecondRunning: (value: boolean) => void }).setSecondRunning(value);
+    }, running);
+  await setSecondRunning(true);
+  await expect(activeGroup.locator(".sessionRow")).toHaveCount(1);
+  await workingToggle.click();
+  const firstWorking = workingGroup.locator(".sessionRow").first();
+  await expect(firstWorking).toHaveAttribute("data-session-id", "s2");
+  await firstWorking.locator(".session").click();
+  await expect(firstWorking.locator(".session")).toHaveAttribute("aria-current", "true");
+  await s1WorkingRow.locator(".session").click();
+  await expect(s1WorkingRow.locator(".session")).toHaveAttribute("aria-current", "true");
+  await expect(firstWorking).toHaveAttribute("data-session-id", "s2");
+  await setSecondRunning(false);
+  await expect(firstWorking).toHaveAttribute("data-session-id", "s1");
 
   // 4. When active turn finishes, s1 immediately leaves "工作中" into "进行中" without clicking anything
   await page.evaluate(() =>
