@@ -32,23 +32,16 @@ function parseGracePeriodSeconds(composeText: string): number | null {
 }
 
 describe("Hub single-container deployment deliverables & ADR-0009 compliance (#51)", () => {
-  it("delivers multi-arch Dockerfile implementing 3-layer isolation, locked Hermes Python 3.14 build, non-root koto user, and /healthz check", () => {
+  it("delivers an independent Hub runtime with frozen dependencies, non-root user and healthcheck", () => {
     const dockerfile = readRepoFile("deploy/hub/Dockerfile");
-    const lock = JSON.parse(readRepoFile("hermes/hermes-version.lock")) as {
-      repository: string;
-      releaseTag: string;
-      commitSha: string;
-      pythonVersion: string;
-    };
-    const managedConfig = readRepoFile("hermes/managed/config.yaml");
-
     // Node.js 26 Active LTS base + explicit pnpm install (Corepack was removed in Node 25+/26)
     expect(dockerfile).toMatch(/FROM\s+node:26-bookworm-slim/);
     expect(dockerfile).not.toMatch(/\bcorepack\b/);
     const rootPkg = JSON.parse(readRepoFile("package.json")) as { packageManager?: string };
     expect(rootPkg.packageManager).toMatch(/^pnpm@/);
     expect(dockerfile).toContain(`npm install -g ${rootPkg.packageManager}`);
-    expect(dockerfile).toMatch(/ghcr\.io\/astral-sh\/uv:/);
+    expect(dockerfile).toContain("pnpm install --frozen-lockfile --prod --filter @koto/hub...");
+    expect(dockerfile).not.toMatch(/hermes|apps\/pa\/src|uv sync/i);
 
     // Every workspace package.json from pnpm-workspace.yaml / pnpm-lock.yaml must be copied
     // before `pnpm install --frozen-lockfile` AND must not be excluded by .dockerignore.
@@ -82,23 +75,8 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
       ).toContain(requiredManifest);
     }
 
-    // Strictly driven by hermes/hermes-version.lock (repository, releaseTag, commitSha, pythonVersion)
-    expect(dockerfile).toContain("hermes/hermes-version.lock");
-    expect(dockerfile).toContain("commitSha");
-    expect(dockerfile).toContain("releaseTag");
-    expect(dockerfile).toContain("pythonVersion");
-    expect(dockerfile).toContain("uv sync");
-    expect(dockerfile).toContain("--frozen");
-    expect(lock.pythonVersion).toBe("3.14");
-    expect(managedConfig).toContain("allow_lazy_installs: false");
-
-    // 3-layer layout: read-only /opt/koto, 0700 tmpfs /run/koto, single /data volume
-    expect(dockerfile).toContain("/opt/koto");
-    expect(dockerfile).toContain("HERMES_MANAGED_DIR=/opt/koto/hermes-managed");
-    expect(dockerfile).toContain("KOTO_HERMES_PLUGINS_DIR=/opt/koto/hermes-plugins");
-    expect(dockerfile).toContain("KOTO_HERMES_GATEWAY_SOCK=/run/koto/gateway.sock");
+    expect(dockerfile).toContain("chmod -R a-w /opt/koto");
     expect(dockerfile).toContain("KOTO_HUB_DATA_DIR=/data/hub");
-    expect(dockerfile).toContain("HERMES_HOME=/data/hermes");
     expect(dockerfile).toContain("KOTO_HUB_DRAIN_TIMEOUT_MS=60000");
     expect(dockerfile).toContain('VOLUME ["/data"]');
 
@@ -133,7 +111,7 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
     }
   });
 
-  it("delivers executable non-root entrypoint.sh with serve-only /data init & plugin sync and PID 1 exec", () => {
+  it("delivers executable non-root entrypoint.sh with serve-only /data init and PID 1 exec", () => {
     const rel = "deploy/hub/entrypoint.sh";
     const fullPath = resolve(REPO_ROOT, rel);
     const script = readRepoFile(rel);
@@ -144,10 +122,8 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
     expect(script).toContain("set -euo pipefail");
     expect(script).toContain("umask 077");
     expect(script).toContain("/data/hub");
-    expect(script).toContain("/data/hermes");
-    expect(script).toContain("/run/koto");
+    expect(script).not.toMatch(/hermes|koto-context/i);
     expect(script).toContain("chmod 0700");
-    expect(script).toContain("koto-context");
     expect(script).toMatch(/\bexec\s+\/opt\/koto\/bin\/koto-hub\b/);
 
     // Verify non-serve commands do NOT mutate /data, chmod dirs, or delete/re-copy koto-context
@@ -156,13 +132,10 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
       const hubDir = join(sandbox, "hub");
       const hermesDir = join(sandbox, "hermes");
       const pluginDir = join(hermesDir, "plugins", "koto-context");
-      const runDir = join(sandbox, "run");
       mkdirSync(hubDir, { recursive: true, mode: 0o755 });
       chmodSync(hubDir, 0o755);
       mkdirSync(pluginDir, { recursive: true, mode: 0o755 });
       chmodSync(hermesDir, 0o755);
-      mkdirSync(runDir, { recursive: true, mode: 0o755 });
-      chmodSync(runDir, 0o755);
       const sentinelPath = join(pluginDir, "sentinel.txt");
       writeFileSync(sentinelPath, "untouched-plugin-state");
 
@@ -170,12 +143,9 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
         ...process.env,
         KOTO_HUB_DATA_DIR: hubDir,
         HERMES_HOME: hermesDir,
-        HERMES_MANAGED_DIR: join(sandbox, "missing-managed"),
-        KOTO_HERMES_PLUGINS_DIR: join(sandbox, "missing-plugins"),
-        KOTO_HERMES_GATEWAY_SOCK: join(runDir, "gateway.sock"),
       };
 
-      // Running an arbitrary non-serve command succeeds without touching /data or /run/koto
+      // Running an arbitrary non-serve command succeeds without touching /data
       const okRes = spawnSync("bash", [fullPath, "true"], { env: baseEnv, encoding: "utf8" });
       expect(okRes.status, okRes.stderr).toBe(0);
 
@@ -203,45 +173,24 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
           `entrypoint "${label}" must not chmod /data/hermes`,
         ).toBe(0o755);
         expect(
-          statSync(runDir).mode & 0o777,
-          `entrypoint "${label}" must not chmod /run/koto`,
-        ).toBe(0o755);
-        expect(
           readFileSync(sentinelPath, "utf8"),
           `entrypoint "${label}" must not delete or overwrite koto-context`,
         ).toBe("untouched-plugin-state");
       }
 
-      // Conversely, `serve` MUST initialize 0700 dirs and sync managed koto-context plugin
-      const managedDir = join(sandbox, "managed");
-      const pluginsSrc = join(sandbox, "plugins-src", "koto-context");
-      mkdirSync(managedDir, { recursive: true });
-      mkdirSync(pluginsSrc, { recursive: true });
-      writeFileSync(join(managedDir, "config.yaml"), "security:\n  allow_lazy_installs: false\n");
-      writeFileSync(join(pluginsSrc, "plugin.yaml"), "name: koto-context\n");
-      writeFileSync(join(pluginsSrc, "__init__.py"), "# managed plugin\n");
-
-      spawnSync("bash", [fullPath, "serve"], {
-        env: {
-          ...baseEnv,
-          HERMES_MANAGED_DIR: managedDir,
-          KOTO_HERMES_PLUGINS_DIR: join(sandbox, "plugins-src"),
-        },
-        encoding: "utf8",
-      });
-      expect(existsSync(join(hubDir, "attachments"))).toBe(true);
-      expect(existsSync(join(hubDir, "audit"))).toBe(true);
-      expect(statSync(hubDir).mode & 0o777).toBe(0o700);
-      expect(statSync(hermesDir).mode & 0o777).toBe(0o700);
-      expect(statSync(runDir).mode & 0o777).toBe(0o700);
-      expect(existsSync(sentinelPath)).toBe(false);
-      expect(readFileSync(join(pluginDir, "__init__.py"), "utf8")).toBe("# managed plugin\n");
+      // Serve only initializes Hub directories, preserving data from older managed deployments.
+      spawnSync("bash", [fullPath, "serve"], { env: baseEnv, encoding: "utf8" });
+      for (const dir of [hubDir, join(hubDir, "attachments"), join(hubDir, "audit")]) {
+        expect(statSync(dir).mode & 0o777).toBe(0o700);
+      }
+      expect(statSync(hermesDir).mode & 0o777).toBe(0o755);
+      expect(readFileSync(sentinelPath, "utf8")).toBe("untouched-plugin-state");
     } finally {
       rmSync(sandbox, { recursive: true, force: true });
     }
   });
 
-  it("delivers official docker-compose.yml (bundled Caddy 2) and bypass override enforcing >=70s grace period, read_only, 0700 tmpfs /run/koto, single /data volume, and zero static admin tokens", () => {
+  it("delivers official docker-compose.yml (bundled Caddy 2) and bypass override enforcing >=70s grace period, read_only, 0700 tmpfs /tmp, single /data volume, and zero static admin tokens", () => {
     const compose = readRepoFile("deploy/hub/docker-compose.yml");
     const bypass = readRepoFile("deploy/hub/docker-compose.bypass.yml");
 
@@ -256,8 +205,8 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
     expect(compose).toContain("no-new-privileges:true");
     expect(compose).toContain("- ALL");
 
-    // 0700 tmpfs /run/koto with non-root uid/gid and single /data volume
-    expect(compose).toMatch(/\/run\/koto:.*mode=0700.*uid=10001.*gid=10001/);
+    // 0700 tmpfs /tmp with non-root uid/gid and single /data volume
+    expect(compose).toMatch(/\/tmp:.*mode=0700.*uid=10001.*gid=10001/);
     expect(compose).toMatch(/koto_data:\/data/);
     expect(compose).toContain("/healthz");
     expect(compose).toContain("KOTO_TRUSTED_PROXIES");
@@ -346,8 +295,7 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
     expect(envExample).toContain("KOTO_DOMAIN=");
     expect(envExample).toContain("KOTO_TRUSTED_PROXIES=");
     expect(envExample).toContain("KOTO_HUB_DRAIN_TIMEOUT_MS=60000");
-    expect(envExample).toContain("KOTO_HERMES_ENABLED=true");
-    expect(envExample).toContain("KOTO_MIND_PROVIDER");
+    expect(envExample).not.toMatch(/KOTO_HERMES_|KOTO_MIND_PROVIDER/);
     expect(envExample).toContain("KOTO_APNS_TEAM_ID");
     expect(envExample).toContain("KOTO_APNS_KEY_ID");
     expect(envExample).toContain("KOTO_APNS_BUNDLE_ID");
@@ -371,21 +319,18 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
     expect(verifyScript).toContain("/healthz");
     expect(verifyScript).toContain("koto-hub doctor");
     expect(verifyScript).toContain("koto-hub backup");
-    expect(verifyScript).toContain("koto-hub restore");
-    expect(verifyScript).toContain("gateway.sock");
-    expect(verifyScript).toContain("koto-context");
-    expect(verifyScript).toContain("hermes plugins validate");
-    expect(verifyScript).toContain("mcp_servers");
-    expect(verifyScript).toContain("koto_hub");
-    expect(verifyScript).toContain("koto_list_machines");
-    expect(verifyScript).toContain("allow_lazy_installs");
+    expect(verifyScript).toContain("restore /backups/verify.tar.zst");
+    expect(verifyScript).toContain("check_session seed");
+    expect(verifyScript).toContain("check_session restored");
+    expect(verifyScript).toContain("result.previousEpochId === result.newEpochId");
+    expect(verifyScript).toContain("--network none");
     expect(verifyScript).toContain("10001:10001");
 
     // Every docker exec invocation reading stdin (heredoc) MUST pass -i / --interactive
     const pipedDockerExecLines = verifyScript
       .split("\n")
       .filter((line) => /\bdocker\s+exec\b/.test(line) && line.includes("<<"));
-    expect(pipedDockerExecLines.length).toBeGreaterThanOrEqual(2);
+    expect(pipedDockerExecLines.length).toBeGreaterThan(0);
     for (const line of pipedDockerExecLines) {
       expect(line, `Piped docker exec missing -i flag: ${line}`).toMatch(
         /\bdocker\s+exec\s+(?:-[a-zA-Z]*i\b|--interactive\b)/,

@@ -1,9 +1,16 @@
 # koto-pa
 
-在已有 Hermes 的 macOS 或 Linux 环境安装 Node.js 26 和仓库指定的 pnpm。保留仓库目录，在仓库根目录执行以下命令，确保 `~/.local/bin` 在 PATH 中。
+目前仅支持 Hermes 0.23.3 及以上版本。在运行 Hermes 的 macOS 或 Linux 环境安装 Node.js 26 和 pnpm 12.29.0，确保 `~/.local/bin` 在 PATH 中。下载 [Hub 1.1.0 发布页](https://github.com/youranreus/Koto/releases/tag/hub-v1.1.0) 中的连接器和同名校验文件，在下载目录执行以下命令。使用仓库源码时可从仓库根目录直接执行安装步骤。
 
 ```sh
-pnpm --filter @koto/pa... install --frozen-lockfile
+shasum -a 256 -c koto-pa-1.1.0.tar.gz.sha256 && tar -xzf koto-pa-1.1.0.tar.gz
+cd koto-pa-1.1.0
+```
+
+保留解压目录，在其中安装并创建命令链接。
+
+```sh
+pnpm --filter @koto/pa... install --prod --frozen-lockfile
 mkdir -p ~/.local/bin
 ln -s "$PWD/apps/pa/src/cli.ts" ~/.local/bin/koto-pa
 koto-pa doctor
@@ -27,6 +34,17 @@ koto-pa status
 配对成功后连接器在后台运行，主动通过 WSS 连接 Hub 的 `/mind`，仅本机回环地址支持明文。无需开放入站端口。请保护 `~/.koto-pa` 下的配对凭据。网络中断后自动重连。主机或容器重启后用 `koto-pa serve` 在前台恢复连接，可由服务管理器托管。容器需要持久化连接器目录，连接器须能访问同一用户的 Hermes 本地套接字和网关回环地址。
 
 运行 `koto-pa disconnect` 撤销配对。若 Hub 不可访问，请恢复连接后重试或在 Koto 中解除配对。
+
+## 保留配对升级
+
+在新目录安装依赖，停止旧连接器并保留 `~/.koto-pa`。将原命令链接或服务启动路径指向新目录。已配对的 `serve` 不会重装扩展，需要在网关所在主机同步扩展。以下命令使用默认配置，其他配置请替换为对应的配置目录。若目录中没有 `.koto-pa` 标记，请先核对扩展来源，避免覆盖同名文件。
+
+```sh
+plugin_dir="${HERMES_HOME:-$HOME/.hermes}/plugins/koto-context"
+test -f "$plugin_dir/.koto-pa" && cp apps/pa/src/hermes/koto-context/__init__.py apps/pa/src/hermes/koto-context/plugin.yaml "$plugin_dir/"
+```
+
+确认复制成功后重载扩展或重启 Hermes 网关，运行 `koto-pa doctor`，再通过原服务管理器或 `koto-pa serve` 恢复运行。用 `koto-pa status` 检查是否在线。
 
 ## 隔离验收
 
