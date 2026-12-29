@@ -1,0 +1,20 @@
+{
+  "name": "@koto/pa",
+  "version": "1.0.6",
+  "private": true,
+  "bin": {
+    "koto-pa": "src/cli.ts"
+  },
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@koto/protocol": "workspace:*",
+    "@koto/transport": "workspace:*",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
+  }
+}

@@ -356,6 +356,22 @@ importers:
         specifier: 2.1.0
         version: 2.1.0
 
+  apps/pa:
+    dependencies:
+      '@koto/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@koto/transport':
+        specifier: workspace:*
+        version: link:../../packages/transport
+      ws:
+        specifier: ^8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
+
   apps/website:
     dependencies:
       '@koto/design-tokens':
