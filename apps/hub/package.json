@@ -8,6 +8,10 @@
   },
   "dependencies": {
     "@koto/protocol": "workspace:*",
-    "@koto/transport": "workspace:*"
+    "@koto/transport": "workspace:*",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
   }
 }

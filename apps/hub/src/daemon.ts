@@ -80,6 +80,8 @@ import {
   type MachineStatus,
   type MindEphemeralEventType,
   machinePolicyUpdateParamsSchema,
+  mindBindingDisconnectParamsSchema,
+  mindBindingUpdateParamsSchema,
   mindPromptResolveUnknownParamsSchema,
   mindSendAccepted,
   mindSessionCreateParamsSchema,
@@ -142,6 +144,7 @@ import {
   isPtyRpcMethod,
   MachineProxyRouter,
 } from "./machine-proxy.ts";
+import { MindRelay } from "./mind-binding.ts";
 import { EnrollRateLimiter, resolveRequestOrigin } from "./network-security.ts";
 import { PtyRelay } from "./pty-relay.ts";
 import { SessionRelay } from "./session-relay.ts";
@@ -369,6 +372,7 @@ export class HubDaemon {
   private dispatchEngine: DispatchEngine | null = null;
   private attachmentManager: HubAttachmentManager | null = null;
   private internalLoopbackServer: HubInternalLoopbackServer | null = null;
+  private mindRelay: MindRelay | null = null;
   private hermesService: HermesSidecarService | null = null;
   private httpServer: HttpServer | null = null;
   private wssAdapter: WssServerAdapter | null = null;
@@ -487,6 +491,12 @@ export class HubDaemon {
    */
   getInternalLoopbackInfo(): HubInternalLoopbackInfo | null {
     return this.internalLoopbackServer?.getInfo() ?? null;
+  }
+
+  private requireMindService() {
+    if (this.mindRelay && (!this.hermesService || this.mindRelay.getStatus().bindingId))
+      return this.mindRelay;
+    return this.requireHermesService();
   }
 
   private requireHermesService(): HermesSidecarService {
@@ -807,6 +817,9 @@ export class HubDaemon {
         await this.hermesService.start();
       }
 
+      this.mindRelay = this.getStore().createMindRelay(this.now, (event, payload) =>
+        this.publishEvent(event, payload),
+      );
       this.wssAdapter = new WssServerAdapter({
         host: this.config.host,
         port: this.config.port,
@@ -888,6 +901,10 @@ export class HubDaemon {
             "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n",
           );
           socket.destroy();
+          return;
+        }
+        if (req.url === "/mind" && this.mindRelay) {
+          this.mindRelay.handleUpgrade(req, socket, head);
           return;
         }
         void this.wssAdapter.handleUpgrade(req, socket, head);
@@ -1040,6 +1057,8 @@ export class HubDaemon {
     this.issuedMachineEnrollCache.clear();
     this.eventSubscribers.clear();
     this.sessionRelay.clear();
+    this.mindRelay?.close();
+    this.mindRelay = null;
     this.mindSessionSubscribers.clear();
     this.proxyRouter.clearAll();
 
@@ -3424,6 +3443,24 @@ export class HubDaemon {
       }
 
       // ---- Mind Sidecar, Sessions, prompt.resolve_unknown & Settings (client-only) ----
+      case "mind.binding.update":
+      case "mind.binding.disconnect":
+      case "mind.binding.get":
+      case "mind.binding.pair": {
+        assertDeviceRole(device, "client", req.method);
+        if (!this.mindRelay) throw Error("Hub unavailable");
+        if (req.method === "mind.binding.update")
+          return this.mindRelay.update(
+            parseRpcParams(mindBindingUpdateParamsSchema, req.params, req.method).displayName,
+          ) as unknown as JsonObject;
+        if (req.method === "mind.binding.disconnect")
+          return this.mindRelay.disconnect(
+            parseRpcParams(mindBindingDisconnectParamsSchema, req.params, req.method).bindingId,
+          ) as unknown as JsonObject;
+        return req.method === "mind.binding.get"
+          ? (this.mindRelay.getStatus() as unknown as JsonObject)
+          : this.mindRelay.issue();
+      }
       case "mind.sidecar.status": {
         assertDeviceRole(device, "client", req.method);
         const hermes = this.requireHermesService();
@@ -3450,26 +3487,32 @@ export class HubDaemon {
       case "mind.session.create": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSessionCreateParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
+        const mind = this.requireMindService();
         return await this.executeWithClientActionIdempotency(
           device.deviceId,
           req,
-          async () => (await hermes.createMindSession(params)) as unknown as JsonObject,
+          async () => (await mind.createMindSession(params)) as unknown as JsonObject,
         );
       }
 
       case "mind.session.list": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSessionListParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return (await hermes.listMindSessions(params)) as unknown as JsonObject;
+        const mind = this.requireMindService();
+        if (mind instanceof MindRelay)
+          return {
+            sessions: mind.list(),
+            epochId: this.getStore().getEpochId(),
+            hubSeq: this.getStore().getLatestSeq(),
+          };
+        return (await mind.listMindSessions(params)) as unknown as JsonObject;
       }
 
       case "mind.session.get": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSessionGetParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return (await hermes.getMindSession(params)) as unknown as JsonObject;
+        const mind = this.requireMindService();
+        return (await mind.getMindSession(params)) as unknown as JsonObject;
       }
 
       case "mind.session.receipt": {
@@ -3496,12 +3539,12 @@ export class HubDaemon {
       case "mind.session.send": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSessionSendParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
+        const mind = this.requireMindService();
         return await this.executeWithClientActionIdempotency(
           device.deviceId,
           req,
           async () =>
-            (await hermes.sendMindMessage(params, req.clientActionId)) as unknown as JsonObject,
+            (await mind.sendMindMessage(params, req.clientActionId)) as unknown as JsonObject,
         );
       }
 

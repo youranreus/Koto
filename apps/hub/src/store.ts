@@ -114,6 +114,7 @@ import {
   isManualStopReason,
   isSubagentPayload,
 } from "./apns/activity-state.ts";
+import { MindRelay } from "./mind-binding.ts";
 
 export const HUB_DB_SCHEMA_VERSION = 16;
 export const HUB_CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
@@ -711,6 +712,10 @@ export class HubStore {
     this.hubId = this.loadOrInitMeta("hub_id", () => randomUUID());
     this.epochId = this.loadOrInitMeta("epoch_id", () => randomUUID());
     this.latestSeq = this.loadOrInitLatestSeq();
+  }
+
+  createMindRelay(now: () => number, publish: (event: HubEventType, payload: JsonObject) => void) {
+    return new MindRelay(this.db, now, publish);
   }
 
   private migrateIfNeeded(appVersion: string): void {
