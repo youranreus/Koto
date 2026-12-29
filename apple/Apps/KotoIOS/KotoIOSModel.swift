@@ -245,10 +245,10 @@ final class KotoIOSModel {
         Task {
             defer { isSavingAssistantName = false }
             do {
-                _ = try await store.updateMindSettings(KotoMindSettingsUpdateParams(displayName: trimmed))
+                try await store.renameMind(trimmed)
                 showFeedback(trimmed.isEmpty ? "已恢复默认名称「助理」" : "已将助理改名为「\(trimmed)」")
             } catch {
-                showFeedback("修改助理名称失败：\(error.localizedDescription)")
+                showFeedback("名称未保存，请检查 Hub 连接后重试")
             }
         }
     }
@@ -633,7 +633,7 @@ final class KotoIOSModel {
     var mindComposerGate: KotoMindComposerGateState {
         KotoMindComposerGateState.evaluate(
             hubConnectionState: store.hubConnectionState,
-            sidecarStatus: store.mindSidecar?.status,
+            bindingStatus: store.mindBinding?.status,
             hasUnknownTurn: activeMindUnknownTurn != nil,
             draftText: currentMindDraftText,
             pendingAttachmentCount: currentMindPendingAttachments.count,
@@ -1018,7 +1018,9 @@ final class KotoIOSModel {
                 self.openMindSessionSerialized(currentId)
             }
 
-            _ = try? await self.store.refreshKanbanBoard(includeDone: true)
+            if self.store.mindBinding?.capabilities.contains("kanban") == true {
+                _ = try? await self.store.refreshKanbanBoard(includeDone: true)
+            }
             guard !Task.isCancelled else { return }
 
             _ = try? await self.store.refreshDispatchProposals(limit: 100)
@@ -1240,7 +1242,7 @@ final class KotoIOSModel {
     }
 
     func retryFailedMindUserMessage(entryId: String) {
-        guard store.isHubConnected, !isMindSubmitting, !reconcilingMindEntryIds.contains(entryId) else {
+        guard store.isMindOnline, !isMindSubmitting, !reconcilingMindEntryIds.contains(entryId) else {
             return
         }
         mindInlineErrorMessage = nil
@@ -1538,7 +1540,7 @@ final class KotoIOSModel {
     }
 
     func interruptActiveMindSession() {
-        guard store.isHubConnected, let sessionId = activeMindSessionId else { return }
+        guard store.isMindOnline, store.mindBinding?.capabilities.contains("interrupt") == true, let sessionId = activeMindSessionId else { return }
         Task {
             do {
                 _ = try await store.interruptMindSession(sessionId: sessionId)

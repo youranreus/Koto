@@ -6819,14 +6819,11 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
           if (req.kind === "assistant") {
             return {
               assistant: {
-                status: "ready",
+                status: "online",
                 displayName: "小琴",
-                provider: "openai",
-                model: "gpt-5.3",
-                reasoningEffort: "medium",
-                soulMarkdown: "简洁、诚实、先核对事实。",
-                configured: true,
-                providers: [{ provider: "openai", configured: true }],
+                adapter: "basic",
+                bindingId: "b",
+                capabilities: [],
               },
             };
           }
@@ -6835,14 +6832,11 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
             emit();
             return {
               assistant: {
-                status: "ready",
+                status: "online",
                 displayName: req.patch?.displayName ?? "小琴",
-                provider: "openai",
-                model: "gpt-5.3",
-                reasoningEffort: "high",
-                soulMarkdown: "简洁、诚实、先核对事实。",
-                configured: true,
-                providers: [{ provider: "openai", configured: true }],
+                adapter: "basic",
+                bindingId: "b",
+                capabilities: [],
               },
             };
           }

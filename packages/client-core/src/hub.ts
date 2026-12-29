@@ -10,7 +10,6 @@ import {
   type MachineState,
   machineStateSchema,
   machineStatusResultSchema,
-  mindSettingsSchema,
   PROTOCOL_VERSION,
   parseKotoUri,
   sessionEventsPageResultSchema,
@@ -281,8 +280,11 @@ export async function connectHub(
         let revision = 0;
         function apply(raw: unknown) {
           if (closed) return;
-          const result = mindSettingsSchema.safeParse(raw);
-          const label = result.success ? result.data.displayName?.trim() : undefined;
+          const result = jsonObjectSchema.safeParse(raw);
+          const label =
+            result.success && typeof result.data.displayName === "string"
+              ? result.data.displayName.trim()
+              : undefined;
           if (!label || /[\p{Cc}]/u.test(label)) return listener(undefined);
           // Retain a recognizable name even above the system IPC text limit.
           if (label.length <= 8192) return listener(label);
@@ -292,8 +294,8 @@ export async function connectHub(
         async function read() {
           const request = ++revision;
           try {
-            const result = await mux.request("mind.settings.get", { includeProviderKeys: false });
-            if (revision === request) apply(jsonObjectSchema.parse(result).settings);
+            const result = await mux.request("mind.binding.get", {});
+            if (revision === request) apply(result);
           } catch {
             if (revision === request) apply(undefined);
           }
@@ -309,8 +311,7 @@ export async function connectHub(
           const gap = frame.seq !== seen + 1;
           seen = frame.seq;
           if (frame.event === "mind.settings.updated") {
-            revision++;
-            apply(frame.payload.settings);
+            void read();
           } else if (gap) void read();
         });
         connection.onClose(off);

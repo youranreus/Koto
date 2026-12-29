@@ -892,7 +892,7 @@ public struct KotoMindComposerGateState: Sendable, Equatable {
 
     public static func evaluate(
         hubConnectionState: HubConnectionState,
-        sidecarStatus: KotoMindSidecarStatus?,
+        bindingStatus: String?,
         hasUnknownTurn: Bool,
         draftText: String,
         pendingAttachmentCount: Int,
@@ -908,13 +908,12 @@ public struct KotoMindComposerGateState: Sendable, Equatable {
         let offlineNotice: String?
         switch hubConnectionState {
         case .connected:
-            isReadOnly = false
-            if sidecarStatus == .restarting || sidecarStatus == .starting {
-                offlineNotice = "\(assistantDisplayName)服务正在启动中，请稍候…"
-            } else if sidecarStatus == .degraded || sidecarStatus == .stopped {
-                offlineNotice = "\(assistantDisplayName)服务当前异常（\(KotoMindSettingsPresentation.sidecarBadge(for: sidecarStatus ?? .stopped).label)），发送可能失败"
-            } else {
-                offlineNotice = nil
+            isReadOnly = bindingStatus != "online"
+            switch bindingStatus {
+            case "unpaired": offlineNotice = "未接入，请在设置中生成配对命令"
+            case "offline": offlineNotice = "\(assistantDisplayName)离线，可查看历史消息"
+            case "online": offlineNotice = nil
+            default: offlineNotice = "正在读取连接状态…"
             }
         case .connecting:
             isReadOnly = true
@@ -938,7 +937,7 @@ public struct KotoMindComposerGateState: Sendable, Equatable {
 
         let placeholder: String
         if isReadOnly {
-            placeholder = "Hub 离线，输入内容将作为草稿保留…"
+            placeholder = "暂时无法发送消息"
         } else if hasUnknownTurn {
             placeholder = "请先在上方确认恢复未明回合状态…"
         } else {

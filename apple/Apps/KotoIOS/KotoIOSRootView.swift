@@ -53,6 +53,18 @@ struct KotoIOSRootView: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
+        .task(id: model.store.isHubConnected) {
+            while model.store.isHubConnected && !Task.isCancelled {
+                try? await model.store.refreshMindBinding()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+        .onChange(of: model.store.mindBinding?.sessionId, initial: true) { _, id in
+            if let id, model.selectedMindSessionId != id {
+                model.selectedMindSessionId = id
+                model.refreshMindAndKanbanState()
+            }
+        }
         .task(id: needsRecoveryTip) {
             showRecoveryTip = false
             guard needsRecoveryTip else { return }

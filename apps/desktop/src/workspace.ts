@@ -352,6 +352,7 @@ export class DesktopWorkspace {
       (sid) => this.active.terminals.list(sid),
     );
     const { machines, assistantName } = this.dual.snapshot();
+    const assistant = this.assistant?.view();
     const machineId = this.machine ?? view.machineId;
     const connectingRemote = Boolean(
       this.connectingTarget &&
@@ -376,8 +377,8 @@ export class DesktopWorkspace {
       remote: this.remote,
       hubStatus: this.hubStatus(),
       localEnrolled: this.localEnrolled,
-      assistantName,
-      assistant: this.assistant?.view(),
+      assistantName: assistant?.binding?.displayName ?? assistantName,
+      assistant,
       readProgress: this.readProgress.snapshot(),
       directory: sessionDirectory(machines, (id) => this.dual.select(id).sessionDirectory()),
       machines,
@@ -1111,15 +1112,17 @@ export class DesktopWorkspace {
       this.publish(this.view());
       return { editor: input.editor };
     }
-    if (input.kind === "assistant" || input.kind === "updateAssistant") {
+    if (
+      input.kind === "assistant" ||
+      input.kind === "updateAssistant" ||
+      input.kind === "pairAssistant" ||
+      input.kind === "disconnectAssistant"
+    ) {
       const hub = this.dual.services();
       if (!hub) throw new StatusDenied();
-      const assistant = await assistantSettings(
-        hub,
-        input.kind === "updateAssistant" ? input.patch : undefined,
-      );
+      const result = await assistantSettings(hub, input, this.profile.credentials?.hubUrl);
       if (!valid() || hub !== this.dual.services()) throw new StatusDenied();
-      return { assistant };
+      return result;
     }
     if (input.kind === "harnessAuth") {
       const active = this.active;

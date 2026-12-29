@@ -888,21 +888,8 @@ it("preserves long Unicode assistant names and elides oversized labels without s
     params,
     options,
   ) {
-    if (method !== "mind.settings.get") return original.call(this, method, params, options);
-    return {
-      settings: {
-        displayName,
-        model: "test",
-        provider: "demo",
-        apiKeyConfigured: false,
-        apiKeySource: "unset",
-        providerKeys: [],
-        soulMarkdown: "",
-        managedProfile: "main",
-        managedLockedKeys: [],
-        updatedAt: "2026-12-15T00:00:00.000Z",
-      },
-    };
+    if (method !== "mind.binding.get") return original.call(this, method, params, options);
+    return { status: "offline", displayName, capabilities: [] };
   });
   cleanup.push(() => wire.mockRestore());
   const read = () => new Promise<string | undefined>((resolve) => hub.onAssistantName?.(resolve));

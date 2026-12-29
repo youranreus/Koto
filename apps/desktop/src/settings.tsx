@@ -1,7 +1,7 @@
-import { Button, Dialog, Input, Tabs, TextArea } from "@koto/design";
-import { type MindSettingsUpdateParams, mindKeyProvider, mindKeyProviders } from "@koto/protocol";
+import { Button, Dialog, Tabs } from "@koto/design";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DesktopBridge, Intent, View } from "./access.ts";
+import { AssistantSettingsForm } from "./assistant-settings.tsx";
 import { SoftwareSettings, UpdateProvider } from "./desktop/software-update.tsx";
 import { MachineChoice, ModeChoice, PairingChoice } from "./devices.tsx";
 import {
@@ -13,8 +13,8 @@ import {
 } from "./local-settings.tsx";
 import { HubSettings, ProjectSettings } from "./project-settings.tsx";
 import styles from "./settings.module.css";
-import { type AssistantPreferences, settingsGesture } from "./settings-access.ts";
-import { OptionList } from "./settings-choice.tsx";
+import type { AssistantPreferences } from "./settings-access.ts";
+
 import type { useWorkspaceCommands } from "./workspace-commands.ts";
 
 export interface SettingsProps {
@@ -22,189 +22,6 @@ export interface SettingsProps {
   view: View;
   run: (intent: Intent) => Promise<View | undefined>;
   busy: boolean;
-}
-const statusNames = {
-  ready: "就绪",
-  starting: "正在启动",
-  restarting: "正在重启",
-  degraded: "部分功能不可用",
-  stopped: "已停止",
-};
-function AssistantForm({
-  bridge,
-  view,
-  initial,
-}: {
-  bridge: DesktopBridge;
-  view: View;
-  initial: AssistantPreferences;
-}) {
-  const [saved, setSaved] = useState(initial);
-  const [draft, setDraft] = useState(initial);
-  const [key, setKey] = useState<string>();
-  const [state, setState] = useState<"pending" | "failed" | "saved">();
-  const provider = mindKeyProvider(draft.provider);
-  const configured =
-    !!provider &&
-    (saved.providers.find((item) => mindKeyProvider(item.provider) === provider)?.configured ??
-      (provider === mindKeyProvider(saved.provider) && saved.configured));
-  const patch: MindSettingsUpdateParams = {};
-  for (const field of [
-    "displayName",
-    "model",
-    "provider",
-    "reasoningEffort",
-    "soulMarkdown",
-  ] as const) {
-    const value = field === "soulMarkdown" ? draft[field] : draft[field].trim();
-    if (saved[field] !== value) patch[field] = value;
-  }
-  if (key !== undefined && provider) {
-    patch.apiKey = key;
-    patch.apiKeyProvider = draft.provider.trim();
-  }
-  const request = { kind: "updateAssistant" as const, targetKey: view.targetKey ?? "", patch };
-  function edit(change: Partial<AssistantPreferences>) {
-    setState(undefined);
-    setDraft({ ...draft, ...change });
-    if (change.provider !== undefined) setKey(undefined);
-  }
-  async function save() {
-    setState("pending");
-    try {
-      const result = await bridge.settings?.(request);
-      if (!result || !("assistant" in result)) throw Error();
-      const next = { ...result.assistant, status: result.assistant.status ?? saved.status };
-      setDraft(next);
-      setSaved(next);
-      setKey(undefined);
-      setState("saved");
-    } catch {
-      setState("failed");
-    }
-  }
-  return (
-    <fieldset disabled={state === "pending"}>
-      <section>
-        <h3>
-          {view.assistantName ?? "助理"}服务状态 ·{" "}
-          {saved.status ? statusNames[saved.status] : "未知"}
-        </h3>
-        <label htmlFor="assistant-name">
-          显示名
-          <Input
-            id="assistant-name"
-            placeholder="助理"
-            value={draft.displayName}
-            onChange={(e) => edit({ displayName: e.target.value })}
-          />
-        </label>
-        <label htmlFor="assistant-provider">
-          模型服务
-          <Input
-            id="assistant-provider"
-            list="assistant-providers"
-            value={draft.provider}
-            onChange={(e) => edit({ provider: e.target.value })}
-          />
-        </label>
-        <datalist id="assistant-providers">
-          {mindKeyProviders.map((item) => (
-            <option key={item} value={item} />
-          ))}
-        </datalist>
-        <label htmlFor="assistant-model">
-          模型
-          <Input
-            id="assistant-model"
-            value={draft.model}
-            onChange={(e) => edit({ model: e.target.value })}
-          />
-        </label>
-        <div className={styles.row}>
-          思考深度
-          <OptionList
-            label="思考深度"
-            value={draft.reasoningEffort}
-            change={(reasoningEffort) => edit({ reasoningEffort })}
-            items={[
-              { value: "", label: "默认" },
-              { value: "low", label: "低" },
-              { value: "medium", label: "中" },
-              { value: "high", label: "高" },
-            ]}
-          />
-        </div>
-        <label htmlFor="assistant-key">
-          API Key · {key === "" ? "保存后清除" : configured ? "已配置" : "未配置"}
-          <Input
-            id="assistant-key"
-            disabled={!provider}
-            autoComplete="new-password"
-            type="password"
-            placeholder="留空保持原值"
-            value={key ?? ""}
-            onChange={(e) => {
-              setState(undefined);
-              setKey(e.target.value.trim() || undefined);
-            }}
-          />
-        </label>
-        <div className={styles.row}>
-          <p>
-            {provider ? "密钥保存到 Hub，仅用于当前模型服务" : "请选择支持设置密钥的模型服务。"}
-          </p>
-          <Button
-            disabled={!configured}
-            onClick={() => {
-              setState(undefined);
-              setKey(key === "" ? undefined : "");
-            }}
-          >
-            {key === "" ? "撤销清除" : "清除密钥"}
-          </Button>
-        </div>
-      </section>
-      <section>
-        <label htmlFor="assistant-principles">
-          人格与长期原则
-          <TextArea
-            id="assistant-principles"
-            rows={6}
-            value={draft.soulMarkdown}
-            onChange={(e) => edit({ soulMarkdown: e.target.value })}
-          />
-        </label>
-      </section>
-      <div className={styles.actions}>
-        {state === "failed" && <span role="alert">未保存，请检查模型服务、模型和连接后重试。</span>}
-        {state === "saved" && <span role="status">已保存</span>}
-        <Button
-          onClick={() => {
-            setDraft(saved);
-            setKey(undefined);
-            setState(undefined);
-          }}
-        >
-          还原
-        </Button>
-        <Button
-          variant="primary"
-          data-settings-action={settingsGesture(request)}
-          disabled={
-            !Object.keys(patch).length ||
-            patch.model === "" ||
-            patch.provider === "" ||
-            (key !== undefined && !provider)
-          }
-          loading={state === "pending"}
-          onClick={save}
-        >
-          保存
-        </Button>
-      </div>
-    </fieldset>
-  );
 }
 function UpdateSettings({ bridge, view, busy }: SettingsProps) {
   const [message, notice] = useState("");
@@ -245,7 +62,14 @@ function AssistantSettings({ bridge, view }: SettingsProps) {
     ) : (
       <p>正在读取…</p>
     );
-  return <AssistantForm view={view} bridge={bridge} initial={data} />;
+  return (
+    <AssistantSettingsForm
+      key={view.assistant?.binding?.bindingId ?? targetKey}
+      view={view}
+      bridge={bridge}
+      initial={data}
+    />
+  );
 }
 
 export function Settings({

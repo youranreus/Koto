@@ -1,5 +1,11 @@
-import { DispatchClient, type HubServices, MindClient, TaskClient } from "@koto/client-core";
-import { extractInlineKotoReferenceUris } from "@koto/protocol";
+import {
+  DispatchClient,
+  type HubServices,
+  MindClient,
+  TaskClient,
+  watchMindBinding,
+} from "@koto/client-core";
+import { extractInlineKotoReferenceUris, type MindBindingStatus } from "@koto/protocol";
 import type { CollaborationIntent } from "./assistant-actions.ts";
 import { attachmentError } from "./attachment-error.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
@@ -46,15 +52,10 @@ function describeMindConnectionError(error: unknown): string {
   if (error && typeof error === "object") {
     const code = "code" in error && typeof error.code === "string" ? error.code : "";
     const retryable = "retryable" in error && error.retryable === true;
-    const details =
-      "details" in error && error.details && typeof error.details === "object"
-        ? (error.details as { reason?: unknown })
-        : undefined;
     if (code === "timeout") return "连接助理服务超时，正在自动重试。";
     if (code === "unauthorized" || code === "forbidden")
       return "助理服务鉴权失败，请检查 Hub 配对状态。";
-    if (details?.reason === "hermes_not_configured" || code === "not_found")
-      return "Hub 上的助理服务未就绪，正在自动重试。";
+    if (code === "not_found") return "Hub 上的助理服务未就绪，正在自动重试。";
     if (code === "unavailable" || retryable) return "Hub 上的助理服务暂时不可用，正在自动重试。";
     if (code) return "助理服务连接异常，正在自动重试。";
   }
@@ -66,6 +67,7 @@ function describeMindConnectionError(error: unknown): string {
 }
 
 export class AssistantDesktop {
+  private binding: MindBindingStatus | undefined;
   private readonly mind: MindClient;
   private readonly tasks: TaskClient;
   private readonly dispatch: DispatchClient;
@@ -96,7 +98,7 @@ export class AssistantDesktop {
   private hasDisconnectedClient() {
     return (
       !this.mind.snapshot().connected ||
-      !this.tasks.snapshot().connected ||
+      (this.binding?.capabilities.includes("kanban") && !this.tasks.snapshot().connected) ||
       !this.dispatch.snapshot().connected
     );
   }
@@ -149,7 +151,8 @@ export class AssistantDesktop {
         }),
       );
     }
-    if (!this.tasks.snapshot().connected) pending.push(this.tasks.connect(services));
+    if (this.binding?.capabilities.includes("kanban") && !this.tasks.snapshot().connected)
+      pending.push(this.tasks.connect(services));
     if (!this.dispatch.snapshot().connected) pending.push(this.dispatch.connect(services));
     if (pending.length === 0) {
       this.retryDelay = 1000;
@@ -174,9 +177,29 @@ export class AssistantDesktop {
     this.connecting = undefined;
     this.connectionError = undefined;
     this.services = services;
-    this.offServices = services.onClose(() => {
+    this.binding = undefined;
+    let stop: () => void;
+    const off = services.onClose(() => {
+      stop();
       if (this.services === services) this.clearRetry();
     });
+    stop = watchMindBinding(services, (binding) => {
+      if (this.services !== services) return;
+      this.binding = binding;
+      if (!binding?.capabilities.includes("kanban")) this.tasks.disconnect();
+      if (
+        binding &&
+        this.mind.snapshot().connected &&
+        binding.sessionId !== this.mind.snapshot().session?.sessionId
+      )
+        this.mind.disconnect();
+      this.syncRetry();
+      this.changed();
+    });
+    this.offServices = () => {
+      off();
+      stop();
+    };
     this.connectPending(services);
   }
   close() {
@@ -248,7 +271,11 @@ export class AssistantDesktop {
       }),
     );
     return {
-      connected,
+      connected:
+        connected &&
+        this.binding?.status === "online" &&
+        this.binding.sessionId === session?.sessionId,
+      ...(this.binding && { binding: this.binding }),
       busy,
       checked,
       ...(this.connectionError && !connected ? { connectionError: this.connectionError } : {}),
@@ -283,6 +310,8 @@ export class AssistantDesktop {
     if (intent.kind === "dispatch") return this.dispatch.run(intent.action);
     const a = intent.action;
     const mind = this.mind;
+    if (["retry", "interrupt", "answerQuestion"].includes(a.kind) && !this.view().connected)
+      throw Error("offline");
     switch (a.kind) {
       case "answerQuestion":
         return mind.answerQuestion(a.answer);
@@ -314,6 +343,7 @@ export class AssistantDesktop {
           (!sameStoredRefs && !sameMergedRefs)
         )
           throw Error("draft_changed");
+        if (!this.view().connected) throw Error("offline");
         for (const uri of inlineUris) {
           try {
             mind.addReference({ uri });

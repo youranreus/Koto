@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
+  type MindBindingStatus,
   type MindContextReferenceInput,
   type MindMessage,
   type MindSession,
   type MindSessionReceiptResult,
   type MindSessionSendResult,
+  mindBindingStatusSchema,
   mindMessageDeltaPayloadSchema,
   mindPromptResolveUnknownResultSchema,
   mindReasoningDeltaPayloadSchema,
@@ -29,6 +31,39 @@ import { wireAttachmentLinks } from "./record.ts";
 import { answerSchema, prepareAnswer, type RuntimeAnswer, runtimeQuestions } from "./runtime.ts";
 
 export { groupMindMessages, type MindBubble } from "./mind-messages.ts";
+// Binding changes have no session event when a connector simply goes offline.
+export function watchMindBinding(
+  hub: HubServices,
+  changed: (status: MindBindingStatus | undefined) => void,
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  let last: string | undefined;
+  async function poll() {
+    let next: MindBindingStatus | undefined;
+    try {
+      next = mindBindingStatusSchema.parse(await hub.request("mind.binding.get", {}));
+    } catch {
+      next = undefined;
+    }
+    if (stopped || !hub.connected) return;
+    const key = JSON.stringify(next);
+    if (key !== last) {
+      last = key;
+      changed(next);
+    }
+    if (!stopped) {
+      timer = setTimeout(poll, 3000);
+      timer.unref?.();
+    }
+  }
+  void poll();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
 export class MindClient {
   private readonly store: MindStore;
   private get session() {

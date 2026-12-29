@@ -2,34 +2,16 @@ import { expect, test, vi } from "vitest";
 import { parseSettings, settingsGesture } from "./settings-access.ts";
 import { assistantSettings } from "./settings-main.ts";
 
-test("Hub settings expose presence only, clear an explicit provider and never return stored key material", async () => {
-  const settings = {
-    displayName: "小助",
-    model: "model",
-    provider: "anthropic",
-    apiKeyConfigured: true,
-    apiKeyMasked: "private",
-    apiKeySource: "user",
-    providerKeys: [
-      { provider: "anthropic", configured: true, maskedKey: "private", source: "user" },
-    ],
-    soulMarkdown: "记住",
-    managedProfile: "user",
-    managedLockedKeys: [],
-    updatedAt: "2026-12-15T00:00:00.000Z",
-  };
-  const request = vi.fn(async () => ({
-    settings,
-    sidecar: { status: "ready", restartCount: 0, lastError: "private" },
-  }));
-  const hub = { connected: true, request };
-  const result = await assistantSettings(hub);
-  expect(result.providers).toEqual([{ provider: "anthropic", configured: true }]);
-  expect(JSON.stringify(result)).not.toContain("private");
-  const patch = { apiKey: "", apiKeyProvider: "anthropic" };
-  await assistantSettings(hub, patch);
-  expect(request).toHaveBeenCalledWith("mind.settings.update", patch, expect.any(String));
-  await expect(assistantSettings(hub, { apiKey: "oops" })).rejects.toThrow();
+test("assistant settings only allow display name changes and never accept runtime configuration", () => {
+  const input = { kind: "updateAssistant", targetKey: "mac", patch: { displayName: "小雨" } };
+  expect(parseSettings([input])).toEqual(input);
+  for (const patch of [
+    { model: "gpt" },
+    { apiKey: "private", apiKeyProvider: "openai" },
+    { soulMarkdown: "private" },
+  ]) {
+    expect(() => parseSettings([{ ...input, patch }])).toThrow();
+  }
 });
 
 test("path picker restricts fields and binds the gesture to the requested path kind", () => {
@@ -73,22 +55,6 @@ test("settings IPC rejects unknown fields, unsafe values, and key updates withou
     { kind: "service", targetKey: "mac", action: "reset", force: true },
   ])
     expect(() => parseSettings([value])).toThrow();
-});
-
-test("unsupported and conflicting key targets never reach a legacy Hub", async () => {
-  const hub = { connected: true, request: vi.fn() };
-  for (const provider of ["中文", "unknown", "openai!", "constructor", "openai"]) {
-    for (const apiKey of ["fixture", ""]) {
-      const patch = {
-        provider,
-        apiKeyProvider: provider === "openai" ? "anthropic" : provider,
-        apiKey,
-      };
-      expect(() => parseSettings([{ kind: "updateAssistant", targetKey: "mac", patch }])).toThrow();
-      await expect(assistantSettings(hub, patch)).rejects.toThrow();
-      expect(hub.request).not.toHaveBeenCalled();
-    }
-  }
 });
 
 test("update controls reject paths, URLs and unbound installation requests", () => {
@@ -182,4 +148,17 @@ test("settings IPC accepts Grok Build (cursor) patches and harnessAuth lifecycle
   ]) {
     expect(() => parseSettings([invalid])).toThrow();
   }
+});
+
+test("pairing generates a one-time command using the trusted Hub origin", async () => {
+  const request = vi.fn(async () => ({ code: "123456", expiresAt: "2026-12-29T00:00:00.000Z" }));
+  const result = await assistantSettings(
+    { connected: true, request },
+    { kind: "pairAssistant", targetKey: "mac" },
+    "https://example.com/",
+  );
+  expect(result).toMatchObject({
+    command: "koto-pa connect --hub https://example.com --code 123456",
+  });
+  expect(request).toHaveBeenCalledWith("mind.binding.pair", {}, expect.any(String));
 });

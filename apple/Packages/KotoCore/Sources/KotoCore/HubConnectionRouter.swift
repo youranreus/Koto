@@ -573,28 +573,7 @@ public actor HubConnectionRouter {
         )
     }
 
-    // MARK: - Mind Sidecar, Sessions, Pins & Settings RPCs
-
-    public func fetchMindSidecarStatus() async throws -> KotoMindSidecarStatusResult {
-        try await sendRequest(method: "mind.sidecar.status")
-    }
-
-    public func fetchMindSettings(
-        _ params: KotoMindSettingsGetParams = KotoMindSettingsGetParams()
-    ) async throws -> KotoMindSettingsGetResult {
-        try await sendRequest(method: "mind.settings.get", params: params)
-    }
-
-    public func updateMindSettings(
-        _ params: KotoMindSettingsUpdateParams,
-        clientActionId: String = UUID().uuidString
-    ) async throws -> KotoMindSettingsUpdateResult {
-        try await sendRequest(
-            method: "mind.settings.update",
-            params: params,
-            clientActionId: clientActionId
-        )
-    }
+    // MARK: - Mind sessions
 
     public func listMindSessions(
         _ params: KotoMindSessionListParams = KotoMindSessionListParams()

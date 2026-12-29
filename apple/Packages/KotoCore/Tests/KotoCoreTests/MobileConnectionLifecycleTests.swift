@@ -222,20 +222,8 @@ private final class HubSyncServerStub: @unchecked Sendable {
                 if let encoded = try? KotoJSONCodec.encodeToValue(res) {
                     conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: encoded)))
                 }
-            case "mind.settings.get":
-                let settings = KotoMindSettings(
-                    model: "claude-sonnet-4",
-                    provider: "anthropic",
-                    apiKeyConfigured: true,
-                    apiKeySource: .user,
-                    providerKeys: [],
-                    soulMarkdown: "",
-                    managedProfile: "default",
-                    managedLockedKeys: [],
-                    updatedAt: "2026-12-12T00:00:00Z"
-                )
-                let sidecar = KotoMindSidecarHealth(status: .ready, restartCount: 0)
-                let res = KotoMindSettingsGetResult(settings: settings, sidecar: sidecar)
+            case "mind.binding.get":
+                let res = KotoMindBindingStatus(status: "unpaired", displayName: "助理")
                 if let encoded = try? KotoJSONCodec.encodeToValue(res) {
                     conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: encoded)))
                 }

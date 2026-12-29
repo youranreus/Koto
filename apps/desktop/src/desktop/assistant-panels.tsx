@@ -10,10 +10,10 @@ import {
   Select,
   TextArea,
 } from "@koto/design";
-import { type MindSettingsUpdateParams, mindKeyProvider } from "@koto/protocol";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DesktopBridge, HubStatus, View } from "../access.ts";
 import type { AssistantAction } from "../assistant-actions.ts";
+import { AssistantSettingsForm } from "../assistant-settings.tsx";
 import { machineIcon } from "../design/machine-icon.ts";
 import { resolveRuntimeModeForHarness } from "../harness-permissions.ts";
 import { runtimeNames } from "../session-actions.ts";
@@ -61,21 +61,6 @@ const RUNTIME_ICON_BY_MODE: Record<
   auto: "terminal",
   "full-access": "laugh",
 };
-
-const MIND_STATUS_LABELS = {
-  ready: "就绪",
-  starting: "正在启动",
-  restarting: "正在重启",
-  degraded: "部分功能不可用",
-  stopped: "已停止",
-} as const;
-
-const REASONING_OPTIONS = [
-  { value: "__default__", label: "默认" },
-  { value: "low", label: "低" },
-  { value: "medium", label: "中" },
-  { value: "high", label: "高" },
-] as const;
 
 export function EmergencyStopButton({
   view,
@@ -933,23 +918,30 @@ export function AssistantInspectorDrawer({
                 { id: "machines", label: "设备状态", badge: 0 },
                 { id: "kanban", label: "任务看板", badge: openTasksCount },
               ] as const
-            ).map((tab) => {
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  data-assistant-drawer-tab={tab.id}
-                  className={`m7DrawerTab${selected ? " isSelected" : ""}`}
-                  onClick={() => onChangeTab(tab.id)}
-                >
-                  <span>{tab.label}</span>
-                  {tab.badge > 0 && <span className="m7DrawerTabBadge">{tab.badge}</span>}
-                </button>
-              );
-            })}
+            )
+              .filter(
+                (tab) =>
+                  tab.id !== "kanban" ||
+                  !assistant.binding ||
+                  assistant.binding.capabilities.includes("kanban"),
+              )
+              .map((tab) => {
+                const selected = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    data-assistant-drawer-tab={tab.id}
+                    className={`m7DrawerTab${selected ? " isSelected" : ""}`}
+                    onClick={() => onChangeTab(tab.id)}
+                  >
+                    <span>{tab.label}</span>
+                    {tab.badge > 0 && <span className="m7DrawerTabBadge">{tab.badge}</span>}
+                  </button>
+                );
+              })}
           </div>
         </div>
 
@@ -1844,247 +1836,6 @@ export function CrossMachineHandoffModal({
   );
 }
 
-function AssistantSettingsForm({
-  bridge,
-  view,
-  initial,
-  onToast,
-}: {
-  bridge: DesktopBridge;
-  view: View;
-  initial: AssistantPreferences;
-  onToast: (toast: { message: string; tone?: "default" | "danger" }) => void;
-}) {
-  const id = useId();
-  const [saved, setSaved] = useState(initial);
-  const [draft, setDraft] = useState(initial);
-  const [key, setKey] = useState<string>();
-  const [saving, setSaving] = useState(false);
-
-  const provider = mindKeyProvider(draft.provider);
-  const configured =
-    Boolean(provider) &&
-    (saved.providers.find((item) => mindKeyProvider(item.provider) === provider)?.configured ??
-      (provider === mindKeyProvider(saved.provider) && saved.configured));
-
-  const patch: MindSettingsUpdateParams = {};
-  for (const field of [
-    "displayName",
-    "model",
-    "provider",
-    "reasoningEffort",
-    "soulMarkdown",
-  ] as const) {
-    const value = field === "soulMarkdown" ? draft[field] : draft[field].trim();
-    if (saved[field] !== value) patch[field] = value;
-  }
-  if (key !== undefined && provider) {
-    patch.apiKey = key;
-    patch.apiKeyProvider = draft.provider.trim();
-  }
-
-  const request = { kind: "updateAssistant" as const, targetKey: view.targetKey ?? "", patch };
-  const modelPlaceholder = useMemo(() => {
-    const providerKey = draft.provider.trim().toLowerCase();
-    if (providerKey === "deepseek") return "例如 deepseek-chat、deepseek-reasoner";
-    if (providerKey === "openai") return "例如 gpt-5.4、gpt-5.3";
-    if (providerKey === "anthropic") return "例如 claude-sonnet-4-6";
-    if (providerKey === "google" || providerKey === "gemini") return "例如 gemini-2.5-pro";
-    return "输入模型标识";
-  }, [draft.provider]);
-
-  function edit(change: Partial<AssistantPreferences>) {
-    setDraft((prev) => ({ ...prev, ...change }));
-    if (change.provider !== undefined) setKey(undefined);
-  }
-
-  async function save() {
-    setSaving(true);
-    try {
-      const result = await bridge.settings?.(request);
-      if (!result || !("assistant" in result)) throw Error("invalid_result");
-      const next = { ...result.assistant, status: result.assistant.status ?? saved.status };
-      setDraft(next);
-      setSaved(next);
-      setKey(undefined);
-      onToast({ message: "已保存助理设置" });
-    } catch {
-      onToast({ message: "未保存，请检查模型服务、模型和连接后重试。", tone: "danger" });
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const canSave =
-    Object.keys(patch).length > 0 &&
-    patch.model !== "" &&
-    patch.provider !== "" &&
-    !(key !== undefined && !provider);
-
-  return (
-    <div className="dailyAssistantForm" data-assistant-settings-form="true">
-      <div className="formGroup" data-setting-id="assistant-status">
-        <div className="row dailySettingsRow">
-          <span className="dailySettingsRowText">
-            <strong>助理服务状态</strong>
-            <small>由已连接的 Hub 统一托管并同步至全部客户端</small>
-          </span>
-          <span className="m7StatusPill">
-            {saved.status ? MIND_STATUS_LABELS[saved.status] : "未知"}
-          </span>
-        </div>
-      </div>
-
-      <h4>基础与模型</h4>
-      <div className="formGroup">
-        <div className="row dailySettingsRow" data-setting-id="assistant-name">
-          <span className="dailySettingsRowText">
-            <strong>显示名</strong>
-            <small>界面中称呼助理的名称，留空则显示「助理」</small>
-          </span>
-          <div className="dailySettingsInputWrap">
-            <Input
-              id={`${id}-name`}
-              aria-label="助理显示名"
-              placeholder="助理"
-              disabled={saving}
-              value={draft.displayName}
-              onChange={(e) => edit({ displayName: e.target.value })}
-            />
-          </div>
-        </div>
-        <div className="row dailySettingsRow" data-setting-id="assistant-provider">
-          <span className="dailySettingsRowText">
-            <strong>模型服务</strong>
-            <small>选择或输入驱动助理的模型服务提供商</small>
-          </span>
-          <div className="dailySettingsInputWrap">
-            <Input
-              id={`${id}-provider`}
-              aria-label="模型服务"
-              placeholder="例如 deepseek、openai"
-              disabled={saving}
-              value={draft.provider}
-              onChange={(e) => edit({ provider: e.target.value })}
-            />
-          </div>
-        </div>
-        <div className="row dailySettingsRow" data-setting-id="assistant-model">
-          <span className="dailySettingsRowText">
-            <strong>模型</strong>
-            <small>当前助理对话使用的模型标识</small>
-          </span>
-          <div className="dailySettingsInputWrap">
-            <Input
-              id={`${id}-model`}
-              aria-label="助理模型"
-              placeholder={modelPlaceholder}
-              disabled={saving}
-              value={draft.model}
-              onChange={(e) => edit({ model: e.target.value })}
-            />
-          </div>
-        </div>
-        <div className="row dailySettingsRow" data-setting-id="assistant-reasoning">
-          <span className="dailySettingsRowText">
-            <strong>思考深度</strong>
-            <small>控制助理回复时的推理深度</small>
-          </span>
-          <Select.Root
-            value={draft.reasoningEffort || "__default__"}
-            disabled={saving}
-            onValueChange={(next) => edit({ reasoningEffort: next === "__default__" ? "" : next })}
-          >
-            <Select.Trigger aria-label="思考深度">
-              <Select.Value />
-              <Select.Icon />
-            </Select.Trigger>
-            <Select.Content align="end" className="settingsSelectMenu">
-              {REASONING_OPTIONS.map((opt) => (
-                <Select.Item key={opt.value} value={opt.value}>
-                  {opt.label}
-                </Select.Item>
-              ))}
-            </Select.Content>
-          </Select.Root>
-        </div>
-        <div className="row dailySettingsStack" data-setting-id="assistant-key">
-          <span className="dailySettingsRowText">
-            <strong>
-              API Key · {key === "" ? "保存后清除" : configured ? "已配置" : "未配置"}
-            </strong>
-            <small>
-              {provider ? "密钥仅保存于 Hub，用于当前模型服务" : "请选择支持配置密钥的模型服务"}
-            </small>
-          </span>
-          <div className="dailyHubPairRow">
-            <Input
-              id={`${id}-key`}
-              aria-label="API Key"
-              disabled={!provider || saving}
-              autoComplete="new-password"
-              type="password"
-              placeholder="留空保持原值"
-              value={key ?? ""}
-              onChange={(e) => setKey(e.target.value.trim() || undefined)}
-            />
-            <Button
-              size="md"
-              variant="secondary"
-              disabled={!configured || saving}
-              onClick={() => setKey(key === "" ? undefined : "")}
-            >
-              {key === "" ? "撤销清除" : "清除密钥"}
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      <h4>人格与长期原则</h4>
-      <div className="formGroup" data-setting-id="assistant-principles">
-        <div className="row dailySettingsStack">
-          <span className="dailySettingsRowText">
-            <strong>人格与长期原则</strong>
-            <small>设定助理的长期沟通风格、边界与协作偏好</small>
-          </span>
-          <TextArea
-            id={`${id}-principles`}
-            aria-label="人格与长期原则"
-            rows={6}
-            disabled={saving}
-            value={draft.soulMarkdown}
-            onChange={(e) => edit({ soulMarkdown: e.target.value })}
-          />
-        </div>
-      </div>
-
-      <div className="dailySettingsActions">
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={saving || (!Object.keys(patch).length && key === undefined)}
-          onClick={() => {
-            setDraft(saved);
-            setKey(undefined);
-          }}
-        >
-          还原
-        </Button>
-        <Button
-          size="sm"
-          variant="primary"
-          data-settings-action={settingsGesture(request)}
-          disabled={saving || !canSave}
-          loading={saving}
-          onClick={() => void save()}
-        >
-          保存设置
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 export function AssistantSettingsPanel({
   bridge,
   view,
@@ -2148,7 +1899,13 @@ export function AssistantSettingsPanel({
           </div>
         </div>
       ) : (
-        <AssistantSettingsForm bridge={bridge} view={view} initial={data} onToast={onToast} />
+        <AssistantSettingsForm
+          key={view.assistant?.binding?.bindingId ?? targetKey}
+          bridge={bridge}
+          view={view}
+          initial={data}
+          onToast={onToast}
+        />
       )}
     </div>
   );

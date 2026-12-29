@@ -2102,11 +2102,22 @@ function ConnectedWindow({
     [runCollaborationResult],
   );
 
-  const openKanbanView = useCallback((uri?: string) => {
-    setTaskDrawerOpen(false);
-    setKanbanFocusUri(uri);
-    setActiveSurface("kanban");
-  }, []);
+  const supportsBoard = view.assistant?.binding?.capabilities.includes("kanban") ?? true;
+  const openKanbanView = useCallback(
+    (uri?: string) => {
+      if (!supportsBoard) return;
+      setTaskDrawerOpen(false);
+      setKanbanFocusUri(uri);
+      setActiveSurface("kanban");
+    },
+    [supportsBoard],
+  );
+  useEffect(() => {
+    if (!supportsBoard) {
+      if (activeSurface === "kanban") setActiveSurface("assistant");
+      if (assistantDrawerTab === "kanban") setAssistantDrawerTab("overview");
+    }
+  }, [supportsBoard, activeSurface, assistantDrawerTab]);
 
   const openKanbanGuarded = useCallback(
     (uri?: string) => {
@@ -3878,14 +3889,17 @@ function ConnectedWindow({
                 ? onlineMachinesCount > 0
                   ? `Hub 在线 · ${onlineMachinesCount} 台设备`
                   : "Hub 在线"
-                : "离线 · 仍可编辑草稿"}
+                : view.assistant.binding?.status === "unpaired"
+                  ? "未接入 · 请在设置中生成配对命令"
+                  : "离线 · 仍可编辑草稿"}
             </span>
           </span>
         </>
       ),
       hideUsage: true,
       path: "",
-      canStop: !assistantComposerDisabled,
+      canStop:
+        !assistantComposerDisabled && !!view.assistant.binding?.capabilities.includes("interrupt"),
       disableRunningSend: true,
       canSendOverride: assistantSendable,
       sendButtonLabel: `发送给${assistantName}`,
@@ -3978,7 +3992,7 @@ function ConnectedWindow({
           assistantName,
           assistantSidebar,
           onSelectAssistant: openAssistantView,
-          onSelectKanban: () => openKanbanGuarded(undefined),
+          onSelectKanban: supportsBoard ? () => openKanbanGuarded(undefined) : undefined,
           assistantDrawerOpen: Boolean(taskDrawerOpen && view.assistant),
           assistantDrawerWidth,
           onResizeAssistantDrawer: (nextWidth) => {

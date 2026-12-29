@@ -1189,6 +1189,15 @@ test("assistant attachments stay on Hub when local disconnects and an expired re
     updatedAt: createdAt,
   };
   const request = vi.fn(async (method: string) => {
+    if (method === "mind.binding.get")
+      return {
+        status: "online",
+        sessionId: "main",
+        bindingId: "b",
+        adapter: "basic",
+        displayName: "小满",
+        capabilities: [],
+      };
     if (method === "mind.session.list") return { epochId: "e", hubSeq: 1, sessions: [session] };
     if (method === "mind.session.get")
       return {
@@ -1787,6 +1796,15 @@ test("assistant automatically retries and recovers MindClient when Hub stays con
     (frame: { event: string; payload: Record<string, unknown> }) => void
   >();
   const request = vi.fn(async (method: string) => {
+    if (method === "mind.binding.get")
+      return {
+        status: "online",
+        sessionId: "main",
+        bindingId: "b",
+        adapter: "basic",
+        displayName: "小满",
+        capabilities: [],
+      };
     if (method === "mind.session.list") {
       if (failMind) throw Error("mind_unavailable");
       return { epochId: "e", hubSeq: 1, sessions: [session] };
@@ -1896,6 +1914,15 @@ test("MindClient switches to the Hub's new primary session instead of staying of
     subscribeMind: async () => () => {},
     uploadAttachment: async () => ({}),
     request: vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "mind.binding.get")
+        return {
+          status: currentSession.sessionId === "main-2" ? "offline" : "online",
+          sessionId: currentSession.sessionId,
+          bindingId: "b",
+          adapter: "basic",
+          displayName: "小满",
+          capabilities: [],
+        };
       if (method === "mind.session.list")
         return { epochId: "e", hubSeq: 1, sessions: [currentSession] };
       if (method === "mind.session.get") {
@@ -1936,7 +1963,8 @@ test("MindClient switches to the Hub's new primary session instead of staying of
   const app2 = new DesktopWorkspace(dir, open(), io2, vi.fn());
   onTestFinished(() => app2.close());
   await app2.run({ kind: "connect", targetKey: app2.currentView().targetKey ?? "" });
-  await vi.waitFor(() => expect(app2.currentView().assistant?.connected).toBe(true));
+  await vi.waitFor(() => expect(app2.currentView().assistant?.binding?.status).toBe("offline"));
+  expect(app2.currentView().assistant?.connected).toBe(false);
   expect(app2.currentView().assistant?.sessionId).toBe("main-2");
 });
 

@@ -151,6 +151,9 @@ private struct SheetCloseButton: View {
 
 struct KotoIOSSettingsSheet: View {
     @Bindable var model: KotoIOSModel
+    @State private var pairingCommand: String?
+    @State private var changingBinding = false
+    @State private var removingBinding: String?
     @State private var assistantNameDraft: String = ""
     @State private var showPanic = false
     @AppStorage("iosAppearance") private var appearance = IOSAppearance.system
@@ -253,9 +256,9 @@ struct KotoIOSSettingsSheet: View {
                 }
             }
             .onAppear {
-                assistantNameDraft = model.store.mindSettings?.displayName ?? ""
+                assistantNameDraft = model.store.mindBinding?.displayName ?? ""
             }
-            .onChange(of: model.store.mindSettings?.displayName) { _, newValue in
+            .onChange(of: model.store.mindBinding?.displayName) { _, newValue in
                 assistantNameDraft = newValue ?? ""
             }
         }
@@ -272,16 +275,85 @@ struct KotoIOSSettingsSheet: View {
 
     private var assistantSettings: some View {
         List {
-            Section("助理名称") {
-                TextField("默认「助理」，留空恢复默认", text: $assistantNameDraft)
-                Button(model.isSavingAssistantName ? "保存中…" : "保存") {
-                    model.updateAssistantDisplayName(assistantNameDraft)
+            if let status = model.store.mindBinding {
+                Section("连接") {
+                    LabeledContent("连接状态", value: !model.store.isHubConnected ? "Hub 离线" :
+                        status.status == "online" ? "在线" : status.status == "offline" ? "离线" : "未接入")
+                    if let adapter = status.adapter {
+                        LabeledContent("智能体类型", value: adapter)
+                        LabeledContent("支持功能", value: (["基础对话"] + status.capabilities.compactMap { Self.capabilityNames[$0] }).joined(separator: "、"))
+                    }
+                    if let last = status.lastConnectedAt {
+                        LabeledContent("上次连接", value: last).monospacedDigit()
+                    }
+                    Text("在智能体所在环境运行 koto-pa doctor 诊断连接").textSelection(.enabled)
                 }
+                Section("显示名") {
+                    TextField("助理", text: $assistantNameDraft)
+                        .onSubmit { model.updateAssistantDisplayName(assistantNameDraft) }
+                    Button(model.isSavingAssistantName ? "保存中…" : "保存") {
+                        model.updateAssistantDisplayName(assistantNameDraft)
+                    }
+                }
+                .disabled(status.bindingId == nil || !model.store.isHubConnected || model.isSavingAssistantName)
+
+                Section("配对") {
+                    Text("在智能体所在环境运行一次性配对命令")
+                    if status.bindingId != nil {
+                        Text("更换后将开始新会话，沿用已有的设备和项目授权")
+                    }
+                    Button(status.bindingId == nil ? "生成命令" : "更换智能体") {
+                        performPairingAction { pairingCommand = try await model.store.mindPairingCommand() }
+                    }
+                    if let pairingCommand {
+                        Text(pairingCommand).font(.body.monospaced()).textSelection(.enabled)
+                        Button("复制") {
+                            UIPasteboard.general.string = pairingCommand
+                            model.showFeedback("已复制配对命令")
+                        }
+                    }
+                }
+                .disabled(!model.store.isHubConnected || changingBinding)
+
+                if let id = status.bindingId {
+                    Section {
+                        Button("解除配对", role: .destructive) { removingBinding = id }
+                            .disabled(!model.store.isHubConnected || changingBinding)
+                            .confirmationDialog("现有授权将失效，已启动的开发会话继续运行", isPresented: Binding(
+                                get: { removingBinding != nil },
+                                set: { if !$0 { removingBinding = nil } }
+                            ), titleVisibility: .visible, presenting: removingBinding) { bindingId in
+                                Button("确认解除", role: .destructive) {
+                                    performPairingAction { try await model.store.disconnectMind(bindingId: bindingId) }
+                                }
+                            }
+                    }
+                }
+            } else {
+                Text(model.store.isHubConnected ? "正在读取连接状态…" : "请先连接 Hub")
             }
-            .disabled(!model.store.isHubConnected || model.isSavingAssistantName)
+        }
+        .onChange(of: model.store.mindBinding?.bindingId) { _, _ in
+            pairingCommand = nil
+            removingBinding = nil
         }
         .modifier(SettingsSurface())
-        .navigationTitle("我的助理")
+        .navigationTitle(model.assistantDisplayName)
+    }
+
+    private static let capabilityNames = [
+        "streaming": "流式回复", "interrupt": "中断回复", "questions": "补充提问",
+        "kanban": "任务看板", "context": "跨设备上下文", "dispatch": "派发任务"
+    ]
+
+    private func performPairingAction(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !changingBinding else { return }
+        changingBinding = true
+        Task {
+            defer { changingBinding = false }
+            do { try await action() }
+            catch { model.showFeedback("操作未完成，请检查 Hub 连接后重试") }
+        }
     }
 
     private var harnessStatusSettings: some View {

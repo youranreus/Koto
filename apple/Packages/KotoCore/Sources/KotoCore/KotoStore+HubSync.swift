@@ -1326,11 +1326,7 @@ extension KotoStore {
             if let boardResult = try? await hubRouter.fetchKanbanBoard() {
                 self.applyKanbanBoardSnapshot(boardResult.board)
             }
-            if let settingsResult = try? await hubRouter.fetchMindSettings() {
-                self.mindSettings = settingsResult.settings
-                self.mindSidecar = settingsResult.sidecar
-                try? self.cache?.saveMindSettings(settingsResult.settings, sidecar: settingsResult.sidecar)
-            }
+            try? await self.refreshMindBinding()
             if let proposalsResult = try? await hubRouter.listDispatchProposals(
                 KotoDispatchProposalListParams(limit: 100)
             ) {
@@ -1714,6 +1710,7 @@ extension KotoStore {
         activeSubscribedMindSessionIds.removeAll()
         mindSessionsById.removeAll()
         mindSessionDetailsById.removeAll()
+        mindBinding = nil
         mindSettings = nil
         mindSidecar = nil
 

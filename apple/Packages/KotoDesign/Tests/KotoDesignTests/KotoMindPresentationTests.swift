@@ -463,7 +463,7 @@ private func makeMindSettings(
 
     let blockedGate = KotoMindComposerGateState.evaluate(
         hubConnectionState: makeConnectedHubState(epochId: "hub-1"),
-        sidecarStatus: .ready,
+        bindingStatus: "online",
         hasUnknownTurn: true,
         draftText: "继续分析",
         pendingAttachmentCount: 0,
@@ -476,7 +476,7 @@ private func makeMindSettings(
 
     let readyGate = KotoMindComposerGateState.evaluate(
         hubConnectionState: makeConnectedHubState(epochId: "hub-1"),
-        sidecarStatus: .ready,
+        bindingStatus: "online",
         hasUnknownTurn: false,
         draftText: "总结今天跨机进展",
         pendingAttachmentCount: 0,
@@ -489,7 +489,7 @@ private func makeMindSettings(
 
     let attachmentOnlyGate = KotoMindComposerGateState.evaluate(
         hubConnectionState: makeConnectedHubState(epochId: "hub-1"),
-        sidecarStatus: .ready,
+        bindingStatus: "online",
         hasUnknownTurn: false,
         draftText: "   ",
         pendingAttachmentCount: 1,
@@ -499,9 +499,22 @@ private func makeMindSettings(
     )
     #expect(attachmentOnlyGate.canSend == true)
 
+    let agentOffline = KotoMindComposerGateState.evaluate(
+        hubConnectionState: makeConnectedHubState(epochId: "hub-1"),
+        bindingStatus: "offline",
+        hasUnknownTurn: false,
+        draftText: "hello",
+        pendingAttachmentCount: 0,
+        stagedReferenceCount: 0,
+        isSubmitting: false,
+        isUploadingAttachments: false
+    )
+    #expect(!agentOffline.canSend)
+    #expect(agentOffline.offlineNotice?.contains("离线") == true)
+
     let offlineGate = KotoMindComposerGateState.evaluate(
         hubConnectionState: .disconnected,
-        sidecarStatus: nil,
+        bindingStatus: nil,
         hasUnknownTurn: false,
         draftText: "hello",
         pendingAttachmentCount: 0,

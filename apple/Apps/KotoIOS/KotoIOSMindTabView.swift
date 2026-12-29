@@ -206,7 +206,14 @@ struct KotoIOSMindTabView: View {
             .ignoresSafeArea(.container, edges: .vertical)
         }
         .overlay {
-            if isEmpty { mindEmptyHero.allowsHitTesting(false) }
+            if isEmpty {
+                if model.store.mindBinding?.status == "unpaired" {
+                    Button("前往设置，生成配对命令") {
+                        model.settingsPath = [.assistant]
+                        model.isSettingsSheetPresented = true
+                    }
+                } else { mindEmptyHero.allowsHitTesting(false) }
+            }
         }
         .onChange(of: model.notificationScrollToken) { _, _ in
             scrollToBottomToken += 1
@@ -585,6 +592,7 @@ struct KotoIOSMindFloatingComposer: View {
 
         VStack(alignment: .leading, spacing: 8) {
 
+            if let notice = gate.offlineNotice { Text(notice).font(.footnote).padding(.horizontal) }
             HStack(alignment: .bottom, spacing: 2) {
                 KotoIOSComposerInput(
                     model: model, destination: .mind, focus: focus, selection: selection, skills: nil,
@@ -593,7 +601,7 @@ struct KotoIOSMindFloatingComposer: View {
                 )
 
                 // Send or Stop button
-                if model.isActiveMindSessionRunning && model.store.isHubConnected {
+                if model.isActiveMindSessionRunning && model.store.isMindOnline && model.store.mindBinding?.capabilities.contains("interrupt") == true {
                     Button {
                         model.interruptActiveMindSession()
                     } label: {
@@ -649,7 +657,7 @@ struct KotoIOSMindSessionSwitcherSheet: View {
             List {
                 Section("会话") {
                     if model.store.mindSessions.isEmpty {
-                        Text("还没有会话，点击右上角新建或直接发送消息自动创建。")
+                        Text("接入后即可查看会话。")
                             .font(KotoDesignTokens.Typography.bodyCompact)
                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                     } else {
@@ -679,22 +687,6 @@ struct KotoIOSMindSessionSwitcherSheet: View {
                                     }
                                 }
                             }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    model.pendingMindSessionDeletion = session
-                                } label: {
-                                    KotoIconLabel("删除", icon: .trash, size: KotoDesignTokens.Icon.Size.base)
-                                }
-                                .disabled(!model.store.isHubConnected)
-
-                                Button {
-                                    model.beginRenamingMindSession(session)
-                                } label: {
-                                    KotoIconLabel("重命名", icon: .pencil, size: KotoDesignTokens.Icon.Size.base)
-                                }
-                                .tint(KotoDesignTokens.accentColor)
-                                .disabled(!model.store.isHubConnected)
-                            }
                         }
                     }
                 }
@@ -705,47 +697,6 @@ struct KotoIOSMindSessionSwitcherSheet: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("关闭") { dismiss() }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        model.createNewMindSession()
-                        dismiss()
-                    } label: {
-                        KotoIconLabel("新建", icon: .plus, size: KotoDesignTokens.Icon.Size.base)
-                    }
-                    .disabled(!model.store.isHubConnected || model.isMutatingMindSession)
-                }
-            }
-            .alert(
-                "重命名会话",
-                isPresented: Binding(
-                    get: { model.renamingMindSession != nil },
-                    set: { if !$0 { model.renamingMindSession = nil } }
-                )
-            ) {
-                TextField("会话名称", text: $model.renameMindSessionDraft)
-                Button("取消", role: .cancel) {
-                    model.renamingMindSession = nil
-                }
-                Button("保存") {
-                    model.commitRenameMindSession()
-                }
-            }
-            .alert(
-                "删除会话",
-                isPresented: Binding(
-                    get: { model.pendingMindSessionDeletion != nil },
-                    set: { if !$0 { model.pendingMindSessionDeletion = nil } }
-                ),
-                presenting: model.pendingMindSessionDeletion
-            ) { _ in
-                Button("取消", role: .cancel) {
-                    model.pendingMindSessionDeletion = nil
-                }
-                Button("删除", role: .destructive) {
-                    model.confirmDeleteMindSession()
-                }
-            } message: { session in
-                Text("确定永久删除「\(session.title)」？")
             }
         }
     }

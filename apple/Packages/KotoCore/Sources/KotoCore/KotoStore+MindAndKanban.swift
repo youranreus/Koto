@@ -560,39 +560,47 @@ extension KotoStore {
         return result
     }
 
-    // MARK: - Mind Settings & Sidecar RPC Actions
+    // MARK: - Personal agent pairing
 
-    @discardableResult
-    public func fetchMindSidecarStatus() async throws -> KotoMindSidecarHealth {
+    public func refreshMindBinding() async throws {
         let hub = try requireConnectedHubRouter()
-        let result = try await hub.fetchMindSidecarStatus()
-        mindSidecar = result.sidecar
-        try? cache?.saveMindSettings(mindSettings, sidecar: result.sidecar)
-        return result.sidecar
+        let status: KotoMindBindingStatus = try await hub.sendRequest(method: "mind.binding.get", params: [String: String]())
+        guard !Task.isCancelled, isHubConnected else { return }
+        mindBinding = status
     }
 
-    @discardableResult
-    public func fetchMindSettings(includeProviderKeys: Bool? = nil) async throws -> KotoMindSettingsGetResult {
+    public func mindPairingCommand() async throws -> String {
         let hub = try requireConnectedHubRouter()
-        let result = try await hub.fetchMindSettings(
-            KotoMindSettingsGetParams(includeProviderKeys: includeProviderKeys)
+        guard let url = hubCredential?.hubUrl,
+              url.range(of: #"^https?://[a-zA-Z0-9.\-:\[\]]+/?$"#, options: .regularExpression) != nil else {
+            throw KotoCoreError.invalidHubEndpoint("请检查 Hub 地址")
+        }
+        let result: KotoMindBindingPairResult = try await hub.sendRequest(
+            method: "mind.binding.pair", params: [String: String](), clientActionId: UUID().uuidString
         )
-        mindSettings = result.settings
-        mindSidecar = result.sidecar
-        try? cache?.saveMindSettings(result.settings, sidecar: result.sidecar)
-        return result
+        guard result.code.range(of: #"^[a-zA-Z0-9_-]+$"#, options: .regularExpression) != nil else {
+            throw KotoCoreError.invalidEnrollURI("请重新生成配对命令")
+        }
+        let origin = url.hasSuffix("/") ? String(url.dropLast()) : url
+        return "koto-pa connect --hub \(origin) --code \(result.code)"
     }
 
-    @discardableResult
-    public func updateMindSettings(
-        _ params: KotoMindSettingsUpdateParams,
-        clientActionId: String = UUID().uuidString
-    ) async throws -> KotoMindSettings {
+    public func renameMind(_ name: String) async throws {
         let hub = try requireConnectedHubRouter()
-        let result = try await hub.updateMindSettings(params, clientActionId: clientActionId)
-        mindSettings = result.settings
-        try? cache?.saveMindSettings(result.settings, sidecar: mindSidecar)
-        return result.settings
+        mindBinding = try await hub.sendRequest(
+            method: "mind.binding.update",
+            params: KotoMindBindingUpdateParams(displayName: name.isEmpty ? Self.defaultAssistantDisplayName : name),
+            clientActionId: UUID().uuidString
+        )
+    }
+
+    public func disconnectMind(bindingId: String) async throws {
+        let hub = try requireConnectedHubRouter()
+        mindBinding = try await hub.sendRequest(
+            method: "mind.binding.disconnect",
+            params: KotoMindBindingDisconnectParams(bindingId: bindingId),
+            clientActionId: UUID().uuidString
+        )
     }
 
     // MARK: - Task Kanban Board RPC Actions
@@ -966,6 +974,14 @@ extension KotoStore {
                     sessionId: sessionId,
                     status: payload.status == .error ? .error : .idle
                 )
+                // A turn started on another client has no local optimistic user row.
+                if activeSubscribedMindSessionIds.contains(sessionId), let turn = payload.turnId,
+                   !detail.transcript.contains(where: { entry in
+                       if case .userMessage = entry.kind { return entry.turnId == turn }
+                       return false
+                   }) {
+                    Task { try? await self.openMindSession(sessionId) }
+                }
             }
 
         case .mindTurnUnknown:

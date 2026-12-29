@@ -6,9 +6,9 @@ import type {
   HarnessConfigPatch,
   HarnessConfigRecord,
   HarnessId,
-  MindSettingsUpdateParams,
+  MindBindingStatus,
 } from "@koto/protocol";
-import { HARNESS_IDS, mindKeyProvider } from "@koto/protocol";
+import { HARNESS_IDS } from "@koto/protocol";
 
 import { type UpdateCommand, updateCommands } from "./update-feed.ts";
 export const editors = {
@@ -31,22 +31,22 @@ export type SettingsRequest =
       | { kind: "update"; action: UpdateCommand; version?: string }
       | { kind: "service"; action: import("./service-settings.ts").ServiceAction }
       | { kind: "editor"; editor: Editor }
-      | { kind: "assistant" }
-      | { kind: "updateAssistant"; patch: MindSettingsUpdateParams }
+      | { kind: "assistant" | "pairAssistant" }
+      | { kind: "disconnectAssistant"; bindingId: string }
+      | { kind: "updateAssistant"; patch: { displayName: string } }
       | { kind: "pickToolPath"; field: "cliPath" | "homeDir" }
       | { kind: "tools" | "probe" }
       | { kind: "tool"; patch: HarnessConfigPatch }
     ))
   | HarnessAuthSettingsRequest;
-export type AssistantPreferences = Awaited<
-  ReturnType<typeof import("./settings-main.ts").assistantSettings>
->;
+export type AssistantPreferences = MindBindingStatus;
 export type SettingsResult =
   | { pickedPath: string | null }
   | { update: { ok: boolean; message: string; cancelled?: boolean } }
   | { editor: Editor }
   | { service: import("./service-settings.ts").ServiceReport }
   | { assistant: AssistantPreferences }
+  | { command: string; expiresAt: string }
   | { tools: HarnessConfigRecord[]; catalogStale?: boolean }
   | {
       authStart: HarnessAuthStartResult & {
@@ -132,37 +132,6 @@ function tool(patch: HarnessConfigPatch) {
     })
   );
 }
-export function validKeyTarget(patch: MindSettingsUpdateParams) {
-  if (patch.apiKey === undefined) return patch.apiKeyProvider === undefined;
-  return (
-    typeof patch.apiKeyProvider === "string" &&
-    !!mindKeyProvider(patch.apiKeyProvider) &&
-    (patch.provider === undefined || patch.provider === patch.apiKeyProvider)
-  );
-}
-
-function assistant(patch: MindSettingsUpdateParams) {
-  return (
-    fields(patch, [
-      "displayName",
-      "provider",
-      "model",
-      "reasoningEffort",
-      "soulMarkdown",
-      "apiKeyProvider",
-      "apiKey",
-    ]) &&
-    validKeyTarget(patch) &&
-    Object.entries(patch).every(([key, v]) => {
-      if (key === "soulMarkdown")
-        return typeof v === "string" && v.length <= 262144 && !v.includes("\0");
-      if (!text(v)) return false;
-      if (key === "reasoningEffort") return ["", "low", "medium", "high"].includes(v);
-      if (key === "provider" || key === "apiKeyProvider" || key === "model") return !!v.trim();
-      return true;
-    })
-  );
-}
 export function parseSettings(args: unknown[]): SettingsRequest {
   const v = args[0] as SettingsRequest;
   if (
@@ -203,6 +172,7 @@ export function parseSettings(args: unknown[]): SettingsRequest {
         if (count === 3 && (v.field === "cliPath" || v.field === "homeDir")) return v;
         break;
       case "tools":
+      case "pairAssistant":
       case "assistant":
       case "probe":
         if (count === 2) return v;
@@ -210,8 +180,12 @@ export function parseSettings(args: unknown[]): SettingsRequest {
       case "tool":
         if (count === 3 && tool(v.patch)) return v;
         break;
+      case "disconnectAssistant":
+        if (count === 3 && text(v.bindingId, 256) && v.bindingId.trim()) return v;
+        break;
       case "updateAssistant":
-        if (count === 3 && assistant(v.patch)) return v;
+        if (count === 3 && fields(v.patch, ["displayName"]) && text(v.patch.displayName, 128))
+          return v;
         break;
       case "harnessAuth": {
         const harnessValid =

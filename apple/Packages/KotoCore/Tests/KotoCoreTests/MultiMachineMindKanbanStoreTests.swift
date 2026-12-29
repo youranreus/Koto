@@ -379,42 +379,13 @@ struct MultiMachineMindKanbanStoreTests {
                         let res = KotoKanbanBoardGetResult(board: board)
                         c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
 
-                    case "mind.settings.get":
-                        let settings = KotoMindSettings(
-                            model: "claude-sonnet-4-5",
-                            provider: "anthropic",
-                            reasoningEffort: "medium",
-                            apiKeyConfigured: true,
-                            apiKeyMasked: "sk-ant-***9999",
-                            apiKeySource: .user,
-                            providerKeys: [
-                                KotoMindProviderApiKeyStatus(provider: "anthropic", configured: true, maskedKey: "sk-ant-***9999", source: .user),
-                            ],
-                            soulMarkdown: "# Mind",
-                            managedProfile: "koto-primary",
-                            managedLockedKeys: ["gateway.bind"],
-                            updatedAt: "2026-12-11T08:00:00Z"
-                        )
-                        let sidecar = KotoMindSidecarHealth(status: .ready, pid: 1234, restartCount: 0)
-                        let res = KotoMindSettingsGetResult(settings: settings, sidecar: sidecar)
+                    case "mind.binding.get", "mind.binding.update":
+                        let name = (try? KotoJSONCodec.decode(KotoMindBindingUpdateParams.self, from: req.params ?? [:]))?.displayName ?? "小雨"
+                        let res = KotoMindBindingStatus(status: "offline", displayName: name, bindingId: "b", sessionId: "s", adapter: "basic")
                         c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
 
-                    case "mind.settings.update":
-                        let params = try! KotoJSONCodec.decode(KotoMindSettingsUpdateParams.self, from: req.params ?? [:])
-                        let updated = KotoMindSettings(
-                            model: params.model ?? "claude-sonnet-4-5",
-                            provider: params.provider ?? "anthropic",
-                            reasoningEffort: params.reasoningEffort,
-                            apiKeyConfigured: true,
-                            apiKeyMasked: "sk-ant-***9999",
-                            apiKeySource: .user,
-                            providerKeys: [],
-                            soulMarkdown: params.soulMarkdown ?? "# Mind",
-                            managedProfile: "koto-primary",
-                            managedLockedKeys: ["gateway.bind"],
-                            updatedAt: "2026-12-11T10:10:00Z"
-                        )
-                        let res = KotoMindSettingsUpdateResult(settings: updated)
+                    case "mind.binding.pair":
+                        let res = KotoMindBindingPairResult(code: "123456", expiresAt: "2026-12-29T00:00:00.000Z")
                         c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
 
                     case "hub.enroll.issue_machine":
@@ -563,16 +534,13 @@ struct MultiMachineMindKanbanStoreTests {
         store.start()
         defer { Task { await store.stop() } }
 
-        #expect(await waitUntilMain { store.isHubConnected && store.mindSettings != nil })
-        #expect(store.mindSettings?.apiKeyMasked == "sk-ant-***9999")
-        #expect(store.mindSidecar?.status == .ready)
-
-        // Update Mind settings
-        let updatedSettings = try await store.updateMindSettings(
-            KotoMindSettingsUpdateParams(model: "claude-opus-4-6", reasoningEffort: "high")
-        )
-        #expect(updatedSettings.model == "claude-opus-4-6")
-        #expect(store.mindSettings?.model == "claude-opus-4-6")
+        #expect(await waitUntilMain { store.isHubConnected && store.mindBinding != nil })
+        #expect(!store.isMindOnline)
+        #expect(store.assistantDisplayName == "小雨")
+        let command = try await store.mindPairingCommand()
+        #expect(command == "koto-pa connect --hub https://hub.example.com --code 123456")
+        try await store.renameMind("小满")
+        #expect(store.assistantDisplayName == "小满")
 
         // Issue machine enroll code from paired Client
         let issued = try await store.issueMachineEnrollCode(label: "Work Mac", ttlSeconds: 600)
@@ -1972,15 +1940,8 @@ extension MultiMachineMindKanbanStoreTests {
                             epochId: "hub-ep-1", hubSeq: 1, updatedAt: "2026-12-11T08:00:00Z"
                         )
                         c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(KotoKanbanBoardGetResult(board: board)))))
-                    case "mind.settings.get":
-                        let settings = KotoMindSettings(
-                            model: "claude-sonnet-4-5", provider: "anthropic",
-                            apiKeyConfigured: true, apiKeySource: .user,
-                            providerKeys: [],
-                            soulMarkdown: "", managedProfile: "primary", managedLockedKeys: [],
-                            updatedAt: "2026-12-11T08:00:00Z"
-                        )
-                        let res = KotoMindSettingsGetResult(settings: settings, sidecar: KotoMindSidecarHealth(status: .ready, restartCount: 0))
+                    case "mind.binding.get":
+                        let res = KotoMindBindingStatus(status: "unpaired", displayName: "助理")
                         c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
                     case "mind.session.create":
                         let s = KotoMindSession(

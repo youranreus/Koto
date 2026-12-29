@@ -102,13 +102,10 @@ async function openAssistantWorkspace(page: import("@playwright/test").Page) {
             return {
               assistant: {
                 displayName: "小满",
-                model: "标准",
-                provider: "anthropic",
-                reasoningEffort: "high",
-                soulMarkdown: "",
-                providers: [],
-                configured: false,
-                status: "ready",
+                adapter: "basic",
+                capabilities: [],
+                bindingId: "a",
+                status: "online",
               },
             };
           },
@@ -169,7 +166,7 @@ async function openAssistantWorkspace(page: import("@playwright/test").Page) {
   await page.goto("https://desktop.invalid/index.html");
 }
 
-test("assistant settings keep Save reachable during scrolling and restore focus on Escape", async ({
+test("assistant settings show external capabilities and restore focus on Escape", async ({
   page,
 }) => {
   await openAssistantWorkspace(page);
@@ -177,15 +174,9 @@ test("assistant settings keep Save reachable during scrolling and restore focus 
   await settings.click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: "小满" }).click();
-  const panel = dialog.getByRole("tabpanel");
-  await panel.evaluate((el) => el.scrollBy(0, el.clientHeight / 2));
-  await expect.poll(() => panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-  await expect(dialog.getByRole("button", { name: "保存", exact: true })).toBeInViewport({
-    ratio: 1,
-  });
-  await dialog.getByRole("combobox", { name: "思考深度" }).click();
-  await expect(page.getByRole("listbox")).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(dialog).toContainText("基础对话");
+  await expect(dialog).toContainText("koto-pa doctor");
+  await expect(dialog.getByLabel(/API Key/)).toHaveCount(0);
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(settings).toBeFocused();
@@ -1509,7 +1500,7 @@ test("terminal drawer moves and collapses without replacing either shell", async
   expect(violations).toEqual([]);
 });
 
-test("setup, menu settings, protected Escape, cancel, retry and remove key", async ({ page }) => {
+test("setup, menu settings, protected Escape, cancel, retry and rename", async ({ page }) => {
   await serveWorkspace(page);
   await page.addInitScript((value) => {
     const violations: string[] = [];
@@ -1525,13 +1516,10 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
     };
     let assistant = {
       displayName: "小助",
-      model: "model",
-      provider: "anthropic",
-      reasoningEffort: "high",
-      soulMarkdown: "",
-      providers: [],
-      configured: true,
-      status: "ready",
+      adapter: "basic",
+      capabilities: [],
+      bindingId: "a",
+      status: "online",
     };
     let fail = true;
     Object.assign(window, {
@@ -1547,15 +1535,8 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
             initial = { ...initial, needsSetup: false, revision: initial.revision + 1 };
           return initial;
         },
-        settings: async ({
-          kind,
-          patch,
-        }: {
-          kind: string;
-          patch: { displayName?: string; apiKey?: string; apiKeyProvider?: string };
-        }) => {
+        settings: async ({ kind, patch }: { kind: string; patch: { displayName?: string } }) => {
           if (kind === "updateAssistant") {
-            if (patch.apiKeyProvider !== "anthropic") throw Error("wrong service");
             if (fail) {
               fail = false;
               throw Error("BAD_RESPONSE");
@@ -1563,7 +1544,6 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
             assistant = {
               ...assistant,
               displayName: patch.displayName ?? assistant.displayName,
-              configured: patch.apiKey !== "",
             };
           } else if (kind !== "assistant") throw Error("Unexpected local operation");
           return { assistant };
@@ -1603,7 +1583,7 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
   await dialog.getByRole("tab", { name: "Hub 与多机" }).click();
   await expect(dialog.getByText("已连接 Hub", { exact: true })).toBeVisible();
   await tab.click();
-  await expect(dialog.getByRole("button", { name: "保存", exact: true })).toBeInViewport({
+  await expect(dialog.getByRole("button", { name: "保存设置", exact: true })).toBeInViewport({
     ratio: 1,
   });
   const name = dialog.getByLabel("显示名");
@@ -1624,25 +1604,12 @@ test("setup, menu settings, protected Escape, cancel, retry and remove key", asy
   await send({ kind: "command", command: "settings" });
   await tab.click();
   await expect(name).toHaveValue("小助");
-  const provider = dialog.getByLabel("模型服务");
-  const key = dialog.getByLabel(/API Key/);
-  await key.fill("fixture");
-  await provider.fill("中文");
-  await expect(key).toHaveValue("");
-  await expect(key).toBeDisabled();
-  await provider.fill("anthropic");
   await name.fill("新名字");
-  await click("清除密钥");
-  await click("保存");
+  await click("保存设置");
   await expect(dialog.getByRole("alert")).toContainText("未保存");
   await expect(name).toHaveValue("新名字");
-  await click("保存");
-  await expect(dialog).toContainText("已保存");
-  await expect(dialog).toContainText("未配置");
-  await key.fill("fixture");
-  await click("保存");
-  await expect(dialog).toContainText("已配置");
-  await expect(key).toHaveValue("");
+  await click("保存设置");
+  await expect(dialog).toContainText("新名字 · 在线");
   expect(await page.evaluate(() => Reflect.get(window, "violations"))).toEqual([]);
 });
 
