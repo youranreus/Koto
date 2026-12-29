@@ -702,6 +702,8 @@ export class HubDaemon {
         ...(this.options.dispatchProposalSweepIntervalMs !== undefined
           ? { ttlSweepIntervalMs: this.options.dispatchProposalSweepIntervalMs }
           : {}),
+        allowsMindAccess: (sessionId, machineId) =>
+          this.mindRelay?.allows(sessionId, machineId) ?? false,
         resolveActiveMindTurnId: (mindSessionId) => this.resolveActiveMindTurnId(mindSessionId),
         onBroadcastEvent: (frame, machineId) => {
           void this.broadcastEvent(frame, machineId);
@@ -820,6 +822,14 @@ export class HubDaemon {
       this.mindRelay = this.getStore().createMindRelay(this.now, (event, payload) =>
         this.publishEvent(event, payload),
       );
+      this.mindRelay.configureTools({
+        store: this.store,
+        proxyRouter: this.proxyRouter,
+        dispatchEngine: this.dispatchEngine,
+        audit: this.auditLogger,
+        version: this.config.version,
+        now: this.now,
+      });
       this.wssAdapter = new WssServerAdapter({
         host: this.config.host,
         port: this.config.port,
@@ -3451,14 +3461,14 @@ export class HubDaemon {
         if (!this.mindRelay) throw Error("Hub unavailable");
         if (req.method === "mind.binding.update")
           return this.mindRelay.update(
-            parseRpcParams(mindBindingUpdateParamsSchema, req.params, req.method).displayName,
+            parseRpcParams(mindBindingUpdateParamsSchema, req.params, req.method),
           ) as unknown as JsonObject;
         if (req.method === "mind.binding.disconnect")
           return this.mindRelay.disconnect(
             parseRpcParams(mindBindingDisconnectParamsSchema, req.params, req.method).bindingId,
           ) as unknown as JsonObject;
         return req.method === "mind.binding.get"
-          ? (this.mindRelay.getStatus() as unknown as JsonObject)
+          ? (this.mindRelay.clientStatus() as unknown as JsonObject)
           : this.mindRelay.issue();
       }
       case "mind.sidecar.status": {

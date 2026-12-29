@@ -162,3 +162,21 @@ test("pairing generates a one-time command using the trusted Hub origin", async 
   });
   expect(request).toHaveBeenCalledWith("mind.binding.pair", {}, expect.any(String));
 });
+
+test("assistant permission changes require a gesture for this binding, target and value", () => {
+  const request = {
+    kind: "updateAssistant",
+    targetKey: "mac",
+    patch: { bindingId: "one", machineId: "A", enabled: true },
+  };
+  const key = settingsGesture(parseSettings([request]));
+  for (const patch of [
+    { ...request.patch, bindingId: "two" },
+    { ...request.patch, machineId: "B" },
+    { ...request.patch, enabled: false },
+    { bindingId: "one", trustedChannels: true },
+  ]) {
+    expect(settingsGesture(parseSettings([{ ...request, patch }]))).not.toEqual(key);
+  }
+  expect(() => parseSettings([{ ...request, patch: { trustedChannels: true } }])).toThrow();
+});

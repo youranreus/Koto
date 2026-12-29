@@ -33,7 +33,13 @@ export type SettingsRequest =
       | { kind: "editor"; editor: Editor }
       | { kind: "assistant" | "pairAssistant" }
       | { kind: "disconnectAssistant"; bindingId: string }
-      | { kind: "updateAssistant"; patch: { displayName: string } }
+      | {
+          kind: "updateAssistant";
+          patch:
+            | { displayName: string }
+            | { bindingId: string; trustedChannels: boolean }
+            | { bindingId: string; machineId: string; enabled: boolean };
+        }
       | { kind: "pickToolPath"; field: "cliPath" | "homeDir" }
       | { kind: "tools" | "probe" }
       | { kind: "tool"; patch: HarnessConfigPatch }
@@ -184,8 +190,24 @@ export function parseSettings(args: unknown[]): SettingsRequest {
         if (count === 3 && text(v.bindingId, 256) && v.bindingId.trim()) return v;
         break;
       case "updateAssistant":
-        if (count === 3 && fields(v.patch, ["displayName"]) && text(v.patch.displayName, 128))
-          return v;
+        if (count !== 3 || !v.patch || typeof v.patch !== "object") break;
+        if ("displayName" in v.patch) {
+          if (fields(v.patch, ["displayName"]) && text(v.patch.displayName, 128)) return v;
+        } else if (text(v.patch.bindingId, 128) && v.patch.bindingId.trim()) {
+          if ("trustedChannels" in v.patch) {
+            if (
+              fields(v.patch, ["bindingId", "trustedChannels"]) &&
+              typeof v.patch.trustedChannels === "boolean"
+            )
+              return v;
+          } else if (
+            fields(v.patch, ["bindingId", "machineId", "enabled"]) &&
+            text(v.patch.machineId, 128) &&
+            v.patch.machineId.trim() &&
+            typeof v.patch.enabled === "boolean"
+          )
+            return v;
+        }
         break;
       case "harnessAuth": {
         const harnessValid =
@@ -228,6 +250,8 @@ export function settingsGesture(input: SettingsRequest) {
       input.action,
       ...(input.version ? [input.version] : []),
     ]);
+  if (input.kind === "updateAssistant" && "bindingId" in input.patch)
+    return JSON.stringify([input.targetKey, input.kind, input.patch]);
   const action =
     input.kind === "service"
       ? input.action

@@ -491,6 +491,167 @@ describe("End-to-end auto-dispatch 4 forced guardrails, non-recursive completion
     };
   }
 
+  it("inherits device grants only on replacement and cancels stale approvals without interrupting work", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mind-grant-"));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const { hub, info, connectClient } = await startHub(root);
+    const a = await spawnEnrolledMachine({
+      root,
+      hub,
+      label: "A",
+      localCeiling: "auto-dispatch",
+      allowMainWorkspaceDispatch: true,
+    });
+    const b = await spawnEnrolledMachine({ root, hub, label: "B", localCeiling: "context-only" });
+    const { mux } = await connectClient("owner");
+    async function pair() {
+      const ws = new WebSocket(`${info.httpUrl.replace(/^http/, "ws")}/mind`);
+      cleanups.push(() => ws.close());
+      await new Promise((resolve) => (ws.onopen = resolve));
+      async function next() {
+        return new Promise<Record<string, string>>(
+          (resolve) => (ws.onmessage = (e) => resolve(JSON.parse(e.data))),
+        );
+      }
+      const { code } = (await mux.request("mind.binding.pair", {})) as { code: string };
+      const ready = next();
+      ws.send(
+        JSON.stringify({
+          type: "pair",
+          code,
+          adapter: "demo",
+          capabilities: ["context", "dispatch"],
+        }),
+      );
+      const { sessionId, bindingId } = await ready;
+      if (!sessionId || !bindingId) throw Error("No binding");
+      const prompt = next();
+      await mux.request(
+        "mind.session.send",
+        { sessionId, text: "test" },
+        { clientActionId: crypto.randomUUID() },
+      );
+      const { turnId } = await prompt;
+      async function call(
+        projectId: string,
+        requestId: string = crypto.randomUUID(),
+        name = "create_coding_session",
+        args: Record<string, unknown> = {},
+        trusted = false,
+      ) {
+        const response = next();
+        ws.send(
+          JSON.stringify({
+            type: "tool",
+            requestId,
+            name,
+            arguments: {
+              projectId,
+              prompt: "[HOLD]",
+              useMainWorkspace: true,
+              harnessId: "codex",
+              ...args,
+            },
+            source: trusted
+              ? { kind: "trusted", senderId: "owner", channel: "chat", turnId: "external" }
+              : { kind: "koto", sessionId, turnId },
+          }),
+        );
+        return (await response) as McpCallResponse;
+      }
+      return { bindingId, call };
+    }
+    const old = await pair();
+    const run = await old.call(a.projectId, "job");
+    expect(run.result?.structuredContent).toMatchObject({ status: "dispatched" });
+    expect(await old.call(a.projectId, "job")).toEqual(run);
+    await waitFor(() => a.codex.activeRuns.size === 1 || undefined);
+    const {
+      session: { sessionId },
+    } = getStructured<{ session: { sessionId: string } }>(run);
+    for (const name of [
+      "koto_list_machines",
+      "koto_list_projects",
+      "koto_search_sessions",
+      "koto_get_session_transcript",
+      "koto_get_session_diff_summary",
+      "koto_read_project_file",
+      "koto_get_project_git_status",
+    ]) {
+      const res = await old.call(a.projectId, name, name, { sessionId, path: "README.md" });
+      expect(res.result?.isError, JSON.stringify(res)).toBe(false);
+    }
+    const current = await pair();
+    expect((await current.call(a.projectId)).result?.structuredContent).toMatchObject({
+      status: "dispatched",
+    });
+    await waitFor(() => a.codex.activeRuns.size === 2 || undefined);
+    expect((await current.call(b.projectId)).result?.isError).toBe(true);
+    expect(
+      (await current.call(b.projectId, "git", "koto_get_project_git_status")).result?.isError,
+    ).toBe(true);
+    await mux.request(
+      "project.policy.update",
+      { machineId: a.machineId, projectId: a.projectId, authorizationLevel: "approve-required" },
+      { clientActionId: "tighten" },
+    );
+    const trust = await mux.request("mind.binding.update", {
+      bindingId: current.bindingId,
+      trustedChannels: true,
+    });
+    expect(trust).toMatchObject({
+      grants: expect.arrayContaining([
+        expect.objectContaining({ projectId: a.projectId, authorizationLevel: "approve-required" }),
+      ]),
+    });
+    for (const name of [
+      "continue_coding_session",
+      "handoff_coding_session",
+      "interrupt_coding_session",
+    ]) {
+      const res = await current.call(
+        a.projectId,
+        name,
+        name,
+        {
+          sessionId,
+          sourceSessionId: sessionId,
+          targetProjectId: a.projectId,
+          targetHarnessId: "claude",
+        },
+        true,
+      );
+      expect(res.result?.structuredContent, JSON.stringify(res)).toMatchObject({
+        status: "pending_approval",
+      });
+    }
+    const pending = await current.call(a.projectId);
+    expect(pending.result?.structuredContent).toMatchObject({ status: "pending_approval" });
+    const proposalId = String(pending.result?.structuredContent?.proposalId);
+    await mux.request("mind.binding.disconnect", { bindingId: current.bindingId });
+    const fresh = await pair();
+    expect((await fresh.call(a.projectId)).result?.isError).toBe(true);
+    expect(await mux.request("dispatch.proposal.get", { proposalId })).toMatchObject({
+      proposal: { status: "cancelled" },
+    });
+    await expect(
+      mux.request(
+        "dispatch.proposal.respond",
+        { proposalId, decision: "approve" },
+        { clientActionId: "late" },
+      ),
+    ).rejects.toThrow();
+    await mux.request("mind.binding.update", {
+      bindingId: fresh.bindingId,
+      machineId: a.machineId,
+      enabled: true,
+    });
+    expect((await fresh.call(a.projectId)).result?.structuredContent).toMatchObject({
+      status: "pending_approval",
+    });
+    expect(a.codex.activeRuns.size).toBe(2);
+    expect(b.codex.activeRuns.size).toBe(0);
+  });
   it("enforces all 4 auto-dispatch forced guardrails end-to-end: Worktree preferred, no human session auto-interrupt, per-turn <= 3 cap, non-recursive remote completion, and offline immediate rejection", async () => {
     const root = mkdtempSync(join(tmpdir(), "koto-auto-dispatch-4guardrails-"));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));

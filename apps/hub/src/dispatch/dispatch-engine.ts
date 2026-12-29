@@ -161,6 +161,7 @@ export interface DispatchEngineOptions {
   readonly ttlMs?: number;
   readonly ttlSweepIntervalMs?: number;
   readonly autoDispatchMaxPerTurn?: number;
+  readonly allowsMindAccess?: (sessionId: string, machineId: string) => boolean;
   readonly resolveActiveMindTurnId?: (mindSessionId: string) => string | undefined;
   readonly onBroadcastEvent: (frame: EventFrame, machineId?: string) => void;
   readonly onHubPanicStateChanged?: () => void;
@@ -175,6 +176,7 @@ export class DispatchEngine {
   private readonly ttlMs: number;
   private readonly ttlSweepIntervalMs: number;
   private readonly autoDispatchMaxPerTurn: number;
+  private readonly allowsMindAccess: DispatchEngineOptions["allowsMindAccess"];
   private readonly resolveActiveMindTurnId:
     | ((mindSessionId: string) => string | undefined)
     | undefined;
@@ -191,6 +193,7 @@ export class DispatchEngine {
     this.ttlMs = options.ttlMs ?? DISPATCH_PROPOSAL_DEFAULT_TTL_MS;
     this.ttlSweepIntervalMs = options.ttlSweepIntervalMs ?? DEFAULT_TTL_SWEEP_INTERVAL_MS;
     this.autoDispatchMaxPerTurn = options.autoDispatchMaxPerTurn ?? AUTO_DISPATCH_MAX_PER_MIND_TURN;
+    this.allowsMindAccess = options.allowsMindAccess;
     this.resolveActiveMindTurnId = options.resolveActiveMindTurnId;
     this.onBroadcastEvent = options.onBroadcastEvent;
     this.onHubPanicStateChanged = options.onHubPanicStateChanged;
@@ -252,6 +255,18 @@ export class DispatchEngine {
     };
   }
 
+  cancelMindProposals(machineId?: string) {
+    for (const item of this.store.cancelPendingDispatchProposals({
+      ...(machineId ? { machineId } : {}),
+      reason: "mind_access_revoked",
+      nowMs: this.now(),
+    }))
+      this.onBroadcastEvent(item.event);
+  }
+  assertMindAccess(sessionId: string, machineId: string) {
+    if (this.allowsMindAccess?.(sessionId, machineId) === false)
+      throw new KotoTransportError(createKotoError("forbidden", "请重新授权此设备", false));
+  }
   expireDueProposals(): DispatchProposal[] {
     const nowMs = this.now();
     const expired = this.store.expireDueDispatchProposals(nowMs);
@@ -972,6 +987,7 @@ export class DispatchEngine {
       ...(input.useMainWorkspace !== undefined ? { useMainWorkspace: input.useMainWorkspace } : {}),
     });
 
+    this.assertMindAccess(input.sourceMindSessionId, machine.machineId);
     if (policy.effectiveAuthorizationLevel === "auto-dispatch") {
       const guardrail = this.evaluateAutoDispatchGuardrails({
         action: "create_coding_session",
@@ -1117,6 +1133,7 @@ export class DispatchEngine {
       sourceMindSessionId: input.sourceMindSessionId,
     });
 
+    this.assertMindAccess(input.sourceMindSessionId, machine.machineId);
     if (policy.effectiveAuthorizationLevel === "auto-dispatch") {
       const guardrail = this.evaluateAutoDispatchGuardrails({
         action: "continue_coding_session",
@@ -1270,6 +1287,7 @@ export class DispatchEngine {
       ...(input.useMainWorkspace !== undefined ? { useMainWorkspace: input.useMainWorkspace } : {}),
     });
 
+    this.assertMindAccess(input.sourceMindSessionId, targetMachine.machineId);
     if (policy.effectiveAuthorizationLevel === "auto-dispatch") {
       const guardrail = this.evaluateAutoDispatchGuardrails({
         action: "handoff_coding_session",
@@ -1421,6 +1439,7 @@ export class DispatchEngine {
       sourceMindSessionId: input.sourceMindSessionId,
     });
 
+    this.assertMindAccess(input.sourceMindSessionId, machine.machineId);
     if (policy.effectiveAuthorizationLevel === "auto-dispatch") {
       const guardrail = this.evaluateAutoDispatchGuardrails({
         action: "interrupt_coding_session",
@@ -1571,6 +1590,7 @@ export class DispatchEngine {
       throw this.makeAlreadyResolvedError(current);
     }
 
+    this.assertMindAccess(current.sourceMindSessionId, current.targetMachineId);
     const machine = this.store.getMachine(current.targetMachineId);
     const project = this.store.getProject(current.targetProjectId);
 
@@ -3015,6 +3035,7 @@ export class DispatchEngine {
     readonly requestedRuntimeMode?: RuntimeMode;
   }): EffectiveHubTargetPolicy {
     const nowMs = this.now();
+    this.assertMindAccess(input.sourceMindSessionId, input.machine.machineId);
     const policy = this.computeEffectivePolicy(input.machine, input.project);
 
     // 1. Target Machine offline -> immediate rejection (never silently queue!)

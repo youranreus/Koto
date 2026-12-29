@@ -7,6 +7,7 @@ import {
   type JsonObject,
   jsonObjectSchema,
   type MindBindingStatus,
+  type MindBindingUpdateParams,
   type MindConnectorFrame,
   type MindHubFrame,
   type MindSessionGetParams,
@@ -16,10 +17,14 @@ import {
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
 import { WebSocket, WebSocketServer } from "ws";
+import type { HubMcpServerOptions } from "./context/mcp-server.ts";
+import { MindTools, toolDenied } from "./context/mind-tools.ts";
 
 type Publish = (event: HubEventType, payload: JsonObject) => void;
 type Metadata = {
-  [K in Exclude<keyof MindBindingStatus, "status">]-?: NonNullable<MindBindingStatus[K]>;
+  [K in Exclude<keyof MindBindingStatus, "status" | "trustedChannels" | "grants">]-?: NonNullable<
+    MindBindingStatus[K]
+  >;
 } & { createdAt: string };
 function reject(message: string): never {
   throw new KotoTransportError(createKotoError("invalid_request", message, false));
@@ -40,6 +45,8 @@ export class MindRelay {
     this.db = db;
     this.now = now;
     db.exec(`
+      CREATE TABLE IF NOT EXISTS mind_tool_receipts (binding TEXT, request TEXT, input TEXT, result TEXT, PRIMARY KEY(binding,request));
+      CREATE TABLE IF NOT EXISTS mind_grants (machine TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS mind_binding (
         singleton INTEGER PRIMARY KEY CHECK(singleton=1),
         token_hash TEXT NOT NULL,
@@ -55,22 +62,69 @@ export class MindRelay {
     `);
   }
 
-  update(displayName: string) {
+  private tools?: MindTools;
+  configureTools(options: HubMcpServerOptions) {
+    this.tools = new MindTools(this.db, options);
+  }
+
+  allows(sessionId: string, machineId: string) {
+    const current = this.getStatus().sessionId;
+    // Standalone Hub MCP is also used by the authenticated internal loopback before pairing.
+    return current === undefined
+      ? this.enabled("")
+      : current === sessionId && this.enabled(machineId);
+  }
+  private enabled(machineId: string) {
+    // The empty key is the fallback for devices without an explicit decision.
+    return (
+      this.db
+        .prepare(
+          "SELECT enabled FROM mind_grants WHERE machine IN ('',?) ORDER BY machine DESC LIMIT 1",
+        )
+        .get(machineId)?.enabled !== 0
+    );
+  }
+  update(input: MindBindingUpdateParams) {
+    if (input.machineId && input.enabled !== undefined) {
+      if (
+        !input.bindingId ||
+        this.getStatus().bindingId !== input.bindingId ||
+        !this.clientStatus().grants?.some((grant) => grant.machineId === input.machineId)
+      )
+        reject("请刷新连接状态后重试");
+      this.db
+        .prepare("INSERT OR REPLACE INTO mind_grants VALUES(?,?)")
+        .run(input.machineId, Number(input.enabled));
+      if (!input.enabled) this.tools?.cancel(input.machineId);
+      return this.clientStatus();
+    }
+    if (input.trustedChannels !== undefined) {
+      if (this.getStatus().bindingId !== input.bindingId) reject("请刷新连接状态后重试");
+      this.db
+        .prepare("UPDATE mind_binding SET metadata=json_set(metadata,'$.trustedChannels',json(?))")
+        .run(JSON.stringify(input.trustedChannels));
+      return this.clientStatus();
+    }
+    const { displayName } = input;
+    if (!displayName) reject("请填写显示名");
     if (!this.getStatus().bindingId) reject("请先配对");
     this.db
       .prepare("UPDATE mind_binding SET metadata=json_set(metadata,'$.displayName',?)")
       .run(displayName);
     this.publish("mind.settings.updated", { settings: { displayName } });
     this.publish("mind.session.updated", { session: this.session() });
-    return this.getStatus();
+    return this.clientStatus();
   }
   disconnect(bindingId: string) {
     if (this.getStatus().bindingId !== bindingId) reject("请刷新连接状态后重试");
     this.revoke(4401);
-    return this.getStatus();
+    return this.clientStatus();
   }
   private revoke(code: number) {
-    this.db.exec("DELETE FROM mind_binding");
+    this.tools?.cancel();
+    this.db.exec(
+      "BEGIN; DELETE FROM mind_binding; DELETE FROM mind_grants; INSERT INTO mind_grants VALUES('',0); DELETE FROM mind_tool_receipts; COMMIT",
+    );
     this.active?.close(code);
     this.active = undefined;
     this.code = undefined;
@@ -83,12 +137,20 @@ export class MindRelay {
     return { code: value, expiresAt: new Date(deadline).toISOString() };
   }
 
+  clientStatus(): MindBindingStatus {
+    const status = this.getStatus();
+    return status.bindingId
+      ? { ...status, grants: this.tools?.grants((id) => this.enabled(id)) ?? [] }
+      : status;
+  }
+
   getStatus(): MindBindingStatus {
     const row = this.db.prepare("SELECT metadata FROM mind_binding").get();
     if (!row) return { status: "unpaired", displayName: "助理", capabilities: [] };
     const { createdAt: _, ...metadata } = JSON.parse(String(row.metadata)) as Metadata;
     return {
       ...metadata,
+
       status: this.active?.readyState === WebSocket.OPEN ? "online" : "offline",
     };
   }
@@ -121,6 +183,23 @@ export class MindRelay {
             return;
           }
           if (this.active !== ws) return ws.close(4401);
+          if (frame.type === "tool") {
+            const status = this.getStatus();
+            const send = (result: JsonObject) => {
+              if (this.active === ws && ws.readyState === WebSocket.OPEN)
+                ws.send(
+                  JSON.stringify({
+                    type: "toolResult",
+                    requestId: frame.requestId,
+                    result,
+                  } satisfies MindHubFrame),
+                );
+            };
+            void this.tools
+              ?.call(status, frame, this.getActiveTurnId(status.sessionId ?? ""))
+              .then(send, () => send(toolDenied()));
+            return;
+          }
           if (frame.type === "result") this.complete(frame);
           if (frame.type === "disconnect") {
             this.revoke(1000);
@@ -162,6 +241,7 @@ export class MindRelay {
       lastConnectedAt: new Date(now).toISOString(),
       capabilities: frame.capabilities,
     };
+    if (frame.type === "pair" && this.getStatus().bindingId) this.tools?.cancel();
     this.db
       .prepare("INSERT OR REPLACE INTO mind_binding VALUES(1,?,?)")
       .run(digest(token), JSON.stringify(status));
@@ -201,6 +281,10 @@ export class MindRelay {
     };
   }
 
+  getActiveTurnId(sessionId: string) {
+    const last = this.latest(sessionId);
+    return last?.role === "user" ? last.turnId : undefined;
+  }
   private latest(sessionId: string) {
     const row = this.db
       .prepare(
