@@ -382,7 +382,6 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
       dataDir: hubDataDir,
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       apns: {
         teamId: "TEAM123456",
         keyId: "KEY1234567",
@@ -910,24 +909,18 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
 
     // 9. Hot Backup -> Shutdown -> Offline Restore -> Mandatory epochId Rotation
     const backupFile = join(rootDir, "koto-hub-v1-backup.tar.zst");
-    const hermesHomeDir = join(rootDir, "hermes-home");
-    mkdirSync(hermesHomeDir, { recursive: true });
-    writeFileSync(join(hermesHomeDir, "SOUL.md"), "# Koto Mind\n", "utf8");
 
     await runHubBackup({
       dataDir: hubDataDir,
-      hermesHome: hermesHomeDir,
       outputPath: backupFile,
     });
 
     await hub.shutdown({ drainTimeoutMs: 2_000 });
 
     const restoredHubDir = join(rootDir, "hub-restored");
-    const restoredHermesDir = join(rootDir, "hermes-restored");
     const restoreSummary = await runHubRestore({
       archivePath: backupFile,
       dataDir: restoredHubDir,
-      hermesHome: restoredHermesDir,
       force: true,
     });
 

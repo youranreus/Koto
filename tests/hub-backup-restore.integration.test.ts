@@ -1,18 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseTarZstBuffer } from "../apps/hub/src/archive-tar-zst.ts";
 import { runHubBackup, runHubRestore } from "../apps/hub/src/backup-restore.ts";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
@@ -198,37 +189,16 @@ describe("Hub Backup -> Mutate -> Restore (forced epochId rotation) -> Converge 
     const projectDir = join(root, "repo-alpha");
     mkdirSync(hubDataDir, { recursive: true, mode: 0o700 });
     mkdirSync(hermesHome, { recursive: true, mode: 0o700 });
-    initGitRepo(projectDir);
-
-    // Seed simulated HERMES_HOME (active SQLite WAL DBs + SOUL.md + .env)
-    writeFileSync(join(hermesHome, "SOUL.md"), "# Soul Pre-Backup\n", { mode: 0o600 });
-    writeFileSync(join(hermesHome, ".env"), "ANTHROPIC_API_KEY=sk-ant-dr-drill-secret\n", {
-      mode: 0o600,
-    });
-    const hermesStateDb = new DatabaseSync(join(hermesHome, "state.db"));
-    hermesStateDb.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE memory_notes (id TEXT PRIMARY KEY, body TEXT NOT NULL);
-      INSERT INTO memory_notes VALUES ('m1', 'pre-backup-memory');
-    `);
-    const hermesKanbanDb = new DatabaseSync(join(hermesHome, "kanban.db"));
-    hermesKanbanDb.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE kanban_tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL);
-      INSERT INTO kanban_tasks VALUES ('t1', 'pre-backup-task');
-    `);
-    let hermesDbsClosed = false;
+    vi.stubEnv("HERMES_HOME", hermesHome);
     cleanups.push(() => {
-      if (!hermesDbsClosed) {
-        hermesStateDb.close();
-        hermesKanbanDb.close();
-      }
+      vi.unstubAllEnvs();
     });
+    writeFileSync(join(hermesHome, "SOUL.md"), "external");
+    initGitRepo(projectDir);
 
     // === STEP 1: Start Hub, enroll Machine + Client, push initial events & attachment ===
     const hub1 = new HubDaemon({
       dataDir: hubDataDir,
-      hermesHome,
       host: "127.0.0.1",
       port: 0,
       drainTimeoutMs: 1_500,
@@ -378,7 +348,6 @@ describe("Hub Backup -> Mutate -> Restore (forced epochId rotation) -> Converge 
     const defaultArchivePath = join(root, "dr-default.tar.zst");
     const defaultBackup = runHubBackup({
       dataDir: hubDataDir,
-      hermesHome,
       outputPath: defaultArchivePath,
       includeAttachments: false,
     });
@@ -393,15 +362,15 @@ describe("Hub Backup -> Mutate -> Restore (forced epochId rotation) -> Converge 
     const fullArchivePath = join(root, "dr-with-attachments.tar.zst");
     const fullBackup = runHubBackup({
       dataDir: hubDataDir,
-      hermesHome,
       outputPath: fullArchivePath,
       includeAttachments: true,
     });
+    expect(
+      parseTarZstBuffer(readFileSync(fullArchivePath)).some((e) => e.path.startsWith("hermes/")),
+    ).toBe(false);
     expect(fullBackup.epochId).toBe(epochE1);
     expect(fullBackup.includesAttachments).toBe(true);
     expect(fullBackup.sqliteDatabases).toContain("hub/hub.db");
-    expect(fullBackup.sqliteDatabases).toContain("hermes/state.db");
-    expect(fullBackup.sqliteDatabases).toContain("hermes/kanban.db");
     expect(
       parseTarZstBuffer(readFileSync(fullArchivePath)).some((e) =>
         e.path.startsWith("hub/attachments/"),
@@ -456,9 +425,6 @@ describe("Hub Backup -> Mutate -> Restore (forced epochId rotation) -> Converge 
     const hubSeqPostBackup = hub1.getStore().getLatestSeq();
     expect(hubSeqPostBackup).toBeGreaterThan(hubSeqAtBackup);
 
-    // Also mutate HERMES_HOME after backup
-    hermesStateDb.exec("INSERT INTO memory_notes VALUES ('m2', 'post-backup-memory');");
-    hermesKanbanDb.exec("INSERT INTO kanban_tasks VALUES ('t2', 'post-backup-task');");
     writeFileSync(join(hermesHome, "SOUL.md"), "# Soul Post-Backup Mutated\n", { mode: 0o600 });
 
     // Capture Client #1's last seen hubSeq before Hub goes down
@@ -473,21 +439,16 @@ describe("Hub Backup -> Mutate -> Restore (forced epochId rotation) -> Converge 
       runHubRestore({
         archivePath: fullArchivePath,
         dataDir: hubDataDir,
-        hermesHome,
       }),
     ).toThrow(/running|lock|stop/i);
 
     // === STEP 4: Stop Hub, run offline `koto-hub restore`, verify forced epochId rotation ===
     await hub1.shutdown({ drainTimeoutMs: 1_500 });
     hub1Stopped = true;
-    hermesStateDb.close();
-    hermesKanbanDb.close();
-    hermesDbsClosed = true;
 
     const restoreResult = runHubRestore({
       archivePath: fullArchivePath,
       dataDir: hubDataDir,
-      hermesHome,
     });
     const epochE2 = restoreResult.newEpochId;
     expect(restoreResult.hubId).toBe(hubId);
@@ -505,34 +466,11 @@ describe("Hub Backup -> Mutate -> Restore (forced epochId rotation) -> Converge 
       preRestartStore.close();
     }
 
-    // Verify HERMES_HOME rolled back to exact backup point with hardened permissions
-    expect(readFileSync(join(hermesHome, "SOUL.md"), "utf8")).toBe("# Soul Pre-Backup\n");
-    expect(statSync(join(hermesHome, ".env")).mode & 0o777).toBe(0o600);
-
-    const checkStateDb = new DatabaseSync(join(hermesHome, "state.db"), { readOnly: true });
-    try {
-      const notes = checkStateDb.prepare("SELECT id FROM memory_notes ORDER BY id").all() as Array<{
-        id: string;
-      }>;
-      expect(notes.map((n) => n.id)).toEqual(["m1"]);
-    } finally {
-      checkStateDb.close();
-    }
-
-    const checkKanbanDb = new DatabaseSync(join(hermesHome, "kanban.db"), { readOnly: true });
-    try {
-      const tasks = checkKanbanDb
-        .prepare("SELECT id FROM kanban_tasks ORDER BY id")
-        .all() as Array<{ id: string }>;
-      expect(tasks.map((t) => t.id)).toEqual(["t1"]);
-    } finally {
-      checkKanbanDb.close();
-    }
+    expect(readFileSync(join(hermesHome, "SOUL.md"), "utf8")).toBe("# Soul Post-Backup Mutated\n");
 
     // === STEP 5: Restart Hub on same port; verify Client resync_required & Machine delta backfill ===
     const hub2 = new HubDaemon({
       dataDir: hubDataDir,
-      hermesHome,
       host: "127.0.0.1",
       port: hubPort,
       drainTimeoutMs: 1_500,

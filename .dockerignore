@@ -25,3 +25,9 @@ apps/website/*
 .DS_Store
 **/__pycache__
 **/*.pyc
+
+apps/pa/*
+!apps/pa/package.json
+**/test-helpers
+**/.env
+deploy/hub/secrets

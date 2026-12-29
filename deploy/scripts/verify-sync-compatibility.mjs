@@ -125,7 +125,6 @@ async function run(h, m, c, rollout = false) {
     dataDir: join(dir, "hub"),
     host: "127.0.0.1",
     port: 0,
-    hermesEnabled: false,
     drainTimeoutMs: 500,
   });
   const cleanup = [];

@@ -40,7 +40,7 @@ function isWorkDirName(name: string): boolean {
 
 /**
  * Recursively restores owner write/traverse permissions (without following symlinks) before
- * removing a directory tree so read-only bundled assets copied into `/data/hermes` (e.g. mode
+ * removing a directory tree so read-only files (e.g. mode
  * 0555/0444) never fail cleanup with EACCES under non-root UID 10001.
  */
 function ensureOwnerWritableTree(targetPath: string): void {
@@ -89,7 +89,7 @@ function removeTreeForceWritable(targetPath: string): void {
  * Creates a mode-0700 work directory on the SAME filesystem as `dataDir` (preferring a sibling
  * directory in `dirname(dataDir)`, e.g. `/data/.koto-work-*`, and falling back inside `dataDir`
  * if the parent directory is not writable). This keeps staging & rollback off `/tmp` tmpfs so
- * `renameSync` swaps `/data/hub` and `/data/hermes` atomically without EXDEV or 256m tmpfs ENOSPC.
+ * `renameSync` swaps `/data/hub` atomically without EXDEV or 256m tmpfs ENOSPC.
  */
 function createSameFsWorkDir(dataDir: string, purpose: string): string {
   const resolvedDataDir = resolve(dataDir);
@@ -172,7 +172,6 @@ export interface HubBackupManifest {
 export interface HubBackupOptions {
   readonly dataDir?: string;
   readonly dbPath?: string;
-  readonly hermesHome?: string;
   readonly outputPath?: string;
   readonly includeAttachments?: boolean;
   readonly env?: NodeJS.ProcessEnv;
@@ -196,7 +195,6 @@ export interface HubRestoreOptions {
   readonly archivePath: string;
   readonly dataDir?: string;
   readonly dbPath?: string;
-  readonly hermesHome?: string;
   readonly force?: boolean;
   readonly env?: NodeJS.ProcessEnv;
   readonly now?: () => number;
@@ -206,7 +204,6 @@ export interface HubRestoreResult {
   readonly archivePath: string;
   readonly dataDir: string;
   readonly dbPath: string;
-  readonly hermesHome: string;
   readonly hubId: string;
   readonly previousEpochId: string;
   readonly newEpochId: string;
@@ -468,7 +465,6 @@ interface CollectedBackupFile {
 
 function walkAndCollectFiles(options: {
   readonly rootDir: string;
-  readonly archivePrefix: "hub" | "hermes";
   readonly stagingDir: string;
   readonly excludeTopLevelDirs?: ReadonlySet<string>;
   readonly skipAbsolutePaths?: ReadonlySet<string>;
@@ -515,7 +511,7 @@ function walkAndCollectFiles(options: {
       }
 
       const relFromRoot = relative(options.rootDir, fullPath).split("\\").join("/");
-      const archivePath = `${options.archivePrefix}/${relFromRoot}`;
+      const archivePath = `hub/${relFromRoot}`;
       const isSqlite = hasSqliteMagicHeader(fullPath);
 
       if (isSqlite) {
@@ -559,7 +555,7 @@ function defaultBackupFilename(nowMs: number): string {
 }
 
 /**
- * Performs an online, hot-safe backup of Hub (`/data/hub`) and Hermes (`HERMES_HOME`)
+ * Performs an online, hot-safe backup of Hub (`/data/hub`)
  * into a standard `.tar.zst` archive with a SHA-256 manifest.
  */
 export function runHubBackup(options: HubBackupOptions = {}): HubBackupResult {
@@ -568,7 +564,6 @@ export function runHubBackup(options: HubBackupOptions = {}): HubBackupResult {
     {
       ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
       ...(options.dbPath !== undefined ? { dbPath: options.dbPath } : {}),
-      ...(options.hermesHome !== undefined ? { hermesHome: options.hermesHome } : {}),
     },
     options.env ?? process.env,
   );
@@ -613,19 +608,9 @@ export function runHubBackup(options: HubBackupOptions = {}): HubBackupResult {
     collected.push(
       ...walkAndCollectFiles({
         rootDir: resolved.dataDir,
-        archivePrefix: "hub",
         stagingDir,
         ...(excludeHubTopDirs !== undefined ? { excludeTopLevelDirs: excludeHubTopDirs } : {}),
         skipAbsolutePaths: skipHubAbs,
-      }),
-    );
-
-    // 3. Collect all Hermes files (hot-exporting every SQLite DB under HERMES_HOME via VACUUM INTO).
-    collected.push(
-      ...walkAndCollectFiles({
-        rootDir: resolved.hermesHome,
-        archivePrefix: "hermes",
-        stagingDir,
       }),
     );
 
@@ -749,8 +734,8 @@ function parseAndValidateManifest(raw: Buffer): HubBackupManifest {
     if (f.path.includes("\\") || f.path.includes("\0")) {
       throw new Error(`Backup manifest.json contains invalid path characters in "${f.path}"`);
     }
-    if (!f.path.startsWith("hub/") && !f.path.startsWith("hermes/")) {
-      throw new Error(`Archive file "${f.path}" is outside allowed hub/ and hermes/ namespaces`);
+    if (!f.path.startsWith("hub/")) {
+      throw new Error(`Archive file "${f.path}" is outside the hub/ namespace`);
     }
     const segments = f.path.split("/");
     if (segments.length < 2 || segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
@@ -907,7 +892,7 @@ function rollbackSwapJournal(journal: readonly SwapJournalEntry[]): void {
 /**
  * Restores a verified `.tar.zst` Hub backup offline (refusing if a live Hub holds the writer lock),
  * validates every SHA-256 digest and SQLite database BEFORE mutating `/data`, atomically swaps
- * `/data/hub` and `/data/hermes` with rollback on error, and **forcibly rotates `epochId`** to a
+ * `/data/hub` with rollback on error, and **forcibly rotates `epochId`** to a
  * brand-new UUID so rollback never causes `hubSeq` cursor regression or sync split-brain (ADR-0009).
  */
 export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
@@ -920,7 +905,6 @@ export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
     {
       ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
       ...(options.dbPath !== undefined ? { dbPath: options.dbPath } : {}),
-      ...(options.hermesHome !== undefined ? { hermesHome: options.hermesHome } : {}),
     },
     options.env ?? process.env,
   );
@@ -991,27 +975,17 @@ export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
 
     // 4. Materialize verified files into staging & validate every SQLite database integrity.
     const stagedHubDir = join(stagingDir, "hub");
-    const stagedHermesDir = join(stagingDir, "hermes");
     mkdirSync(stagedHubDir, { recursive: true, mode: 0o700 });
-    mkdirSync(stagedHermesDir, { recursive: true, mode: 0o700 });
 
     const restoredSqliteDatabases: string[] = [];
-    let hasHermesFiles = false;
 
     for (const fileMeta of manifest.files) {
       const entry = entryMap.get(fileMeta.path);
       if (entry === undefined) {
         throw new Error(`Archive is missing file declared in manifest: "${fileMeta.path}"`);
       }
-      const isHub = fileMeta.path.startsWith("hub/");
-      const relPath = isHub
-        ? fileMeta.path.slice("hub/".length)
-        : fileMeta.path.slice("hermes/".length);
-      if (!isHub) {
-        hasHermesFiles = true;
-      }
-
-      const stagedTarget = join(isHub ? stagedHubDir : stagedHermesDir, relPath);
+      const relPath = fileMeta.path.slice("hub/".length);
+      const stagedTarget = join(stagedHubDir, relPath);
       const hardenedMode = isSensitiveRestoredFile(relPath, fileMeta.kind)
         ? 0o600
         : (fileMeta.mode & 0o700) | 0o600;
@@ -1027,7 +1001,7 @@ export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
     const stagedHubDbPath = join(stagedHubDir, "hub.db");
     const rotation = rotateStagedHubEpoch(stagedHubDbPath);
 
-    // 6. Atomic swap into live /data/hub and /data/hermes with rollback protection.
+    // 6. Atomic swap into live /data/hub with rollback protection.
     mkdirSync(resolved.dataDir, { recursive: true, mode: 0o700 });
     chmodSync(resolved.dataDir, 0o700);
     mkdirSync(dirname(resolved.dbPath), { recursive: true, mode: 0o700 });
@@ -1097,41 +1071,10 @@ export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
         replaceLive(join(stagedHubDir, name), join(resolved.dataDir, name));
       }
 
-      // Swap HERMES_HOME if backup contains Hermes files or HERMES_HOME already exists.
-      if (hasHermesFiles || existsSync(resolved.hermesHome)) {
-        mkdirSync(resolved.hermesHome, { recursive: true, mode: 0o700 });
-        chmodSync(resolved.hermesHome, 0o700);
-
-        const liveHermesEntries = new Set(readdirSync(resolved.hermesHome));
-        const stagedHermesEntries = new Set(readdirSync(stagedHermesDir));
-
-        for (const name of liveHermesEntries) {
-          if (isWorkDirName(name)) {
-            continue;
-          }
-          if (stagedHermesEntries.has(name)) {
-            replaceLive(join(stagedHermesDir, name), join(resolved.hermesHome, name));
-          } else {
-            stashAndRemove(join(resolved.hermesHome, name));
-          }
-        }
-        for (const name of stagedHermesEntries) {
-          if (!liveHermesEntries.has(name)) {
-            replaceLive(join(stagedHermesDir, name), join(resolved.hermesHome, name));
-          }
-        }
-      }
-
       // Re-harden top-level directory and DB permissions.
       chmodSync(resolved.dataDir, 0o700);
       chmodSync(resolved.dbPath, 0o600);
-      if (existsSync(resolved.hermesHome)) {
-        chmodSync(resolved.hermesHome, 0o700);
-      }
       fsyncDirectory(resolved.dataDir);
-      if (existsSync(resolved.hermesHome)) {
-        fsyncDirectory(resolved.hermesHome);
-      }
     } catch (swapErr) {
       rollbackSwapJournal(swapJournal);
       throw swapErr;
@@ -1141,7 +1084,6 @@ export function runHubRestore(options: HubRestoreOptions): HubRestoreResult {
       archivePath,
       dataDir: resolved.dataDir,
       dbPath: resolved.dbPath,
-      hermesHome: resolved.hermesHome,
       hubId: rotation.hubId,
       previousEpochId: rotation.previousEpochId,
       newEpochId: rotation.newEpochId,

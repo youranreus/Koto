@@ -1,13 +1,13 @@
 # Koto Hub Official Default Docker Compose Stack (ADR-0009)
 #
 # Architecture:
-#   - `koto-hub`: Single-container All-in-One Hub + managed Hermes Sidecar (non-root UID 10001,
-#     read-only rootfs, 0700 tmpfs /run/koto, single persistent volume /data, 75s stop grace period).
+#   - `koto-hub`: Single-container Hub (non-root UID 10001,
+#     read-only rootfs, single persistent volume /data, 75s stop grace period).
 #   - `caddy`: Pre-tuned Caddy 2 automatic 443 TLS terminator (gray-cloud direct TLS) enforcing
 #     all 4 ADR-0009 proxy baselines (12 MiB body, buffering off, 300s timeouts, perMessageDeflate off).
 #
 # Quick start:
-#   cp .env.example .env   # set KOTO_DOMAIN and optional first-boot Mind seed vars
+#   cp .env.example .env   # set KOTO_DOMAIN and KOTO_PUBLIC_URL
 #   docker compose up -d
 #   docker compose exec koto-hub koto-hub enroll issue --role client
 #
@@ -30,10 +30,9 @@ services:
     # Strictly >= 70s so koto-hub's 60s active-turn graceful drain finishes cleanly on SIGTERM.
     stop_grace_period: 75s
     tmpfs:
-      - /run/koto:rw,noexec,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=64m
       - /tmp:rw,noexec,nosuid,nodev,mode=0700,uid=10001,gid=10001,size=256m
     volumes:
-      # Single persistent volume consolidating /data/hub and /data/hermes
+      # Single persistent volume for Hub data
       - koto_data:/data
       # Optional Apple APNs .p8 private key mount (read-only):
       # - ./secrets/apns.p8:/run/secrets/apns.p8:ro
@@ -47,14 +46,6 @@ services:
       KOTO_HUB_SYNC_RESUME_DEVICES: "${KOTO_HUB_SYNC_RESUME_DEVICES-*}"
       KOTO_HUB_SYNC_UPLOAD_DEVICES: "${KOTO_HUB_SYNC_UPLOAD_DEVICES-*}"
       KOTO_TRUSTED_PROXIES: ${KOTO_TRUSTED_PROXIES:-172.16.0.0/12,127.0.0.1,::1}
-      KOTO_HERMES_ENABLED: ${KOTO_HERMES_ENABLED:-true}
-      # Optional first-boot Mind LLM seed (persisted into /data/hermes on boot; never overwrites user edits):
-      KOTO_MIND_PROVIDER: ${KOTO_MIND_PROVIDER:-}
-      KOTO_MIND_MODEL: ${KOTO_MIND_MODEL:-}
-      KOTO_MIND_API_KEY: ${KOTO_MIND_API_KEY:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       # Optional Apple APNs configuration (omitting disables push gracefully):
       KOTO_APNS_TEAM_ID: ${KOTO_APNS_TEAM_ID:-}
       KOTO_APNS_KEY_ID: ${KOTO_APNS_KEY_ID:-}

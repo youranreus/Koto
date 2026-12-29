@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { runHubBackup, runHubRestore } from "../apps/hub/src/backup-restore.ts";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
 import { connectHub, enrollHub, MindClient } from "../packages/client-core/src/index.ts";
 import {
@@ -65,9 +66,18 @@ async function setup() {
       ]),
     };
   }
-  async function restart() {
+  async function restart(mode: string) {
+    const restore = mode === "restore";
+    const target = restore ? mkdtempSync(join(tmpdir(), "mind-restore-")) : dataDir;
+    const archivePath = join(target, "backup.tar.zst");
+    if (restore) {
+      cleanup.push(() => rmSync(target, { recursive: true, force: true }));
+      runHubBackup({ dataDir, outputPath: archivePath, includeAttachments: true });
+    }
     await hub.shutdown({ drainTimeoutMs: 1000 });
-    hub = new HubDaemon({ dataDir, host: "127.0.0.1", port: 0 });
+    const restoredDir = restore ? join(target, "hub") : dataDir;
+    if (restore) runHubRestore({ archivePath, dataDir: restoredDir });
+    hub = new HubDaemon({ dataDir: restoredDir, host: "127.0.0.1", port: 0 });
     await hub.start();
     return open();
   }
@@ -329,58 +339,61 @@ it("answers the original synchronous request and accepts an asynchronous one aft
   expect(await stop).toMatchObject({ type: "interrupt" });
 });
 
-it("keeps uploaded files and questions readable across restart, revocation and replacement", async () => {
-  const { open, connect, restart } = await setup(),
-    c = await open();
-  const { code } = mindBindingPairResultSchema.parse(await c.request("mind.binding.pair", {}));
-  const pa = await connect({ type: "pair", adapter: "demo", capabilities: ["questions"], code });
-  const { attachment } = attachmentUploadResponseSchema.parse(
-    await c.uploadAttachment({
-      filename: "file.txt",
-      source: "upload",
-      mimeType: "text/plain",
-      bytes: Buffer.from("hello"),
-    }),
-  );
-  const sessionId = String(pa.reply.sessionId);
-  const prompt = pa.next();
-  const { turnId } = mindSessionSendResultSchema.parse(
-    await c.request(
-      "mind.session.send",
-      { sessionId, text: "read", attachmentIds: [attachment.attachmentId] },
-      randomUUID(),
-    ),
-  );
-  expect(await prompt).toMatchObject({
-    attachments: [{ fileName: "file.txt", base64: "aGVsbG8=" }],
-  });
-  pa.ws.send(
-    JSON.stringify({
-      type: "question",
-      sessionId,
-      turnId,
-      eventId: "q",
-      requestId: "q",
-      mode: "async",
-      group: { questions: [{ id: "q", question: "继续吗？" }] },
-    }),
-  );
-  pa.ws.close();
-  await pa.closed;
-  const after = await restart();
-  expect(await after.request("mind.session.get", { sessionId })).toMatchObject({
-    messages: [{ text: expect.stringContaining(attachment.attachmentId) }],
-    activeMessages: [{ questionRequest: { requestId: "q" } }],
-  });
-  expect(await after.readMindAttachment?.(attachment.attachmentId, true)).toBeTruthy();
-  await after.request("mind.binding.disconnect", { bindingId: pa.reply.bindingId });
-  expect(await after.request("mind.session.list", {})).toMatchObject({
-    sessions: [{ sessionId, status: "idle" }],
-  });
-  await expect(
-    after.request("mind.session.send", { sessionId, text: "again" }, randomUUID()),
-  ).rejects.toThrow();
-});
+it.each(["restart", "restore"])(
+  "keeps uploaded files and questions readable across %s and revocation",
+  async (mode) => {
+    const { open, connect, restart } = await setup(),
+      c = await open();
+    const { code } = mindBindingPairResultSchema.parse(await c.request("mind.binding.pair", {}));
+    const pa = await connect({ type: "pair", adapter: "demo", capabilities: ["questions"], code });
+    const { attachment } = attachmentUploadResponseSchema.parse(
+      await c.uploadAttachment({
+        filename: "file.txt",
+        source: "upload",
+        mimeType: "text/plain",
+        bytes: Buffer.from("hello"),
+      }),
+    );
+    const sessionId = String(pa.reply.sessionId);
+    const prompt = pa.next();
+    const { turnId } = mindSessionSendResultSchema.parse(
+      await c.request(
+        "mind.session.send",
+        { sessionId, text: "read", attachmentIds: [attachment.attachmentId] },
+        randomUUID(),
+      ),
+    );
+    expect(await prompt).toMatchObject({
+      attachments: [{ fileName: "file.txt", base64: "aGVsbG8=" }],
+    });
+    pa.ws.send(
+      JSON.stringify({
+        type: "question",
+        sessionId,
+        turnId,
+        eventId: "q",
+        requestId: "q",
+        mode: "async",
+        group: { questions: [{ id: "q", question: "继续吗？" }] },
+      }),
+    );
+    pa.ws.close();
+    await pa.closed;
+    const after = await restart(mode);
+    expect(await after.request("mind.session.get", { sessionId })).toMatchObject({
+      messages: [{ text: expect.stringContaining(attachment.attachmentId) }],
+      activeMessages: [{ questionRequest: { requestId: "q" } }],
+    });
+    expect(await after.readMindAttachment?.(attachment.attachmentId, true)).toBeTruthy();
+    await after.request("mind.binding.disconnect", { bindingId: pa.reply.bindingId });
+    expect(await after.request("mind.session.list", {})).toMatchObject({
+      sessions: [{ sessionId, status: "idle" }],
+    });
+    await expect(
+      after.request("mind.session.send", { sessionId, text: "again" }, randomUUID()),
+    ).rejects.toThrow();
+  },
+);
 it("projects the entire board, links only the current conversation and follows board updates", async () => {
   const { open, connect } = await setup(),
     c = await open();
