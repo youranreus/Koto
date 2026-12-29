@@ -1,5 +1,7 @@
 # Hermes 全封装受管 Sidecar 集成、原生 Task 看板与 v1 Stream 切线
 
+> [ADR 0036](0036-external-mind.md) 已取代本文的内置助理、渠道独占和镜像打包方案。现行部署与备份见 [Hub 运维说明](../../deploy/hub/README.md)。
+
 Koto **Hub** 以「锁稳定 Release Tag + 同用户/同容器命名空间受管 Sidecar 子进程（独立 Python 3.14 环境、专属 `HERMES_HOME` 与只读 `HERMES_MANAGED_DIR`）+ 零 Fork 极薄扩展层」封装 Hermes Agent 作为单一主 Profile 的内部 **Mind** 内核，彻底关闭并隐藏所有外部 IM 通道与 Hermes 自身对外端口；**Client** 仅连接 **Hub**，**Hub** 对内通过 `hermes-gateway-v1` WebSocket 驱动 **Mind Session**、通过 `/api/plugins/kanban/*` 与事件 WebSocket 投影单一主 **Task** 看板，并以 **Hub** MCP Server + 极薄 `koto-context` 插件（`pre_llm_call` 态势注入）暴露跨机上下文；v1 明确切出 **Stream** 主动信息流与 `koto-channel` 平台插件。
 
 ## Considered Options
