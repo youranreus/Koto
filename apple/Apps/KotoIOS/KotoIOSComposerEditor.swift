@@ -40,6 +40,15 @@ private final class UploadAttachment: NSTextAttachment {}
 
 final class ComposerTextView: UITextView {
     static let spinnerSpace: CGFloat = 20
+    var handlePickerKey: ((UIKeyboardHIDUsage) -> Bool)?
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if markedTextRange == nil, let key = presses.first?.key,
+           key.modifierFlags.intersection([.command, .control, .alternate, .shift]).isEmpty,
+           handlePickerKey?(key.keyCode) == true { return }
+        super.pressesBegan(presses, with: event)
+    }
+
     private var spinners: [ObjectIdentifier: UIActivityIndicatorView] = [:]
     var tracksUploads = false
 
@@ -202,6 +211,11 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
         var lastReferences: [String: KotoMindReferenceChipPresentation]?
         init(_ parent: KotoIOSComposerEditor) { self.parent = parent }
 
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            guard text == "\n", textView.markedTextRange == nil, let view = textView as? ComposerTextView else { return true }
+            return view.handlePickerKey?(.keyboardReturnOrEnter) != true
+        }
+
         func textViewDidBeginEditing(_ textView: UITextView) {
             parent.focus.wrappedValue = true
             refresh(textView)
@@ -336,6 +350,15 @@ struct ProjectCompletions: View {
     let trigger: KotoComposerActiveTrigger
     let selection: ComposerSelection
 
+    let commands: KotoSessionCommands
+    let run: (KotoSessionCommands.Action, String) -> Void
+    @State private var highlight: String?
+
+    private struct PickerContent: Equatable {
+        let trigger: KotoComposerActiveTrigger
+        let choices: [KotoComposerPickerItem]
+    }
+
     private struct Request: Equatable {
         let machine: String
         let harness: KotoHarnessId
@@ -369,17 +392,56 @@ struct ProjectCompletions: View {
         )
     }
 
+    private func choose(_ item: KotoComposerPickerItem) {
+        guard selection.trigger == trigger else { return }
+        if case .command = item {
+            guard let action = commands.action(for: item), selection.insert(item.insertionToken) else { return }
+            run(action, trigger.query)
+        } else {
+            _ = selection.insert(item.insertionToken + " ")
+        }
+    }
+
+    private func keyPressed(_ code: UIKeyboardHIDUsage, choices: [KotoComposerPickerItem]) -> Bool {
+        guard selection.editor?.activeTrigger == trigger, !choices.isEmpty else { return false }
+        let index = choices.firstIndex { $0.id == highlight } ?? 0
+        switch code {
+        case .keyboardUpArrow, .keyboardDownArrow:
+            let step = code == .keyboardUpArrow ? -1 : 1
+            highlight = choices[(index + step + choices.count) % choices.count].id
+        case .keyboardEscape:
+            _ = selection.insert("")
+        case .keyboardRightArrow:
+            guard case .command("model", _, _) = choices[index] else { return false }
+            choose(choices[index])
+        case .keyboardReturnOrEnter, .keypadEnter: choose(choices[index])
+        default: return false
+        }
+        return true
+    }
+
     var body: some View {
-        let choices = items
+        let matches = items
+        let choices = commands.items(trigger.kind, query: trigger.query, skills: matches ?? [])
         let key = request
+        let selected = choices.first { $0.id == highlight } ?? choices.first
         ComposerSuggestions(
-            items: choices ?? [],
-            loading: key.fileQuery != nil && choices == nil,
-            emptyLabel: key.fileQuery != nil ? "没有找到文件" : (choices == nil ? nil : "未找到技能")
+            items: choices,
+            loading: key.fileQuery != nil && matches == nil,
+            emptyLabel: key.fileQuery != nil ? "没有找到文件" : (matches == nil ? nil : "没有匹配项"),
+            highlighted: selected?.id,
+            section: { item in
+                guard trigger.kind == .slash else { return nil }
+                if item.id == choices.first?.id, case .command = item { return "命令" }
+                if case .skill = item, item.id == matches?.first?.id { return "技能" }
+                return nil
+            },
+            disabled: { item in
+                if case .command = item { return commands.action(for: item) == nil }
+                return false
+            },
+            select: choose
         ) { choice in
-            guard selection.trigger == trigger else { return }
-            _ = selection.insert(choice.insertionToken + " ")
-        } row: { choice in
             switch choice {
             case .file(let path, let name, let folder, _, _):
                 if path.hasSuffix("/") { KotoIcon(.folder) }
@@ -388,9 +450,16 @@ struct ProjectCompletions: View {
             case .skill(let name, let description, let scope, _):
                 KotoIcon(.zap, color: KotoDesignTokens.Colors.iconSecondary)
                 ComposerSuggestionLabel(title: name, detail: scope.displayLabel + " · " + description)
-            case .command: EmptyView()
+            case .command(_, let title, let detail):
+                ComposerSuggestionLabel(title: title, detail: detail)
             }
         }
+        .onChange(of: trigger) { highlight = nil }
+        .onChange(of: PickerContent(trigger: trigger, choices: choices), initial: true) {
+            guard trigger.kind == .slash else { selection.editor?.handlePickerKey = nil; return }
+            selection.editor?.handlePickerKey = { keyPressed($0, choices: choices) }
+        }
+        .onDisappear { selection.editor?.handlePickerKey = nil }
         .task(id: key) {
             if let query = key.fileQuery {
                 let files = await model.store.searchProjectFiles(machineId: key.machine, cwd: key.cwd, query: query)
@@ -407,12 +476,16 @@ struct ComposerSuggestions<Item: Identifiable, Row: View>: View {
     let items: [Item]
     var loading = false
     var emptyLabel: String? = nil
+    var highlighted: Item.ID? = nil
+    var section: (Item) -> String? = { _ in nil }
+    var disabled: (Item) -> Bool = { _ in false }
     let select: (Item) -> Void
     @ViewBuilder let row: (Item) -> Row
 
     var body: some View {
         let panelInset: CGFloat = 8
-        let panelHeight = min(242, CGFloat(max(1, items.count)) * 56)
+        let headingHeight: CGFloat = items.first.flatMap(section) == nil ? 0 : 20
+        let panelHeight = min(242, CGFloat(max(1, items.count)) * 56 + headingHeight)
         // Keep a stable container while the asynchronous search has no rows.
         VStack(spacing: 0) {
             if loading || !items.isEmpty || emptyLabel != nil {
@@ -424,18 +497,30 @@ struct ComposerSuggestions<Item: Identifiable, Row: View>: View {
                     } else if items.isEmpty, let emptyLabel {
                         Text(emptyLabel).font(.subheadline).foregroundStyle(.secondary)
                     } else {
-                        ScrollView {
-                            LazyVStack(spacing: 0) {
-                                ForEach(items) { item in
-                                    Button { select(item) } label: {
-                                        HStack(spacing: 12) { row(item) }
-                                            .padding(9)
-                                            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                                            .contentShape(Rectangle())
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                LazyVStack(spacing: 0) {
+                                    ForEach(items) { item in
+                                        if let title = section(item) {
+                                            Text(title).font(.caption).foregroundStyle(.secondary)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .padding(.horizontal, 9)
+                                        }
+                                        Button { select(item) } label: {
+                                            HStack(spacing: 12) { row(item) }
+                                                .padding(9)
+                                                .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(disabled(item))
+                                        .background(item.id == highlighted ? KotoDesignTokens.Colors.fillHover : .clear,
+                                                    in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.menuRow))
+                                        .id(item.id)
                                     }
-                                    .buttonStyle(.plain)
                                 }
                             }
+                            .onChange(of: highlighted) { if let highlighted { proxy.scrollTo(highlighted) } }
                         }
                     }
                 }

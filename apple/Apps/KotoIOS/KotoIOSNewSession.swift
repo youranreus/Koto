@@ -672,10 +672,10 @@ struct NewCodingComposerInset: View {
             .padding(3)
             .kotoFloatingComposerGlass(cornerRadius: 23)
             .overlay(alignment: .top) {
-                if let trigger = selection.trigger, trigger.kind != .file,
-                   let target = draft.target, let project = store.projectsById[target.project] {
-                    ProjectCompletions(model: model, machine: target.machine, harness: target.harness,
-                                       cwd: project.rootPath, trigger: trigger, selection: selection)
+                if let target = draft.target, let project = store.projectsById[target.project] {
+                    SessionCommandOverlay(model: model, machine: target.machine, harness: target.harness,
+                                          cwd: project.rootPath, session: nil, selection: selection)
+                        .id(target.project + KotoHarnessSettingsPresentation.key(for: target.harness))
                 }
             }
             .task {

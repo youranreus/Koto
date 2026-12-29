@@ -928,19 +928,20 @@ public struct KotoSessionTelemetryPresentation: Sendable, Equatable {
 
         let contextUsage: KotoContextUsagePresentation?
         if let usage = detail?.latestTelemetry?.tokenUsage {
+            let contextTokens = usage.contextTokens ?? usage.totalTokens
             let fraction: Double?
             let summary: String
             if let window = usage.modelContextWindow, window > 0 {
-                let clamped = min(1.0, max(0.0, Double(usage.totalTokens) / Double(window)))
+                let clamped = min(1.0, max(0.0, Double(contextTokens) / Double(window)))
                 fraction = clamped
                 let pct = Int((clamped * 100).rounded())
-                summary = "\(formatTokenCount(usage.totalTokens)) / \(formatTokenCount(window)) (\(pct)%)"
+                summary = "\(formatTokenCount(contextTokens)) / \(formatTokenCount(window)) (\(pct)%)"
             } else {
                 fraction = nil
-                summary = "\(formatTokenCount(usage.totalTokens)) tokens"
+                summary = "\(formatTokenCount(contextTokens)) 个词元"
             }
             contextUsage = KotoContextUsagePresentation(
-                totalTokens: usage.totalTokens,
+                totalTokens: contextTokens,
                 inputTokens: usage.inputTokens,
                 outputTokens: usage.outputTokens,
                 modelContextWindow: usage.modelContextWindow,

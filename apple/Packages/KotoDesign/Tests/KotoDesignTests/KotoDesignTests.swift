@@ -733,7 +733,7 @@ private func makeTestSession(
         sessionId: "s-1",
         turnId: "t-1",
         tokenUsage: KotoSessionTokenUsage(
-            totalTokens: 50_000,
+            contextTokens: 50_000, totalTokens: 100_000,
             inputTokens: 42_000,
             cachedInputTokens: 10_000,
             outputTokens: 8_000,

@@ -368,3 +368,38 @@ private func makeSession(
     #expect(picker.groups[0].displayName == "Grok Build")
     #expect(KotoComposerModelPickerPresentation.preferredReadyHarnessId(in: catalog) == .cursor)
 }
+
+@Test func sessionModelMenuKeepsSessionScopeAndNavigatesFromActiveModel() {
+    let agents = [
+        makeCatalogEntry(harnessId: .codex, displayName: "Codex", models: [
+            .init(id: "gpt-5.4", name: "GPT", supportedThinkingLevels: [
+                .init(value: "low", label: "Low"), .init(value: "high", label: "High")
+            ], supportsFastMode: true)
+        ]),
+        makeCatalogEntry(harnessId: .claude, displayName: "Claude", models: [
+            .init(id: "opus", name: "Opus", supportedThinkingLevels: [])
+        ])
+    ]
+    let existing = KotoComposerModelPickerPresentation.buildForExistingSession(session: makeSession(), catalogEntries: agents)
+    var menu = KotoSessionModelMenu(picker: existing, fast: false)
+    #expect(menu.highlighted?.title == "GPT")
+    #expect(!menu.rows.contains { $0.title == "Opus" })
+    menu.move(-1)
+    #expect(menu.highlighted?.title == "思考深度")
+    menu.enter()
+    #expect(menu.highlighted?.title == "高")
+    menu.move(-1)
+    #expect(menu.highlighted?.action == .thinking("low"))
+    #expect(menu.back() == true)
+    menu.move(-1)
+    menu.enter()
+    menu.move(1)
+    #expect(menu.highlighted?.action == .fast(true))
+    #expect(menu.back() == true)
+    #expect(menu.back() == false)
+    let fresh = KotoComposerModelPickerPresentation.buildForNewSession(
+        catalogEntries: agents, selectedHarnessId: .codex, selectedModelId: "gpt-5.4", selectedThinkingLevel: nil)
+    var search = KotoSessionModelMenu(picker: fresh, fast: true)
+    search.query = "OPU"
+    #expect(search.highlighted?.action == .model(.claude, "opus", fast: false))
+}

@@ -1880,6 +1880,7 @@ public final class KotoStore {
         interactionMode: KotoInteractionMode? = nil,
         model: String? = nil,
         thinkingLevel: String? = nil,
+        fastMode: Bool? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
         let result: KotoSessionStrategyUpdateResult = try await sendRoutedMachineRequest(
@@ -1890,6 +1891,7 @@ public final class KotoStore {
                 runtimeMode: runtimeMode,
                 interactionMode: interactionMode,
                 model: model,
+                fastMode: fastMode,
                 thinkingLevel: thinkingLevel
             ),
             clientActionId: clientActionId
@@ -3149,6 +3151,7 @@ public final class KotoStore {
                     runtimeMode: payload.runtimeMode,
                     interactionMode: payload.interactionMode,
                     model: payload.model ?? existing.model,
+                    fastMode: payload.fastMode ?? existing.fastMode,
                     thinkingLevel: updatedThinkingLevel,
                     availableThinkingLevels: updatedThinkingLevels,
                     origin: existing.origin,
@@ -3203,6 +3206,7 @@ public final class KotoStore {
                     runtimeMode: existing.runtimeMode,
                     interactionMode: existing.interactionMode,
                     model: existing.model,
+                    fastMode: existing.fastMode,
                     thinkingLevel: existing.thinkingLevel,
                     availableThinkingLevels: existing.availableThinkingLevels,
                     origin: existing.origin,
@@ -3494,6 +3498,7 @@ public final class KotoStore {
                     runtimeMode: existing.runtimeMode,
                     interactionMode: existing.interactionMode,
                     model: existing.model,
+                    fastMode: existing.fastMode,
                     thinkingLevel: existing.thinkingLevel,
                     availableThinkingLevels: existing.availableThinkingLevels,
                     origin: existing.origin,

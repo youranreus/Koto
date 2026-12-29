@@ -1212,9 +1212,10 @@ private struct KotoIOSCodingFloatingComposer: View {
             .kotoFloatingComposerGlass(cornerRadius: 23)
         }
         .overlay(alignment: .top) {
-            if let trigger = selection.trigger, let session = model.activeCodingSession, !gate.isReadOnly {
-                ProjectCompletions(model: model, machine: session.machineId, harness: session.harnessId,
-                                   cwd: session.cwd, trigger: trigger, selection: selection)
+            if let session = model.activeCodingSession, !gate.isReadOnly {
+                SessionCommandOverlay(model: model, machine: session.machineId, harness: session.harnessId,
+                                      cwd: session.cwd, session: session, selection: selection)
+                    .id(session.sessionId)
             }
         }
     }

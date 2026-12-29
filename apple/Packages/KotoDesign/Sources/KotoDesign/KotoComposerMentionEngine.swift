@@ -42,7 +42,7 @@ public enum KotoComposerSkillScope: String, Codable, Equatable, Hashable, Sendab
     }
 }
 
-/// Unified picker item model for `@` files, `$` / `/` skills, and reserved Phase 2 slash commands.
+/// Unified picker item model for `@` files, `$` / `/` skills, and session commands.
 public enum KotoComposerPickerItem: Identifiable, Equatable, Hashable, Sendable {
     case file(
         relativePath: String,
@@ -90,8 +90,8 @@ public enum KotoComposerPickerItem: Identifiable, Equatable, Hashable, Sendable 
             return "[\(label)](\(target))"
         case .skill(let name, _, _, _):
             return "$\(name)"
-        case .command(let id, _, _):
-            return "/\(id)"
+        case .command:
+            return ""
         }
     }
 }
@@ -262,14 +262,14 @@ public enum KotoComposerMentionEngine: Sendable {
     }
 
     /// Replaces the active trigger+query range with the selected item's plain-text Markdown token
-    /// plus a single trailing space, returning the updated text and new UTF-16 caret offset.
+    /// plus a trailing space (or consumes the command), returning the updated text and new UTF-16 caret offset.
     public static func applySelection(
         _ item: KotoComposerPickerItem,
         to text: String,
         replacing trigger: KotoComposerActiveTrigger
     ) -> KotoComposerReplacementResult {
         let token = item.insertionToken
-        let insertion = token + " "
+        let insertion = token.isEmpty ? "" : token + " "
         let nsText = text as NSString
 
         let clampedLocation = min(max(0, trigger.replaceUTF16Range.location), nsText.length)

@@ -12,7 +12,10 @@ struct HarnessCatalogStoreTests {
         let id = original.sessionId
         store.sessionsById[id] = original
         store.setComposerDraft("Keep this", for: id)
-        let save = store.stageStrategy(sessionId: id, interactionMode: .plan)
+        let save = store.stageStrategy(sessionId: id, interactionMode: .plan, fastMode: true)
+        #expect(store.displaySession(id)?.fastMode == true)
+        #expect(store.displaySession(id)?.model == original.model)
+        #expect(store.displaySession(id)?.thinkingLevel == original.thinkingLevel)
         #expect(store.displaySession(id)?.interactionMode == .plan)
         await #expect(throws: KotoCoreError.readOnlyDisconnected) {
             _ = try await store.sendPrompt(sessionId: id, prompt: "Keep this")
@@ -362,6 +365,16 @@ struct HarnessCatalogStoreTests {
                         ok: true,
                         result: try? KotoJSONCodec.encodeToValue(res)
                     )))
+                case "session.compact":
+                    connection.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true,
+                                                                result: .object(["accepted": .bool(true)]))))
+                case "harness.usage.read":
+                    connection.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: .object([
+                        "status": .string("ready"), "windows": .array([.object([
+                            "id": .string("weekly"), "usedPercent": .int(37),
+                            "resetsAt": .string("2026-12-18T08:00:00Z")
+                        ])])
+                    ]))))
                 case "session.prompt":
                     let turn = KotoSessionTurn(
                         turnId: "confirmed", sessionId: updatedSession.sessionId, status: .running,
@@ -440,6 +453,9 @@ struct HarnessCatalogStoreTests {
         #expect(session.model == "gpt-6-luna")
         #expect(session.thinkingLevel == "high")
         #expect(store.sessionsById["sess-rpc-1"]?.model == "gpt-6-luna")
+        let usage = try await store.subscriptionUsage(machine: session.machineId, harness: session.harnessId)
+        #expect(usage.windows.first?.usedPercent == 37)
+        #expect(usage.windows.first?.resetsAt == "2026-12-18T08:00:00Z")
         let first = store.stageStrategy(sessionId: session.sessionId, runtimeMode: .auto)
         let latest = store.stageStrategy(sessionId: session.sessionId, runtimeMode: .fullAccess)
         let second = store.stageStrategy(sessionId: session.sessionId, interactionMode: .plan)
@@ -464,6 +480,18 @@ struct HarnessCatalogStoreTests {
         #expect(saves.last?.params?["runtimeMode"] == .string("full-access"))
         #expect(saves.last?.params?["interactionMode"] == .string("plan"))
         #expect(store.displaySession(session.sessionId) == updatedSession)
+
+        store.setComposerDraft("继续修改", for: session.sessionId)
+        let accepted = try await store.compactContext(session: session)
+        #expect(accepted)
+        #expect(store.composerDraft(for: session.sessionId) == "继续修改")
+        let requests = conn.sentFrames.compactMap { frame -> KotoReqFrame? in
+            guard case .req(let req) = frame, req.method.hasPrefix("session.") else { return nil }
+            return req
+        }
+        #expect(requests.dropFirst(methods.count).map(\.method) == ["session.compact"])
+        #expect(requests.last?.params?["sessionId"] == .string("sess-rpc-1"))
+        #expect(requests.last?.clientActionId != nil)
     }
 
     @Test func strategyPolicyRespectsCursorSupportedRuntimeModesCanSwitchAndDefaultFallback() {

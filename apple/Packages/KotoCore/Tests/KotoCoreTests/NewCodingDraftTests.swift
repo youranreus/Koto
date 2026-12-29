@@ -5,6 +5,23 @@ import KotoProtocol
 
 @MainActor
 struct NewCodingDraftTests {
+    @Test func fastModeIsLocalToTheSelectedModelAndDraft() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let draft = NewCodingDraft(directory: directory)
+        draft.target = .init(machine: "mac", project: "p", harness: .codex)
+        draft.model = "alpha"
+        draft.thinking = "high"
+        draft.fastMode = true
+        let restored = NewCodingDraft(directory: directory)
+        #expect(restored.fastMode)
+        #expect(restored.thinking == "high")
+        restored.model = "beta"
+        #expect(!restored.fastMode)
+        restored.model = "alpha"
+        #expect(!restored.fastMode)
+    }
+
     @Test func inlineDeletionKeepsOnlyTheOtherSameNamedAttachment() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

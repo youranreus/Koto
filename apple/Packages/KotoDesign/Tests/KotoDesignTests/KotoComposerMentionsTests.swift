@@ -7,6 +7,17 @@ import AppKit
 
 @Suite("Composer Mentions, Skills & File-Type Icons")
 struct KotoComposerMentionsTests {
+    @Test func sessionCommandsPrecedeSkillsAndRespectAvailability() {
+        let panel = KotoSessionCommands(compact: true, busy: true, context: true, usage: true, fast: false)
+        let skill = KotoComposerPickerItem.skill(name: "audit", description: "", scope: .project, userInvocationOnly: false)
+        #expect(panel.items(.slash, query: "", skills: [skill]).map(\.id) ==
+            ["command:compact", "command:context", "command:usage", "command:model", "command:fast", skill.id])
+        #expect(panel.items(.skill, query: "", skills: [skill]) == [skill])
+        #expect(panel.items(.slash, query: "订阅").first?.id == "command:usage")
+        #expect(panel.items(.slash, query: "CONT").first?.id == "command:context")
+        #expect(KotoSessionCommands().items(.slash, query: "fast").isEmpty)
+    }
+
     @Test func slashAndDollarRankDisplayNamesAndDeduplicateSkills() {
         let project = KotoComposerPickerItem.skill(name: "audit", description: "", scope: .project, userInvocationOnly: false)
         let user = KotoComposerPickerItem.skill(name: "audit", description: "", scope: .user, userInvocationOnly: false)
@@ -16,6 +27,33 @@ struct KotoComposerMentionsTests {
                 [user, prefix, project], triggerKind: kind, query: "review",
                 displayNames: [project.id: "Review", user.id: "Review"]
             ) == [project, prefix])
+        }
+    }
+
+    @Test func confirmingACommandUsesCurrentCapabilitiesAndRoutesToTheRightPanel() {
+        let idle = KotoSessionCommands(compact: true, context: true, usage: true, fast: false)
+        let busy = KotoSessionCommands(compact: true, busy: true, context: true, usage: true, fast: true)
+        let choices = idle.items(.slash, query: "")
+        #expect(choices.compactMap { idle.action(for: $0) } == [.compact, .context, .usage, .model, .fast(true)])
+        #expect(choices.compactMap { busy.action(for: $0) } == [.context, .usage, .model, .fast(false)])
+        #expect(choices.compactMap { KotoSessionCommands().action(for: $0) } == [.model])
+    }
+
+    @Test func confirmingUsageCommandsRestoresProjectedChipsAndCaret() throws {
+        let panel = KotoSessionCommands(context: true, usage: true)
+        for name in ["context", "usage"] {
+            let prefix = "🚀\u{fffc} "
+            let partial = prefix + "/" + name
+            let draft = partial + "继续\u{fffc}"
+            let position = partial.utf16.count
+            #expect(KotoComposerMentionEngine.detectActiveTrigger(in: draft, cursorUTF16Offset: position,
+                                                                  hasMarkedText: true) == nil)
+            let trigger = try #require(KotoComposerMentionEngine.detectActiveTrigger(in: draft, cursorUTF16Offset: position))
+            let item = try #require(panel.items(trigger.kind, query: trigger.query).first)
+            let result = KotoComposerMentionEngine.applySelection(item, to: draft, replacing: trigger)
+            #expect(result.text == "🚀\u{fffc} 继续\u{fffc}")
+            #expect(result.caretUTF16Offset == 4)
+            #expect(result.insertedToken.isEmpty)
         }
     }
 
