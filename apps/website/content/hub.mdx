@@ -18,17 +18,21 @@ cd Koto/deploy/hub
 cp .env.example .env
 ```
 
-仅首次部署时复制示例配置。打开 .env，修改以下两项，保留其他配置。
+仅首次部署时复制示例配置。打开 .env，修改以下三项，保留其他配置。
 
 ```bash
 KOTO_DOMAIN=hub.example.com
 KOTO_PUBLIC_URL=https://hub.example.com
+KOTO_HUB_IMAGE=youranreus/koto-hub:1.1.0
 ```
 
 ## 启动并检查
 
+如果已有反向代理，请直接跳到下方的「使用已有反向代理」。
+
 ```bash
-docker compose up -d --build
+docker compose pull koto-hub
+docker compose up -d --no-build
 docker compose ps
 curl -f https://hub.example.com/healthz
 ```
@@ -38,3 +42,34 @@ curl -f https://hub.example.com/healthz
 ## 保留运行数据
 
 Hub 数据保存在挂载到 /data 的持久卷。升级前备份配置和数据卷，避免使用会删除卷的清理命令。需要手机推送或已有反向代理时，参阅[部署说明](https://github.com/youranreus/Koto/tree/master/deploy/hub)中的可选配置。
+
+## 使用已有反向代理
+
+如果服务器上已有 Nginx 或 Caddy 占用 80 和 443 端口，跳过上面的启动命令，改用以下方式。它只将 Hub 映射到宿主机的 `127.0.0.1:8787`。
+
+```bash
+docker compose pull koto-hub
+docker compose -f docker-compose.yml -f docker-compose.bypass.yml up -d --no-build koto-hub
+docker compose exec koto-hub koto-hub doctor --json
+```
+
+参考 [Nginx 模板](https://github.com/youranreus/Koto/blob/master/deploy/hub/nginx.conf.template) 或 [Caddy 模板](https://github.com/youranreus/Koto/blob/master/deploy/hub/Caddyfile.bypass)。转发 `/healthz` 和 `/api/v1/`，为 `/ws`、`/ws/client`、`/ws/machine` 和 `/mind` 保留 WebSocket 升级。仅信任实际反向代理的地址。
+
+## 可选的个人助理
+
+Hub 独立运行即可完成设备中继、授权和审批。需要个人助理时，目前仅支持[接入已有的 Hermes](/docs/hermes/)。无需在 Hub 容器中安装 Hermes、Python 或配置模型密钥。
+
+## 升级与恢复
+
+升级前保留原来的 Compose 项目名、配置和完整数据卷。以下命令在部署目录中执行，生成包含附件的 Hub 备份。
+
+```bash
+umask 077
+docker compose exec koto-hub koto-hub backup --include-attachments --output /data/snapshot.tar.zst
+docker compose cp koto-hub:/data/snapshot.tar.zst ./snapshot.tar.zst
+chmod 600 ./snapshot.tar.zst
+```
+
+将备份加密保存在另一台设备。更新部署文件和 .env 中的镜像版本后，使用原来的启动方式拉取镜像并重建容器，再检查健康状态和设备连接。恢复会覆盖 Hub 数据并还原备份时的授权，请按[恢复步骤](https://github.com/youranreus/Koto/tree/master/deploy/hub#备份与恢复)操作，完成后复核期间撤销的身份与权限。
+
+新版 Hub 备份只覆盖 `/data/hub`。从内置助理升级时，请先按旧版流程另存完整数据卷和配置。旧助理目录会保留，但不会自动迁移，也无法用新版恢复命令导入旧版混合归档。请单独准备和验证 Hermes 环境，再配对。以后还需分别备份 Hermes 配置、记忆、任务看板和连接器凭据。

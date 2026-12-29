@@ -1,0 +1,88 @@
+目前 Koto 仅支持接入 **Hermes** 作为个人助理。你可以继续用原来的模型、记忆和消息渠道，在 Mac 和 iPhone 上与同一个助理聊天。只想跨设备使用编码工具时，完成[设备配对](/docs/pair/)即可。
+
+## 开始前
+
+- [部署 Hub](/docs/hub/) 并配对客户端。本文使用 Hub 和连接器 1.1.0。请使用「设置 → 助理」中提供「接入智能体」的客户端版本。
+- 在运行 Hermes 网关的 macOS 或 Linux 环境准备 Hermes 0.23.3 或更高版本、Node.js 26 和 pnpm 12.29.0。用运行网关的同一系统用户操作，确认 `hermes` 命令可用、模型能正常回复。
+- 如果 Hermes 已经在运行，不用再启动一份。尚未启动时，在另一个终端执行 `hermes gateway run`。
+
+连接器 `koto-pa` 负责连接 Hub 和本机的 Hermes。随附的插件 `koto-context` 让 Hermes 在 Koto 会话中获取实时摘要、调用获准的工具。只需要连接器能向外连接 Hub，无需为 Hermes 新增公网入口。
+
+## 安装连接器
+
+在 Hermes 所在环境下载[发布包](https://github.com/youranreus/Koto/releases/tag/hub-v1.1.0)。以下示例保留安装目录，通过符号链接提供命令。已有安装请看下方的「升级连接器和插件」。
+
+```bash
+mkdir -p "$HOME/.local/share/koto" "$HOME/.local/bin"
+cd "$HOME/.local/share/koto"
+base=https://github.com/youranreus/Koto/releases/download/hub-v1.1.0
+curl -fLO "$base/koto-pa-1.1.0.tar.gz"
+curl -fLO "$base/koto-pa-1.1.0.tar.gz.sha256"
+shasum -a 256 -c koto-pa-1.1.0.tar.gz.sha256
+```
+
+Linux 上没有 `shasum` 时可改用 `sha256sum -c koto-pa-1.1.0.tar.gz.sha256`。确认校验通过后继续。
+
+```bash
+tar -xzf koto-pa-1.1.0.tar.gz
+cd koto-pa-1.1.0
+pnpm --filter @koto/pa... install --prod --frozen-lockfile
+ln -s "$PWD/apps/pa/src/cli.ts" "$HOME/.local/bin/koto-pa"
+export PATH="$HOME/.local/bin:$PATH"
+koto-pa doctor
+```
+
+请把 `~/.local/bin` 加入常用终端和后台服务的 PATH。确认输出的 Hermes 目录与期望一致。连接器会检查 `HERMES_HOME` 和 `~/.hermes`，默认使用 `default` 配置。有多个网关或配置时，可指定网关根目录和配置名，例如 `koto-pa doctor --home "$HOME/.hermes" --profile work`。
+
+## 生成命令并配对
+
+1. 在 Mac 上打开「设置 → 助理 → 连接管理」，在「接入智能体」旁点击「生成命令」，再点「复制」。
+2. 在运行 Hermes 的环境执行复制的命令。配对码五分钟内有效，只能用一次。重新生成会使前一个码失效。请勿把命令贴到聊天、截图或日志里。
+3. 等待连接器安装并启用插件、通知网关重新加载。执行 `koto-pa status`，核对是否在线、Hub 地址和 Hermes 配置。回到 Koto，确认助理显示「在线」，发一条简短消息验证回复。
+
+配对命令形如以下示例。使用指定配置时，在实际命令末尾加上与诊断时相同的 `--home` 和 `--profile` 参数。
+
+```bash
+koto-pa connect --hub https://hub.example.com --code 一次性配对码
+```
+
+首次启用插件可能需要 Hermes 下载依赖。若提示已有同名扩展，请先检查所选配置的 `plugins/koto-context` 目录。连接器不会覆盖其他来源的同名插件。
+
+## 选择网络和运行方式
+
+- **分开部署**。使用 Hub 的 HTTPS 地址。连接器自动通过 WSS 访问 `/mind`，地址末尾无需再加这个路径。自备反向代理时请[配置 WebSocket 转发](/docs/hub/)。
+- **同机部署**。若 Hub 已通过[回环端口映射](/docs/hub/)监听宿主机的 `127.0.0.1:8787`，在同一宿主机执行命令时可以将 `--hub` 后的地址替换为 `http://127.0.0.1:8787`，保留原配对码。只有回环地址允许明文连接。
+- **容器运行**。把连接器放在 Hermes 所在的容器里，确保能访问同用户的本地套接字和网关回环地址。不同容器的 `127.0.0.1` 通常互不相通，请使用可达的 Hub HTTPS 地址。持久化 Hermes 数据和用户主目录下的 `.koto-pa`，妥善保护其中的凭据。
+
+## 重启和断线恢复
+
+配对完成后连接器会在后台运行，短暂断网会自动重连。主机或容器重启后，先启动原来的 Hermes 网关，再用同一用户执行以下命令。它会在前台持续运行，适合交给系统服务管理器托管。
+
+```bash
+koto-pa serve
+```
+
+若提示已有连接程序在运行，先用 `koto-pa status` 核对状态。若显示未配对，请先检查系统用户、主目录和数据卷。若只有助理离线，请按[远程访问指南](/docs/remote/)分别检查本地网关和 Hub。
+
+## 升级连接器和插件
+
+备份 `~/.koto-pa` 和 Hermes 配置，等待当前回复结束，停止原连接器进程或托管服务，保留配对。按上方步骤下载、校验并解压新版，在新版目录执行依赖安装，跳过首次创建链接和配对。
+
+`serve` 只恢复连接。要更新已安装的插件，请先确认以下目录就是 `doctor` 显示的配置目录。用 `readlink ~/.local/bin/koto-pa` 确认原链接指向你安装的旧版本。示例适用于默认配置，仅在存在连接器创建的标记文件且原命令是符号链接时执行更新。
+
+```bash
+cd "$HOME/.local/share/koto/koto-pa-1.1.0"
+profile_dir="${HERMES_HOME:-$HOME/.hermes}"
+plugin="$profile_dir/plugins/koto-context"
+test -f "$plugin/.koto-pa" && test -L "$HOME/.local/bin/koto-pa" &&
+  cp apps/pa/src/hermes/koto-context/__init__.py apps/pa/src/hermes/koto-context/plugin.yaml "$plugin/" &&
+  ln -sfn "$PWD/apps/pa/src/cli.ts" "$HOME/.local/bin/koto-pa"
+```
+
+确认命令成功后，重新加载插件或重启 Hermes 网关。检查后台服务路径是否指向新版，运行 `koto-pa doctor` 后恢复原服务或执行 `koto-pa serve`。在另一个终端确认 `koto-pa status` 在线，回到 Koto 试着查询一台已授权的设备。
+
+## 更换智能体或解除配对
+
+切换 Hermes 实例或配置时，在「设置 → 助理 → 连接管理」选择「更换」，用新环境执行生成的命令。成功后会开始新会话，**沿用已有设备和项目授权，包括自动派发**。请先[核对权限](/docs/assistant/)。
+
+若希望重新授权，请先在 Koto 中选择「解除配对」并确认，或在原连接器环境执行 `koto-pa disconnect`。解除后原有授权失效，已经启动的开发会话继续运行。要将同一连接器改连另一台 Hub，请在原 Hub 可访问时先执行解除命令。

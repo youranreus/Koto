@@ -70,7 +70,7 @@ export default function Home() {
           <Feature
             tag="个人助理"
             title="一个助理，看全局。"
-            body="助理能跨设备查阅所有接入 Koto 的项目会话和变更摘要。即使客户端和服务端分在两台电脑上，你也能直接问「相册搜索可以发布了吗？」"
+            body="接入你自己的 Hermes，助理就能跨设备查阅已授权的项目会话和变更摘要。即使客户端和服务端分在两台电脑上，你也能直接问「相册搜索可以发布了吗？」"
             link="assistant"
           >
             <Preview label="个人助理汇总跨设备项目进度">
@@ -96,7 +96,7 @@ export default function Home() {
           <Feature
             tag="自建 Hub"
             title="把设备连在一起。"
-            body="在自己的服务器上部署常驻 Hub，逐台配对。哪些设备参与工作，由你决定。"
+            body="在自己的服务器上部署常驻 Hub，逐台配对。即使没有配置助理，也能跨设备继续开发。"
             link="hub"
           >
             <div className="network">

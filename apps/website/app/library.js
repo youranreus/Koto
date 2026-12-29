@@ -17,7 +17,7 @@ const sections = {
     handoff: "跨设备接续与会话交接",
     mobile: "在 iPhone 上跟进工作",
   },
-  部署与配置: { hub: "部署 Hub", pair: "设备配对", remote: "远程访问" },
+  部署与配置: { hub: "部署 Hub", pair: "设备配对", hermes: "接入 Hermes", remote: "远程访问" },
   常见问题: { faq: "常见问题" },
 };
 const feed = JSON.parse(readFileSync(join(process.cwd(), "public/updates/latest.json"), "utf8"));

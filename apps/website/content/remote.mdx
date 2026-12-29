@@ -14,3 +14,7 @@ docker compose logs --tail 80 koto-hub caddy
 ## 检查工作设备
 
 确认 Mac 未休眠、本机后台服务运行中，并且已经[配对本机](/docs/pair/)。在外部客户端打开会话，发送一个只读问题，检查原设备的项目与回复是否正确。
+
+## 只有助理离线
+
+在运行 Hermes 的环境执行 `koto-pa doctor` 检查本地网关，再用 `koto-pa status` 核对 Hub 地址和连接状态。若网关正常、客户端能聊天但助理离线，请检查反向代理是否也为 `/mind` 转发了 WebSocket 升级请求。健康检查通过并不能证明这条连接可用。详见[接入 Hermes](/docs/hermes/)。
