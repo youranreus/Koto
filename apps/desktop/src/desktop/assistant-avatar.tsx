@@ -92,7 +92,29 @@ function useGaze(size: number) {
   return ref;
 }
 
-export function AssistantAvatar({ size }: { size: number }) {
+export function AssistantAvatar({
+  size,
+  avatar,
+}: {
+  size: number;
+  avatar?: string | null | undefined;
+}) {
+  const [failed, setFailed] = useState<string>();
+  if (!avatar || avatar === failed) return <RobotAvatar size={size} />;
+  return (
+    <img
+      className="assistantAvatar"
+      src={avatar}
+      width={size}
+      height={size}
+      alt=""
+      style={{ borderRadius: "30%", objectFit: "cover" }}
+      onError={() => setFailed(avatar)}
+    />
+  );
+}
+
+function RobotAvatar({ size }: { size: number }) {
   const [color] = useAssistantAvatar();
   const ref = useGaze(size);
   const id = useId();

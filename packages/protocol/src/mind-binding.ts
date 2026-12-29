@@ -5,6 +5,29 @@ import { kanbanBoardSnapshotSchema } from "./kanban.ts";
 import { mindQuestionGroupSchema, mindQuestionResponseSchema } from "./mind.ts";
 
 const id = z.string().trim().min(1).max(128);
+const avatarPrefix = "data:image/jpeg;base64,";
+const avatarLimit = 64 * 1024;
+const avatarLength = avatarPrefix.length + 4 * Math.ceil(avatarLimit / 3);
+const avatar = z
+  .string()
+  .max(avatarLength)
+  .startsWith(avatarPrefix)
+  .refine((value) => {
+    if (value.length > avatarLength) return false;
+    const encoded = value.slice(avatarPrefix.length);
+    try {
+      const bytes = atob(encoded);
+      return (
+        bytes.length <= avatarLimit &&
+        bytes.startsWith("\xff\xd8\xff") &&
+        bytes.includes("\xff\xda") &&
+        bytes.endsWith("\xff\xd9") &&
+        btoa(bytes) === encoded
+      );
+    } catch {
+      return false;
+    }
+  });
 const capability = z.enum(["streaming", "interrupt", "questions", "kanban", "context", "dispatch"]);
 export type MindCapability = z.infer<typeof capability>;
 const capabilities = z
@@ -22,6 +45,7 @@ export const mindGrantSchema = z.object({
 export const mindBindingStatusSchema = z.object({
   status: z.enum(["unpaired", "online", "offline"]),
   displayName: id,
+  avatar: avatar.optional(),
   bindingId: id.optional(),
   sessionId: id.optional(),
   adapter: id.optional(),
@@ -36,6 +60,7 @@ export type MindBindingPairResult = z.infer<typeof mindBindingPairResultSchema>;
 export const mindBindingUpdateParamsSchema = z
   .strictObject({
     displayName: id.optional(),
+    avatar: avatar.nullish(),
     bindingId: id.optional(),
     trustedChannels: z.boolean().optional(),
     machineId: id.optional(),
@@ -45,7 +70,7 @@ export const mindBindingUpdateParamsSchema = z
     p.displayName !== undefined
       ? Object.keys(p).length === 1
       : !!p.bindingId &&
-        (p.trustedChannels !== undefined
+        (p.trustedChannels !== undefined || p.avatar !== undefined
           ? Object.keys(p).length === 2
           : !!p.machineId && p.enabled !== undefined),
   );

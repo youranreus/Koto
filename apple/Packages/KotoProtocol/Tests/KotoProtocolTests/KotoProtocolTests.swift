@@ -1378,3 +1378,15 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     )
     #expect(try reencodeAsJSONValue(logoutResult) == vectors.harnessAuthVectors.authLogoutResult)
 }
+
+@Test func mindAvatarPatchDistinguishesResetFromUnchanged() throws {
+    let encoder = JSONEncoder()
+    func patch(_ input: KotoMindBindingUpdateParams) throws -> [String: KotoJSONValue] {
+        try JSONDecoder().decode([String: KotoJSONValue].self, from: encoder.encode(input))
+    }
+
+    let image = KotoJSONValue.string("data:image/jpeg;base64,/9j/2Q==")
+    #expect(try patch(.init(avatar: image, bindingId: "b")) == ["avatar": image, "bindingId": .string("b")])
+    #expect(try patch(.init(avatar: .null, bindingId: "b")) == ["avatar": .null, "bindingId": .string("b")])
+    #expect(try patch(.init(displayName: "小满")) == ["displayName": .string("小满")])
+}

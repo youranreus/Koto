@@ -1476,7 +1476,7 @@
   width: 100%;
   padding: 8px 10px;
   overflow: hidden;
-  background: var(--koto-bg-pane);
+  background: var(--koto-bg-workbench);
   box-sizing: border-box;
 }
 
@@ -3289,11 +3289,6 @@
   color: var(--koto-text-secondary);
 }
 
-.dailyAssistantForm {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 
 .dailySettingsInputWrap {
   flex: 0 0 220px;
@@ -3526,12 +3521,13 @@
 
 .m7DrawerNameBtn,
 .m7InspectorHero input.m7DrawerNameInput {
+  width: 100%;
+  justify-content: center;
   box-sizing: border-box;
   max-width: 100%;
   height: 32px;
-  padding: 4px 12px;
+  padding: 0;
   border: 0;
-  border-radius: var(--koto-radius-base);
   background: transparent;
   box-shadow: none;
   color: var(--koto-text-primary);
@@ -3545,13 +3541,16 @@
   white-space: nowrap;
 }
 
-.m7DrawerNameBtn:hover:not(:disabled) {
-  cursor: pointer;
-  background: var(--koto-fill-hover);
+.m7DrawerNameBtn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.m7DrawerNameBtn:disabled {
+  opacity: 1;
 }
 
 .m7InspectorHero input.m7DrawerNameInput {
-  width: 100%;
   outline: none;
   appearance: none;
 }

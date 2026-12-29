@@ -8,7 +8,7 @@ import type {
   HarnessId,
   MindBindingStatus,
 } from "@koto/protocol";
-import { HARNESS_IDS } from "@koto/protocol";
+import { HARNESS_IDS, mindBindingUpdateParamsSchema } from "@koto/protocol";
 
 import { type UpdateCommand, updateCommands } from "./update-feed.ts";
 export const editors = {
@@ -37,6 +37,7 @@ export type SettingsRequest =
           kind: "updateAssistant";
           patch:
             | { displayName: string }
+            | { bindingId: string; avatar: string | null }
             | { bindingId: string; trustedChannels: boolean }
             | { bindingId: string; machineId: string; enabled: boolean };
         }
@@ -194,7 +195,14 @@ export function parseSettings(args: unknown[]): SettingsRequest {
         if ("displayName" in v.patch) {
           if (fields(v.patch, ["displayName"]) && text(v.patch.displayName, 128)) return v;
         } else if (text(v.patch.bindingId, 128) && v.patch.bindingId.trim()) {
-          if ("trustedChannels" in v.patch) {
+          if ("avatar" in v.patch) {
+            if (
+              fields(v.patch, ["bindingId", "avatar"]) &&
+              v.patch.avatar !== undefined &&
+              mindBindingUpdateParamsSchema.safeParse(v.patch).success
+            )
+              return v;
+          } else if ("trustedChannels" in v.patch) {
             if (
               fields(v.patch, ["bindingId", "trustedChannels"]) &&
               typeof v.patch.trustedChannels === "boolean"

@@ -77,6 +77,7 @@ export class DesktopWorkspace {
   private readonly io: Operations;
   private readonly publish: (view: View) => void;
   private assistant: AssistantDesktop | undefined;
+  private pendingName?: { bindingId: string; displayName: string } | undefined;
   private localEnrolled = false;
   private revision = 0;
   private sessionNavigationOrigin: string | undefined;
@@ -353,6 +354,9 @@ export class DesktopWorkspace {
     );
     const { machines, assistantName } = this.dual.snapshot();
     const assistant = this.assistant?.view();
+    if (this.pendingName && assistant?.binding?.bindingId === this.pendingName.bindingId) {
+      assistant.binding = { ...assistant.binding, displayName: this.pendingName.displayName };
+    }
     const machineId = this.machine ?? view.machineId;
     const connectingRemote = Boolean(
       this.connectingTarget &&
@@ -1120,9 +1124,30 @@ export class DesktopWorkspace {
     ) {
       const hub = this.dual.services();
       if (!hub) throw new StatusDenied();
-      const result = await assistantSettings(hub, input, this.profile.credentials?.hubUrl);
-      if (!valid() || hub !== this.dual.services()) throw new StatusDenied();
-      return result;
+      const bindingId = this.assistant?.view().binding?.bindingId;
+      const rename =
+        bindingId && input.kind === "updateAssistant" && "displayName" in input.patch
+          ? { bindingId, displayName: input.patch.displayName.trim() || "助理" }
+          : undefined;
+      if (rename) {
+        if (this.pendingName) throw new StatusDenied();
+        this.pendingName = rename;
+        this.publish(this.view());
+      }
+      try {
+        const result = await assistantSettings(hub, input, this.profile.credentials?.hubUrl);
+        if (!valid() || hub !== this.dual.services()) throw new StatusDenied();
+        if (input.kind === "updateAssistant" && "assistant" in result) {
+          if (rename && result.assistant.bindingId !== rename.bindingId) throw new StatusDenied();
+          this.assistant?.bindingUpdated(hub, result.assistant);
+        }
+        return result;
+      } finally {
+        if (rename) {
+          this.pendingName = undefined;
+          if (!this.closed) this.publish(this.view());
+        }
+      }
     }
     if (input.kind === "harnessAuth") {
       const active = this.active;

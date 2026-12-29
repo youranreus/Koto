@@ -874,6 +874,7 @@ export interface ConnectedDesktop {
   targetKey?: string | undefined;
   activeSurface?: "coding" | "assistant" | "kanban" | undefined;
   assistantName?: string | undefined;
+  assistantAvatar?: string | undefined;
   assistantSidebar?: AssistantSidebarSummary | undefined;
   onSelectAssistant?: (() => void) | undefined;
   onSelectKanban?: (() => void) | undefined;
@@ -4002,6 +4003,7 @@ function ConnectedWindow({
               }
             : undefined,
           assistantName,
+          assistantAvatar: view.assistant?.binding?.avatar,
           assistantSidebar,
           onSelectAssistant: openAssistantView,
           onSelectKanban: supportsBoard ? () => openKanbanGuarded(undefined) : undefined,
@@ -4529,6 +4531,11 @@ function ConnectedWindow({
           generalSettings,
           advancedSettings,
           hiddenSettings: new Set([
+            ...(view.assistant?.binding?.capabilities.some(
+              (feature) => feature === "context" || feature === "dispatch",
+            )
+              ? []
+              : ["assistant-devices", "assistant-channels"]),
             ...(!bridge.settings || !view.targetKey ? ["general-editor"] : []),
             ...(!bridge.system ? ["general-browser"] : []),
             ...(view.remote ? ["general-service", "general-privacy"] : []),

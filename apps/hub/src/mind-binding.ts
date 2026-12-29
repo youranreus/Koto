@@ -26,7 +26,7 @@ import {
   mindQuestionResponseSchema,
   parseKotoUri,
 } from "@koto/protocol";
-import { createKotoError, KotoTransportError } from "@koto/transport";
+import { createKotoError, KotoTransportError, validAvatarDimensions } from "@koto/transport";
 import { WebSocket, WebSocketServer } from "ws";
 import type { HubMcpServerOptions } from "./context/mcp-server.ts";
 import { MindTools, toolDenied } from "./context/mind-tools.ts";
@@ -35,9 +35,10 @@ import type { HubStore } from "./store.ts";
 
 type Publish = (event: HubEventType, payload: JsonObject) => void;
 type Metadata = {
-  [K in Exclude<keyof MindBindingStatus, "status" | "trustedChannels" | "grants">]-?: NonNullable<
-    MindBindingStatus[K]
-  >;
+  [K in Exclude<
+    keyof MindBindingStatus,
+    "status" | "trustedChannels" | "grants" | "avatar"
+  >]-?: NonNullable<MindBindingStatus[K]>;
 } & { createdAt: string };
 function reject(message: string): never {
   throw new KotoTransportError(createKotoError("invalid_request", message, false));
@@ -67,6 +68,10 @@ export class MindRelay {
         singleton INTEGER PRIMARY KEY CHECK(singleton=1),
         token_hash TEXT NOT NULL,
         metadata TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS mind_avatar (
+        singleton INTEGER PRIMARY KEY REFERENCES mind_binding(singleton) ON DELETE CASCADE,
+        avatar TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS mind_board(session_id TEXT PRIMARY KEY, board TEXT);
       CREATE TABLE IF NOT EXISTS mind_history(session_id TEXT PRIMARY KEY,metadata TEXT);
@@ -104,6 +109,16 @@ export class MindRelay {
     );
   }
   update(input: MindBindingUpdateParams) {
+    if (input.avatar !== undefined) {
+      if (!input.bindingId || this.getStatus().bindingId !== input.bindingId)
+        reject("请刷新连接状态后重试");
+      if (input.avatar === null) this.db.exec("DELETE FROM mind_avatar");
+      else {
+        if (!validAvatarDimensions(input.avatar)) reject("请重新选择头像");
+        this.db.prepare("INSERT OR REPLACE INTO mind_avatar VALUES(1,?)").run(input.avatar);
+      }
+      return this.clientStatus();
+    }
     if (input.machineId && input.enabled !== undefined) {
       if (
         !input.bindingId ||
@@ -159,9 +174,13 @@ export class MindRelay {
 
   clientStatus(): MindBindingStatus {
     const status = this.getStatus();
-    return status.bindingId
-      ? { ...status, grants: this.tools?.grants((id) => this.enabled(id)) ?? [] }
-      : status;
+    if (!status.bindingId) return status;
+    const avatar = this.db.prepare("SELECT avatar FROM mind_avatar").get()?.avatar;
+    return {
+      ...status,
+      ...(typeof avatar === "string" ? { avatar } : {}),
+      grants: this.tools?.grants((id) => this.enabled(id)) ?? [],
+    };
   }
 
   getStatus(): MindBindingStatus {
@@ -264,9 +283,12 @@ export class MindRelay {
       capabilities: frame.capabilities,
     };
     if (frame.type === "pair" && this.getStatus().bindingId) this.tools?.cancel();
-    this.db
-      .prepare("INSERT OR REPLACE INTO mind_binding VALUES(1,?,?)")
-      .run(digest(token), JSON.stringify(status));
+    // Replacing the binding cascades to the avatar. Resume preserves the original row.
+    if (frame.type === "pair")
+      this.db
+        .prepare("INSERT OR REPLACE INTO mind_binding VALUES(1,?,?)")
+        .run(digest(token), JSON.stringify(status));
+    else this.db.prepare("UPDATE mind_binding SET metadata=?").run(JSON.stringify(status));
     this.recordSession();
     if (frame.type === "pair") this.code = undefined;
     this.active?.close(4401);

@@ -5,20 +5,20 @@ import {
   DropdownMenu,
   Icon,
   type IconName,
-  Input,
   Popover,
   Select,
   TextArea,
 } from "@koto/design";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { DesktopBridge, HubStatus, View } from "../access.ts";
 import type { AssistantAction } from "../assistant-actions.ts";
+import { useAssistantName } from "../assistant-name.tsx";
 import { AssistantSettingsForm } from "../assistant-settings.tsx";
 import { machineIcon } from "../design/machine-icon.ts";
 import { resolveRuntimeModeForHarness } from "../harness-permissions.ts";
 import { runtimeNames } from "../session-actions.ts";
 import { type Draft, WorkspaceOptionsEditor } from "../session-options.tsx";
-import { type AssistantPreferences, settingsGesture } from "../settings-access.ts";
+import type { AssistantPreferences } from "../settings-access.ts";
 import { TaskBoard } from "../task-board.tsx";
 import { AssistantAvatar, AVATAR_COLOR_OPTIONS, useAssistantAvatar } from "./assistant-avatar.tsx";
 import { type CollaborationSource, resolveCollaborationSource } from "./assistant-controller.ts";
@@ -732,24 +732,8 @@ export function AssistantInspectorDrawer({
   const [avatarColor, setAvatarColor] = useAssistantAvatar();
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
 
-  const [editingName, setEditingName] = useState(false);
-  const [nameDraft, setNameDraft] = useState(view.assistantName ?? "");
-  const [savingName, setSavingName] = useState(false);
-  const nameInputRef = useRef<HTMLInputElement>(null);
-
-  useLayoutEffect(() => {
-    if (editingName) {
-      nameInputRef.current?.focus({ preventScroll: true });
-      nameInputRef.current?.select();
-    }
-  }, [editingName]);
-
   const [globalPanicConfirm, setGlobalPanicConfirm] = useState(false);
   const [machinePanicConfirmId, setMachinePanicConfirmId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!editingName) setNameDraft(view.assistantName ?? "");
-  }, [view.assistantName, editingName]);
 
   const targetKey = view.targetKey ?? "";
   const pending = assistant.dispatch.proposals.filter((p) => p.status === "pending");
@@ -759,37 +743,7 @@ export function AssistantInspectorDrawer({
   ).length;
   const panicBusy = assistant.dispatch.pending.includes("panic");
 
-  const renameRequest = useMemo(
-    () => ({
-      kind: "updateAssistant" as const,
-      targetKey,
-      patch: { displayName: nameDraft.trim() },
-    }),
-    [targetKey, nameDraft],
-  );
-  const renameGesture = targetKey ? settingsGesture(renameRequest) : undefined;
-
-  async function commitName() {
-    if (savingName) return;
-    const trimmed = nameDraft.trim();
-    const currentRaw = (view.assistantName ?? "").trim();
-    if (trimmed === currentRaw || !bridge.settings || !targetKey) {
-      setEditingName(false);
-      return;
-    }
-    setSavingName(true);
-    try {
-      const result = await bridge.settings(renameRequest);
-      if (!result || !("assistant" in result)) throw Error("invalid_result");
-      setEditingName(false);
-      onToast({ message: "已更新助理名称" });
-    } catch {
-      onToast({ message: "名称未保存，请检查 Hub 连接后重试。", tone: "danger" });
-    } finally {
-      setSavingName(false);
-    }
-  }
-
+  const profile = useAssistantName(bridge, targetKey, assistantName, onToast);
   const globalPanicAction: PanicAction = {
     kind: "panic",
     target: { scope: "global" },
@@ -830,84 +784,61 @@ export function AssistantInspectorDrawer({
 
       <div className="m7InspectorScroll koto-scroll-area">
         <div className="m7InspectorHero">
-          <Popover.Root open={avatarMenuOpen} onOpenChange={setAvatarMenuOpen}>
-            <Popover.Trigger asChild>
-              <button
-                type="button"
-                className="m7AvatarTrigger"
-                aria-label="更改助理头像颜色"
-                title="更改头像颜色"
-                data-assistant-avatar-trigger="true"
+          {assistant.binding?.avatar ? (
+            <AssistantAvatar size={64} avatar={assistant.binding.avatar} />
+          ) : (
+            <Popover.Root open={avatarMenuOpen} onOpenChange={setAvatarMenuOpen}>
+              <Popover.Trigger asChild>
+                <button
+                  type="button"
+                  className="m7AvatarTrigger"
+                  aria-label="更改助理头像颜色"
+                  title="更改头像颜色"
+                  data-assistant-avatar-trigger="true"
+                >
+                  <AssistantAvatar size={64} />
+                  <span className="m7AvatarTriggerOverlay" aria-hidden="true">
+                    <Icon name="pencil" size="sm" />
+                  </span>
+                </button>
+              </Popover.Trigger>
+              <Popover.Content
+                side="bottom"
+                align="center"
+                sideOffset={8}
+                className="m7AvatarPopover"
+                aria-label="选择头像颜色"
               >
-                <AssistantAvatar size={64} />
-                <span className="m7AvatarTriggerOverlay" aria-hidden="true">
-                  <Icon name="pencil" size="sm" />
-                </span>
-              </button>
-            </Popover.Trigger>
-            <Popover.Content
-              side="bottom"
-              align="center"
-              sideOffset={8}
-              className="m7AvatarPopover"
-              aria-label="选择头像颜色"
-            >
-              <fieldset className="m7AvatarColorRow" aria-label="头像颜色">
-                {AVATAR_COLOR_OPTIONS.map((item) => (
-                  <button
-                    type="button"
-                    key={item.id}
-                    className="m7AvatarColorSwatch"
-                    aria-label={item.label}
-                    title={item.label}
-                    aria-pressed={avatarColor === item.id}
-                    onClick={() => setAvatarColor(item.id)}
-                  >
-                    <span style={{ backgroundColor: item.fill }} />
-                  </button>
-                ))}
-              </fieldset>
-            </Popover.Content>
-          </Popover.Root>
+                <fieldset className="m7AvatarColorRow" aria-label="头像颜色">
+                  {AVATAR_COLOR_OPTIONS.map((item) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      className="m7AvatarColorSwatch"
+                      aria-label={item.label}
+                      title={item.label}
+                      aria-pressed={avatarColor === item.id}
+                      onClick={() => setAvatarColor(item.id)}
+                    >
+                      <span style={{ backgroundColor: item.fill }} />
+                    </button>
+                  ))}
+                </fieldset>
+              </Popover.Content>
+            </Popover.Root>
+          )}
 
-          {editingName ? (
-            <input
-              ref={nameInputRef}
-              type="text"
-              className="m7DrawerNameInput"
-              aria-label="编辑助理显示名"
-              placeholder="助理"
-              readOnly={savingName}
-              data-settings-action={renameGesture}
-              value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void commitName();
-                } else if (e.key === "Escape" && !e.nativeEvent.isComposing) {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  setNameDraft(view.assistantName ?? "");
-                  setEditingName(false);
-                }
-              }}
-              onBlur={() => {
-                void commitName();
-              }}
-            />
+          {profile.editing ? (
+            profile.input("m7DrawerNameInput", "编辑助理显示名")
           ) : (
             <button
               type="button"
               className="m7DrawerNameBtn"
-              disabled={!assistant.connected || !bridge.settings}
+              disabled={profile.saving || !assistant.connected || !bridge.settings}
               title={assistant.connected ? "点击修改名称" : "连接 Hub 后可修改名称"}
-              onClick={() => {
-                setNameDraft(view.assistantName ?? "");
-                setEditingName(true);
-              }}
+              onClick={profile.edit}
             >
-              <span>{assistantName}</span>
+              <span>{profile.name}</span>
             </button>
           )}
 

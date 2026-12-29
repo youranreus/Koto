@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { runHubBackup, runHubRestore } from "../apps/hub/src/backup-restore.ts";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
-import { connectHub, enrollHub, MindClient } from "../packages/client-core/src/index.ts";
+import {
+  connectHub,
+  enrollHub,
+  MindClient,
+  watchMindBinding,
+} from "../packages/client-core/src/index.ts";
 import {
   attachmentUploadResponseSchema,
   mindBindingPairResultSchema,
@@ -83,6 +88,48 @@ async function setup() {
   }
   return { open, connect, hub, restart };
 }
+
+// 1×1 red JPEG
+const avatar =
+  "data:image/jpeg;base64,/9j/2wBDAAYGBgYHBgcICAcKCwoLCg8ODAwODxYQERAREBYiFRkVFRkVIh4kHhweJB42KiYmKjY+NDI0PkxERExfWl98fKf/2wBDAQYGBgYHBgcICAcKCwoLCg8ODAwODxYQERAREBYiFRkVFRkVIh4kHhweJB42KiYmKjY+NDI0PkxERExfWl98fKf/wgARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAVAQEBAAAAAAAAAAAAAAAAAAAGCP/aAAwDAQACEAMQAAAAnQDVT//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAT8Af//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQIBAT8Af//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQMBAT8Af//Z";
+
+it("shares an avatar across clients and resumes, isolating replacement bindings", async () => {
+  const { open, connect } = await setup();
+  const c = await open();
+  async function pair() {
+    const { code } = mindBindingPairResultSchema.parse(await c.request("mind.binding.pair", {}));
+    return connect({ type: "pair", adapter: "echo", capabilities: [], code });
+  }
+  const pa = await pair();
+  const { bindingId, token } = pa.reply;
+  const update = () => c.request("mind.binding.update", { bindingId, avatar });
+  expect(await update()).toMatchObject({ avatar });
+  const changed = vi.fn();
+  cleanup.push(watchMindBinding(await open(), changed));
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledWith(expect.objectContaining({ avatar })));
+  pa.ws.close();
+  await pa.closed;
+  await connect({ type: "resume", token, capabilities: [] });
+  expect(await c.request("mind.binding.update", { displayName: "小夏" })).toMatchObject({ avatar });
+  for (const invalid of [
+    avatar.replace("jpeg", "png"),
+    `${avatar}=`,
+    `${avatar}${"A".repeat(90000)}`,
+    "data:image/jpeg;base64,/9j/2v/Z",
+  ]) {
+    await expect(
+      c.request("mind.binding.update", { bindingId, avatar: invalid }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+  }
+  expect(await c.request("mind.binding.get", {})).toMatchObject({ avatar });
+  expect(await c.request("mind.binding.update", { bindingId, avatar: null })).not.toHaveProperty(
+    "avatar",
+  );
+  await update();
+  await pair();
+  await expect(update()).rejects.toMatchObject({ code: "invalid_request" });
+  expect(await c.request("mind.binding.get", {})).not.toHaveProperty("avatar");
+});
 
 it("pairs one basic assistant with a single-use code and rejects device credentials", async () => {
   const { open, connect, hub } = await setup();
@@ -357,6 +404,7 @@ it.each(["restart", "restore"])(
       c = await open();
     const { code } = mindBindingPairResultSchema.parse(await c.request("mind.binding.pair", {}));
     const pa = await connect({ type: "pair", adapter: "demo", capabilities: ["questions"], code });
+    await c.request("mind.binding.update", { bindingId: pa.reply.bindingId, avatar });
     const { attachment } = attachmentUploadResponseSchema.parse(
       await c.uploadAttachment({
         filename: "file.txt",
@@ -391,12 +439,14 @@ it.each(["restart", "restore"])(
     pa.ws.close();
     await pa.closed;
     const after = await restart(mode);
+    expect(await after.request("mind.binding.get", {})).toMatchObject({ avatar });
     expect(await after.request("mind.session.get", { sessionId })).toMatchObject({
       messages: [{ text: expect.stringContaining(attachment.attachmentId) }],
       activeMessages: [{ questionRequest: { requestId: "q" } }],
     });
     expect(await after.readMindAttachment?.(attachment.attachmentId, true)).toBeTruthy();
     await after.request("mind.binding.disconnect", { bindingId: pa.reply.bindingId });
+    expect(await after.request("mind.binding.get", {})).not.toHaveProperty("avatar");
     expect(await after.request("mind.session.list", {})).toMatchObject({
       sessions: [{ sessionId, status: "idle" }],
     });

@@ -75,6 +75,7 @@ export class AssistantDesktop {
   private readonly unsubscribe: (() => void)[];
   private readonly changed: () => void;
   private services: HubServices | undefined;
+  private stopBinding?: (() => void) | undefined;
   private offServices: (() => void) | undefined;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private retryDelay = 1000;
@@ -179,31 +180,44 @@ export class AssistantDesktop {
     this.connectionError = undefined;
     this.services = services;
     this.binding = undefined;
-    let stop: () => void;
     const off = services.onClose(() => {
-      stop();
-      if (this.services === services) this.clearRetry();
-    });
-    stop = watchMindBinding(services, (binding) => {
       if (this.services !== services) return;
-      const switched = binding?.bindingId !== this.binding?.bindingId;
-      this.binding = binding;
-      if (switched || !binding?.capabilities.includes("kanban")) this.tasks.disconnect();
-      if (
-        binding &&
-        this.mind.snapshot().connected &&
-        binding.sessionId !== this.mind.snapshot().primaryId &&
-        (binding.bindingId || switched)
-      )
-        this.mind.disconnect();
-      this.syncRetry();
-      this.changed();
+      this.stopBinding?.();
+      this.clearRetry();
     });
+    this.watchBinding(services);
     this.offServices = () => {
       off();
-      stop();
+      this.stopBinding?.();
+      this.stopBinding = undefined;
     };
     this.connectPending(services);
+  }
+  private watchBinding(services: HubServices) {
+    this.stopBinding = watchMindBinding(services, (binding) => {
+      if (this.services === services) this.applyBinding(binding);
+    });
+  }
+  bindingUpdated(services: HubServices, binding: MindBindingStatus) {
+    if (this.services !== services || !services.connected) return;
+    // Discard reads started before the write and reset the poller's change detection.
+    this.stopBinding?.();
+    this.applyBinding(binding);
+    this.watchBinding(services);
+  }
+  private applyBinding(binding: MindBindingStatus | undefined) {
+    const switched = binding?.bindingId !== this.binding?.bindingId;
+    this.binding = binding;
+    if (switched || !binding?.capabilities.includes("kanban")) this.tasks.disconnect();
+    if (
+      binding &&
+      this.mind.snapshot().connected &&
+      binding.sessionId !== this.mind.snapshot().primaryId &&
+      (binding.bindingId || switched)
+    )
+      this.mind.disconnect();
+    this.syncRetry();
+    this.changed();
   }
   close() {
     this.clearRetry();

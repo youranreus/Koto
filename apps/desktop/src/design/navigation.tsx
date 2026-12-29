@@ -110,6 +110,7 @@ export function Navigation({
     requestPending: boolean;
     canAdd: boolean;
     onSelectAssistant?: (() => void) | undefined;
+    assistantAvatar?: string | undefined;
     assistantSidebar?:
       | {
           readonly paired: boolean;
@@ -623,7 +624,7 @@ export function Navigation({
         }}
       >
         <span className="avatar">
-          <AssistantAvatar size={56} />
+          <AssistantAvatar size={56} avatar={connected?.assistantAvatar} />
           {(() => {
             const mindOnline = connected ? Boolean(connected.assistantSidebar?.online) : !offline;
             return (

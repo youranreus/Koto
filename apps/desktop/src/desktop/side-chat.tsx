@@ -639,7 +639,7 @@ function SideBody({
               />
             )}
             {!entries.length && <ChildCards />}
-            {entries.map((turn, index) => (
+            {entries.map((turn) => (
               <CodingTurnView
                 key={turn.id}
                 sessionId={sessionId ?? targetKey}
@@ -659,7 +659,6 @@ function SideBody({
                       formatInlineQuoteToken(source, row.id, row.body ?? row.text, catalog.labels),
                     );
                 }}
-                isLatestTurn={index === entries.length - 1}
               />
             ))}
           </div>

@@ -11,6 +11,16 @@ const run = promisify(execFile);
 const pixelBudget = 32_000_000;
 let running = 0;
 
+export function validAvatarDimensions(dataUrl: string): boolean {
+  try {
+    const bytes = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");
+    const { type, width, height } = imageSize(bytes);
+    return type === "jpg" && width > 0 && height > 0 && width * height <= pixelBudget;
+  } catch {
+    return false;
+  }
+}
+
 // Read only the bounded image header, never decode on the websocket event loop.
 export function withImageInfo(
   metadata: AttachmentMetadata,

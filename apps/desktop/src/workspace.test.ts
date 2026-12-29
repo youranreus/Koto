@@ -2154,3 +2154,52 @@ test("DesktopWorkspace routes Grok Build harnessAuth on both local and remote Ma
   expect(remoteM.calls.map((c) => c.method)).toContain("harness.auth.poll");
   expect(remoteM.calls.map((c) => c.method)).toContain("harness.auth.cancel");
 });
+
+test("a saved assistant profile replaces the workspace binding before the next poll", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services();
+  const status = { status: "online", bindingId: "one", displayName: "小雨", capabilities: [] };
+  const write = Promise.withResolvers<void>();
+  const request = vi.fn(async (method: string) => {
+    if (method === "mind.binding.get") return { ...status };
+    if (method === "mind.binding.update") {
+      await write.promise;
+      status.displayName = "小满";
+      return { ...status };
+    }
+    throw Error("unexpected_request");
+  });
+  io.open.mockResolvedValueOnce({
+    ...hub(),
+    services: {
+      hubId: "h",
+      deviceId: "client",
+      epochId: "e",
+      connected: true,
+      onClose: () => () => {},
+      onEvent: () => () => {},
+      subscribeMind: async () => () => {},
+      request,
+      uploadAttachment: vi.fn(),
+    },
+  });
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
+  await vi.waitFor(() => expect(app.currentView().assistant?.binding?.displayName).toBe("小雨"));
+  const renaming = app.settings({
+    kind: "updateAssistant",
+    targetKey: app.currentView().targetKey ?? "",
+    patch: { displayName: "小满" },
+  });
+  expect(app.currentView().assistantName).toBe("小满");
+  expect(app.currentView().assistant?.binding?.displayName).toBe("小满");
+  write.resolve();
+  await renaming;
+  expect(app.currentView().assistant?.binding?.displayName).toBe("小满");
+});

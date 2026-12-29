@@ -14,7 +14,6 @@ function read(items: CodingTurn["items"], userText = "开始") {
       agentFontSize: 14,
       foldOverrides: {},
       onToggleFold: () => {},
-      isLatestTurn: true,
     }),
   );
   return root;

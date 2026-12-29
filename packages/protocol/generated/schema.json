@@ -6687,6 +6687,12 @@
           "minLength": 1,
           "type": "string"
         },
+        "avatar": {
+          "format": "starts_with",
+          "maxLength": 87407,
+          "pattern": "^data:image\\/jpeg;base64,.*",
+          "type": "string"
+        },
         "bindingId": {
           "maxLength": 128,
           "minLength": 1,
@@ -6751,6 +6757,19 @@
       "$id": "#/$defs/MindBindingUpdateParams",
       "additionalProperties": false,
       "properties": {
+        "avatar": {
+          "anyOf": [
+            {
+              "format": "starts_with",
+              "maxLength": 87407,
+              "pattern": "^data:image\\/jpeg;base64,.*",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "bindingId": {
           "maxLength": 128,
           "minLength": 1,

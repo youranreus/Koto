@@ -1,0 +1,76 @@
+.dailyAssistantForm .assistantDevice,
+.dailyAssistantForm .assistantPhoto {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  padding: 0;
+  gap: 12px;
+  min-width: 0;
+  cursor: pointer;
+}
+.dailyAssistantForm .assistantDevice {
+  flex: 1;
+  justify-content: flex-start;
+}
+.dailyAssistantForm .assistantPhoto,
+.dailyAssistantForm .assistantDevice > svg,
+.dailyAssistantForm .dailySettingsRow > button:not(.assistantDevice) {
+  flex-shrink: 0;
+}
+.dailyAssistantForm .assistantPhoto {
+  width: 48px;
+  height: 48px;
+}
+.dailyAssistantForm .dailySettingsRowText .assistantTitle {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dailyAssistantForm .assistantError {
+  color: var(--koto-status-danger-text);
+}
+.dailyAssistantForm .assistantPhoto:disabled {
+  cursor: default;
+}
+
+.dailyAssistantForm .assistantDevice {
+  background: transparent;
+}
+
+.dailyAssistantForm .dailySettingsRowText .assistantInlineName {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--koto-line-height-base);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  appearance: none;
+  background: transparent;
+  box-shadow: none;
+  font: inherit;
+  color: inherit;
+}
+
+.dailyAssistantForm .assistantPermissionControls {
+  display: flex;
+  align-items: center;
+  gap: var(--koto-spacing-sm);
+  flex: none;
+}
+
+.dailyAssistantForm .assistantPermissionControls button:disabled {
+  pointer-events: none;
+}
+
+.dailyAssistantForm .formGroup > .assistantProjectRow {
+  padding-inline-start: var(--koto-spacing-xl);
+}
+
+.dailyAssistantForm .formGroup > .assistantMachineRow,
+.dailyAssistantForm .formGroup > .assistantProjectRow {
+  gap: var(--koto-spacing-sm);
+}

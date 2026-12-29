@@ -52,7 +52,7 @@ for (const mobile of [false, true]) {
  {id:"cmd",kind:"command",label:"pnpm test",command:"pnpm test",startMs:3,status:"done"},
  {id:"text",kind:"markdown",text,startMs:4,streaming:running}]}}
  sessionId="sample" agentFontSize={15} foldOverrides={folds} onToggleFold={(key,next)=>set({...folds,[key]:next})}
- callbacks={{sessionKind:"coding",onCopyRecord:r=>emit("copy",r.text),onOpenFile:f=>emit("file",f.href)}} isLatestTurn/>;
+ callbacks={{sessionKind:"coding",onCopyRecord:r=>emit("copy",r.text),onOpenFile:f=>emit("file",f.href)}}/>;
  }
  window.preview=text=>root.render(<RichMarkdown preview text={text} callbacks={{onCopyRecord:r=>emit("copy",r.text)}}/>);
  window.update=props=>root.render(<Mac {...props}/>);

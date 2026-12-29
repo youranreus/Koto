@@ -744,7 +744,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     </>
   ) : (
     <>
-      <AssistantAvatar size={24} />
+      <AssistantAvatar size={24} avatar={connected?.assistantAvatar} />
       <strong>{name}</strong>
     </>
   );
@@ -2271,7 +2271,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                               onRetry={historyAutoLoad.onManualRetry}
                             />
                           )}
-                          {w.codingTurns.map((turn, idx) => (
+                          {w.codingTurns.map((turn) => (
                             <CodingTurnView
                               key={turn.id}
                               sessionId={active}
@@ -2301,7 +2301,6 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                               onRetryFailed={connected?.onRetryFailed}
                               onEditFailed={connected?.onEditFailed}
                               onQuoteMessage={connected?.quoteMessage}
-                              isLatestTurn={idx === w.codingTurns.length - 1}
                               animateEnter={enteringTurn === turn.id}
                             />
                           ))}

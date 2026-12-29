@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { parseSettings, settingsGesture } from "./settings-access.ts";
 import { assistantSettings } from "./settings-main.ts";
 
-test("assistant settings only allow display name changes and never accept runtime configuration", () => {
+test("assistant settings allow display name changes and reject runtime configuration", () => {
   const input = { kind: "updateAssistant", targetKey: "mac", patch: { displayName: "小雨" } };
   expect(parseSettings([input])).toEqual(input);
   for (const patch of [
@@ -179,4 +179,41 @@ test("assistant permission changes require a gesture for this binding, target an
     expect(settingsGesture(parseSettings([{ ...request, patch }]))).not.toEqual(key);
   }
   expect(() => parseSettings([{ ...request, patch: { trustedChannels: true } }])).toThrow();
+});
+
+test("assistant avatar gestures bind the image and binding and forward resets to Hub", async () => {
+  const avatar =
+    "data:image/jpeg;base64,/9j/2wBDAAYGBgYHBgcICAcKCwoLCg8ODAwODxYQERAREBYiFRkVFRkVIh4kHhweJB42KiYmKjY+NDI0PkxERExfWl98fKf/2wBDAQYGBgYHBgcICAcKCwoLCg8ODAwODxYQERAREBYiFRkVFRkVIh4kHhweJB42KiYmKjY+NDI0PkxERExfWl98fKf/wgARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAVAQEBAAAAAAAAAAAAAAAAAAAGCP/aAAwDAQACEAMQAAAAnQDVT//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAT8Af//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQIBAT8Af//EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQMBAT8Af//Z";
+  const input = {
+    kind: "updateAssistant",
+    targetKey: "mac",
+    patch: { bindingId: "one", avatar },
+  } as const;
+  const reset = { ...input, patch: { bindingId: "one", avatar: null } };
+  const key = settingsGesture(parseSettings([input]));
+  expect(key).toBeDefined();
+  expect(settingsGesture(parseSettings([reset]))).not.toEqual(key);
+  expect(
+    settingsGesture(parseSettings([{ ...input, patch: { bindingId: "two", avatar } }])),
+  ).not.toEqual(key);
+  for (const patch of [
+    { avatar },
+    { bindingId: "one", avatar: "https://example.com/a.jpeg" },
+    { bindingId: "one", avatar: avatar + "A".repeat(90000) },
+    { ...input.patch, trustedChannels: true },
+  ])
+    expect(() => parseSettings([{ ...input, patch }])).toThrow();
+
+  for (const action of [input, reset]) {
+    const request = vi.fn(async () => ({
+      status: "online",
+      displayName: "小雨",
+      bindingId: "one",
+      capabilities: [],
+      ...(action.patch.avatar && { avatar }),
+    }));
+    const result = await assistantSettings({ connected: true, request }, action);
+    expect(request).toHaveBeenCalledWith("mind.binding.update", action.patch, expect.any(String));
+    expect("assistant" in result && result.assistant.avatar).toBe(action.patch.avatar ?? undefined);
+  }
 });

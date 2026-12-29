@@ -3060,6 +3060,13 @@ body {
   display: flex;
   align-items: center;
   gap: var(--koto-ade-footer-timestamp-gap, 8px);
+  transition: opacity var(--koto-motion-fast) ease-out;
+}
+@media (hover: hover) {
+  .codingReplyLane:not(:hover) .turnFooter:not(:has(:focus-visible)) {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 .turnFooterTime {
   font-size: var(--koto-font-size-base);
@@ -3067,13 +3074,6 @@ body {
   color: var(--koto-text-tertiary);
   font-variant-numeric: tabular-nums;
   cursor: default;
-  opacity: 0;
-  transition: opacity var(--koto-motion-fast) ease-out;
-}
-.turnFooter.alwaysVisible .turnFooterTime,
-.codingTurn:hover .turnFooterTime,
-.codingTurn:focus-within .turnFooterTime {
-  opacity: 1;
 }
 
 /* ---------- Rich Markdown, Code Blocks, Wide Tables, Math, Charts, Links ---------- */

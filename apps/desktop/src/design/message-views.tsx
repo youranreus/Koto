@@ -1529,7 +1529,6 @@ export function CodingTurnView({
   onRetryFailed,
   onEditFailed,
   onQuoteMessage,
-  isLatestTurn,
   animateEnter = false,
 }: {
   sessionId: string;
@@ -1543,7 +1542,6 @@ export function CodingTurnView({
   onRetryFailed?: ((id: string) => void) | undefined;
   onEditFailed?: ((id: string) => void) | undefined;
   onQuoteMessage?: ((seq: number) => void) | undefined;
-  isLatestTurn: boolean;
   animateEnter?: boolean | undefined;
 }) {
   const [showAllChanges, setShowAllChanges] = useState(false);
@@ -1809,7 +1807,7 @@ export function CodingTurnView({
         {!turn.isGenerating && finalCopyText.trim().length > 0 && (
           <ContextMenu.Root>
             <ContextMenu.Trigger asChild>
-              <div className={`turnFooter ${isLatestTurn ? "alwaysVisible" : ""}`}>
+              <div className="turnFooter">
                 <TimedCopyIconButton
                   label="复制本轮回复"
                   className="msgCopyBtn turnFooterCopy"

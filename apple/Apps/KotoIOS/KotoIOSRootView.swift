@@ -261,7 +261,9 @@ struct KotoIOSRootView: View {
                 model.isMindSessionSwitcherPresented = true
             } label: {
                 VStack(spacing: -3) {
-                    AssistantRobot()
+                    AssistantAvatar(source: model.store.mindBinding?.avatar, size: 54) {
+                        AssistantRobot()
+                    }
                     Text(model.assistantDisplayName)
                         .font(.headline)
                         .lineLimit(1)
@@ -489,7 +491,9 @@ struct KotoIOSRootView: View {
                         model.selectedTab = tab
                     }
                 } label: {
-                    KotoIcon(tab.icon, size: 24, variant: selected ? .fill : .outline)
+                    AssistantAvatar(source: tab == .mind ? model.store.mindBinding?.avatar : nil, size: 24) {
+                        KotoIcon(tab.icon, size: 24, variant: selected ? .fill : .outline)
+                    }
                         .foregroundStyle(selected ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.iconSecondary)
                         .scaleEffect(magnify && selected ? 1.12 : 1)
                         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: magnify && selected)
@@ -572,7 +576,36 @@ struct KotoTopFeedback: View {
     }
 }
 
-private struct AssistantRobot: View {
+struct AssistantAvatar<Fallback: View>: View {
+    let source: String?
+    let size: CGFloat
+    @ViewBuilder let fallback: () -> Fallback
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .frame(width: size, height: size).clipShape(Circle())
+                    .accessibilityHidden(true)
+            } else {
+                fallback()
+            }
+        }
+        .onChange(of: source, initial: true) { _, value in
+            let prefix = "data:image/jpeg;base64,"
+            guard let value, value.hasPrefix(prefix),
+                  let bytes = Data(base64Encoded: String(value.dropFirst(prefix.count))),
+                  bytes.count <= 64 * 1024 else {
+                image = nil
+                return
+            }
+            image = UIImage(data: bytes)
+        }
+    }
+}
+
+struct AssistantRobot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {

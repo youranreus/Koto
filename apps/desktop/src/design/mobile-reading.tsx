@@ -211,7 +211,6 @@ export function MobileRow({ row }: { row: ReaderRow }) {
       agentFontSize={15}
       callbacks={callbacks}
       onOpenReview={() => post("review", row.id)}
-      isLatestTurn
     />
   );
 }

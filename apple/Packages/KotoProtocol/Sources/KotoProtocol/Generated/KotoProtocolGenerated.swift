@@ -7928,6 +7928,7 @@ public struct KotoMindBindingPairResult: Codable, Sendable, Equatable {
 public struct KotoMindBindingStatus: Codable, Sendable, Equatable {
     public let status: String
     public let displayName: String
+    public let avatar: String?
     public let bindingId: String?
     public let sessionId: String?
     public let adapter: String?
@@ -7939,6 +7940,7 @@ public struct KotoMindBindingStatus: Codable, Sendable, Equatable {
     public init(
         status: String,
         displayName: String,
+        avatar: String? = nil,
         bindingId: String? = nil,
         sessionId: String? = nil,
         adapter: String? = nil,
@@ -7949,6 +7951,7 @@ public struct KotoMindBindingStatus: Codable, Sendable, Equatable {
     ) {
         self.status = status
         self.displayName = displayName
+        self.avatar = avatar
         self.bindingId = bindingId
         self.sessionId = sessionId
         self.adapter = adapter
@@ -7961,6 +7964,7 @@ public struct KotoMindBindingStatus: Codable, Sendable, Equatable {
 
 public struct KotoMindBindingUpdateParams: Codable, Sendable, Equatable {
     public let displayName: String?
+    public let avatar: KotoJSONValue?
     public let bindingId: String?
     public let trustedChannels: Bool?
     public let machineId: String?
@@ -7968,12 +7972,14 @@ public struct KotoMindBindingUpdateParams: Codable, Sendable, Equatable {
 
     public init(
         displayName: String? = nil,
+        avatar: KotoJSONValue? = nil,
         bindingId: String? = nil,
         trustedChannels: Bool? = nil,
         machineId: String? = nil,
         enabled: Bool? = nil
     ) {
         self.displayName = displayName
+        self.avatar = avatar
         self.bindingId = bindingId
         self.trustedChannels = trustedChannels
         self.machineId = machineId

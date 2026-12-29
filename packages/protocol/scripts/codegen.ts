@@ -149,6 +149,8 @@ function mapSchemaNodeToSwiftType(
     }
     return toSwiftTypeName(refName);
   }
+  // Optional nullable fields need an explicit .null in addition to omission.
+  if (node.anyOf?.some((member) => member.type === "null")) return "KotoJSONValue";
   if (node.type === "string" || typeof node.const === "string") {
     return "String";
   }
