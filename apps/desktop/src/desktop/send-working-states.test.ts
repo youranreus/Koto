@@ -44,6 +44,7 @@ function makeBaseView(overrides: Partial<View> = {}): View {
     pending: false,
     assistantName: "助理",
     assistant: {
+      binding: { bindingId: "b", status: "online", displayName: "助理", capabilities: [] },
       connected: true,
       busy: false,
       checked: false,
