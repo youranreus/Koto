@@ -194,8 +194,9 @@ test("assistant settings show external capabilities and restore focus on Escape"
   await settings.click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: "小满" }).click();
-  await expect(dialog).toContainText("基础对话");
-  await expect(dialog).toContainText("koto-pa doctor");
+  await expect(dialog.getByRole("button", { name: "更换头像" })).toBeVisible();
+  await expect(dialog).toContainText("设备与项目");
+  await expect(dialog).toContainText("允许其他可信渠道使用工具");
   await expect(dialog.getByLabel(/API Key/)).toHaveCount(0);
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");

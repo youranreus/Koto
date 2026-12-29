@@ -6845,6 +6845,7 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
           }
           if (req.kind === "updateAssistant") {
             view.assistantName = req.patch?.displayName ?? view.assistantName;
+            assistant.binding.displayName = view.assistantName;
             emit();
             return {
               assistant: {
@@ -6955,10 +6956,11 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
   await page.locator("#settings-助理").click();
   await expect(settingsDialog.locator("[data-settings-assistant='true']")).toBeVisible();
   await expect(settingsDialog.locator("[data-settings-assistant='true'] h3")).toHaveText("助理");
-  await settingsDialog.getByLabel("助理显示名").fill("阿琴");
-  const saveAssistant = settingsDialog.getByRole("button", { name: "保存设置" });
-  await expect(saveAssistant).toHaveAttribute("data-settings-action", /updateAssistant/);
-  await saveAssistant.click();
+  await settingsDialog.getByRole("button", { name: "编辑名称" }).click();
+  const nameInput = settingsDialog.getByRole("textbox", { name: "显示名" });
+  await nameInput.fill("阿琴");
+  await expect(nameInput).toHaveAttribute("data-settings-action", /updateAssistant/);
+  await nameInput.press("Enter");
   await expect
     .poll(() =>
       settingsCalls.some(
