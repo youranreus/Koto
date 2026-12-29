@@ -1,24 +1,36 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import type { Duplex } from "node:stream";
 import {
+  formatKotoUri,
   type HubEventType,
   type JsonObject,
   jsonObjectSchema,
+  type KanbanBoardGetParams,
+  type KanbanBoardSnapshot,
+  type KanbanTaskOpenMindSessionParams,
+  kanbanBoardSnapshotSchema,
   type MindBindingStatus,
   type MindBindingUpdateParams,
   type MindConnectorFrame,
   type MindHubFrame,
+  type MindMessage,
+  type MindPromptResolveUnknownParams,
+  type MindSession,
   type MindSessionGetParams,
   type MindSessionSendParams,
   mindConnectorFrameSchema,
   mindMessageSchema,
+  parseKotoUri,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
 import { WebSocket, WebSocketServer } from "ws";
 import type { HubMcpServerOptions } from "./context/mcp-server.ts";
 import { MindTools, toolDenied } from "./context/mind-tools.ts";
+import { mindAnswerText } from "./mind-answer.ts";
+import type { HubStore } from "./store.ts";
 
 type Publish = (event: HubEventType, payload: JsonObject) => void;
 type Metadata = {
@@ -40,7 +52,10 @@ export class MindRelay {
   private active: WebSocket | undefined;
   private readonly server = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   private readonly publish: Publish;
-  constructor(db: DatabaseSync, now: () => number, publish: Publish) {
+  private readonly store: HubStore | undefined;
+  stream?: (sessionId: string, payload: JsonObject) => void;
+  constructor(db: DatabaseSync, now: () => number, publish: Publish, store?: HubStore) {
+    this.store = store;
     this.publish = publish;
     this.db = db;
     this.now = now;
@@ -52,6 +67,9 @@ export class MindRelay {
         token_hash TEXT NOT NULL,
         metadata TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS mind_board(session_id TEXT PRIMARY KEY, board TEXT);
+      CREATE TABLE IF NOT EXISTS mind_history(session_id TEXT PRIMARY KEY,metadata TEXT);
+      CREATE TABLE IF NOT EXISTS mind_events(session_id TEXT,turn_id TEXT,event_id TEXT,PRIMARY KEY(session_id,turn_id,event_id));
       CREATE TABLE IF NOT EXISTS mind_visible_messages (
         session_id TEXT NOT NULL,
         turn_id TEXT NOT NULL,
@@ -111,8 +129,9 @@ export class MindRelay {
     this.db
       .prepare("UPDATE mind_binding SET metadata=json_set(metadata,'$.displayName',?)")
       .run(displayName);
+    this.recordSession();
     this.publish("mind.settings.updated", { settings: { displayName } });
-    this.publish("mind.session.updated", { session: this.session() });
+    this.publish("mind.session.updated", jsonObjectSchema.parse({ session: this.session() }));
     return this.clientStatus();
   }
   disconnect(bindingId: string) {
@@ -200,7 +219,9 @@ export class MindRelay {
               .then(send, () => send(toolDenied()));
             return;
           }
-          if (frame.type === "result") this.complete(frame);
+          if (frame.type === "delta" || frame.type === "result" || frame.type === "question")
+            this.receive(frame);
+          if (frame.type === "board") this.updateBoard(frame.board);
           if (frame.type === "disconnect") {
             this.revoke(1000);
           }
@@ -245,6 +266,7 @@ export class MindRelay {
     this.db
       .prepare("INSERT OR REPLACE INTO mind_binding VALUES(1,?,?)")
       .run(digest(token), JSON.stringify(status));
+    this.recordSession();
     if (frame.type === "pair") this.code = undefined;
     this.active?.close(4401);
     this.active = ws;
@@ -256,14 +278,32 @@ export class MindRelay {
         ...(frame.type === "pair" ? { token } : {}),
       } satisfies MindHubFrame),
     );
-    if (frame.type === "pair") this.publish("mind.session.created", { session: this.session() });
+    if (frame.type === "pair")
+      this.publish("mind.session.created", jsonObjectSchema.parse({ session: this.session() }));
+    const turnId = this.getActiveTurnId(status.sessionId);
+    if (turnId)
+      ws.send(
+        JSON.stringify({
+          type: "recover",
+          sessionId: status.sessionId,
+          turnId,
+        } satisfies MindHubFrame),
+      );
     return true;
   }
 
-  private session() {
-    const row = this.db.prepare("SELECT metadata FROM mind_binding").get();
+  private recordSession() {
+    this.db.exec(
+      "INSERT OR REPLACE INTO mind_history SELECT json_extract(metadata,'$.sessionId'),metadata FROM mind_binding",
+    );
+  }
+
+  private session(id = this.getStatus().sessionId): MindSession {
+    if (!id) reject("请先配对");
+    const row = this.db.prepare("SELECT metadata FROM mind_history WHERE session_id=?").get(id);
     if (!row) reject("请先配对");
     const { sessionId, createdAt, displayName } = JSON.parse(String(row.metadata)) as Metadata;
+    const archived = this.getStatus().sessionId !== sessionId;
     const latest = this.latest(sessionId);
     const messageCount = Number(
       this.db
@@ -273,18 +313,24 @@ export class MindRelay {
     return {
       sessionId,
       createdAt,
-      title: displayName,
+      title: archived ? `${displayName} · 历史记录` : displayName,
       messageCount,
-      linkedTaskIds: [],
+      linkedTaskIds: this.store?.listLinkedTaskIds(sessionId) ?? [],
       updatedAt: latest?.createdAt ?? createdAt,
-      status: latest?.role === "user" ? "running" : "idle",
+      ...(!archived && latest?.turnId && latest.status === "unknown_outcome"
+        ? {
+            status: "unknown_turn",
+            unknownTurn: {
+              sessionId,
+              admissionId: latest.turnId,
+              executionGeneration: 1,
+              detectedAt: latest.createdAt,
+            },
+          }
+        : { status: this.getActiveTurnId(sessionId) ? "running" : "idle" }),
     };
   }
 
-  getActiveTurnId(sessionId: string) {
-    const last = this.latest(sessionId);
-    return last?.role === "user" ? last.turnId : undefined;
-  }
   private latest(sessionId: string) {
     const row = this.db
       .prepare(
@@ -295,12 +341,14 @@ export class MindRelay {
   }
 
   list() {
-    return this.getStatus().bindingId ? [this.session()] : [];
+    return this.db
+      .prepare("SELECT session_id FROM mind_history ORDER BY rowid DESC")
+      .all()
+      .map((row) => this.session(String(row.session_id)));
   }
 
   getMindSession({ sessionId, limit = 500 }: MindSessionGetParams) {
-    const session = this.session();
-    if (sessionId !== session.sessionId) reject("当前会话不可用");
+    const session = this.session(sessionId);
     const messages = this.db
       .prepare(
         "SELECT message FROM mind_visible_messages WHERE session_id=? ORDER BY rowid DESC LIMIT ?",
@@ -308,7 +356,19 @@ export class MindRelay {
       .all(sessionId, limit)
       .reverse()
       .map((row) => mindMessageSchema.parse(JSON.parse(String(row.message))));
-    return { session, messages };
+    if (this.getStatus().sessionId !== sessionId) {
+      for (const m of messages) {
+        if (m.status === "streaming") m.status = "interrupted";
+      }
+      return { session, messages };
+    }
+    const activeMessages = messages.filter((m) => m.status === "streaming");
+    return {
+      session,
+      messages: messages.filter((m) => m.status !== "streaming"),
+      activeMessages,
+      ...(session.unknownTurn ? { unknownTurn: session.unknownTurn } : {}),
+    };
   }
 
   createMindSession() {
@@ -338,41 +398,353 @@ export class MindRelay {
   }
 
   sendMindMessage(input: MindSessionSendParams) {
-    const { sessionId, text } = input;
+    const { sessionId, questionResponse } = input;
+    let text = input.text;
     if (this.active?.readyState !== WebSocket.OPEN) reject("离线时无法发送消息");
     if (this.getStatus().sessionId !== sessionId) reject("当前会话不可用");
-    if (
-      input.attachmentIds?.length ||
-      input.references?.length ||
-      input.questionResponse ||
-      input.linkedTaskId
-    )
-      reject("当前仅支持发送文字");
-    if (this.latest(sessionId)?.role === "user") reject("请等待当前回复结束");
+    const references = input.references ?? [];
+    let linkedTaskId = input.linkedTaskId;
+    for (const ref of references) {
+      const source = parseKotoUri(ref.uri);
+      if (source.kind === "kanban") linkedTaskId ??= source.taskId;
+      else if (!this.getStatus().capabilities.includes("context")) reject("当前无法引用设备信息");
+    }
+    if (linkedTaskId) this.getKanbanTask({ taskId: linkedTaskId });
+    if (references.length)
+      text += references
+        .filter((r) => !text.includes(r.uri))
+        .map((r) => `\n@${r.uri}`)
+        .join("");
+    let answered: MindMessage | undefined;
+    if (questionResponse) {
+      const row = this.db
+        .prepare("SELECT message FROM mind_visible_messages WHERE session_id=? AND role=?")
+        .get(sessionId, `question:${questionResponse.requestId}`);
+      if (!row || !this.getStatus().capabilities.includes("questions")) reject("这组问题已失效");
+      answered = mindMessageSchema.parse(JSON.parse(String(row.message)));
+      const q = answered.questionRequest;
+      if (q?.status !== "pending") reject("这组问题已失效");
+      text = mindAnswerText(q, questionResponse);
+      Object.assign(q, questionResponse, {
+        status: "resolved",
+        resolvedAt: new Date(this.now()).toISOString(),
+      });
+      if (!q.requestedSchema?.async) {
+        if (this.getActiveTurnId(sessionId) !== q.turnId) reject("这组问题已失效");
+        this.save(answered);
+        this.active.send(
+          JSON.stringify({
+            type: "answer",
+            sessionId,
+            turnId: q.turnId,
+            questionResponse,
+            text,
+          } satisfies MindHubFrame),
+        );
+        this.publish("mind.session.updated", jsonObjectSchema.parse({ session: this.session() }));
+        return { sessionId, turnId: q.turnId, status: "streaming" };
+      }
+    }
+    if (this.session().status !== "idle") reject("请等待当前回复结束");
     const turnId = randomUUID();
-    const message = this.append(sessionId, turnId, "user", text, "complete");
+    const ids = input.attachmentIds ?? [];
+    if (ids.length > 5) reject("一次最多发送 5 个附件");
+    const lines: string[] = [];
+    let size = 0;
+    const attachments = ids.map((id) => {
+      const file = this.store?.getAttachment(id);
+      if (
+        !file?.storagePath ||
+        file.metadata.status !== "available" ||
+        file.expiresAtMs <= this.now()
+      )
+        reject("附件已失效，请重新上传");
+      const { filename, mimeType, sizeBytes } = file.metadata;
+      size += sizeBytes;
+      if (size > 50 * 1024 * 1024) reject("附件总大小不能超过 50 MB");
+      lines.push(
+        `- [Koto Attachment] id=${id} name=${filename} mime=${mimeType} bytes=${sizeBytes} path=attachment:${id}`,
+      );
+      return {
+        fileName: filename,
+        mimeType,
+        base64: readFileSync(file.storagePath).toString("base64"),
+      };
+    });
+    if (linkedTaskId) this.openMindSessionForTask({ taskId: linkedTaskId });
+    const visible = lines.length ? `${text}\n\n[Koto Attachments]\n${lines.join("\n")}` : text;
+    const message = this.append(sessionId, turnId, "user", visible, "complete");
+    if (answered) this.save(answered);
     this.active.send(
-      JSON.stringify({ type: "prompt", sessionId, turnId, text } satisfies MindHubFrame),
+      JSON.stringify({
+        type: "prompt",
+        sessionId,
+        turnId,
+        text,
+        questionResponse,
+        linkedTaskId,
+        ...(attachments.length ? { attachments } : {}),
+      } satisfies MindHubFrame),
     );
     this.publish("mind.turn.started", { sessionId, turnId, startedAt: message.createdAt });
     return { sessionId, turnId, status: "streaming" };
   }
 
-  private complete({
-    sessionId,
-    turnId,
-    text,
-    status,
-  }: Extract<MindConnectorFrame, { type: "result" }>) {
+  getActiveTurnId(sessionId: string) {
     if (this.getStatus().sessionId !== sessionId) return;
-    const latest = this.latest(sessionId);
-    if (latest?.role !== "user" || latest.turnId !== turnId) return;
-    const message = this.append(sessionId, turnId, "assistant", text, status);
-    this.publish(
-      "mind.turn.completed",
-      jsonObjectSchema.parse({ sessionId, turnId, text, status, message }),
+    const last = this.latest(sessionId);
+    return last?.role === "user" || last?.status === "streaming" ? last.turnId : undefined;
+  }
+
+  interruptMindSession({ sessionId }: { sessionId: string }) {
+    const turnId = this.getActiveTurnId(sessionId);
+    if (
+      !turnId ||
+      this.active?.readyState !== WebSocket.OPEN ||
+      !this.getStatus().capabilities.includes("interrupt")
+    )
+      reject("当前无法中断回复");
+    this.active.send(
+      JSON.stringify({ type: "interrupt", sessionId, turnId } satisfies MindHubFrame),
     );
-    this.publish("mind.session.updated", { session: this.session() });
+    return { sessionId, interrupted: false, status: "streaming" };
+  }
+
+  resolveUnknownPrompt(input: MindPromptResolveUnknownParams) {
+    const current = this.session().unknownTurn;
+    if (
+      !current ||
+      current.sessionId !== input.sessionId ||
+      current.admissionId !== input.admissionId ||
+      input.executionGeneration !== current.executionGeneration
+    )
+      reject("请刷新对话后重试");
+    const latest = this.latest(input.sessionId);
+    if (!latest) reject("请刷新对话后重试");
+    this.save({ ...latest, status: "error" });
+    const result = { ...input, status: "terminal", outcome: "unknown" };
+    this.publish("mind.turn.resolved_unknown", result);
+    this.publish("mind.session.updated", jsonObjectSchema.parse({ session: this.session() }));
+    return result;
+  }
+
+  private save(message: MindMessage) {
+    if (!message.turnId) reject("缺少消息标识");
+    this.db
+      .prepare(
+        "INSERT INTO mind_visible_messages VALUES(?,?,?,?) ON CONFLICT(session_id,turn_id,role) DO UPDATE SET message=excluded.message",
+      )
+      .run(
+        message.sessionId,
+        message.turnId,
+        message.questionRequest ? `question:${message.questionRequest.requestId}` : message.role,
+        JSON.stringify(message),
+      );
+  }
+  private receive(frame: Extract<MindConnectorFrame, { type: "result" | "delta" | "question" }>) {
+    const { sessionId, turnId, eventId } = frame;
+    if (this.getActiveTurnId(sessionId) !== turnId) return;
+    if (frame.type === "delta" && !this.getStatus().capabilities.includes("streaming")) return;
+    if (
+      frame.type === "question" &&
+      (!this.getStatus().capabilities.includes("questions") ||
+        this.db
+          .prepare("SELECT 1 FROM mind_visible_messages WHERE session_id=? AND role=?")
+          .get(sessionId, `question:${frame.requestId}`))
+    )
+      return;
+    const previous = this.db
+      .prepare(
+        "SELECT message FROM mind_visible_messages WHERE session_id=? AND turn_id=? AND role='assistant'",
+      )
+      .get(sessionId, turnId);
+    const partial = previous
+      ? mindMessageSchema.parse(JSON.parse(String(previous.message)))
+      : undefined;
+    const createdAt = new Date(this.now()).toISOString();
+    const message: MindMessage =
+      frame.type === "question"
+        ? {
+            messageId: randomUUID(),
+            sessionId,
+            turnId,
+            role: "assistant",
+            createdAt,
+            text: "",
+            status: "streaming",
+            questionRequest: {
+              requestId: frame.requestId,
+              sessionId,
+              turnId,
+              kind: "elicitation",
+              status: "pending",
+              title: frame.group.questions[0]?.header || "补充提问",
+              requestedSchema: { ...frame.group, async: frame.mode === "async" },
+              options: [],
+              createdAt,
+            },
+          }
+        : {
+            messageId: partial?.messageId ?? randomUUID(),
+            role: "assistant",
+            sessionId,
+            turnId,
+            createdAt: partial?.createdAt ?? new Date(this.now()).toISOString(),
+            text:
+              frame.type === "delta"
+                ? (partial?.text ?? "") + frame.text
+                : frame.status === "unknown" || !frame.text
+                  ? (partial?.text ?? frame.text)
+                  : frame.text,
+            status:
+              frame.type === "delta"
+                ? "streaming"
+                : frame.status === "unknown"
+                  ? "unknown_outcome"
+                  : frame.status,
+          };
+    this.db.exec("BEGIN");
+    try {
+      if (
+        !this.db
+          .prepare("INSERT OR IGNORE INTO mind_events VALUES(?,?,?)")
+          .run(sessionId, turnId, eventId).changes
+      ) {
+        this.db.exec("ROLLBACK");
+        return;
+      }
+      if (frame.type === "result") {
+        this.db
+          .prepare(
+            "UPDATE mind_visible_messages SET message=json_set(message,'$.status','complete') WHERE session_id=? AND turn_id=? AND role LIKE 'question:%'",
+          )
+          .run(sessionId, turnId);
+        if (partial)
+          this.db
+            .prepare(
+              "DELETE FROM mind_visible_messages WHERE session_id=? AND turn_id=? AND role='assistant'",
+            )
+            .run(sessionId, turnId);
+      }
+      this.save(message);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    if (frame.type !== "result") {
+      if (frame.type === "question")
+        this.publish("mind.session.updated", jsonObjectSchema.parse({ session: this.session() }));
+      const timeline = this.db
+        .prepare(
+          "SELECT message FROM mind_visible_messages WHERE session_id=? AND turn_id=? AND role!='user' ORDER BY rowid",
+        )
+        .all(sessionId, turnId)
+        .map((row) => mindMessageSchema.parse(JSON.parse(String(row.message))));
+      this.stream?.(
+        sessionId,
+        jsonObjectSchema.parse({
+          sessionId,
+          turnId,
+          delta: frame.type === "delta" ? frame.text : "",
+          timeline,
+        }),
+      );
+      return;
+    }
+    const session = this.session();
+    if (session.unknownTurn)
+      this.publish(
+        "mind.turn.unknown",
+        jsonObjectSchema.parse({ unknownTurn: session.unknownTurn }),
+      );
+    else
+      this.publish(
+        "mind.turn.completed",
+        jsonObjectSchema.parse({
+          sessionId,
+          turnId,
+          text: message.text,
+          status: message.status,
+          message,
+        }),
+      );
+    this.publish("mind.session.updated", jsonObjectSchema.parse({ session }));
+  }
+
+  private updateBoard(board: KanbanBoardSnapshot) {
+    const { sessionId, capabilities } = this.getStatus();
+    if (!sessionId || !capabilities.includes("kanban")) return;
+    const serialized = JSON.stringify(board);
+    const result = this.db
+      .prepare(
+        "INSERT INTO mind_board VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET board=excluded.board WHERE board<>excluded.board",
+      )
+      .run(sessionId, serialized);
+    if (result.changes) this.publishBoard();
+  }
+
+  private publishBoard() {
+    this.publish("kanban.board.synced", jsonObjectSchema.parse(this.getKanbanBoard({})));
+  }
+
+  getKanbanBoard(params: KanbanBoardGetParams) {
+    const { sessionId, capabilities } = this.getStatus();
+    if (!sessionId || !capabilities.includes("kanban")) reject("当前无法查看任务");
+    const row = this.db.prepare("SELECT board FROM mind_board WHERE session_id=?").get(sessionId);
+    if (!row) reject("正在同步任务，请稍后刷新");
+    const board = kanbanBoardSnapshotSchema.parse(JSON.parse(String(row.board)));
+    const links = new Set(this.store?.listLinkedTaskIds(sessionId) ?? []);
+    board.tasks = board.tasks
+      .filter(
+        (task) =>
+          (!params.status || task.status === params.status) &&
+          (params.includeDone !== false || task.status !== "done"),
+      )
+      .map((task) => ({
+        ...task,
+        uri: formatKotoUri({ kind: "kanban", taskId: task.taskId }),
+        linkedMindSessionIds: links.has(task.taskId) ? [sessionId] : [],
+      }));
+    board.epochId = this.store?.getEpochId() ?? board.epochId;
+    board.hubSeq = this.store?.getLatestSeq() ?? board.hubSeq;
+    return { board };
+  }
+
+  getKanbanTask({ taskId }: { taskId: string }) {
+    const task = this.getKanbanBoard({}).board.tasks.find((t) => t.taskId === taskId);
+    if (!task) reject("找不到任务");
+    return { task };
+  }
+
+  openMindSessionForTask({
+    taskId,
+    mindSessionId,
+    initialPrompt,
+  }: KanbanTaskOpenMindSessionParams) {
+    const { sessionId } = this.session();
+    if (mindSessionId && mindSessionId !== sessionId) reject("只能进入当前对话");
+    const { task } = this.getKanbanTask({ taskId });
+    if (!this.store) reject("暂时无法关联任务");
+    const link = this.store.upsertMindTaskLink({
+      taskId,
+      mindSessionId: sessionId,
+      taskTitle: task.title,
+      nowMs: this.now(),
+    });
+    if (!task.linkedMindSessionIds.includes(sessionId)) {
+      this.publishBoard();
+      this.publish("mind.session.updated", jsonObjectSchema.parse({ session: this.session() }));
+    }
+    if (initialPrompt)
+      this.sendMindMessage({ sessionId, text: initialPrompt, linkedTaskId: taskId });
+    return {
+      task: { ...task, linkedMindSessionIds: [sessionId] },
+      session: this.session(),
+      link,
+      created: false,
+      injectedReference: `@${task.uri}`,
+    };
   }
 
   close() {

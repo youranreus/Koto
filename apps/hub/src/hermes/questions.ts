@@ -1,11 +1,4 @@
-import {
-  formatQuestionAnswers,
-  type MindMessage,
-  type MindSessionSendParams,
-  mindQuestionGroupSchema,
-  type RuntimeRequest,
-} from "@koto/protocol";
-import { createKotoError, KotoTransportError } from "@koto/transport";
+import { type MindMessage, mindQuestionGroupSchema } from "@koto/protocol";
 
 const marker = "<koto-question>";
 
@@ -42,22 +35,7 @@ export function projectQuestion(message: MindMessage, turnId: string) {
   };
 }
 
-export function mindAnswerText(
-  request: RuntimeRequest,
-  response: NonNullable<MindSessionSendParams["questionResponse"]>,
-) {
-  function invalid(): never {
-    throw new KotoTransportError(createKotoError("invalid_request", "请检查每道题的答案。", false));
-  }
-  const { questions, dismissible } = mindQuestionGroupSchema.parse(request.requestedSchema);
-  const content = response.responsePayload;
-  if (response.decision === "decline") {
-    if (!dismissible || Object.keys(content).length) invalid();
-    return `已跳过提问\n${questions.map((q) => q.question).join("\n")}`;
-  }
-  return formatQuestionAnswers(questions, content, invalid);
-}
-
+export { mindAnswerText } from "../mind-answer.ts";
 // Hermes sends the whole batch on one reverse RPC. Keep its qids and display
 // choices verbatim: Hermes maps the displayed labels back to original values.
 export function nativeQuestions(raw: unknown) {

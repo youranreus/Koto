@@ -67,6 +67,7 @@ import {
   hubSubscribeAckResultSchema,
   type JsonObject,
   type JsonValue,
+  jsonObjectSchema,
   kanbanBoardGetParamsSchema,
   kanbanTaskCommentAddParamsSchema,
   kanbanTaskCreateParamsSchema,
@@ -446,6 +447,7 @@ export class HubDaemon {
    * Hermes sidecar (or optional injected resolver in tests).
    */
   resolveActiveMindTurnId(mindSessionId: string): string | undefined {
+    if (this.mindRelay?.getStatus().bindingId) return this.mindRelay.getActiveTurnId(mindSessionId);
     const hermesTurnId = this.hermesService?.getActiveTurnId(mindSessionId);
     if (hermesTurnId !== undefined && hermesTurnId.length > 0) {
       return hermesTurnId;
@@ -830,6 +832,8 @@ export class HubDaemon {
         version: this.config.version,
         now: this.now,
       });
+      this.mindRelay.stream = (id, payload) =>
+        this.broadcastMindEphemeral(id, "mind.message.delta", payload);
       this.wssAdapter = new WssServerAdapter({
         host: this.config.host,
         port: this.config.port,
@@ -3510,11 +3514,11 @@ export class HubDaemon {
         const params = parseRpcParams(mindSessionListParamsSchema, req.params, req.method);
         const mind = this.requireMindService();
         if (mind instanceof MindRelay)
-          return {
+          return jsonObjectSchema.parse({
             sessions: mind.list(),
             epochId: this.getStore().getEpochId(),
             hubSeq: this.getStore().getLatestSeq(),
-          };
+          });
         return (await mind.listMindSessions(params)) as unknown as JsonObject;
       }
 
@@ -3561,7 +3565,7 @@ export class HubDaemon {
       case "mind.session.interrupt": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSessionInterruptParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
+        const hermes = this.requireMindService();
         return await this.executeWithClientActionIdempotency(
           device.deviceId,
           req,
@@ -3635,7 +3639,7 @@ export class HubDaemon {
       case "prompt.resolve_unknown": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindPromptResolveUnknownParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
+        const hermes = this.requireMindService();
         return await this.executeWithClientActionIdempotency(
           device.deviceId,
           req,
@@ -3648,14 +3652,14 @@ export class HubDaemon {
       case "kanban.board.get": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(kanbanBoardGetParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
+        const hermes = this.requireMindService();
         return (await hermes.getKanbanBoard(params)) as unknown as JsonObject;
       }
 
       case "kanban.task.get": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(kanbanTaskGetParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
+        const hermes = this.requireMindService();
         return (await hermes.getKanbanTask(params)) as unknown as JsonObject;
       }
 
@@ -3732,7 +3736,7 @@ export class HubDaemon {
           req.params,
           req.method,
         );
-        const hermes = this.requireHermesService();
+        const hermes = this.requireMindService();
         return await this.executeWithClientActionIdempotency(
           device.deviceId,
           req,

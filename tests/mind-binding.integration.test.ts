@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
 import { connectHub, enrollHub } from "../packages/client-core/src/index.ts";
 import {
+  attachmentUploadResponseSchema,
   mindBindingPairResultSchema,
   mindSessionSendResultSchema,
 } from "../packages/protocol/src/index.ts";
@@ -17,7 +18,7 @@ afterEach(async () => {
 async function setup() {
   const dataDir = mkdtempSync(join(tmpdir(), "mind-"));
   cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
-  const hub = new HubDaemon({ dataDir, host: "127.0.0.1", port: 0 });
+  let hub = new HubDaemon({ dataDir, host: "127.0.0.1", port: 0 });
   const { httpUrl } = await hub.start();
   cleanup.push(() => hub.shutdown({ drainTimeoutMs: 1000 }));
   async function open() {
@@ -38,9 +39,19 @@ async function setup() {
     const closed = new Promise<number>((resolve) => {
       ws.onclose = (e) => resolve(e.code);
     });
+    const queue: Record<string, string>[] = [];
+    const waiting: ((value: Record<string, string>) => void)[] = [];
+    ws.onmessage = (e) => {
+      const message = JSON.parse(e.data);
+      const resolve = waiting.shift();
+      if (resolve) resolve(message);
+      else queue.push(message);
+    };
     const next = () =>
       new Promise<Record<string, string>>((resolve) => {
-        ws.onmessage = (e) => resolve(JSON.parse(e.data));
+        const msg = queue.shift();
+        if (msg) resolve(msg);
+        else waiting.push(resolve);
       });
     const response = next();
     ws.onopen = () => ws.send(JSON.stringify(frame));
@@ -54,7 +65,13 @@ async function setup() {
       ]),
     };
   }
-  return { open, connect, hub };
+  async function restart() {
+    await hub.shutdown({ drainTimeoutMs: 1000 });
+    hub = new HubDaemon({ dataDir, host: "127.0.0.1", port: 0 });
+    await hub.start();
+    return open();
+  }
+  return { open, connect, hub, restart };
 }
 
 it("pairs one basic assistant with a single-use code and rejects device credentials", async () => {
@@ -181,4 +198,225 @@ it("only exposes live context to the active Koto turn and gates other verified c
   await c.request("mind.binding.update", { bindingId: pa.reply.bindingId, trustedChannels: true });
   expect(await call(source)).toMatchObject({ result: { isError: false } });
   expect(await call(source, "situation")).toMatchObject({ result: { isError: true } });
+});
+
+it("recovers the original turn once, preserving partial text until explicit resolution", async () => {
+  const { open, connect } = await setup(),
+    c = await open();
+  const { code } = mindBindingPairResultSchema.parse(await c.request("mind.binding.pair", {}));
+  const capabilities = ["streaming", "interrupt"];
+  const pa = await connect({ type: "pair", adapter: "demo", capabilities, code });
+  const sessionId = String(pa.reply.sessionId);
+  const send = () => c.request("mind.session.send", { sessionId, text: "hello" }, randomUUID());
+  const { turnId } = mindSessionSendResultSchema.parse(await send());
+  await pa.next();
+  const delta = { type: "delta", sessionId, turnId, eventId: "1", text: "partial" };
+  for (let i = 0; i < 2; i++) pa.ws.send(JSON.stringify(delta));
+  pa.ws.close();
+  await pa.closed;
+  const read = () => c.request("mind.session.get", { sessionId });
+  expect(await read()).toMatchObject({ activeMessages: [{ text: "partial" }] });
+  const resumed = await connect({ type: "resume", token: pa.reply.token, capabilities });
+  expect(await resumed.next()).toEqual({ type: "recover", sessionId, turnId });
+  resumed.ws.send(
+    JSON.stringify({ ...delta, eventId: "2", type: "result", text: "", status: "unknown" }),
+  );
+  await vi.waitFor(async () =>
+    expect(await read()).toMatchObject({
+      session: { status: "unknown_turn" },
+      messages: [{}, { text: "partial" }],
+    }),
+  );
+  await expect(send()).rejects.toThrow();
+  await c.request(
+    "mind.prompt.resolve_unknown",
+    { sessionId, admissionId: turnId, executionGeneration: 1 },
+    randomUUID(),
+  );
+  await send();
+});
+
+it("answers the original synchronous request and accepts an asynchronous one after completion", async () => {
+  const { open, connect } = await setup(),
+    c = await open();
+  const { code } = mindBindingPairResultSchema.parse(await c.request("mind.binding.pair", {}));
+  const pa = await connect({
+    type: "pair",
+    adapter: "demo",
+    capabilities: ["questions", "interrupt"],
+    code,
+  });
+  const sessionId = String(pa.reply.sessionId);
+  const send = (requestId?: string) =>
+    c.request(
+      "mind.session.send",
+      {
+        sessionId,
+        text: "hello",
+        ...(requestId
+          ? { questionResponse: { requestId, decision: "decline", responsePayload: {} } }
+          : {}),
+      },
+      randomUUID(),
+    );
+  const { turnId } = mindSessionSendResultSchema.parse(await send());
+  await pa.next();
+  const ask = (mode: string) =>
+    pa.ws.send(
+      JSON.stringify({
+        type: "question",
+        sessionId,
+        turnId,
+        eventId: mode,
+        requestId: mode,
+        mode,
+        group: { dismissible: true, questions: [{ id: "a", question: "继续吗？" }] },
+      }),
+    );
+  const read = () => c.request("mind.session.get", { sessionId });
+  ask("sync");
+  await vi.waitFor(async () =>
+    expect(await read()).toMatchObject({
+      activeMessages: [{ questionRequest: { requestId: "sync" } }],
+    }),
+  );
+  const answer = pa.next();
+  await send("sync");
+  expect(await answer).toMatchObject({
+    type: "answer",
+    turnId,
+    questionResponse: { requestId: "sync" },
+  });
+  await expect(send("sync")).rejects.toThrow();
+  ask("async");
+  pa.ws.send(
+    JSON.stringify({
+      type: "result",
+      sessionId,
+      turnId,
+      eventId: "end",
+      status: "complete",
+      text: "ok",
+    }),
+  );
+  await vi.waitFor(async () => expect(await read()).toMatchObject({ session: { status: "idle" } }));
+  const next = pa.next();
+  await send("async");
+  expect(await next).toMatchObject({
+    type: "prompt",
+    turnId: expect.not.stringMatching(String(turnId)),
+    questionResponse: { requestId: "async" },
+  });
+  const stop = pa.next();
+  await c.request("mind.session.interrupt", { sessionId }, randomUUID());
+  expect(await stop).toMatchObject({ type: "interrupt" });
+});
+
+it("keeps uploaded files and questions readable across restart, revocation and replacement", async () => {
+  const { open, connect, restart } = await setup(),
+    c = await open();
+  const { code } = mindBindingPairResultSchema.parse(await c.request("mind.binding.pair", {}));
+  const pa = await connect({ type: "pair", adapter: "demo", capabilities: ["questions"], code });
+  const { attachment } = attachmentUploadResponseSchema.parse(
+    await c.uploadAttachment({
+      filename: "file.txt",
+      source: "upload",
+      mimeType: "text/plain",
+      bytes: Buffer.from("hello"),
+    }),
+  );
+  const sessionId = String(pa.reply.sessionId);
+  const prompt = pa.next();
+  const { turnId } = mindSessionSendResultSchema.parse(
+    await c.request(
+      "mind.session.send",
+      { sessionId, text: "read", attachmentIds: [attachment.attachmentId] },
+      randomUUID(),
+    ),
+  );
+  expect(await prompt).toMatchObject({
+    attachments: [{ fileName: "file.txt", base64: "aGVsbG8=" }],
+  });
+  pa.ws.send(
+    JSON.stringify({
+      type: "question",
+      sessionId,
+      turnId,
+      eventId: "q",
+      requestId: "q",
+      mode: "async",
+      group: { questions: [{ id: "q", question: "继续吗？" }] },
+    }),
+  );
+  pa.ws.close();
+  await pa.closed;
+  const after = await restart();
+  expect(await after.request("mind.session.get", { sessionId })).toMatchObject({
+    messages: [{ text: expect.stringContaining(attachment.attachmentId) }],
+    activeMessages: [{ questionRequest: { requestId: "q" } }],
+  });
+  expect(await after.readMindAttachment?.(attachment.attachmentId, true)).toBeTruthy();
+  await after.request("mind.binding.disconnect", { bindingId: pa.reply.bindingId });
+  expect(await after.request("mind.session.list", {})).toMatchObject({
+    sessions: [{ sessionId, status: "idle" }],
+  });
+  await expect(
+    after.request("mind.session.send", { sessionId, text: "again" }, randomUUID()),
+  ).rejects.toThrow();
+});
+it("projects the entire board, links only the current conversation and follows board updates", async () => {
+  const { open, connect } = await setup(),
+    c = await open();
+  const { code } = mindBindingPairResultSchema.parse(await c.request("mind.binding.pair", {}));
+  const pa = await connect({ type: "pair", adapter: "demo", capabilities: ["kanban"], code });
+  const updatedAt = new Date().toISOString();
+  const task = {
+    taskId: "t",
+    title: "外部任务",
+    uri: "koto://kanban/t",
+    description: "",
+    priority: "normal",
+    status: "todo",
+    labels: [],
+    parentIds: [],
+    comments: [],
+    linkedMindSessionIds: ["outside"],
+    createdAt: updatedAt,
+    updatedAt,
+  };
+  const board = {
+    boardId: "primary",
+    columns: [],
+    tasks: [task],
+    updatedAt,
+    latestKanbanEventId: 1,
+    unreadCount: 0,
+    epochId: "pa",
+    hubSeq: 1,
+  };
+  pa.ws.send(JSON.stringify({ type: "board", board }));
+  const read = () => c.request("kanban.board.get", {});
+  await vi.waitFor(async () =>
+    expect(await read()).toMatchObject({
+      board: { tasks: [{ title: "外部任务", linkedMindSessionIds: [] }] },
+    }),
+  );
+  const sessionId = pa.reply.sessionId;
+  expect(
+    await c.request("kanban.task.open_mind_session", { taskId: "t" }, randomUUID()),
+  ).toMatchObject({ session: { sessionId, linkedTaskIds: ["t"] } });
+  task.status = "done";
+  pa.ws.send(JSON.stringify({ type: "board", board: { ...board, latestKanbanEventId: 2 } }));
+  await vi.waitFor(async () =>
+    expect(await read()).toMatchObject({
+      board: { tasks: [{ status: "done", linkedMindSessionIds: [sessionId] }] },
+    }),
+  );
+  const prompt = pa.next();
+  await c.request(
+    "mind.session.send",
+    { sessionId, text: "任务", references: [{ uri: task.uri }] },
+    randomUUID(),
+  );
+  expect(await prompt).toMatchObject({ linkedTaskId: "t" });
 });
