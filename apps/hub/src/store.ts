@@ -715,7 +715,7 @@ export class HubStore {
   }
 
   createMindRelay(now: () => number, publish: (event: HubEventType, payload: JsonObject) => void) {
-    return new MindRelay(this.db, now, publish);
+    return new MindRelay(this.db, now, publish, this);
   }
 
   private migrateIfNeeded(appVersion: string): void {
