@@ -14,9 +14,9 @@ import { AcpHarnessAdapter, type AcpHarnessAdapterOptions } from "./acp-adapter.
 import type { AcpJsonRpcClient } from "./acp-jsonrpc.ts";
 import type {
   HarnessCompactInput,
-  HarnessPromptCallbacks,
   HarnessPermissionDecision,
   HarnessPermissionRequest,
+  HarnessPromptCallbacks,
   HarnessPromptInput,
 } from "./adapter.ts";
 import { asRecord } from "./shared.ts";

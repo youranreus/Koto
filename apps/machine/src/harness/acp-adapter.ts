@@ -139,6 +139,12 @@ export function translateAcpSkillPrompt(
   return `${translated}\n\n[Invoked skills — read and follow these SKILL.md files:\n${guidanceLines.join("\n")}\n]`;
 }
 
+function resetPromptTelemetry(proc: ActiveAcpProcess): void {
+  delete proc.turnUsage;
+  delete proc.nativeCompaction;
+  delete proc.compactError;
+}
+
 interface ActiveAcpProcess {
   kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
   readonly runtimeMetadata: boolean;
@@ -1288,9 +1294,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       await this.applyModelAndThinking(proc, input.model, input.thinkingLevel);
     }
     await this.prepareTurn(proc.client, input, proc.capabilities);
-    delete proc.turnUsage;
-    delete proc.nativeCompaction;
-    delete proc.compactError;
+    resetPromptTelemetry(proc);
     proc.activeInput = input;
     const timeline = summarizeQueries(callbacks, proc.kotoMcp ? "koto" : undefined);
     proc.activeCallbacks = timeline;

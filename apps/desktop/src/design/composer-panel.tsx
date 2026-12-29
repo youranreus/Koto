@@ -28,10 +28,10 @@ import {
   COMPOSER_DEFAULT_SINGLE_LINE_PX,
   classifyComposerKey,
   computeContextUsage,
-  type SessionUsageTelemetry,
   evaluateComposerCompact,
   formatCompactTokens,
   type SendShortcutMode,
+  type SessionUsageTelemetry,
 } from "./composer-logic.ts";
 import type { ActivityTurnItem } from "./conversation-engine.ts";
 import { HarnessMark, harnessIdForTool } from "./harness-meta.tsx";
