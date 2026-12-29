@@ -3,7 +3,7 @@ import { fork } from "node:child_process";
 import { once } from "node:events";
 import { parseArgs } from "node:util";
 import { disconnect, hubUrl, online, readBinding, serve } from "./connection.ts";
-import { discover, openHermes } from "./hermes/adapter.ts";
+import { adapterInfo, discover, openHermes } from "./hermes/adapter.ts";
 
 async function main() {
   const {
@@ -32,7 +32,7 @@ async function main() {
     );
     const adapter = await openHermes(candidate, () => {});
     adapter.close();
-    console.log("Hermes 连接正常", candidate.home);
+    console.log(`${adapterInfo.displayName} 连接正常`, candidate.home);
   } else if (command === "connect") {
     if (!values.code || !values.hub) throw new Error("请提供 --hub 和 --code");
     const url = hubUrl(values.hub);
@@ -68,7 +68,13 @@ async function main() {
     console.log("已解除配对");
   } else if (command === "serve") {
     await serve(current);
-  } else console.log(online(current) ? "在线" : "离线", current.url, "Hermes", current.profile);
+  } else
+    console.log(
+      online(current) ? "在线" : "离线",
+      current.url,
+      adapterInfo.displayName,
+      current.profile,
+    );
 }
 main().catch((e) => {
   const error = /^[\u4e00-\u9fff]/.test(e.message)

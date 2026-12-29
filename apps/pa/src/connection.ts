@@ -4,10 +4,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type MindCapability, type MindConnectorFrame, mindHubFrameSchema } from "@koto/protocol";
+import { type MindConnectorFrame, mindHubFrameSchema } from "@koto/protocol";
 import { isLoopbackHostname } from "@koto/transport";
 import WebSocket from "ws";
-import { discover, openHermes } from "./hermes/adapter.ts";
+import { adapterInfo, discover, openHermes } from "./hermes/adapter.ts";
 import { install } from "./hermes/context.ts";
 
 const dir = join(homedir(), ".koto-pa");
@@ -80,15 +80,11 @@ function exchange(
   return { closed: closed.promise, stop: () => ws.terminate() };
 }
 
-const capabilities: MindCapability[] = [
-  "streaming",
-  "questions",
-  "interrupt",
-  "kanban",
-  "context",
-  "dispatch",
-];
-const resume = (token: string): MindConnectorFrame => ({ type: "resume", token, capabilities });
+const resume = (token: string): MindConnectorFrame => ({
+  type: "resume",
+  token,
+  capabilities: adapterInfo.capabilities,
+});
 export async function disconnect(binding: Binding) {
   const socket = exchange(binding.url, resume(binding.token), (frame, send) => {
     if (frame.type === "ready") send({ type: "disconnect" });
@@ -136,7 +132,7 @@ export async function serve(target: Pair | Binding) {
       let check: NodeJS.Timeout | undefined;
       try {
         if (!adapter) {
-          const candidate = await discover("hermes", target.profile, target.base);
+          const candidate = await discover(adapterInfo.id, target.profile, target.base);
           if (!binding) {
             await install(candidate.home);
             await candidate.control.reloadPlugins(candidate.home);
@@ -148,7 +144,12 @@ export async function serve(target: Pair | Binding) {
         }
         const auth: MindConnectorFrame = binding
           ? resume(binding.token)
-          : { type: "pair", code: (target as Pair).code, adapter: "hermes", capabilities };
+          : {
+              type: "pair",
+              code: (target as Pair).code,
+              adapter: adapterInfo.id,
+              capabilities: adapterInfo.capabilities,
+            };
         let ready = false;
         const current = adapter;
         const socket = exchange(target.url, auth, (frame, send) => {

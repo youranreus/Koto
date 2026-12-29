@@ -65,7 +65,7 @@ export function serveContext(
                 kind: "trusted",
                 channel: origin.channel,
                 senderId: origin.sender,
-                turnId: randomUUID(),
+                turnId: origin.turnId,
               }
             : undefined);
         const frame = mindConnectorFrameSchema.parse({

@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
+  type MindCapability,
   type MindConnectorFrame,
   type MindHubFrame,
   mindQuestionGroupSchema,
@@ -14,12 +15,22 @@ import type { HermesResolvedEndpoint } from "./control-socket.ts";
 import { HermesControlSocketClient } from "./control-socket.ts";
 import { HermesGatewayClient } from "./gateway-client.ts";
 
+const capabilities: MindCapability[] = [
+  "streaming",
+  "questions",
+  "interrupt",
+  "kanban",
+  "context",
+  "dispatch",
+];
+export const adapterInfo = { id: "hermes", displayName: "Hermes", capabilities };
+
 export async function discover(
   adapter: string | undefined,
   profile: string,
   home: string | undefined,
 ) {
-  if (adapter && adapter !== "hermes") throw new Error("暂时仅支持 --adapter hermes");
+  if (adapter && adapter !== adapterInfo.id) throw new Error("暂时仅支持 --adapter hermes");
   const choices: Array<{
     instance: string;
     base: string;

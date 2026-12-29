@@ -745,6 +745,7 @@ export {
   mindPromptResolveUnknownParamsSchema,
   mindPromptResolveUnknownResultSchema,
   mindQuestionGroupSchema,
+  mindQuestionResponseSchema,
   mindReasoningDeltaPayloadSchema,
   mindReferenceSourceSchema,
   mindResolvedReferenceSchema,

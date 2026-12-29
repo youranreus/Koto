@@ -785,7 +785,11 @@ export class HubMcpServer {
     }
   }
 
-  async callTool(toolName: string, rawArgs: unknown): Promise<McpToolCallResult> {
+  async callTool(
+    toolName: string,
+    rawArgs: unknown,
+    trustedChannel = false,
+  ): Promise<McpToolCallResult> {
     try {
       switch (toolName) {
         case "koto_list_machines": {
@@ -1133,6 +1137,7 @@ export class HubMcpServer {
             ...(createWorktree !== undefined ? { createWorktree } : {}),
             ...(useMainWorkspace !== undefined ? { useMainWorkspace } : {}),
             sourceMindSessionId,
+            trustedChannel,
             ...(sourceMindTurnId !== undefined ? { sourceMindTurnId } : {}),
           });
           return makeToolSuccess(res as unknown as Record<string, unknown>);
@@ -1178,6 +1183,7 @@ export class HubMcpServer {
             ...(model !== undefined ? { model } : {}),
             ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
             sourceMindSessionId,
+            trustedChannel,
             ...(sourceMindTurnId !== undefined ? { sourceMindTurnId } : {}),
           });
           return makeToolSuccess(res as unknown as Record<string, unknown>);
@@ -1249,6 +1255,7 @@ export class HubMcpServer {
             ...(useMainWorkspace !== undefined ? { useMainWorkspace } : {}),
             ...(autoStartTurn !== undefined ? { autoStartTurn } : {}),
             sourceMindSessionId,
+            trustedChannel,
             ...(sourceMindTurnId !== undefined ? { sourceMindTurnId } : {}),
           });
           return makeToolSuccess(res as unknown as Record<string, unknown>);
@@ -1276,6 +1283,7 @@ export class HubMcpServer {
             ...(turnId !== undefined ? { turnId } : {}),
             ...(reason !== undefined ? { reason } : {}),
             sourceMindSessionId,
+            trustedChannel,
             ...(sourceMindTurnId !== undefined ? { sourceMindTurnId } : {}),
           });
           return makeToolSuccess(res as unknown as Record<string, unknown>);

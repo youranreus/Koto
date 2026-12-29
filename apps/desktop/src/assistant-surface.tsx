@@ -12,6 +12,7 @@ import type { View } from "./access.ts";
 import styles from "./assistant.module.css";
 import type { AssistantAction, CollaborationIntent } from "./assistant-actions.ts";
 import { AssistantHistory } from "./assistant-history.tsx";
+import { assistantReferences } from "./assistant-references.ts";
 import { copyText } from "./clipboard.ts";
 import { pasteSize, pasteThreshold } from "./paste.ts";
 import { TaskBoard } from "./task-board.tsx";
@@ -267,11 +268,11 @@ export function AssistantSurface({
   const [resolve, setResolve] = useState<string>();
   const name = view.assistantName ?? "助理";
   const page = commands.page;
-  const context = data.binding?.capabilities.includes("context") ?? true;
-  const kanban = data.binding?.capabilities.includes("kanban") ?? true;
-  const options = sourceOptions(view, commands).filter((o) =>
-    o.uri.startsWith("koto://kanban/") ? kanban : context,
+  const { context, kanban, placeholder, accepts } = assistantReferences(
+    name,
+    data.binding?.capabilities,
   );
+  const options = sourceOptions(view, commands).filter(accepts);
   function act(action: AssistantAction) {
     setProblem("");
     void run({ kind: "assistant", action }).catch((error: Error) => setProblem(error.message));
@@ -453,9 +454,7 @@ export function AssistantSurface({
             label={`发送给${name}`}
             value={text}
             panel={commands.panel}
-            placeholder={
-              context ? `向${name}提问，输入 @ 引用跨设备项目、会话、任务或设备…` : `向${name}提问…`
-            }
+            placeholder={placeholder}
             complete={async ({ kind, query }) =>
               kind !== "file"
                 ? []

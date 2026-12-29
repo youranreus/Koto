@@ -231,6 +231,8 @@ try {
     assert(pending);
     const id = mindQuestionGroupSchema.parse(pending.requestedSchema).questions[0]?.id;
     assert(id);
+    // Cut the transport before the Hub observes close and commits the answer.
+    drop();
     relay.sendMindMessage({
       sessionId,
       text: "answer",
@@ -258,6 +260,22 @@ try {
     );
     const task = relay.getKanbanBoard({}).board.tasks.find((t) => t.title === "From terminal");
     assert(task);
+    const kanban = (...args: string[]) =>
+      promisify(execFile)("hermes", ["kanban", ...args], {
+        env: { ...env, HERMES_HOME: selectedHome },
+      });
+    await kanban("comment", task.taskId, "From another channel");
+    await kanban("create", "Child", "--triage", "--parent", task.taskId);
+    await until(() =>
+      relay
+        .getKanbanBoard({})
+        .board.tasks.some((t) => t.title === "Child" && t.parentIds.includes(task.taskId)),
+    );
+    await until(() =>
+      relay
+        .getKanbanTask({ taskId: task.taskId })
+        .task.comments.some((c) => c.body === "From another channel"),
+    );
     assert.equal(
       relay.openMindSessionForTask({ taskId: task.taskId }).session.sessionId,
       sessionId,

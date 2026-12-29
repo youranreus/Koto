@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { View } from "../access.ts";
+import { assistantReferences } from "../assistant-references.ts";
 import {
   buildCollaborationSources,
   computeDeviceFooter,
@@ -147,6 +148,16 @@ describe("computeDeviceFooter", () => {
 });
 
 describe("buildCollaborationSources & resolveCollaborationSource", () => {
+  it("offers and names only references supported by the connected assistant", () => {
+    const sources = buildCollaborationSources(makeView());
+    const context = assistantReferences("小满", ["context"]);
+    expect(context.placeholder).toBe("向小满提问，输入 @ 引用跨设备项目、会话或设备…");
+    expect(sources.filter(context.accepts)).toHaveLength(5);
+    const tasks = assistantReferences("小满", ["kanban"]);
+    expect(tasks.placeholder).toBe("向小满提问，输入 @ 引用任务…");
+    expect(sources.filter(tasks.accepts).map((s) => s.uri)).toEqual(["koto://kanban/t-1"]);
+    expect(assistantReferences("小满", []).placeholder).toBe("向小满提问…");
+  });
   it("builds machine, project, session, and task sources and resolves aliases", () => {
     const sources = buildCollaborationSources(makeView());
     expect(sources.map((s) => s.uri)).toEqual([

@@ -1,5 +1,6 @@
 import { isPasteUpload, pasteUploadId } from "@koto/client-core/paste-upload-id";
 import { AssistantHistory } from "../assistant-history.tsx";
+import { assistantReferences } from "../assistant-references.ts";
 import { copyFailure } from "../clipboard.ts";
 import { machineIcons } from "../design/machine-icon.ts";
 import { themes } from "../design/settings.tsx";
@@ -3792,17 +3793,17 @@ function ConnectedWindow({
     NonNullable<ComposerPanelProps["connected"]> | undefined
   >(() => {
     if (!view.assistant) return undefined;
-    const context = view.assistant.binding?.capabilities.includes("context") ?? true;
-    const kanban = view.assistant.binding?.capabilities.includes("kanban") ?? true;
+    const { placeholder, accepts } = assistantReferences(
+      assistantName,
+      view.assistant.binding?.capabilities,
+    );
     const onlineMachinesCount = view.assistant.dispatch.machines.filter((m) => m.online).length;
     const inlineIds = extractInlineAttachmentIds(assistantDraftText);
     const trailing = assistantAttachments.filter((file) => !inlineIds.has(file.id));
     return {
       assistant: true,
       targetKey: view.targetKey,
-      placeholder: context
-        ? `向${assistantName}提问，输入 @ 引用跨设备项目、会话或设备…`
-        : `向${assistantName}提问…`,
+      placeholder,
       editorLabel: `发送给${assistantName}`,
       editorPanelOpen: nativePanelOpen,
       attach: () => {
@@ -3820,7 +3821,7 @@ function ConnectedWindow({
         if (kind !== "file") return [];
         const q = query.trim().toLowerCase();
         return collaborationSources
-          .filter((source) => (source.route.kind === "kanban" ? kanban : context))
+          .filter(accepts)
           .filter((source) => !q || source.title.toLowerCase().includes(q))
           .slice(0, 50)
           .map((source) => {

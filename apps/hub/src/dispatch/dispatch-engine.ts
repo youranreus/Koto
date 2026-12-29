@@ -98,6 +98,7 @@ export interface MindCreateSessionWriteInput {
   readonly useMainWorkspace?: boolean;
   readonly sourceMindSessionId: string;
   readonly sourceMindTurnId?: string;
+  readonly trustedChannel?: boolean;
 }
 
 export interface MindContinueSessionWriteInput {
@@ -110,6 +111,7 @@ export interface MindContinueSessionWriteInput {
   readonly thinkingLevel?: string;
   readonly sourceMindSessionId: string;
   readonly sourceMindTurnId?: string;
+  readonly trustedChannel?: boolean;
 }
 
 export interface MindHandoffSessionWriteInput {
@@ -131,6 +133,7 @@ export interface MindHandoffSessionWriteInput {
   readonly autoStartTurn?: boolean;
   readonly sourceMindSessionId: string;
   readonly sourceMindTurnId?: string;
+  readonly trustedChannel?: boolean;
 }
 
 export interface MindInterruptSessionWriteInput {
@@ -140,6 +143,7 @@ export interface MindInterruptSessionWriteInput {
   readonly reason?: string;
   readonly sourceMindSessionId: string;
   readonly sourceMindTurnId?: string;
+  readonly trustedChannel?: boolean;
 }
 
 export interface MindWriteDispatchResponse {
@@ -990,6 +994,7 @@ export class DispatchEngine {
     this.assertMindAccess(input.sourceMindSessionId, machine.machineId);
     if (policy.effectiveAuthorizationLevel === "auto-dispatch") {
       const guardrail = this.evaluateAutoDispatchGuardrails({
+        trustedChannel: input.trustedChannel === true,
         action: "create_coding_session",
         machine,
         project,
@@ -1136,6 +1141,7 @@ export class DispatchEngine {
     this.assertMindAccess(input.sourceMindSessionId, machine.machineId);
     if (policy.effectiveAuthorizationLevel === "auto-dispatch") {
       const guardrail = this.evaluateAutoDispatchGuardrails({
+        trustedChannel: input.trustedChannel === true,
         action: "continue_coding_session",
         machine,
         project,
@@ -1290,6 +1296,7 @@ export class DispatchEngine {
     this.assertMindAccess(input.sourceMindSessionId, targetMachine.machineId);
     if (policy.effectiveAuthorizationLevel === "auto-dispatch") {
       const guardrail = this.evaluateAutoDispatchGuardrails({
+        trustedChannel: input.trustedChannel === true,
         action: "handoff_coding_session",
         machine: targetMachine,
         project: targetProject,
@@ -1442,6 +1449,7 @@ export class DispatchEngine {
     this.assertMindAccess(input.sourceMindSessionId, machine.machineId);
     if (policy.effectiveAuthorizationLevel === "auto-dispatch") {
       const guardrail = this.evaluateAutoDispatchGuardrails({
+        trustedChannel: input.trustedChannel === true,
         action: "interrupt_coding_session",
         machine,
         project,
@@ -2800,6 +2808,7 @@ export class DispatchEngine {
     readonly targetSession?: CodingSession;
     readonly sourceMindSessionId: string;
     readonly sourceMindTurnId?: string;
+    readonly trustedChannel?: boolean;
     readonly requestedRuntimeMode?: RuntimeMode;
   }):
     | {
@@ -2860,7 +2869,13 @@ export class DispatchEngine {
     // ALWAYS prefer the Hub-authoritative active Mind turn ID over caller/LLM-supplied
     // `sourceMindTurnId` so a prompt-injected Mind cannot bypass the cap by passing fresh
     // turn IDs on each MCP call during one active Mind turn.
-    const authoritativeTurnId = this.resolveActiveMindTurnId?.(input.sourceMindSessionId);
+    // Only the authenticated relay can mark external calls. Their budget is
+    // independent of the Koto conversation, including while it is active.
+    if (input.trustedChannel && !input.sourceMindTurnId)
+      return downgrade("guardrail_missing_channel_turn");
+    const authoritativeTurnId = input.trustedChannel
+      ? undefined
+      : this.resolveActiveMindTurnId?.(input.sourceMindSessionId);
     const effectiveTurnId =
       authoritativeTurnId !== undefined && authoritativeTurnId.length > 0
         ? authoritativeTurnId

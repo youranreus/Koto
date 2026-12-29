@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { JsonObject, MindBindingStatus, MindConnectorFrame } from "@koto/protocol";
 import {
@@ -70,14 +71,26 @@ export class MindTools {
       if (source.kind !== "koto") return toolDenied();
       return JSON.parse(JSON.stringify(await buildHubSituationSnapshot(this.options)));
     }
+    const trustedChannel = source.kind === "trusted";
+    const sourceMindTurnId =
+      trustedChannel && source.turnId
+        ? "channel-" +
+          createHash("sha256")
+            .update(JSON.stringify([source.channel, source.senderId, source.turnId]))
+            .digest("hex")
+        : source.turnId;
     const invoke = async () =>
       JSON.parse(
         JSON.stringify(
-          await this.server.callTool(name, {
-            ...frame.arguments,
-            sourceMindSessionId: sessionId,
-            sourceMindTurnId: source.turnId,
-          }),
+          await this.server.callTool(
+            name,
+            {
+              ...frame.arguments,
+              sourceMindSessionId: sessionId,
+              sourceMindTurnId,
+            },
+            trustedChannel,
+          ),
         ),
       );
     if (!write(name)) return invoke();

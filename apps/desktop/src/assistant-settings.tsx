@@ -106,7 +106,7 @@ export function AssistantSettingsForm({
           <div className="row dailySettingsRow" data-setting-id="assistant-name">
             <strong>显示名</strong>
             <Input
-              aria-label="助理显示名"
+              aria-label="显示名"
               placeholder="助理"
               maxLength={128}
               value={name}
@@ -123,7 +123,7 @@ export function AssistantSettingsForm({
               disabled={busy || name === saved.displayName}
               onClick={() => void run(rename)}
             >
-              保存设置
+              保存
             </Button>
           </div>
         )}

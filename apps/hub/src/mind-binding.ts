@@ -23,6 +23,7 @@ import {
   type MindSessionSendParams,
   mindConnectorFrameSchema,
   mindMessageSchema,
+  mindQuestionResponseSchema,
   parseKotoUri,
 } from "@koto/protocol";
 import { createKotoError, KotoTransportError } from "@koto/transport";
@@ -281,7 +282,7 @@ export class MindRelay {
     if (frame.type === "pair")
       this.publish("mind.session.created", jsonObjectSchema.parse({ session: this.session() }));
     const turnId = this.getActiveTurnId(status.sessionId);
-    if (turnId)
+    if (turnId) {
       ws.send(
         JSON.stringify({
           type: "recover",
@@ -289,6 +290,30 @@ export class MindRelay {
           turnId,
         } satisfies MindHubFrame),
       );
+      // A lost answer may have left the original request waiting. The connector
+      // consumes each requestId once, even when recovery races its settlement.
+      if (status.capabilities.includes("questions")) {
+        const rows = this.db
+          .prepare(
+            "SELECT message FROM mind_visible_messages WHERE session_id=? AND turn_id=? AND role LIKE 'question:%' ORDER BY rowid",
+          )
+          .all(status.sessionId, turnId);
+        for (const row of rows) {
+          const q = mindMessageSchema.parse(JSON.parse(String(row.message))).questionRequest;
+          if (q?.status !== "resolved" || q.requestedSchema?.async) continue;
+          const questionResponse = mindQuestionResponseSchema.parse(q);
+          ws.send(
+            JSON.stringify({
+              type: "answer",
+              sessionId: status.sessionId,
+              turnId,
+              questionResponse,
+              text: mindAnswerText(q, questionResponse),
+            } satisfies MindHubFrame),
+          );
+        }
+      }
+    }
     return true;
   }
 

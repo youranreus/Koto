@@ -60,7 +60,12 @@ export const mindConnectorFrameSchema = z.discriminatedUnion("type", [
     requestId: id,
     source: z.discriminatedUnion("kind", [
       z.strictObject({ kind: z.literal("koto"), sessionId: id, turnId: id }),
-      z.strictObject({ kind: z.literal("trusted"), channel: id, senderId: id, turnId: id }),
+      z.strictObject({
+        kind: z.literal("trusted"),
+        channel: id,
+        senderId: id,
+        turnId: id.optional(),
+      }),
     ]),
     name: id,
     arguments: jsonObjectSchema,

@@ -250,7 +250,7 @@ it("answers the original synchronous request and accepts an asynchronous one aft
   const { open, connect } = await setup(),
     c = await open();
   const { code } = mindBindingPairResultSchema.parse(await c.request("mind.binding.pair", {}));
-  const pa = await connect({
+  let pa = await connect({
     type: "pair",
     adapter: "demo",
     capabilities: ["questions", "interrupt"],
@@ -298,6 +298,17 @@ it("answers the original synchronous request and accepts an asynchronous one aft
     questionResponse: { requestId: "sync" },
   });
   await expect(send("sync")).rejects.toThrow();
+  pa.ws.close();
+  await pa.closed;
+  pa = await connect({
+    type: "resume",
+    token: pa.reply.token,
+    capabilities: ["questions", "interrupt"],
+  });
+  expect(await pa.next()).toEqual({ type: "recover", sessionId, turnId });
+  await c.request("mind.session.interrupt", { sessionId }, randomUUID());
+  expect(await pa.next()).toEqual(await answer);
+  expect(await pa.next()).toMatchObject({ type: "interrupt" });
   const completed: unknown[] = [];
   c.onEvent((frame) => {
     if (frame.event === "mind.turn.completed") completed.push(frame.payload);

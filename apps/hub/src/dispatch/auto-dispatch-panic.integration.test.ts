@@ -536,7 +536,7 @@ describe("End-to-end auto-dispatch 4 forced guardrails, non-recursive completion
         requestId: string = crypto.randomUUID(),
         name = "create_coding_session",
         args: Record<string, unknown> = {},
-        trusted = false,
+        trusted: boolean | "missing" = false,
       ) {
         const response = next();
         ws.send(
@@ -552,7 +552,12 @@ describe("End-to-end auto-dispatch 4 forced guardrails, non-recursive completion
               ...args,
             },
             source: trusted
-              ? { kind: "trusted", senderId: "owner", channel: "chat", turnId: "external" }
+              ? {
+                  kind: "trusted",
+                  senderId: "owner",
+                  channel: "chat",
+                  turnId: trusted === "missing" ? undefined : "external",
+                }
               : { kind: "koto", sessionId, turnId },
           }),
         );
@@ -585,6 +590,25 @@ describe("End-to-end auto-dispatch 4 forced guardrails, non-recursive completion
       status: "dispatched",
     });
     await waitFor(() => a.codex.activeRuns.size === 2 || undefined);
+    await mux.request("mind.binding.update", {
+      bindingId: current.bindingId,
+      trustedChannels: true,
+    });
+    for (let index = 0; index < 4; index++) {
+      const response = await current.call(
+        a.projectId,
+        undefined,
+        undefined,
+        { sourceMindTurnId: crypto.randomUUID() },
+        true,
+      );
+      expect(response.result?.structuredContent).toMatchObject({
+        status: index === 3 ? "pending_approval" : "dispatched",
+      });
+    }
+    const unknownTurn = await current.call(a.projectId, undefined, undefined, {}, "missing");
+    expect(unknownTurn.result?.structuredContent).toMatchObject({ status: "pending_approval" });
+    await waitFor(() => a.codex.activeRuns.size === 5 || undefined);
     expect((await current.call(b.projectId)).result?.isError).toBe(true);
     expect(
       (await current.call(b.projectId, "git", "koto_get_project_git_status")).result?.isError,
@@ -648,7 +672,7 @@ describe("End-to-end auto-dispatch 4 forced guardrails, non-recursive completion
     expect((await fresh.call(a.projectId)).result?.structuredContent).toMatchObject({
       status: "pending_approval",
     });
-    expect(a.codex.activeRuns.size).toBe(2);
+    expect(a.codex.activeRuns.size).toBe(5);
     expect(b.codex.activeRuns.size).toBe(0);
   });
   it("enforces all 4 auto-dispatch forced guardrails end-to-end: Worktree preferred, no human session auto-interrupt, per-turn <= 3 cap, non-recursive remote completion, and offline immediate rejection", async () => {

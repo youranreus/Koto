@@ -47,6 +47,12 @@ def _tool(args, session_id="", **_):
     origin = dict(session=session_id)
     if sender and channel in ("telegram", "discord", "slack", "feishu", "weixin"):
         origin.update(channel=channel, sender=sender)
+        chat = bound_session_env("HERMES_SESSION_CHAT_ID")
+        message = bound_session_env("HERMES_SESSION_MESSAGE_ID")
+        if chat and message:
+            import hashlib
+            turn = json.dumps([chat, message]).encode()
+            origin["turnId"] = hashlib.sha256(turn).hexdigest()
     return json.dumps(_request(origin, args.get("name"), args.get("arguments", {})),
                       ensure_ascii=False)
 
