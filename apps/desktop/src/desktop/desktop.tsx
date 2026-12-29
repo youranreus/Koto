@@ -1874,38 +1874,24 @@ function ConnectedWindow({
     });
   }
 
-  // Commit picker changes after the turn finishes, never before a guide.
-  const [nextStrategy, setNextStrategy] = useState<{
-    model?: string;
-    thinkingLevel?: string;
-    fastMode?: boolean;
-  }>();
+  // The device snapshots settings at turn start. Save immediately so navigating
+  // away cannot drop the change. Only the next-turn hint belongs to this view.
+  const [deferred, setDeferred] = useState(false);
   useEffect(() => {
-    if (!sessionId || !nextStrategy || blocked || !view.connected || view.detail !== "ready")
-      return;
-    setNextStrategy(undefined);
-    void run({ kind: "strategy", projectId, sessionId, ...nextStrategy });
-  }, [sessionId, nextStrategy, blocked, view.connected, view.detail, projectId, run]);
+    if (!view.turnActive) setDeferred(false);
+  }, [view.turnActive]);
 
   const model =
-    tool?.models.find(
-      (m) => m.id === (nextStrategy?.model ?? strategy?.model ?? draft.model ?? tool.defaultModel),
-    ) ?? tool?.models[0];
+    tool?.models.find((m) => m.id === (strategy?.model ?? draft.model ?? tool.defaultModel)) ??
+    tool?.models[0];
   const subscription = sessionUsageSource(view, bridge, tool, model?.id);
-  const levels =
-    !nextStrategy?.model && strategy?.levels.length ? strategy.levels : (model?.levels ?? []);
+  const levels = strategy?.levels.length ? strategy.levels : (model?.levels ?? []);
   const supportsFastMode =
     !!model?.supportsFastMode &&
     !tool?.unavailable &&
-    (!sessionId || model.id === (nextStrategy?.model ?? strategy?.model ?? tool?.defaultModel));
-  const fastMode =
-    supportsFastMode &&
-    (nextStrategy?.fastMode ?? (sessionId ? strategy?.fastMode : draft.fastMode) ?? false);
-  const effort =
-    nextStrategy?.thinkingLevel ??
-    (nextStrategy?.model ? undefined : strategy?.thinkingLevel) ??
-    draft.thinkingLevel ??
-    "Default";
+    (!sessionId || model.id === (strategy?.model ?? tool?.defaultModel));
+  const fastMode = supportsFastMode && ((sessionId ? strategy?.fastMode : draft.fastMode) ?? false);
+  const effort = strategy?.thinkingLevel ?? draft.thinkingLevel ?? "Default";
 
   const permissionKey = "koto.desktop.defaultPermission";
   const [permission, setPermission] = useState<RuntimeMode>(() => {
@@ -2367,7 +2353,7 @@ function ConnectedWindow({
       selectionEnd: resolved.prompt.length,
       expanded: false,
     });
-    setNextStrategy(undefined);
+    setDeferred(false);
     setWorkspaceSelection(undefined);
   }
 
@@ -2608,13 +2594,12 @@ function ConnectedWindow({
     effort,
     disabled: disabled || isCatalogPending || !modelCatalog.length,
     ...(supportsFastMode ? { fastMode } : {}),
-    deferred: !!nextStrategy,
+    deferred: deferred && !!view.turnActive,
     catalog: modelCatalog,
     levels: levels.map((l) => ({ value: l.value, label: thinkingLevelName(l.value, l.label) })),
     onChangeFastMode: (enabled) => {
-      if (sessionId && nextStrategy?.model) {
-        setNextStrategy((prev) => ({ ...prev, fastMode: enabled }));
-      } else if (sessionId) {
+      if (sessionId) {
+        if (view.turnActive) setDeferred(true);
         void run({ kind: "strategy", projectId, sessionId, fastMode: enabled });
       } else {
         changeDraftSettings({ fastMode: enabled });
@@ -2631,9 +2616,8 @@ function ConnectedWindow({
       }
       const keepFastMode =
         fastMode && !!tool?.models.find((m) => m.id === nextModel)?.supportsFastMode;
-      if (sessionId && view.turnActive) {
-        setNextStrategy({ model: nextModel, fastMode: keepFastMode });
-      } else if (sessionId) {
+      if (sessionId) {
+        if (view.turnActive) setDeferred(true);
         void run({
           kind: "strategy",
           projectId,
@@ -2667,9 +2651,8 @@ function ConnectedWindow({
       }
     },
     onChangeEffort: (thinkingLevel) => {
-      if (sessionId && view.turnActive) {
-        setNextStrategy((prev) => ({ ...prev, thinkingLevel }));
-      } else if (sessionId) {
+      if (sessionId) {
+        if (view.turnActive) setDeferred(true);
         void run({ kind: "strategy", projectId, sessionId, thinkingLevel });
       } else {
         changeDraftSettings({ thinkingLevel });

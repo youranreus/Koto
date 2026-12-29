@@ -569,7 +569,9 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   await page.getByRole("menuitem", { name: /模型/ }).hover();
   await page.getByRole("menuitemradio", { name: "备用" }).click();
   await expect(page.getByLabel("选择模型与思考深度")).toContainText("下轮生效");
-  expect(calls.some((intent) => intent.kind === "strategy")).toBe(false);
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({ kind: "strategy", sessionId: "s", model: "new" });
   const input = page.getByRole("textbox", { name: "消息" });
   // Typing "/" immediately after text must NOT open the completion popup.
   await input.fill("aaa");
@@ -644,7 +646,7 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   await page.evaluate(() => {
     window.dispatchEvent(new Event("turn-finished"));
   });
-  await expect.poll(() => calls.at(-1)).toMatchObject({ kind: "strategy", model: "new" });
+  expect(calls.filter((intent) => intent.kind === "strategy")).toHaveLength(1);
   await expect(page.getByLabel("选择模型与思考深度")).not.toContainText("下轮生效");
   await input.fill("@missing");
   await expect(page.getByText("未找到文件")).toBeVisible();

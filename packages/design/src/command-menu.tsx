@@ -101,11 +101,7 @@ export function CommandMenu({
                         rows.length
                     ]?.token,
                 });
-            } else if (
-              key === "Enter" ||
-              key === "Tab" ||
-              (key === "ArrowRight" && active && "choices" in active)
-            ) {
+            } else if (key === "Enter" || (key === "ArrowRight" && active && "choices" in active)) {
               event.preventDefault();
               if (active && !event.repeat) select(active);
             }

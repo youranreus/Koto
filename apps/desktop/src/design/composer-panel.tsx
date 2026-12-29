@@ -656,6 +656,10 @@ const composerTransition = { layout: { duration: 0.32, ease: [0.22, 1, 0.36, 1] 
 
 const commandNames = ["compact", "context", "usage", "model", "fast"] as const;
 
+function command(label: (typeof commandNames)[number]) {
+  return { kind: "command" as const, label, token: `/${label}` };
+}
+
 function sessionCommands(
   connected: NonNullable<ComposerPanelProps["connected"]>,
   isRunning: boolean,
@@ -667,26 +671,20 @@ function sessionCommands(
   const subscription = connected.subscription;
   if (connected.compact)
     commands.push({
-      kind: "command",
-      label: "compact",
-      token: "/compact",
+      ...command("compact"),
       detail: isRunning ? "压缩上下文 · 请等待当前任务结束" : "压缩上下文",
       disabled: isRunning,
       execute: connected.compact,
     });
   if (showRing)
     commands.push({
-      kind: "command",
-      label: "context",
-      token: "/context",
+      ...command("context"),
       detail: "查看上下文用量",
       execute: openContext,
     });
   if (subscription)
     commands.push({
-      kind: "command",
-      label: "usage",
-      token: "/usage",
+      ...command("usage"),
       detail: "查看订阅用量",
       execute: openQuota,
     });
@@ -738,9 +736,7 @@ function sessionCommands(
         execute: () => picker.onChangeModel(entry.id, entry.harnessId),
       });
     commands.push({
-      kind: "command",
-      label: "model",
-      token: "/model",
+      ...command("model"),
       detail: "选择模型和思考深度",
       choices,
     });
@@ -748,9 +744,7 @@ function sessionCommands(
   if (picker && !picker.disabled && picker.fastMode !== undefined && picker.onChangeFastMode) {
     const toggle = picker.onChangeFastMode;
     commands.push({
-      kind: "command",
-      label: "fast",
-      token: "/fast",
+      ...command("fast"),
       detail: picker.fastMode ? "快速模式 · 已开启" : "快速模式 · 已关闭",
       execute: () => toggle(!picker.fastMode),
     });

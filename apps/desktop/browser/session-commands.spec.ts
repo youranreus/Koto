@@ -27,6 +27,10 @@ async function openComposer(page: Page, options: Partial<View> = {}) {
           },
           local: async (i: Intent) => {
             await (window as unknown as { recordIntent(i: Intent): Promise<void> }).recordIntent(i);
+            if (i.kind === "strategy" && initial.strategy && i.model) {
+              initial.strategy.model = i.model;
+              initial.strategy.fastMode = i.fastMode ?? false;
+            }
             return {
               ...initial,
               revision: ++initial.revision,
@@ -281,11 +285,13 @@ test("生成中切换到不支持快速模式的模型，只修改下一轮配�
   await page.keyboard.insertText("/");
   await expect(menu).toContainText("/model");
   await expect(menu).not.toContainText("/fast");
-  expect(intents.some((i) => i.kind === "strategy" || i.kind === "prompt")).toBe(false);
-  await page.evaluate(() => window.dispatchEvent(new Event("turn-finished")));
+  expect(intents.some((i) => i.kind === "prompt" || i.kind === "stop")).toBe(false);
   await expect
     .poll(() => intents.find((i) => i.kind === "strategy"))
-    .toMatchObject({ model: "alt", fastMode: false });
+    .toMatchObject({ sessionId: "session", model: "alt", fastMode: false });
+  await page.evaluate(() => window.dispatchEvent(new Event("turn-finished")));
+  await expect(page.getByLabel("选择模型与思考深度")).not.toContainText("下轮生效");
+  expect(intents.filter((i) => i.kind === "strategy")).toHaveLength(1);
 });
 
 test("设备不支持压缩时，完整命令不作为消息发送", async ({ page }) => {
@@ -296,4 +302,22 @@ test("设备不支持压缩时，完整命令不作为消息发送", async ({ pa
   await input.press("Enter");
   await expect(input).toHaveText("草稿 /compact");
   expect(intents.some((i) => i.kind === "prompt" || i.kind === "compact")).toBe(false);
+});
+
+test("Tab 离开命令或模型面板时保留原草稿，只补全技能", async ({ page }) => {
+  const { input, menu, intents } = await openComposer(page, models);
+  await input.fill("草稿 /fast");
+  await expect(menu).toContainText("/fast");
+  await input.press("Tab");
+  await expect(input).toHaveText("草稿 /fast");
+  await input.fill("草稿 /model");
+  await input.press("Enter");
+  await expect(menu).toContainText("当前");
+  await page.keyboard.press("Tab");
+  await expect(input).toHaveText("草稿 /model");
+  expect(intents.some((i) => i.kind === "strategy")).toBe(false);
+  await input.fill("草稿 $rev");
+  await expect(menu).toContainText("Review");
+  await input.press("Tab");
+  await expect(input).toContainText("Review");
 });

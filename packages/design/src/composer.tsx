@@ -680,7 +680,7 @@ function Editor({
             !event.shiftKey &&
             !event.altKey &&
             (selected || (modEnter ? event.metaKey || event.ctrlKey : !event.ctrlKey))) ||
-          (selected && key === "Tab" && !event.shiftKey)
+          (selected && !isCommand(selected) && key === "Tab" && !event.shiftKey)
         ) {
           event.preventDefault();
           event.stopPropagation();
