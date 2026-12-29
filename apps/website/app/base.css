@@ -1,0 +1,59 @@
+html,
+body {
+  overflow-x: clip;
+}
+:focus {
+  outline: none;
+  --tw-ring-shadow: 0 0 transparent;
+  --tw-ring-offset-shadow: 0 0 transparent;
+}
+:where(a, button):focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+button:focus-visible .mode {
+  color: var(--blue);
+}
+:where(input, textarea, button:has(svg:only-child)):focus-visible {
+  background-color: color-mix(in srgb, currentColor 10%, transparent);
+}
+.zoom:focus-visible {
+  opacity: 0.8;
+}
+.site :is(h1, h2) {
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
+  font-weight: 400;
+  letter-spacing: -0.035em;
+  line-height: 1.18;
+}
+.site p {
+  text-wrap: pretty;
+}
+/* Keep the old frame opaque while the new theme fades in over it. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  mix-blend-mode: normal;
+  animation: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-new(root) {
+    animation: theme-fade 320ms ease-in-out;
+  }
+}
+@keyframes theme-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.top, .site, .bottom) * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

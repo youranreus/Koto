@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+  <title>Koto</title>
+  <defs>
+    <linearGradient id="shell" x2=".6" y2="1">
+      <stop stop-color="#4d5561"/>
+      <stop offset=".5" stop-color="#20252e"/>
+      <stop offset="1" stop-color="#343a44"/>
+    </linearGradient>
+    <radialGradient id="screen" r=".65">
+      <stop stop-color="#fffef7"/>
+      <stop offset=".8" stop-color="#faf6e9"/>
+      <stop offset="1" stop-color="#ddcfb9"/>
+    </radialGradient>
+  </defs>
+  <path fill="url(#shell)" d="M2 50C2 16 11 8 48 8S97 14 98 51C99 84 89 92 51 92S2 84 2 50Z"/>
+  <path fill="url(#screen)" stroke="#181d25" stroke-width="2" d="M17 49C17 22 24 17 55 17S91 22 92 49C93 75 87 80 55 80S17 75 17 49Z"/>
+  <g fill="none" stroke="#202530" stroke-linecap="round">
+    <path stroke-width="5.6" d="M39 43l.5 10M75 42l.5 10"/>
+    <path stroke-width="2.6" d="M52 54q5 5 11-.3"/>
+  </g>
+</svg>

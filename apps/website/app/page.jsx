@@ -1,12 +1,16 @@
 import { Preview } from "./controls";
 import { versions } from "./library";
-import { download, Footer, Nav, Shot } from "./product";
+import { Mascot } from "./mascot";
+import { Chevron, download, Footer, Nav, Shot } from "./product";
 
 function Actions() {
   return (
     <div className="actions">
       <a href={download}>下载 macOS 版</a>
-      <a href="/docs/install/">快速开始　→</a>
+      <a href="/docs/install/">
+        快速开始
+        <Chevron />
+      </a>
     </div>
   );
 }
@@ -14,10 +18,12 @@ function Feature({ tag, title, body, link, children }) {
   return (
     <section className="feature">
       <div>
-        <span>{tag}</span>
         <h2>{title}</h2>
         <p>{body}</p>
-        <a href={"/docs/" + link + "/"}>查看指南　→</a>
+        <a href={"/docs/" + link + "/"}>
+          {tag}指南
+          <Chevron />
+        </a>
       </div>
       <div className="stage">{children}</div>
     </section>
@@ -29,21 +35,27 @@ export default function Home() {
       <Nav />
       <main className="site">
         <section className="hero">
-          <div className="hills" />
-          <a className="release" href="/changelog/">
-            Koto {versions[0]}　<span>了解新功能　›</span>
-          </a>
-          <h1>
-            一个助理，
-            <br className="breakpoint" />
-            连接你的所有设备。
-          </h1>
-          <p>One mind across all your machines.</p>
-          <Actions />
-          <div className="showcase">
-            <Shot />
+          <div className="intro">
+            <Mascot />
+            <div className="pitch">
+              <a className="release" href="/changelog/">
+                Koto {versions[0]}
+                <span>
+                  了解新功能
+                  <Chevron />
+                </span>
+              </a>
+              <h1>
+                一个助理，<span>连接你的所有设备。</span>
+              </h1>
+              <p>One mind across all your machines.</p>
+              <Actions />
+            </div>
           </div>
         </section>
+        <div className="showcase">
+          <Shot />
+        </div>
         <div id="features">
           <Feature
             tag="编码工作台"
@@ -76,7 +88,10 @@ export default function Home() {
           <section className="mobile-note">
             <h2>出门也能跟进。</h2>
             <p>收到完成通知后，在 iPhone 上查看变更，直接回复智能体。</p>
-            <a href="/docs/mobile/">了解如何用手机跟进工作　→</a>
+            <a href="/docs/mobile/">
+              了解如何用手机跟进工作
+              <Chevron />
+            </a>
           </section>
           <Feature
             tag="自建 Hub"
@@ -88,7 +103,7 @@ export default function Home() {
               <b>Mac mini</b>
               <i />
               <div>
-                <img width="65" src="/icon.png" alt="" />
+                <img width="65" src="/mascot.svg" alt="" />
                 Hub
               </div>
               <i />
@@ -97,7 +112,7 @@ export default function Home() {
           </Feature>
         </div>
         <section className="end">
-          <img width="90" src="/smile.png" alt="" />
+          <img width="90" src="/mascot.svg" alt="" />
           <h2>从你的 Mac 开始。</h2>
           <Actions />
           <p>

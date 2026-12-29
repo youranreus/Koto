@@ -8,7 +8,7 @@ export const metadata = {
   title: { default: "Koto · 一个助理，连接你的所有设备", template: "%s · Koto" },
   description:
     "用 Koto 在 Mac 上组织项目和编码会话，在 iPhone 上查看进度、回答问题，随时接着工作。",
-  icons: { icon: "/icon.png" },
+  icons: { icon: "/mascot.svg" },
   openGraph: { images: [share.src], locale: "zh_CN", type: "website" },
 };
 export default function Layout({ children }) {

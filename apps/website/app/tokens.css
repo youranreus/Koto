@@ -1,0 +1,100 @@
+:root {
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5625rem;
+  --text-2xl: 1.953rem;
+  --text-3xl: 2.441rem;
+  --text-display-s: clamp(2.25rem, 4vw + 0.5rem, 3.75rem);
+  --text-display: clamp(2.75rem, 5vw + 1rem, 5.25rem);
+  --text-section: clamp(2rem, 2.5vw + 1rem, 3.5rem);
+  --text-title: clamp(1.25rem, 0.75vw + 0.875rem, 1.625rem);
+  --text-lead: clamp(1.125rem, 0.35vw + 1rem, 1.375rem);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+  --color-error: oklch(52% 0.19 27);
+  --color-success: oklch(50% 0.12 150);
+  --container: 1440px;
+  --gutter: 64px;
+  --gap-columns: 32px;
+  --section-gap-s: 120px;
+  --section-gap: 144px;
+  --section-gap-l: 176px;
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+  --radius-pill: 999px;
+  --font-body: var(--koto-font-sans);
+  --bg: #f6f9fd;
+  --panel: #e8eff9;
+  --ink: #0c1b33;
+  --sub: #465973;
+  --blue: #075fb8;
+  --line: #849abe44;
+  --night: #020a20;
+  --ice: #f2f9ff;
+  --mist: #bfd7f1;
+  --glass: #ffffff69;
+  --rim: #244e832e;
+  --nav-surface: #fbfdff;
+  --hero-sky:
+    radial-gradient(ellipse 46% 70% at 70% 43%, #b4defb99, transparent 80%),
+    linear-gradient(115deg, #f8fbff 6%, #e2f0ff 48%, #f5faff 88%);
+  --mascot-face: #565656;
+  --mascot-shell: #282828;
+  --mascot-light: #686868;
+  --mascot-expression: #111111;
+  --mascot-center: #f5fbff;
+  --mascot-dust: #687787;
+  --shadow: #03102924;
+  --scrim: #03102999;
+  --beam: #5ad4f6;
+  --warm: #fff1bb;
+  --edge: #438eee;
+  --sky:
+    radial-gradient(ellipse 42% 68% at 69% 49%, #19578888, transparent 80%),
+    linear-gradient(115deg, #06152f 6%, #092d55 48%, #020921 88%);
+  --page: min(88%, 1320px);
+  --grid: clamp(32px, 6vw, 96px);
+  --section: clamp(56px, 8vw, 128px);
+}
+:root.dark {
+  --bg: #050e20;
+  --panel: #0b1b32;
+  --ink: var(--ice);
+  --sub: #b2c6df;
+  --blue: #86c8ff;
+  --glass: #b1dfff14;
+  --rim: #a3d3ff40;
+  --nav-surface: var(--night);
+  --hero-sky: var(--sky);
+  --mascot-face: var(--ice);
+  --mascot-shell: var(--beam);
+  --mascot-light: var(--ice);
+  --mascot-expression: var(--warm);
+  --mascot-center: var(--night);
+  --mascot-dust: var(--ice);
+  --sky:
+    radial-gradient(ellipse 43% 67% at 68% 50%, #143b6d88, transparent 80%),
+    linear-gradient(110deg, #030b20, #062247 48%, #010619 90%);
+}

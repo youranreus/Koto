@@ -3,6 +3,7 @@ import { useSearchContext } from "fumadocs-ui/contexts/search";
 import { useTheme } from "fumadocs-ui/provider/base";
 import { RootProvider } from "fumadocs-ui/provider/next";
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 function Search({ open, onOpenChange, index }) {
   const ref = useRef(null),
@@ -18,7 +19,7 @@ function Search({ open, onOpenChange, index }) {
     terms.every((t) => (p.name + p.text).toLowerCase().includes(t)),
   );
   return (
-    <dialog className="finder" ref={ref} onClose={() => onOpenChange(false)} closedBy="any">
+    <dialog className="finder" ref={ref} onClose={() => onOpenChange(false)} closedby="any">
       <div>
         <input
           type="search"
@@ -70,19 +71,47 @@ export function Providers({ children, index }) {
     </RootProvider>
   );
 }
+export function FloatingHeader({ children }) {
+  const [floating, setFloating] = useState(false);
+
+  useEffect(() => {
+    // Keep a small dead zone so trackpad bounce cannot toggle the bar repeatedly.
+    function update() {
+      if (window.scrollY > 64) setFloating(true);
+      else if (window.scrollY < 16) setFloating(false);
+    }
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    return () => window.removeEventListener("scroll", update);
+  }, []);
+
+  return (
+    <header className="top" data-floating={floating}>
+      {children}
+    </header>
+  );
+}
+
 export function Tools() {
   const { setOpenSearch } = useSearchContext(),
-    { setTheme, resolvedTheme } = useTheme();
+    { setTheme } = useTheme();
+
+  function toggleTheme() {
+    const toggle = () =>
+      setTheme(document.documentElement.classList.contains("dark") ? "light" : "dark");
+    if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      toggle();
+      return;
+    }
+    document.startViewTransition(() => flushSync(toggle));
+  }
+
   return (
     <>
       <button type="button" onClick={() => setOpenSearch(true)}>
         搜索 <kbd>⌘ K</kbd>
       </button>
-      <button
-        type="button"
-        aria-label="切换明暗主题"
-        onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-      >
+      <button type="button" aria-label="切换明暗主题" onClick={toggleTheme}>
         <span className="mode" />
       </button>
     </>
@@ -100,7 +129,7 @@ export function Preview({ label, children }) {
       >
         {children}
       </button>
-      <dialog className="zoomed" ref={dialog} aria-label={label} closedBy="any">
+      <dialog className="zoomed" ref={dialog} aria-label={label} closedby="any">
         <button type="button" aria-label="关闭大图" onClick={() => dialog.current.close()}>
           {children}
         </button>

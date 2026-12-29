@@ -1,5 +1,5 @@
 import { releases } from "../library";
-import { Footer, Nav, Shot } from "../product";
+import { Chevron, Footer, Nav, Shot } from "../product";
 export const metadata = { title: "更新日志" };
 export default async function Page() {
   return (
@@ -27,7 +27,10 @@ export default async function Page() {
                   ),
                 )}
               {i === 0 && <Shot />}
-              <a href={"https://github.com/youranreus/Koto/releases/tag/v" + v}>完整发布说明　→</a>
+              <a href={"https://github.com/youranreus/Koto/releases/tag/v" + v}>
+                完整发布说明
+                <Chevron />
+              </a>
             </article>
           );
         })}

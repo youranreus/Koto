@@ -7,7 +7,7 @@ export default function Layout({ children }) {
       nav={{
         title: (
           <>
-            <img width="28" className="rounded-lg" src="/icon.png" alt="" />
+            <img width="28" src="/mascot.svg" alt="" />
             Koto 使用指南
           </>
         ),

@@ -6,15 +6,15 @@ import workDark from "../assets/default-dark.png";
 import workLight from "../assets/default-light.png";
 import toolsDark from "../assets/tools-dark.png";
 import toolsLight from "../assets/tools-light.png";
-import { Tools } from "./controls";
+import { FloatingHeader, Tools } from "./controls";
 export const download =
   "https://github.com/youranreus/Koto/releases/latest/download/KotoMac-arm64.dmg";
 export function Nav() {
   return (
-    <header className="top">
+    <FloatingHeader>
       <nav>
         <a className="brand" href="/">
-          <img src="/icon.png" alt="" width="34" />
+          <img src="/mascot.svg" alt="" width="34" />
           Koto
         </a>
         <a className="wide" href="/#features">
@@ -22,12 +22,13 @@ export function Nav() {
         </a>
         <a href="/docs/">使用指南</a>
         <a href="/changelog/">更新日志</a>
+        <a href="https://github.com/youranreus/Koto">GitHub</a>
         <Tools />
         <a className="navget" href={download}>
           下载
         </a>
       </nav>
-    </header>
+    </FloatingHeader>
   );
 }
 const screenshots = {
@@ -66,12 +67,28 @@ export function Footer() {
   return (
     <footer className="bottom">
       <a className="brand" href="/">
-        <img width="30" src="/icon.png" alt="" />
+        <img width="30" src="/mascot.svg" alt="" />
         Koto
       </a>
       <a href="/docs/">使用指南</a>
       <a href="/docs/hub/">部署 Hub</a>
       <a href="https://github.com/youranreus/Koto">GitHub</a>
     </footer>
+  );
+}
+
+export function Chevron() {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24">
+      {/* Kubai Line chevron-right */}
+      <path
+        d="M9.5 18L15.5 12L9.5 6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="var(--koto-icon-stroke, 2)"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
