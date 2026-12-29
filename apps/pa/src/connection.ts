@@ -4,10 +4,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type MindConnectorFrame, mindHubFrameSchema } from "@koto/protocol";
+import { type MindCapability, type MindConnectorFrame, mindHubFrameSchema } from "@koto/protocol";
 import { isLoopbackHostname } from "@koto/transport";
 import WebSocket from "ws";
 import { discover, openHermes } from "./hermes/adapter.ts";
+import { install } from "./hermes/context.ts";
 
 const dir = join(homedir(), ".koto-pa");
 const file = join(dir, "connection.json");
@@ -47,7 +48,7 @@ function exchange(
     send: (data: MindConnectorFrame) => void,
   ) => void,
 ) {
-  const ws = new WebSocket(url, { handshakeTimeout: 10000, maxPayload: 1024 * 1024 });
+  const ws = new WebSocket(url, { handshakeTimeout: 10000, maxPayload: 72 * 1024 * 1024 });
   const closed = Promise.withResolvers<number>();
   const timer = setTimeout(() => ws.terminate(), 15000);
   let alive = true;
@@ -79,7 +80,15 @@ function exchange(
   return { closed: closed.promise, stop: () => ws.terminate() };
 }
 
-const resume = (token: string): MindConnectorFrame => ({ type: "resume", token, capabilities: [] });
+const capabilities: MindCapability[] = [
+  "streaming",
+  "questions",
+  "interrupt",
+  "kanban",
+  "context",
+  "dispatch",
+];
+const resume = (token: string): MindConnectorFrame => ({ type: "resume", token, capabilities });
 export async function disconnect(binding: Binding) {
   const socket = exchange(binding.url, resume(binding.token), (frame, send) => {
     if (frame.type === "ready") send({ type: "disconnect" });
@@ -119,20 +128,29 @@ export async function serve(target: Pair | Binding) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   let binding = "token" in target ? target : undefined;
   let lock = binding ? claim(binding) : undefined;
+  let stop = () => {};
+  let adapter: Awaited<ReturnType<typeof openHermes>> | undefined;
   try {
     let backoff = 500;
     while (!binding || readBinding()?.token === binding.token) {
-      let stop = () => {};
-      let adapter: Awaited<ReturnType<typeof openHermes>> | undefined;
       let check: NodeJS.Timeout | undefined;
       try {
-        const candidate = await discover("hermes", target.profile, target.base);
-        adapter = await openHermes(candidate, () => stop());
+        if (!adapter) {
+          const candidate = await discover("hermes", target.profile, target.base);
+          if (!binding) {
+            await install(candidate.home);
+            await candidate.control.reloadPlugins(candidate.home);
+          }
+          adapter = await openHermes(candidate, () => {
+            adapter = undefined;
+            stop();
+          });
+        }
         const auth: MindConnectorFrame = binding
           ? resume(binding.token)
-          : { type: "pair", code: (target as Pair).code, adapter: "hermes", capabilities: [] };
+          : { type: "pair", code: (target as Pair).code, adapter: "hermes", capabilities };
         let ready = false;
-        let busy = false;
+        const current = adapter;
         const socket = exchange(target.url, auth, (frame, send) => {
           if (frame.type === "ready") {
             if (ready) return stop();
@@ -151,6 +169,7 @@ export async function serve(target: Pair | Binding) {
             }
             if (binding.bindingId !== frame.bindingId || binding.sessionId !== frame.sessionId)
               return stop();
+            current.attach(send);
             ready = true;
             backoff = 500;
             writeFileSync(marker(binding), String(process.pid), { mode: 0o600 });
@@ -161,30 +180,19 @@ export async function serve(target: Pair | Binding) {
             return;
           }
           const owner = binding;
-          if (!ready || !owner || frame.sessionId !== owner.sessionId || busy || !adapter)
+          if (ready && frame.type === "toolResult") return current.toolResult(frame);
+          if (
+            !ready ||
+            !owner ||
+            frame.type === "toolResult" ||
+            frame.sessionId !== owner.sessionId
+          )
             return stop();
-          busy = true;
-          const result = {
-            type: "result",
-            sessionId: frame.sessionId,
-            turnId: frame.turnId,
-            eventId: randomUUID(),
-          } as const;
-          void adapter
-            .submit(frame.text, frame.turnId, owner.stored, (id) => {
-              if (readBinding()?.token !== owner.token) throw new Error("配对已失效");
-              owner.stored = id;
-              save(owner);
-            })
-            .then(
-              (text) => send({ ...result, status: "complete", text }),
-              () => {
-                send({ ...result, status: "error", text: "Hermes 回复失败，请检查本地网关。" });
-              },
-            )
-            .finally(() => {
-              busy = false;
-            });
+          current.handle(frame, owner.stored, (id) => {
+            if (readBinding()?.token !== owner.token) throw new Error("配对已失效");
+            owner.stored = id;
+            save(owner);
+          });
         });
         stop = socket.stop;
         check = setInterval(() => {
@@ -201,13 +209,14 @@ export async function serve(target: Pair | Binding) {
         if (!binding) throw err;
       } finally {
         clearInterval(check);
-        adapter?.close();
+        adapter?.detach();
         if (binding) rmSync(marker(binding), { force: true });
       }
       await sleep(backoff);
       backoff = Math.min(backoff * 2, 15000);
     }
   } finally {
+    adapter?.close();
     lock?.close();
   }
 }
