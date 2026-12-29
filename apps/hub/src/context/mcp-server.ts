@@ -1338,11 +1338,11 @@ export class HubMcpServer {
     path?: string,
     sourceMindSessionId?: string,
   ): void {
+    if (sourceMindSessionId) this.dispatchEngine?.assertMindAccess(sourceMindSessionId, machineId);
     const machine = this.store.getMachine(machineId);
-    if (machine === undefined) {
-      return;
-    }
     const project = this.store.getProject(projectId);
+    if (!machine || !project || project.machineId !== machineId)
+      throw new KotoTransportError(createKotoError("forbidden", "无法核对设备或项目权限", false));
     const effectiveLevel = minAuthorizationLevel(
       machine.localCeiling,
       machine.effectiveAuthorizationLevel ?? "context-only",

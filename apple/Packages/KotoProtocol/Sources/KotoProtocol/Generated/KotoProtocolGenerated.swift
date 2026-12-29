@@ -8024,6 +8024,8 @@ public struct KotoMindBindingStatus: Codable, Sendable, Equatable {
     public let sessionId: String?
     public let adapter: String?
     public let capabilities: [String]
+    public let trustedChannels: Bool?
+    public let grants: [KotoMindGrant]?
     public let lastConnectedAt: String?
 
     public init(
@@ -8033,6 +8035,8 @@ public struct KotoMindBindingStatus: Codable, Sendable, Equatable {
         sessionId: String? = nil,
         adapter: String? = nil,
         capabilities: [String] = [],
+        trustedChannels: Bool? = nil,
+        grants: [KotoMindGrant]? = nil,
         lastConnectedAt: String? = nil
     ) {
         self.status = status
@@ -8041,17 +8045,31 @@ public struct KotoMindBindingStatus: Codable, Sendable, Equatable {
         self.sessionId = sessionId
         self.adapter = adapter
         self.capabilities = capabilities
+        self.trustedChannels = trustedChannels
+        self.grants = grants
         self.lastConnectedAt = lastConnectedAt
     }
 }
 
 public struct KotoMindBindingUpdateParams: Codable, Sendable, Equatable {
-    public let displayName: String
+    public let displayName: String?
+    public let bindingId: String?
+    public let trustedChannels: Bool?
+    public let machineId: String?
+    public let enabled: Bool?
 
     public init(
-        displayName: String
+        displayName: String? = nil,
+        bindingId: String? = nil,
+        trustedChannels: Bool? = nil,
+        machineId: String? = nil,
+        enabled: Bool? = nil
     ) {
         self.displayName = displayName
+        self.bindingId = bindingId
+        self.trustedChannels = trustedChannels
+        self.machineId = machineId
+        self.enabled = enabled
     }
 }
 
@@ -8093,6 +8111,31 @@ public struct KotoMindDispatchMetadata: Codable, Sendable, Equatable {
         self.sourceDispatchProposalId = sourceDispatchProposalId
         self.approvedByDeviceId = approvedByDeviceId
         self.approvedAt = approvedAt
+    }
+}
+
+public struct KotoMindGrant: Codable, Sendable, Equatable {
+    public let machineId: String
+    public let projectId: String?
+    public let name: String
+    public let authorizationLevel: KotoAuthorizationLevel
+    public let mindMaxRuntimeMode: KotoRuntimeMode
+    public let enabled: Bool
+
+    public init(
+        machineId: String,
+        projectId: String? = nil,
+        name: String,
+        authorizationLevel: KotoAuthorizationLevel,
+        mindMaxRuntimeMode: KotoRuntimeMode,
+        enabled: Bool
+    ) {
+        self.machineId = machineId
+        self.projectId = projectId
+        self.name = name
+        self.authorizationLevel = authorizationLevel
+        self.mindMaxRuntimeMode = mindMaxRuntimeMode
+        self.enabled = enabled
     }
 }
 

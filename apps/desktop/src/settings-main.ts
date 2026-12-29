@@ -25,7 +25,9 @@ export async function assistantSettings(
     input.kind === "updateAssistant"
       ? await hub.request(
           "mind.binding.update",
-          { displayName: input.patch.displayName.trim() || "助理" },
+          "displayName" in input.patch
+            ? { displayName: input.patch.displayName.trim() || "助理" }
+            : input.patch,
           randomUUID(),
         )
       : input.kind === "disconnectAssistant"

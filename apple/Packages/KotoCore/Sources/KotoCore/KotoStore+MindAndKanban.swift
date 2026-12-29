@@ -599,6 +599,13 @@ extension KotoStore {
         )
     }
 
+    public func updateMindAccess(_ params: KotoMindBindingUpdateParams) async throws {
+        let hub = try requireConnectedHubRouter()
+        mindBinding = try await hub.sendRequest(
+            method: "mind.binding.update", params: params, clientActionId: UUID().uuidString
+        )
+    }
+
     public func disconnectMind(bindingId: String) async throws {
         let hub = try requireConnectedHubRouter()
         mindBinding = try await hub.sendRequest(

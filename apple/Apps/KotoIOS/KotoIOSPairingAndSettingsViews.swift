@@ -297,6 +297,36 @@ struct KotoIOSSettingsSheet: View {
                 }
                 .disabled(status.bindingId == nil || !model.store.isHubConnected || model.isSavingAssistantName)
 
+                if let id = status.bindingId {
+                    Section("跨设备授权") {
+                        if status.capabilities.contains("context") || status.capabilities.contains("dispatch") {
+                            Toggle("允许其他可信渠道使用工具", isOn: Binding(
+                                get: { status.trustedChannels == true },
+                                set: { value in
+                                    performPairingAction {
+                                        try await model.store.updateMindAccess(.init(bindingId: id, trustedChannels: value))
+                                    }
+                                }
+                            ))
+                            Text("仅允许已核验来源的请求，仍按设备和项目授权执行").font(.footnote)
+                        }
+                        ForEach(status.grants ?? [], id: \.grantKey) { grant in
+                            if grant.projectId == nil {
+                                Toggle("设备 · \(grant.name)", isOn: Binding(
+                                    get: { grant.enabled },
+                                    set: { value in
+                                        performPairingAction {
+                                            try await model.store.updateMindAccess(.init(bindingId: id, machineId: grant.machineId, enabled: value))
+                                        }
+                                    }
+                                ))
+                            }
+                            grantSettings(grant)
+                        }
+                    }
+                    .disabled(!model.store.isHubConnected || changingBinding)
+                }
+
                 Section("配对") {
                     Text("在智能体所在环境运行一次性配对命令")
                     if status.bindingId != nil {
@@ -338,7 +368,39 @@ struct KotoIOSSettingsSheet: View {
             removingBinding = nil
         }
         .modifier(SettingsSurface())
+        .overlay { KotoFloatingMenuOverlay() }
+        .coordinateSpace(name: KotoFloatingMenuCoordinateSpace.name)
         .navigationTitle(model.assistantDisplayName)
+    }
+
+    private func grantSettings(_ grant: KotoMindGrant) -> some View {
+        let levels: [KotoAuthorizationLevel] = [.contextOnly, .readOnly, .approveRequired, .autoDispatch]
+        let modes: [KotoRuntimeMode] = [.approvalRequired, .autoAcceptEdits, .auto, .fullAccess]
+        return VStack(alignment: .leading) {
+            if grant.projectId != nil { Text("项目 · \(grant.name)") }
+            if !grant.enabled { Text("仅上下文，开启后可使用以下权限").font(.footnote) }
+            LabeledContent("授权等级") {
+                KotoSelect(selection: Binding(get: { levels.firstIndex(of: grant.authorizationLevel) ?? 0 },
+                    set: { index in savePolicy(grant, level: levels[index]) }),
+                    options: Array(levels.indices), label: { KotoSecurityCeilingPresentation.displayName(for: levels[$0]) })
+            }
+            LabeledContent("执行上限") {
+                KotoSelect(selection: Binding(get: { modes.firstIndex(of: grant.mindMaxRuntimeMode) ?? 0 },
+                    set: { index in savePolicy(grant, mode: modes[index]) }),
+                    options: Array(modes.indices), label: { KotoStrategyPolicy.displayName(for: modes[$0]) })
+            }
+        }
+    }
+
+    private func savePolicy(_ grant: KotoMindGrant, level: KotoAuthorizationLevel? = nil, mode: KotoRuntimeMode? = nil) {
+        performPairingAction {
+            if let projectId = grant.projectId {
+                try await model.store.updateProjectPolicy(projectId: projectId, authorizationLevel: level, mindMaxRuntimeMode: mode)
+            } else {
+                try await model.store.updateMachinePolicy(machineId: grant.machineId, authorizationLevel: level, mindMaxRuntimeMode: mode)
+            }
+            try await model.store.refreshMindBinding()
+        }
     }
 
     private static let capabilityNames = [
@@ -1162,4 +1224,9 @@ private struct HubConnectionDiagram: View {
         }
         .accessibilityHidden(true)
     }
+}
+
+
+private extension KotoMindGrant {
+    var grantKey: [String] { [machineId, projectId ?? ""] }
 }

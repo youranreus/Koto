@@ -1,12 +1,19 @@
 import { Button, Input } from "@koto/design";
 import { useEffect, useState } from "react";
 import type { DesktopBridge, View } from "./access.ts";
+import { runtimeNames } from "./session-actions.ts";
 import {
   type AssistantPreferences,
   type SettingsRequest,
   settingsGesture,
 } from "./settings-access.ts";
 
+const authorizationNames = {
+  "context-only": "仅上下文",
+  "read-only": "只读",
+  "approve-required": "需审批",
+  "auto-dispatch": "自动派发",
+};
 const labels = {
   streaming: "流式回复",
   interrupt: "中断回复",
@@ -64,13 +71,33 @@ export function AssistantSettingsForm({
       } else if ("command" in result) setCommand(result.command);
     } catch {
       setError(
-        input.kind === "updateAssistant"
+        input.kind === "updateAssistant" && "displayName" in input.patch
           ? "名称未保存，请重试"
           : "操作未完成，请检查 Hub 连接后重试",
       );
     } finally {
       setBusy(false);
     }
+  }
+  function toggle(
+    patch: Extract<SettingsRequest, { kind: "updateAssistant" }>["patch"],
+    enabled: boolean,
+    label: string,
+  ) {
+    const request = { kind: "updateAssistant", targetKey, patch } as const;
+    return (
+      <Button
+        size="sm"
+        role="switch"
+        aria-label={label}
+        aria-checked={enabled}
+        disabled={busy}
+        data-settings-action={settingsGesture(request)}
+        onClick={() => void run(request)}
+      >
+        {enabled ? "已开启" : "已关闭"}
+      </Button>
+    );
   }
   return (
     <div className="dailyAssistantForm" data-assistant-settings-form="true">
@@ -118,6 +145,51 @@ export function AssistantSettingsForm({
             <small>在智能体所在环境运行 koto-pa doctor 诊断连接</small>
           </span>
         </div>
+        {saved.bindingId && (
+          <>
+            {(saved.capabilities.includes("context") ||
+              saved.capabilities.includes("dispatch")) && (
+              <div className="row dailySettingsRow">
+                <span className="dailySettingsRowText">
+                  <strong>允许其他可信渠道使用工具</strong>
+                  <small>仅允许已核验来源的请求，仍按设备和项目授权执行</small>
+                </span>
+                {toggle(
+                  { bindingId: saved.bindingId, trustedChannels: !saved.trustedChannels },
+                  !!saved.trustedChannels,
+                  "允许其他可信渠道使用工具",
+                )}
+              </div>
+            )}
+            {saved.grants?.map((g) => (
+              <div
+                className="row dailySettingsRow"
+                key={JSON.stringify([g.machineId, g.projectId])}
+              >
+                <span className="dailySettingsRowText">
+                  <strong>
+                    {g.projectId ? "项目" : "设备"} · {g.name}
+                  </strong>
+                  <small>
+                    {g.enabled ? "" : "仅上下文，开启后可用 · "}
+                    {authorizationNames[g.authorizationLevel]} · 执行上限 ·{" "}
+                    {runtimeNames[g.mindMaxRuntimeMode]}
+                  </small>
+                </span>
+                {!g.projectId &&
+                  toggle(
+                    {
+                      bindingId: saved.bindingId ?? "",
+                      machineId: g.machineId,
+                      enabled: !g.enabled,
+                    },
+                    g.enabled,
+                    `${g.name}跨设备授权`,
+                  )}
+              </div>
+            ))}
+          </>
+        )}
         <div className="row dailySettingsRow">
           <span className="dailySettingsRowText">
             <strong>在智能体所在环境运行一次性配对命令</strong>

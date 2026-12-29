@@ -164,6 +164,42 @@ it("changes identity only after valid pairing and revokes old credentials on dis
   expect((await resume(current.reply.token)).reply).toEqual({ code: "4401" });
 });
 
+it("only exposes live context to the active Koto turn and gates other verified channels", async () => {
+  const { open, connect } = await setup();
+  const c = await open();
+  const { code } = mindBindingPairResultSchema.parse(await c.request("mind.binding.pair", {}));
+  const pa = await connect({ type: "pair", adapter: "demo", capabilities: ["context"], code });
+  const sessionId = String(pa.reply.sessionId);
+  const prompt = pa.next();
+  await c.request("mind.session.send", { sessionId, text: "看看设备" }, randomUUID());
+  const { turnId } = await prompt;
+  async function call(source: object, name = "koto_list_machines") {
+    const response = pa.next();
+    pa.ws.send(
+      JSON.stringify({
+        type: "tool",
+        requestId: randomUUID(),
+        source,
+        name,
+        arguments: { sourceMindSessionId: "fake" },
+      }),
+    );
+    return Promise.race([response, pa.closed]);
+  }
+  expect(await call({ kind: "koto", sessionId, turnId })).toMatchObject({
+    type: "toolResult",
+    result: { isError: false },
+  });
+  expect(await call({ kind: "koto", sessionId, turnId: "fake" })).toMatchObject({
+    result: { isError: true },
+  });
+  const source = { kind: "trusted", channel: "chat", senderId: "owner", turnId: "other" };
+  expect(await call(source)).toMatchObject({ result: { isError: true } });
+  await c.request("mind.binding.update", { bindingId: pa.reply.bindingId, trustedChannels: true });
+  expect(await call(source)).toMatchObject({ result: { isError: false } });
+  expect(await call(source, "situation")).toMatchObject({ result: { isError: true } });
+});
+
 it("recovers the original turn once, preserving partial text until explicit resolution", async () => {
   const { open, connect } = await setup(),
     c = await open();

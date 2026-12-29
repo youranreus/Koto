@@ -1,0 +1,100 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { JsonObject, MindBindingStatus, MindConnectorFrame } from "@koto/protocol";
+import {
+  HUB_MCP_TOOL_DESCRIPTORS,
+  HUB_MCP_WRITE_TOOL_NAMES,
+  HubMcpServer,
+  type HubMcpServerOptions,
+} from "./mcp-server.ts";
+import { buildHubSituationSnapshot } from "./situation.ts";
+
+type Tool = Extract<MindConnectorFrame, { type: "tool" }>;
+export function toolDenied() {
+  return { isError: true, content: [{ type: "text", text: "当前请求无法使用此工具" }] };
+}
+export class MindTools {
+  private readonly server: HubMcpServer;
+  private readonly options: HubMcpServerOptions;
+  private readonly db: DatabaseSync;
+  constructor(db: DatabaseSync, options: HubMcpServerOptions) {
+    this.db = db;
+    this.options = options;
+    this.server = new HubMcpServer(options);
+  }
+  cancel(machineId?: string) {
+    this.options.dispatchEngine?.cancelMindProposals(machineId);
+  }
+  grants(enabled: (id: string) => boolean) {
+    const { store, dispatchEngine } = this.options;
+    if (!dispatchEngine) return [];
+    const { projects } = store.listProjects();
+    const grouped = Map.groupBy(projects, (p) => p.machineId);
+    return store.listMachines().machines.flatMap((machine) => {
+      const machineId = machine.machineId;
+      const active = enabled(machineId);
+      return [undefined, ...(grouped.get(machineId) ?? [])].map((project) => {
+        const policy = dispatchEngine.computeEffectivePolicy(machine, project);
+        return {
+          machineId,
+          ...(project ? { projectId: project.projectId } : {}),
+          name: project?.name ?? machine.name,
+          authorizationLevel: policy.effectiveAuthorizationLevel,
+          mindMaxRuntimeMode: policy.effectiveMindMaxRuntimeMode,
+          enabled: active,
+        };
+      });
+    });
+  }
+  async call(
+    status: MindBindingStatus,
+    frame: Tool,
+    activeTurn: string | undefined,
+  ): Promise<JsonObject> {
+    const { bindingId, sessionId, capabilities } = status;
+    const { source, name, requestId } = frame;
+    if (!bindingId || !sessionId) return toolDenied();
+    if (
+      source.kind === "koto"
+        ? source.sessionId !== sessionId || source.turnId !== activeTurn
+        : !status.trustedChannels
+    )
+      return toolDenied();
+    const write = (key: string) => HUB_MCP_WRITE_TOOL_NAMES.some((n) => n === key);
+    const allowed = (key: string) => capabilities.includes(write(key) ? "dispatch" : "context");
+    if (name === "tools/list")
+      return JSON.parse(
+        JSON.stringify({ tools: HUB_MCP_TOOL_DESCRIPTORS.filter((t) => allowed(t.name)) }),
+      );
+    if (!allowed(name)) return toolDenied();
+    if (name === "situation") {
+      if (source.kind !== "koto") return toolDenied();
+      return JSON.parse(JSON.stringify(await buildHubSituationSnapshot(this.options)));
+    }
+    const invoke = async () =>
+      JSON.parse(
+        JSON.stringify(
+          await this.server.callTool(name, {
+            ...frame.arguments,
+            sourceMindSessionId: sessionId,
+            sourceMindTurnId: source.turnId,
+          }),
+        ),
+      );
+    if (!write(name)) return invoke();
+    // Reserve before the first asynchronous operation. An interrupted write stays uncertain.
+    const input = JSON.stringify(frame);
+    const row = this.db
+      .prepare("SELECT input,result FROM mind_tool_receipts WHERE binding=? AND request=?")
+      .get(bindingId, requestId);
+    if (row)
+      return row.input === input && row.result ? JSON.parse(String(row.result)) : toolDenied();
+    this.db
+      .prepare("INSERT INTO mind_tool_receipts VALUES(?,?,?,NULL)")
+      .run(bindingId, requestId, input);
+    const result = await invoke();
+    this.db
+      .prepare("UPDATE mind_tool_receipts SET result=? WHERE binding=? AND request=?")
+      .run(JSON.stringify(result), bindingId, requestId);
+    return result;
+  }
+}
