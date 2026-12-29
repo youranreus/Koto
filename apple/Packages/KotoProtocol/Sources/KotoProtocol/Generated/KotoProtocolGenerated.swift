@@ -5489,6 +5489,7 @@ public struct KotoHarnessCapabilities: Codable, Sendable, Equatable {
     public let listSessions: Bool
     public let cancelTurn: Bool
     public let steerTurn: Bool
+    public let compactContext: Bool?
     public let requestPermission: Bool
     public let thinkingStream: Bool
     public let planStream: Bool
@@ -5509,6 +5510,7 @@ public struct KotoHarnessCapabilities: Codable, Sendable, Equatable {
         listSessions: Bool,
         cancelTurn: Bool,
         steerTurn: Bool,
+        compactContext: Bool? = nil,
         requestPermission: Bool,
         thinkingStream: Bool,
         planStream: Bool,
@@ -5528,6 +5530,7 @@ public struct KotoHarnessCapabilities: Codable, Sendable, Equatable {
         self.listSessions = listSessions
         self.cancelTurn = cancelTurn
         self.steerTurn = steerTurn
+        self.compactContext = compactContext
         self.requestPermission = requestPermission
         self.thinkingStream = thinkingStream
         self.planStream = planStream
@@ -10550,6 +10553,26 @@ public struct KotoSessionCancelResult: Codable, Sendable, Equatable {
         self.cancelled = cancelled
         self.epochId = epochId
         self.sessionSeq = sessionSeq
+    }
+}
+
+public struct KotoSessionCompactParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+
+    public init(
+        sessionId: String
+    ) {
+        self.sessionId = sessionId
+    }
+}
+
+public struct KotoSessionCompactResult: Codable, Sendable, Equatable {
+    public let accepted: Bool
+
+    public init(
+        accepted: Bool
+    ) {
+        self.accepted = accepted
     }
 }
 

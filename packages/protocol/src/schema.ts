@@ -394,6 +394,8 @@ import {
   sessionAssistantMessagePayloadSchema,
   sessionCancelParamsSchema,
   sessionCancelResultSchema,
+  sessionCompactParamsSchema,
+  sessionCompactResultSchema,
   sessionContextCompactionPayloadSchema,
   sessionCreatedPayloadSchema,
   sessionCreateParamsSchema,
@@ -684,6 +686,8 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionTurnUpdateParamsSchema, { id: "SessionTurnUpdateParams" });
   registry.add(sessionTurnUpdateResultSchema, { id: "SessionTurnUpdateResult" });
   registry.add(sessionCancelParamsSchema, { id: "SessionCancelParams" });
+  registry.add(sessionCompactParamsSchema, { id: "SessionCompactParams" });
+  registry.add(sessionCompactResultSchema, { id: "SessionCompactResult" });
   registry.add(sessionCancelResultSchema, { id: "SessionCancelResult" });
   registry.add(sessionSnapshotParamsSchema, { id: "SessionSnapshotParams" });
   registry.add(sessionEventsPageParamsSchema, { id: "SessionEventsPageParams" });

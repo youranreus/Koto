@@ -2587,6 +2587,9 @@
         "cancelTurn": {
           "type": "boolean"
         },
+        "compactContext": {
+          "type": "boolean"
+        },
         "diffStream": {
           "type": "boolean"
         },
@@ -10660,6 +10663,34 @@
         "cancelled",
         "epochId",
         "sessionSeq"
+      ],
+      "type": "object"
+    },
+    "SessionCompactParams": {
+      "$id": "#/$defs/SessionCompactParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionCompactResult": {
+      "$id": "#/$defs/SessionCompactResult",
+      "additionalProperties": false,
+      "properties": {
+        "accepted": {
+          "const": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accepted"
       ],
       "type": "object"
     },

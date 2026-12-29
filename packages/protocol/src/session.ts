@@ -764,6 +764,11 @@ export const sessionCancelParamsSchema = z.object({
 });
 export type SessionCancelParams = z.infer<typeof sessionCancelParamsSchema>;
 
+export const sessionCompactParamsSchema = z.strictObject({ sessionId: nonEmptyString });
+export type SessionCompactParams = z.infer<typeof sessionCompactParamsSchema>;
+export const sessionCompactResultSchema = z.object({ accepted: z.literal(true) });
+export type SessionCompactResult = z.infer<typeof sessionCompactResultSchema>;
+
 export const sessionCancelResultSchema = z.object({
   sessionId: nonEmptyString,
   turnId: nonEmptyString.optional(),

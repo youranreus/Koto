@@ -30,6 +30,7 @@ export const harnessCapabilitiesSchema = z.object({
   listSessions: z.boolean(),
   cancelTurn: z.boolean(),
   steerTurn: z.boolean(),
+  compactContext: z.boolean().optional(),
   requestPermission: z.boolean(),
   thinkingStream: z.boolean(),
   planStream: z.boolean(),
