@@ -84,7 +84,7 @@ import { HoistedRequests } from "./approval-card.tsx";
 import {
   type AssistantSidebarSummary,
   buildCollaborationSources,
-  computeDeviceFooterLabel,
+  computeDeviceFooter,
   isImageMimeOrName,
   mapAssistantTranscript,
   mergeHandoffLineage,
@@ -685,7 +685,7 @@ export default function Desktop({
 
   const catalogLoading = view?.catalogStatus === "loading" && !visibleHarnesses.length;
   const notice =
-    view?.connectingLocal || isConnectingRemote ? null : !view?.connected ? (
+    (view?.connectingLocal && !view.remote) || isConnectingRemote ? null : !view?.connected ? (
       <div className="composerNotice" role="status">
         <span>{view?.remote ? "远程设备已离线" : "未连接本机后台服务"}，暂时无法发送消息</span>
         <Button
@@ -933,8 +933,8 @@ export interface ConnectedDesktop {
   busy: boolean;
   disabled: boolean;
   offline: boolean;
-  connectingLocal?: boolean | undefined;
-  label: string;
+  deviceFooter: ReturnType<typeof computeDeviceFooter>;
+  sessionDevice: string;
   openLink: (href: string, options?: { assistant?: boolean }) => Promise<string>;
   canAdd: boolean;
   permissions: ReactNode;
@@ -4282,8 +4282,8 @@ function ConnectedWindow({
           // sessions or projects without being deadlocked.
           busy: busy || !view.connected,
           offline: !view.connected && !assistantSidebar.online,
-          connectingLocal: view.connectingLocal,
-          label: computeDeviceFooterLabel(view, mode),
+          deviceFooter: computeDeviceFooter(view),
+          sessionDevice: location.machine,
           canAdd:
             canAdd &&
             !busy &&

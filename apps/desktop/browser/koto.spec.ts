@@ -55,6 +55,10 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
       connected: true,
       targetKey: "local",
       machineId: "local",
+      machines: [
+        { machineId: "local", name: "本机", local: true, connected: true },
+        { machineId: "remote", name: "工作室", local: false, connected: false, presence: "online" },
+      ],
       directory: {
         items: [],
         locations: [
@@ -1613,6 +1617,30 @@ async function openRunningTools(page: Page) {
 
   return calls;
 }
+
+test("选中离线远程会话后侧栏仍显示已连接的本机", async ({ page }) => {
+  await openRunningTools(page);
+  const footer = page.locator("[data-sidebar-devices]");
+  await expect(footer).toBeVisible();
+  const update = (detail: Partial<View>) =>
+    page.evaluate((patch) => {
+      window.dispatchEvent(new CustomEvent("m2-update", { detail: patch }));
+    }, detail);
+  await update({
+    machineId: "local",
+    machines: [
+      { machineId: "local", name: "MBP", local: true, connected: true },
+      { machineId: "remote", name: "MacMini", local: false, connected: false },
+    ],
+  });
+  await expect(footer).toHaveText("本机");
+  await update({ machineId: "remote", remote: true, connected: false });
+  await expect(page.locator(".composerNotice")).toContainText("远程设备已离线");
+  await expect(footer).toHaveText("本机");
+  await update({ machines: [], connectingLocal: true });
+  await expect(footer.getByRole("status")).toHaveText("正在连接本机");
+  await expect(page.locator(".composerNotice")).toContainText("远程设备已离线");
+});
 
 test("本机启动时只在侧栏底部显示连接进度，失败时保留重试入口", async ({ page }) => {
   await openRunningTools(page);
@@ -6828,7 +6856,7 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
   await expect(page.locator(".desktop[data-connected]")).toBeVisible();
 
   // Remote-only footer label & dispatched session lineage banner
-  await expect(page.locator("[data-sidebar-devices='true']")).toContainText("仅远程 · 1 台设备");
+  await expect(page.locator("[data-sidebar-devices='true']")).toContainText("Mac Studio");
   await expect(page.locator("[data-dispatched-origin='true']")).toContainText("小琴派发");
   await expect(page.locator("[data-handoff-lineage='true']")).toContainText("本机原始排查");
 

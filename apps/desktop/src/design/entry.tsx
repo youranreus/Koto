@@ -2338,7 +2338,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               sessionKind={current ? "coding" : "assistant"}
               assistantName={name}
               tool={current?.tool}
-              device={current?.project.device ?? connected?.label ?? "林间的 MacBook"}
+              device={current?.project.device ?? connected?.sessionDevice ?? "林间的 MacBook"}
               branch={current?.branch}
               draft={current ? w.draft : (connected?.assistantDraft ?? w.draft)}
               selectionStart={w.selectionStart}

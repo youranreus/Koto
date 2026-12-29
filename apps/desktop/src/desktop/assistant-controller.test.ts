@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { View } from "../access.ts";
 import {
   buildCollaborationSources,
-  computeDeviceFooterLabel,
+  computeDeviceFooter,
   mapAssistantTranscript,
   mergeHandoffLineage,
   resolveCollaborationSource,
@@ -118,44 +118,31 @@ function makeView(overrides: Partial<View> = {}): View {
   } as View;
 }
 
-describe("computeDeviceFooterLabel", () => {
-  it("counts connected machines in hybrid mode", () => {
-    expect(computeDeviceFooterLabel(makeView(), "本机")).toBe("2 台设备已连接");
+describe("computeDeviceFooter", () => {
+  const local = { machineId: "local", name: "MBP", local: true, connected: true };
+  const remote = { machineId: "remote", name: "Mac Studio", local: false, connected: true };
+
+  it("keeps the local summary when selecting an offline remote session", () => {
+    const machines = [local, { ...remote, connected: false, presence: "online" as const }];
+    const selected = makeView({ machines, remote: true, connected: false, machineId: "remote" });
+    expect(computeDeviceFooter(selected)).toEqual(computeDeviceFooter({ machines }));
+    expect(computeDeviceFooter(selected)).toEqual({ status: "connected", label: "本机" });
   });
 
-  it("shows single machine name when only local machine is connected", () => {
-    expect(
-      computeDeviceFooterLabel(
-        makeView({
-          hubStatus: "unpaired",
-          machines: [{ machineId: "m-local", name: "本机", local: true, connected: true }],
-        }),
-        "本机",
-      ),
-    ).toBe("本机");
+  it("counts actual connections even while the local service is starting", () => {
+    expect(computeDeviceFooter(makeView()).label).toBe("2 台设备已连接");
+    expect(computeDeviceFooter({ machines: [remote], connectingLocal: true })).toEqual({
+      status: "connected",
+      label: "Mac Studio",
+    });
   });
 
-  it("shows remote-only label when in remote mode", () => {
-    expect(
-      computeDeviceFooterLabel(
-        makeView({
-          mode: "remote",
-          machines: [{ machineId: "m-remote", name: "Mac Studio", local: false, connected: true }],
-        }),
-        "本机",
-      ),
-    ).toBe("仅远程 · 1 台设备");
-    expect(
-      computeDeviceFooterLabel(
-        makeView({
-          mode: "remote",
-          connected: false,
-          hubStatus: "offline",
-          machines: [{ machineId: "m-remote", name: "Mac Studio", local: false, connected: false }],
-        }),
-        "本机",
-      ),
-    ).toBe("仅远程 · 未连接");
+  it("distinguishes startup from no connections regardless of the active view", () => {
+    expect(computeDeviceFooter({ machines: [], connectingLocal: true }).status).toBe("connecting");
+    expect(computeDeviceFooter(makeView({ machines: [], connected: true }))).toEqual({
+      status: "offline",
+      label: "设备未连接",
+    });
   });
 });
 

@@ -209,7 +209,8 @@ test("authenticate local before excluding it, retry independently and keep an of
   onTestFinished(() => offline.close());
   offline.start();
   const cached = await offline.run({ kind: "read" });
-  expect(cached.connectingLocal).toBeUndefined();
+  // Local startup continues independently while the cached remote draft is offline.
+  expect(cached.connectingLocal).toBe(true);
   expect(cached.machineId).toBe("other");
   expect(cached.connected).toBe(false);
   expect(cached.composer?.prompt).toBe("remote only");

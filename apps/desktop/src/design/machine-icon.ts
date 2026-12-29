@@ -14,16 +14,12 @@ export function machineIcon(formFactor?: MachineFormFactor): IconName {
   return formFactor && Object.hasOwn(icons, formFactor) ? icons[formFactor] : "monitor";
 }
 
-export function machineIcons({
-  machines = [],
-  machineId,
-  mode,
-}: Pick<View, "machines" | "machineId" | "mode">) {
+export function machineIcons({ machines = [], machineId }: Pick<View, "machines" | "machineId">) {
   const byId = new Map(
     machines.map((item) => [item.machineId, machineIcon(item.formFactor)] as const),
   );
   const connected = machines.filter((item) => item.connected);
-  const single = mode !== "remote" && connected.length === 1 ? connected[0] : undefined;
+  const single = connected.length === 1 ? connected[0] : undefined;
   return {
     byId,
     current: byId.get(machineId ?? "") ?? "monitor",

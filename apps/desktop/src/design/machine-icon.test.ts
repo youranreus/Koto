@@ -22,3 +22,15 @@ test("a remote offline Mac mini and a local laptop can share a display name", ()
   expect(icons.byId.get("remote")).toBe(icons.current);
   expect(icons.footer).toBe("laptop");
 });
+
+test("the footer follows the sole connected device even when another device is selected", () => {
+  const icons = machineIcons({
+    machineId: "local",
+    machines: [
+      { machineId: "remote", name: "MacMini", local: false, connected: true, formFactor: "mini" },
+      { machineId: "local", name: "MBP", local: true, connected: false, formFactor: "laptop" },
+    ],
+  });
+  expect(icons.current).toBe("laptop");
+  expect(icons.footer).toBe("mini-pc");
+});

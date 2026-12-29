@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { AssistantAvatar } from "../desktop/assistant-avatar.tsx";
+import type { computeDeviceFooter } from "../desktop/assistant-controller.ts";
 import { UpdateBadge, UpdateShortcut } from "../desktop/software-update.tsx";
 import { HarnessMark } from "./harness-meta.tsx";
 import type { Session } from "./scenes.ts";
@@ -104,8 +105,7 @@ export function Navigation({
   connected,
 }: {
   connected?: {
-    label: string;
-    connectingLocal?: boolean | undefined;
+    deviceFooter: ReturnType<typeof computeDeviceFooter>;
     busy: boolean;
     requestPending: boolean;
     canAdd: boolean;
@@ -136,6 +136,11 @@ export function Navigation({
   onHandoffSession?: ((session: Session) => void) | undefined;
   pendingStatusIds?: ReadonlySet<string> | undefined;
 }) {
+  const footer =
+    connected?.deviceFooter ??
+    (offline
+      ? { status: "offline", label: "设备未连接" }
+      : { status: "connected", label: "2 台设备已连接" });
   // In live Desktop mode, collapse "已完成" at the bottom above the footer (T3 Code layout).
   const [settledExpanded, setSettledExpanded] = useState(!connected);
   const [workingExpanded, setWorkingExpanded] = useState(true);
@@ -745,17 +750,21 @@ export function Navigation({
             data-sidebar-devices="true"
             onClick={() => settings(connected ? "服务连接" : "设备")}
           >
-            {connected?.connectingLocal ? (
+            {footer.status === "connecting" ? (
               <>
                 <span className="sessionWorkingSpinner" aria-hidden="true">
                   <Icon name="circle-dashed" />
                 </span>
-                <span role="status">正在连接本机</span>
+                <span role="status">{footer.label}</span>
               </>
             ) : (
               <>
-                {offline ? <Icon name="wifi-off" /> : <MachineIcon target="footer" />}
-                <span>{offline ? "设备未连接" : (connected?.label ?? "2 台设备已连接")}</span>
+                {footer.status === "offline" ? (
+                  <Icon name="wifi-off" />
+                ) : (
+                  <MachineIcon target="footer" />
+                )}
+                <span>{footer.label}</span>
               </>
             )}
           </button>

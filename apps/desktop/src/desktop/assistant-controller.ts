@@ -32,32 +32,24 @@ export interface AssistantSidebarSummary {
   readonly attention: boolean;
 }
 
-export function computeDeviceFooterLabel(view: View, fallbackLabel: string): string {
-  const machines = view.machines ?? [];
-  const connectedMachines = machines.filter((m) => m.connected);
-
-  if (view.mode === "remote") {
-    if (connectedMachines.length > 0) {
-      return `仅远程 · ${connectedMachines.length} 台设备`;
-    }
-    return "仅远程 · 未连接";
+export function computeDeviceFooter({
+  machines = [],
+  connectingLocal,
+}: Pick<View, "machines" | "connectingLocal">) {
+  const connected = machines.filter((machine) => machine.connected);
+  const [only] = connected;
+  if (!only) {
+    return connectingLocal
+      ? ({ status: "connecting", label: "正在连接本机" } as const)
+      : ({ status: "offline", label: "设备未连接" } as const);
   }
-
-  if (connectedMachines.length > 1) {
-    return `${connectedMachines.length} 台设备已连接`;
-  }
-
-  if (connectedMachines.length === 1) {
-    const only = connectedMachines[0];
-    if (only?.local) return fallbackLabel || "本机";
-    return only?.name || fallbackLabel || "远程设备";
-  }
-
-  if (view.connected) {
-    return fallbackLabel || "本机";
-  }
-
-  return "设备未连接";
+  const label =
+    connected.length > 1
+      ? `${connected.length} 台设备已连接`
+      : only.local
+        ? "本机"
+        : only.name || "远程设备";
+  return { status: "connected", label } as const;
 }
 
 export function buildCollaborationSources(view: View): CollaborationSource[] {

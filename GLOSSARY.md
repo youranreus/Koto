@@ -27,6 +27,9 @@ _Avoid_: Node, Host, Worker
 **Machine Presence**（设备在线状态）:
 **Hub** 向 **Client** 报告的远端 **Machine** 状态。新建会话时，客户端可按需连接在线设备。客户端尚未建立到设备的连接时，设备仍可能在线。客户端与 Hub 断开后，无法确认远端设备当前是否在线。
 
+**Machine Connection**（设备连接）:
+当前 **Client** 与一台 **Machine** 之间实际建立的连接。已连接设备包括本机和远程设备，按客户端汇总，与当前选中的 **Project** 或 **Coding Session** 无关。
+
 **Client**:
 面向用户交互的终端应用（v1 涵盖 macOS 桌面端与 iOS 移动端），用于访问 **Hub**（及本机 **Machine**）。
 _Avoid_: App, Frontend, Terminal

@@ -1590,7 +1590,7 @@ export function HubAndDevicesSettingsPanel({
         </div>
       </div>
 
-      <h4 className="dailyNumeric">已连接设备（{devices.length}）</h4>
+      <h4 className="dailyNumeric">设备列表（{devices.length}）</h4>
       <div className="formGroup" data-setting-id="devices-list">
         {devices.length === 0 ? (
           <div className="settingsEmptyRow">尚未发现可用设备，请连接本机后台服务或配对 Hub</div>
@@ -1671,7 +1671,7 @@ export function HubAndDevicesSettingsPanel({
                         </button>
                       ))}
                   </strong>
-                  <small>{item.connected ? "在线" : "未连接"}</small>
+                  <small>{item.connected ? "已连接" : "未连接"}</small>
                 </span>
               </div>
             );
