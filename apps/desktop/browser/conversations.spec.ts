@@ -1,3 +1,4 @@
+import { expandSelections, quoteToken } from "@koto/protocol/message-quote";
 import { expect, type Page, test } from "@playwright/test";
 import { type DevServerHandle, startDevServer } from "../dev/vite-server.ts";
 import type { Intent, View } from "../src/access.ts";
@@ -110,6 +111,16 @@ test.beforeEach(async ({ page }) => {
                     ]
                   : [summary, nested],
           listen: (next: (v: View) => void) => {
+            Reflect.set(window, "showQuoteHistory", (text: string) =>
+              next({
+                ...initial,
+                revision: ++initial.revision,
+                rows: [
+                  { id: "same", kind: "assistant", text: "重复，重复" },
+                  { id: "history", kind: "user", text },
+                ],
+              }),
+            );
             Reflect.set(window, "setSideHistory", (state: "running" | "empty") => {
               const directory = initial.directory!;
               const sides =
@@ -171,6 +182,13 @@ test.beforeEach(async ({ page }) => {
             if (intent.kind === "draft" && intent.targetKey)
               prompts.set(intent.targetKey, intent.prompt);
             await Reflect.get(window, "record")(intent);
+            if (intent.kind === "prompt" && intent.prompt.includes("#selection-")) {
+              return {
+                ...initial,
+                revision: ++initial.revision,
+                rows: [...initial.rows, { id: "sent", seq: 7, kind: "user", text: intent.prompt }],
+              };
+            }
             if (intent.kind === "prompt" && intent.prompt === "慢速发送") {
               await new Promise<void>((resolve) => Reflect.set(window, "finishSend", resolve));
               return { ...initial, error: "暂时无法发送" };
@@ -281,9 +299,82 @@ test("选区原文与已有草稿一起发送", async ({ page }) => {
   expect(calls.some((x) => x.kind === "prompt")).toBeFalsy();
   await editor.press("Enter");
   await expect
-    .poll(() => calls.find((x) => x.kind === "prompt")?.prompt)
+    .poll(() => expandSelections(calls.find((x) => x.kind === "prompt")?.prompt ?? ""))
     .toContain("临时预览只在当前会话中保留。");
+  const chip = page.locator('.userBubble [data-mention-kind="quote"]');
+  await expect(chip).toContainText("固定的页签");
+  await expect(page.locator(".userBubble blockquote")).toHaveCount(0);
+  await chip.hover();
+  await expect(page.locator(".quotePreview")).toContainText("临时预览只在当前会话中保留。");
+  await chip.click();
+  await expect.poll(() => page.evaluate(() => CSS.highlights.has("message-quote"))).toBe(true);
 });
+test("历史引用区分重复文字，来源缺失保留预览，手写引用块保持原样", async ({ page }) => {
+  const source = JSON.stringify(["one", "session"]);
+  const token = quoteToken(source, "重复", {
+    start: { row: "same", offset: 3 },
+    end: { row: "same", offset: 5 },
+  });
+  const missing = quoteToken(source, "原文仍在 fn(a[0])", { message: "gone" });
+  await page.locator(".codingTranscript").first().waitFor();
+  await page.evaluate(
+    (text) => Reflect.get(window, "showQuoteHistory")(text),
+    token + " 和 " + missing + "\n\n> 普通引用",
+  );
+  const chips = page.locator('.userBubble [data-mention-kind="quote"]');
+  await expect(chips).toHaveCount(2);
+  await expect(page.locator(".userBubble blockquote")).toHaveText("普通引用");
+  await chips.first().click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => Array.from(CSS.highlights.get("message-quote") ?? [])[0]?.startOffset),
+    )
+    .toBe(3);
+  await chips.last().hover();
+  await expect(page.locator(".quotePreview")).toContainText("原文仍在");
+  await chips.last().click();
+  await expect(page.getByText("原消息已不可用").first()).toBeVisible();
+});
+
+test("整条消息引用可从已发送标签定位", async ({ page }) => {
+  await page.locator(".userBubble").first().hover();
+  await page.getByRole("button", { name: "引用此消息" }).click();
+  await page.getByRole("textbox", { name: "消息", exact: true }).press("Enter");
+  const chip = page.locator('.userBubble [data-mention-kind="quote"]');
+  await expect(chip).toContainText("切换会话");
+  await chip.click();
+  await expect.poll(() => page.evaluate(() => CSS.highlights.has("message-quote"))).toBe(true);
+});
+
+test("跨消息选区仍为一个标签并高亮整个范围", async ({ page }) => {
+  await page
+    .getByText(/固定的页签会按/)
+    .first()
+    .evaluate((el) => {
+      const start = document
+        .createTreeWalker(document.querySelector(".userBubbleBody p")!, NodeFilter.SHOW_TEXT)
+        .nextNode()!;
+      window
+        .getSelection()!
+        .setBaseAndExtent(
+          start,
+          2,
+          document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!,
+          4,
+        );
+    });
+  await page.getByRole("toolbar", { name: "选区操作" }).getByText("引用", { exact: true }).click();
+  await page.getByRole("textbox", { name: "消息", exact: true }).press("Enter");
+  const chip = page.locator('.userBubble [data-mention-kind="quote"]');
+  await expect(chip).toHaveCount(1);
+  await chip.click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => String(Array.from(CSS.highlights.get("message-quote") ?? [])[0])),
+    )
+    .toMatch(/^会话后.*固定的页/s);
+});
+
 test("子会话从窗口中心打开，长内容仅在可滚动方向显示渐变", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "no-preference" });
   await page.setViewportSize({ width: 980, height: 420 });
@@ -362,7 +453,7 @@ test("发起侧聊只插入草稿，确认发送命中独立目标", async ({ pa
   await expect(page.getByText(/首次发送时继承/)).toHaveCount(0);
   await side.press("Enter");
   await expect
-    .poll(() => calls.find((x) => x.kind === "send")?.prompt)
+    .poll(() => expandSelections(calls.find((x) => x.kind === "send")?.prompt ?? ""))
     .toContain("临时预览只在当前会话中保留。");
   expect(calls.find((x) => x.kind === "send")?.targetKey).not.toBe("desktop");
 });
@@ -405,6 +496,21 @@ test("历史侧聊使用浮动输入框和上下渐变，支持引用到主会�
   await page.getByText("添加到主会话").click();
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toContainText("只在侧聊");
 });
+test("点击侧聊引用可重开原侧聊并定位", async ({ page }) => {
+  await openSideChat(page);
+  await page
+    .locator("aside")
+    .getByText("只在侧聊")
+    .evaluate((el) => window.getSelection()?.selectAllChildren(el));
+  await page.getByText("添加到主会话").click();
+  await page.getByRole("tab", { selected: true }).hover();
+  await page.getByLabel("关闭页签 另一条侧聊").click();
+  await page.getByRole("textbox", { name: "消息", exact: true }).press("Enter");
+  await page.locator('.userBubble [data-mention-kind="quote"]').click();
+  await expect(page.locator("aside").getByText("只在侧聊")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => CSS.highlights.has("message-quote"))).toBe(true);
+});
+
 test("在主会话草稿的光标位置插入引用", async ({ page }) => {
   const editor = page.getByRole("textbox", { name: "消息", exact: true });
   await editor.click();

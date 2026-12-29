@@ -25,7 +25,7 @@ function Mention({ nodeKey, mention }: { nodeKey: NodeKey; mention: MentionData 
       data-mention-kind={mention.kind}
       className={styles.chip}
       data-selected={selected}
-      title={mention.token}
+      title={mention.kind === "quote" ? mention.label : mention.token}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => {
         clear();

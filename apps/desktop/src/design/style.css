@@ -1624,6 +1624,15 @@ body {
   background: var(--koto-fill-active);
 }
 
+/* Keep the action buttons clear of clickable quotes, including quote-only messages. */
+.userBubble:has(button[data-mention-kind="quote"]) {
+  padding-inline-end: 64px;
+}
+.userBubble:has(button[data-mention-kind="quote"])[data-collapsed="false"]:is(:hover, :focus-within)
+  .userBubbleBody {
+  mask-image: none;
+}
+
 /* Only the last line fades. A single line has no opaque upper layer, so
    even a tall file icon or hover fill disappears under the copy action. */
 .userBubble[data-collapsed="false"]:is(:hover, :focus-within) .userBubbleBody {
@@ -5165,4 +5174,25 @@ body {
   .subscriptionUsage .sessionInfoMetricFill {
     transition: none;
   }
+}
+
+.inlineMentionTag[data-mention-kind="quote"] > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+button.inlineMentionTag[data-mention-kind="quote"] {
+  cursor: pointer;
+}
+.quotePreview[role],
+.quotePreview[data-side] {
+  max-width: min(420px, 85vw);
+  max-height: min(45vh, var(--radix-tooltip-content-available-height));
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+::highlight(message-quote) {
+  background-color: var(--koto-accent-link-hover);
+  color: var(--koto-accent-text);
 }

@@ -1,4 +1,5 @@
 import type { HarnessId } from "@koto/protocol";
+import { expandSelections } from "@koto/protocol/message-quote";
 
 export const AUTO_SESSION_TITLE_MAX_CHARS = 40;
 
@@ -81,7 +82,7 @@ export function firstQuestionTitle(prompt: string): string | undefined {
   if (/^\s*\/(?:compact|clear|status|model|permissions|resume|help)(?:\s|$)/i.test(prompt)) {
     return undefined;
   }
-  return extractAutoSessionTitle(prompt);
+  return extractAutoSessionTitle(expandSelections(prompt));
 }
 
 function parseTitleJson(output: string): unknown {

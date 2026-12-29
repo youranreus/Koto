@@ -1,4 +1,5 @@
 import { Button, Icon } from "@koto/design";
+import { quoteToken } from "@koto/protocol/message-quote";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopBridge, Intent, View } from "../access.ts";
 import {
@@ -13,7 +14,7 @@ import { thinkingLevelName } from "../session-options.tsx";
 import { HoistedRequests } from "./approval-card.tsx";
 import { ChildCards, ChildProvider } from "./children.tsx";
 import { useQuestionDrafts } from "./question-card.tsx";
-import { expandSelections, quoteToken, SelectionTools } from "./selection.tsx";
+import { formatInlineQuoteToken, SelectionTools } from "./selection.tsx";
 import { HistoryTopDivider, useHistoryAutoLoad } from "./use-history-auto-load.tsx";
 import { useSkillCatalog } from "./use-skill-catalog.ts";
 
@@ -454,7 +455,7 @@ function SideBody({
       draft.current = "";
       setPrompt("");
       const message = {
-        prompt: expandSelections(prompt),
+        prompt,
         ...(files.length ? { attachmentIds: files.map((f) => f.id) } : {}),
       };
       submitRow({
@@ -572,6 +573,7 @@ function SideBody({
       <SelectionTools
         side
         source={source}
+        paging={sideHistoryControls}
         actions={[
           { label: "引用", insert: append },
           { label: "添加到主会话", insert: insertMain },
@@ -617,6 +619,13 @@ function SideBody({
                   sessionKind: "coding",
                   onQuoteReference: (label, snippet) =>
                     append(quoteToken(source, snippet ?? label)),
+                }}
+                onQuoteMessage={(seq) => {
+                  const row = view.rows.find((item) => item.seq === seq);
+                  if (row?.text)
+                    append(
+                      formatInlineQuoteToken(source, row.id, row.body ?? row.text, catalog.labels),
+                    );
                 }}
                 isLatestTurn={index === entries.length - 1}
               />

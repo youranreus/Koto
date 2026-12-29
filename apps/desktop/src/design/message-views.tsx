@@ -8,9 +8,12 @@ import {
   kotoReferenceKind,
   MachineIcon,
   skillDisplayName,
+  Tooltip,
 } from "@koto/design";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { expandSelections } from "@koto/protocol/message-quote";
+import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChildCards } from "../desktop/children.tsx";
+import { QuoteNavigation } from "../desktop/quote-navigation.tsx";
 import {
   type AssistantMessage,
   type AssistantWaitingVariant,
@@ -238,6 +241,7 @@ function MessageSourceChips({
 }
 
 export function UserMessageBubble({
+  quoteRow,
   skillLabels,
   steered,
   text,
@@ -260,6 +264,7 @@ export function UserMessageBubble({
   text: string;
   timestampMs?: number;
   attachments?: readonly BubbleAttachment[] | undefined;
+  quoteRow?: string;
   references?: readonly string[] | undefined;
   skillLabels?: ReadonlyMap<string, string> | undefined;
   steered?: boolean | undefined;
@@ -276,6 +281,7 @@ export function UserMessageBubble({
   onRetryFailed?: ((id: string) => void) | undefined;
   onEditFailed?: ((id: string) => void) | undefined;
 }) {
+  const navigation = useContext(QuoteNavigation);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -462,7 +468,25 @@ export function UserMessageBubble({
             </button>
           );
         }
-        if (seg.kind === "quote") {
+        if (seg.kind === "selection" && navigation) {
+          return (
+            <Tooltip.Root key={key} delayDuration={250}>
+              <Tooltip.Trigger asChild>
+                <button
+                  type="button"
+                  className="inlineMentionTag"
+                  data-mention-kind="quote"
+                  onClick={() => navigation.jump(seg.quote)}
+                >
+                  <Icon name="undo-2" size="xs" />
+                  <span>{seg.label}</span>
+                </button>
+              </Tooltip.Trigger>
+              <Tooltip.Content className="quotePreview">{seg.quote.text}</Tooltip.Content>
+            </Tooltip.Root>
+          );
+        }
+        if (seg.kind === "quote" || seg.kind === "selection") {
           return (
             <span key={key} className="inlineMentionTag" data-mention-kind="quote">
               <Icon name="undo-2" size="xs" />
@@ -516,6 +540,7 @@ export function UserMessageBubble({
       >
         <div
           ref={bodyRef}
+          data-quote-row={quoteRow}
           className={`userBubbleBody ${isCollapsed ? "isClamped" : ""}`}
           style={isCollapsed ? { maxHeight: `${clampedPx}px` } : undefined}
         >
@@ -563,7 +588,7 @@ export function UserMessageBubble({
           <TimedCopyIconButton
             label="复制用户消息"
             className="msgCopyBtn"
-            onCopy={() => writeClipboardText(text, "text", onCopyRecord)}
+            onCopy={() => writeClipboardText(expandSelections(text), "text", onCopyRecord)}
           />
         </div>
       </div>
@@ -1448,6 +1473,7 @@ export function renderGroupedRow(
     return (
       <div
         key={row.id}
+        data-quote-row={row.item.id}
         className={`codingProseBlock richMarkdown message${animateEnter ? " messageEnter" : ""}`}
       >
         <RichMarkdown
@@ -1596,6 +1622,7 @@ export function CodingTurnView({
     >
       {turn.userText || turn.userAttachments?.length || turn.userReferences?.length ? (
         <UserMessageBubble
+          quoteRow={turn.id}
           skillLabels={turn.skillLabels}
           steered={turn.steered}
           text={turn.userText}

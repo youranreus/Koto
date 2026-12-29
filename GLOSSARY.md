@@ -140,6 +140,9 @@ _Avoid_: Plugin, Preset, Prompt Template
 **Code Selection**:
 用户从文件中选取的一段代码，包含来源路径、起止行号及选取时的文本快照。与 **Workspace Reference** 不同，文件后续改动不会改变已选内容。
 
+**Message Quote**:
+用户在消息中引用的整条消息或选中的一段对话。引用保留来源和引用时的完整原文，可跨主会话与侧聊使用。
+
 **Attachment**:
 随消息提供的文件、图片或文本内容。目标 **Machine** 无需访问发送方的原始路径即可读取内容。
 

@@ -1,4 +1,5 @@
 import { type KotoReferenceKind, kotoReferenceKind, workspacePath } from "@koto/design";
+import { type MessageQuote, readQuote } from "@koto/protocol/message-quote";
 
 export interface StreamingCodeSplit {
   lines: number;
@@ -116,6 +117,7 @@ export type InlineMentionSegment =
   | { kind: "file"; path: string; line?: number | undefined; label: string }
   | { kind: "attachment"; id: string; label: string }
   | { kind: "skill"; name: string; label: string }
+  | { kind: "selection"; quote: MessageQuote; label: string }
   | { kind: "quote"; seq: number; label: string }
   | { kind: "koto"; refKind: KotoReferenceKind; uri: string; label: string };
 
@@ -172,6 +174,7 @@ export function parseInlineMentions(
     }
     const raw = match[0] ?? "";
     if (match[2]) {
+      const selection = readQuote(match[2]);
       const quoteMatch = /^#msg-(\d+)$/.exec(match[2]);
       const destination = match[2].replace(/ "path:[^"]+"$/, "");
       const attachmentId =
@@ -186,6 +189,8 @@ export function parseInlineMentions(
           uri: match[2],
           label: unescapedLabel,
         });
+      } else if (selection) {
+        segments.push({ kind: "selection", quote: selection, label: unescapedLabel });
       } else if (quoteMatch) {
         segments.push({
           kind: "quote",

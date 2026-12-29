@@ -18,6 +18,7 @@ import {
   type ToolCallSummary,
   type TurnDraftSnapshotPayload,
 } from "@koto/protocol";
+import { quoteToken } from "@koto/protocol/message-quote";
 import {
   isKotoTransportError,
   LocalLoopbackAdapter,
@@ -912,6 +913,7 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
         };
       },
       async prompt(_input, callbacks) {
+        expect(_input.prompt).toBe("First task\n> 第一行\n> 第二行\n");
         promptCallCount += 1;
         activeCallbacks = callbacks;
         callbacks.onTextDelta("initial-part ");
@@ -974,9 +976,10 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       afterSeq: 0,
     });
 
+    const quote = quoteToken("source", "第一行\n第二行", { message: "origin" });
     const turn1 = (await client.mux.request(
       "session.prompt",
-      { sessionId, prompt: "First task" },
+      { sessionId, prompt: "First task" + quote },
       { clientActionId: "steer-prompt-1" },
     )) as SessionPromptResult;
     expect(turn1.queued).toBe(false);
@@ -985,13 +988,13 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     // Send a second prompt while turn 1 is active -> should call steerTurn in place!
     const steerRes = (await client.mux.request(
       "session.prompt",
-      { sessionId, prompt: "Change direction" },
+      { sessionId, prompt: "Change direction" + quote },
       { clientActionId: "steer-prompt-2" },
     )) as SessionPromptResult;
     expect(steerRes.queued).toBe(false);
     expect(steerRes.turn.turnId).toBe(turn1.turn.turnId);
     expect(steerCalls).toHaveLength(1);
-    expect(steerCalls[0]?.prompt).toBe("Change direction");
+    expect(steerCalls[0]?.prompt).toBe("Change direction\n> 第一行\n> 第二行\n");
     expect(promptCallCount).toBe(1);
 
     for (const [index, change] of [
@@ -1045,7 +1048,7 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     const steeredMsg = events.find(
       (e) => e.event === "session.user_message" && e.payload.steered === true,
     );
-    expect(steeredMsg?.payload.text).toBe("Change direction");
+    expect(steeredMsg?.payload.text).toBe("Change direction" + quote);
     expect(steeredMsg?.payload.turnId).toBe(turn1.turn.turnId);
 
     await client.conn.close();

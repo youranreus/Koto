@@ -238,7 +238,9 @@ function sourceMarks(
             if (
               position &&
               (attachment ||
-                /^(?:koto(?:-attachment)?:|#(?:att|paste|msg)-)/.test(String(node.properties.href)))
+                /^(?:koto(?:-attachment)?:|#(?:att|paste|msg|selection)-)/.test(
+                  String(node.properties.href),
+                ))
             ) {
               targets.push({
                 node,

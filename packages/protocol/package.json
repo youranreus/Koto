@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./message-quote": "./src/message-quote.ts",
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"

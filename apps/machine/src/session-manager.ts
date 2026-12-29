@@ -76,6 +76,7 @@ import {
   toolCallSummarySchema,
   turnDraftSnapshotPayloadSchema,
 } from "@koto/protocol";
+import { expandSelections } from "@koto/protocol/message-quote";
 import { createKotoError, KotoTransportError, sessionChannel } from "@koto/transport";
 import type { AttachmentManager, ResolvedTurnAttachment } from "./attachment-manager.ts";
 import { buildHandoffBrief } from "./handoff-brief.ts";
@@ -212,7 +213,8 @@ function harnessAttachment(r: ResolvedTurnAttachment): HarnessPromptAttachment {
 
 // Only bind links to files resolved for this turn. Keep offsets in the clean
 // text so adapters never have to interpret untrusted attachment URLs.
-function harnessPrompt(text: string, files: HarnessPromptAttachment[] = []) {
+function harnessPrompt(raw: string, files: HarnessPromptAttachment[] = []) {
+  const text = expandSelections(raw);
   if (!files.length && !text.includes("koto-attachment:")) return { prompt: text };
   const remaining = new Map(files.map((file) => [file.attachmentId, file]));
   const attachments: HarnessPromptAttachment[] = [];
@@ -2128,7 +2130,7 @@ export class SessionManager {
     }
 
     if (outcome.claimedTitle && outcome.session.origin === "user")
-      this.startTitleGeneration(outcome.session, params.prompt);
+      this.startTitleGeneration(outcome.session, expandSelections(params.prompt));
     if (params.mindDispatch) this.dispatchedTurns.add(outcome.turn.turnId);
     for (const ev of outcome.sessionEvents) {
       this.onSessionEvent(session.sessionId, ev);

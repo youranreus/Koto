@@ -6,7 +6,8 @@ import { ConversationSkeleton, DelayedStatus } from "../design/waiting.tsx";
 import { initialTheme } from "../theme-preference.ts";
 import { CopyNotice } from "../use-copy-feedback.ts";
 import { ChildProvider } from "./children.tsx";
-import { expandSelections, SelectionTools } from "./selection.tsx";
+import { QuoteProvider } from "./quote-navigation.tsx";
+import { formatInlineQuoteToken, SelectionTools } from "./selection.tsx";
 import { activeSides, SidePanel, SidePicker, sideHistory, useSideChat } from "./side-chat.tsx";
 import { SoftwareSettings, UpdateProvider } from "./software-update.tsx";
 import { useSkillCatalog } from "./use-skill-catalog.ts";
@@ -18,7 +19,6 @@ import {
   formatKotoMentionToken,
   Icon,
   MachineIcons,
-  skillDisplayName,
   type ToastInput,
   ToastStack,
   useToastQueue,
@@ -1503,28 +1503,6 @@ function focusComposerEnd() {
   }
 }
 
-function formatInlineQuoteToken(
-  seq: number,
-  rawText: string,
-  skillLabels: ReadonlyMap<string, string>,
-): string {
-  const cleaned = rawText
-    .replaceAll(/\[((?:\\.|[^\]\\\r\n])+)\]\([^)\r\n]+\)/gu, (_, label: string) =>
-      label.replaceAll("\\]", "]"),
-    )
-    .replaceAll(
-      /(^|[^A-Za-z0-9_])\$([A-Za-z0-9][A-Za-z0-9._:-]*)/g,
-      (_, prefix: string, name: string) =>
-        `${prefix}${skillLabels.get(name) ?? skillDisplayName(name)}`,
-    )
-    .replaceAll(/\s+/g, " ")
-    .trim();
-  const base = cleaned || `消息 #${seq}`;
-  const preview = base.length > 32 ? `${base.slice(0, 32)}…` : base;
-  const escaped = preview.replaceAll("\\", "\\\\").replaceAll("]", "\\]");
-  return `[${escaped}](#msg-${seq})`;
-}
-
 function extractInlineQuoteSeqs(prompt: string): number[] {
   const seen = new Set<number>();
   for (const match of prompt.matchAll(/\[(?:\\.|[^\]\\\r\n])+\]\(#msg-(\d+)\)/gu)) {
@@ -2709,7 +2687,7 @@ function ConnectedWindow({
       }
       dirtyDraftRef.current = null;
       invalidateDraftPersist();
-      let outboundPrompt = expandSelections(stripInternalComposerTokens(prompt));
+      let outboundPrompt = stripInternalComposerTokens(prompt);
       // Bind only the exact chip produced by a Finder import. Keep the path
       // as a Markdown title so the agent still sees the original workspace link.
       for (const file of files) {
@@ -3884,6 +3862,7 @@ function ConnectedWindow({
       {sessionId && activeSurface === "coding" && (
         <SelectionTools
           key={composerKey}
+          paging={historyPaging}
           source={JSON.stringify([view.machineId, sessionId])}
           actions={[
             { label: "引用", insert: insertSelection },
@@ -4428,8 +4407,14 @@ function ConnectedWindow({
                 : row && "text" in row && typeof row.text === "string"
                   ? row.text
                   : "";
-            const token = formatInlineQuoteToken(seq, rawText, skillLabels);
-            if (!prompt.includes(`(#msg-${seq})`)) {
+            if (!row || !rawText.trim()) return;
+            const token = formatInlineQuoteToken(
+              JSON.stringify([view.machineId, sessionId]),
+              row.id,
+              rawText,
+              skillLabels,
+            );
+            if (!prompt.includes(token)) {
               const sep = prompt.length > 0 && !/\s$/.test(prompt) ? " " : "";
               const nextPrompt = `${prompt}${sep}${token} `;
               const nextDraft: Draft = { ...draft, prompt: nextPrompt };
@@ -5074,7 +5059,25 @@ function ConnectedWindow({
   );
   return (
     <UpdateProvider bridge={bridge} targetKey={view.targetKey ?? ""} busy={busy} toast={pushToast}>
-      {workbench}
+      <QuoteProvider
+        source={JSON.stringify([view.machineId, sessionId])}
+        unavailable={() => pushToast({ message: "原消息已不可用" })}
+        showMain={() => {
+          if (effectiveLayout.right.mode === "maximized")
+            persistLayout(setWorkbenchMaximized(effectiveLayout, false));
+        }}
+        openSide={(source) => {
+          const match = sides.find(
+            (row) => JSON.stringify([row.machineId, row.sessionId]) === source,
+          );
+          if (!match || !workbenchTarget) return false;
+          if (side.current?.draftId !== match.draftId)
+            applyTransition(openSideChat(effectiveLayout, currentTransient, match.draftId));
+          return true;
+        }}
+      >
+        {workbench}
+      </QuoteProvider>
     </UpdateProvider>
   );
 }

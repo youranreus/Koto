@@ -158,7 +158,7 @@ function $projectMentions(
     const isAttachmentRef =
       isLinkToken && (/^#att-[^)\r\n]+$/.test(linkHref) || /^#paste-\d+$/.test(linkHref));
     const rawLabel = isLinkToken
-      ? token.slice(1, token.lastIndexOf("](")).replaceAll("\\]", "]").replaceAll("\\\\", "\\")
+      ? token.slice(1, token.lastIndexOf("](")).replaceAll(/\\([\\[\]])/gu, "$1")
       : (inlineSkills.get(token.slice(1)) ?? skillDisplayName(token.slice(1)));
     const isDir =
       isLinkToken &&

@@ -1,29 +1,28 @@
+import { skillDisplayName } from "@koto/design";
+import { expandSelections, quoteToken } from "@koto/protocol/message-quote";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { selectionAnchor, useQuoteTarget } from "./quote-navigation.tsx";
+import type { HistoryPagingControls } from "./use-history-auto-load.tsx";
 
-export function quoteToken(source: string, text: string) {
-  const label = Array.from(text.trim().replace(/\s+/gu, " "))
-    .slice(0, 36)
-    .join("")
-    .replace(/[\\\]]/gu, "\\$&");
-  const value = encodeURIComponent(JSON.stringify([source, text])).replaceAll(")", "%29");
-  return `[${label}](#selection-${value})`;
-}
-
-export function expandSelections(prompt: string) {
-  return prompt.replace(
-    /\[(?:\\.|[^\]\\\r\n])+\]\(#selection-([^)\r\n]+)\)/gu,
-    (token, value: string) => {
-      try {
-        const data: unknown = JSON.parse(decodeURIComponent(value));
-        if (Array.isArray(data) && typeof data[1] === "string")
-          return "\n" + data[1].replace(/^/gm, "> ") + "\n";
-      } catch {
-        /* Leave manually entered links untouched. */
-      }
-      return token;
-    },
-  );
+export function formatInlineQuoteToken(
+  source: string,
+  id: string,
+  rawText: string,
+  skillLabels: ReadonlyMap<string, string>,
+): string {
+  const cleaned = rawText
+    .replaceAll(/\[((?:\\.|[^\]\\\r\n])+)\]\([^)\r\n]+\)/gu, (_, label: string) =>
+      label.replaceAll("\\]", "]"),
+    )
+    .replaceAll(
+      /(^|[^A-Za-z0-9_])\$([A-Za-z0-9][A-Za-z0-9._:-]*)/g,
+      (_, prefix: string, name: string) =>
+        `${prefix}${skillLabels.get(name) ?? skillDisplayName(name)}`,
+    )
+    .replaceAll(/\s+/g, " ")
+    .trim();
+  return quoteToken(source, expandSelections(rawText), { message: id }, cleaned || rawText);
 }
 
 type SelectionAction = { label: string; insert: (token: string) => void };
@@ -31,11 +30,14 @@ export function SelectionTools({
   source,
   actions,
   side = false,
+  paging,
 }: {
   source: string;
   actions: SelectionAction[];
   side?: boolean;
+  paging?: HistoryPagingControls | undefined;
 }) {
+  useQuoteTarget(source, side, paging);
   const [selection, set] = useState<{ token: string; x: number; y: number; host: Element } | null>(
     null,
   );
@@ -85,7 +87,11 @@ export function SelectionTools({
         event.stopPropagation();
       }
       const thread = region.dataset.childThread;
-      const token = quoteToken(thread ? JSON.stringify([source, thread]) : source, text);
+      const token = quoteToken(
+        thread ? JSON.stringify([source, thread]) : source,
+        text,
+        selectionAnchor(region, range),
+      );
       set({
         token,
         host: region.closest(".childDialog") ?? document.body,
