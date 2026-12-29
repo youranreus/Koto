@@ -59,62 +59,6 @@ function createBufferStreams() {
   };
 }
 
-function createSampleHermesHome(hermesHome: string): {
-  readonly stateDb: DatabaseSync;
-  readonly kanbanDb: DatabaseSync;
-} {
-  mkdirSync(join(hermesHome, "cron"), { recursive: true, mode: 0o700 });
-  mkdirSync(join(hermesHome, "memory"), { recursive: true, mode: 0o700 });
-  mkdirSync(join(hermesHome, "cache"), { recursive: true, mode: 0o700 });
-  mkdirSync(join(hermesHome, "tmp"), { recursive: true, mode: 0o700 });
-
-  writeFileSync(join(hermesHome, "SOUL.md"), "# Mind Soul v1\nFocus on clean code.\n", {
-    mode: 0o600,
-  });
-  writeFileSync(join(hermesHome, "config.yaml"), 'model:\n  default: "claude-sonnet-4"\n', {
-    mode: 0o600,
-  });
-  writeFileSync(join(hermesHome, ".env"), "ANTHROPIC_API_KEY=sk-ant-backup-test-1234\n", {
-    mode: 0o600,
-  });
-  writeFileSync(join(hermesHome, "memory", "notes.md"), "Remember Koto invariants.\n", {
-    mode: 0o600,
-  });
-  writeFileSync(join(hermesHome, "cron", "jobs.json"), '[{"id":"daily-check"}]\n', {
-    mode: 0o600,
-  });
-  // Transient artifacts that must be excluded from backup
-  writeFileSync(join(hermesHome, "cache", "ephemeral.bin"), "cache-junk");
-  writeFileSync(join(hermesHome, "tmp", "scratch.txt"), "tmp-junk");
-  writeFileSync(join(hermesHome, "gateway.sock.path"), "/run/koto/gateway.sock\n");
-  writeFileSync(join(hermesHome, "gateway.pid"), "99999\n");
-
-  const stateDb = new DatabaseSync(join(hermesHome, "state.db"));
-  stateDb.exec(`
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE mind_sessions (id TEXT PRIMARY KEY, summary TEXT NOT NULL);
-    INSERT INTO mind_sessions VALUES ('ms-1', 'Initial architecture review');
-  `);
-
-  const kanbanDb = new DatabaseSync(join(hermesHome, "kanban.db"));
-  kanbanDb.exec(`
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL);
-    INSERT INTO tasks VALUES ('task-1', 'Finish M3 DR drill', 'in_progress');
-  `);
-
-  // Also test a SQLite database without a .db extension (detected by magic header!)
-  const customDb = new DatabaseSync(join(hermesHome, "memory", "custom-index.dat"));
-  customDb.exec(`
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE entries (k TEXT PRIMARY KEY, v TEXT NOT NULL);
-    INSERT INTO entries VALUES ('k1', 'v1');
-  `);
-  customDb.close();
-
-  return { stateDb, kanbanDb };
-}
-
 afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) {
     try {
@@ -129,16 +73,14 @@ afterEach(async () => {
 });
 
 describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced epochId rotation)", () => {
-  it("performs hot online backup while HubDaemon and Hermes WAL DBs are live, excluding attachments by default and including them with --include-attachments", async () => {
+  it("performs hot online backup while HubDaemon is live, excluding attachments by default and including them with --include-attachments", async () => {
     const root = makeTempDir("koto-hub-hot-backup-");
     const hubDir = join(root, "hub");
-    const hermesHome = join(root, "hermes");
     mkdirSync(join(hubDir, "audit"), { recursive: true, mode: 0o700 });
     mkdirSync(join(hubDir, "attachments"), { recursive: true, mode: 0o700 });
 
     const daemon = new HubDaemon({
       dataDir: hubDir,
-      hermesHome,
       host: "127.0.0.1",
       port: 0,
       drainTimeoutMs: 1_000,
@@ -158,17 +100,9 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
       Buffer.from("binary-attachment-data"),
     );
 
-    // Keep Hermes SQLite WAL writers actively open during hot backup!
-    const { stateDb, kanbanDb } = createSampleHermesHome(hermesHome);
-    cleanups.push(() => {
-      stateDb.close();
-      kanbanDb.close();
-    });
-
     const defaultArchivePath = join(root, "backup-default.tar.zst");
     const defaultResult = runHubBackup({
       dataDir: hubDir,
-      hermesHome,
       outputPath: defaultArchivePath,
       includeAttachments: false,
     });
@@ -178,10 +112,7 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     expect(defaultResult.epochId).toBe(listen.epochId);
     expect(defaultResult.hubSeq).toBeGreaterThanOrEqual(1);
     expect(defaultResult.includesAttachments).toBe(false);
-    expect(defaultResult.sqliteDatabases).toContain("hub/hub.db");
-    expect(defaultResult.sqliteDatabases).toContain("hermes/state.db");
-    expect(defaultResult.sqliteDatabases).toContain("hermes/kanban.db");
-    expect(defaultResult.sqliteDatabases).toContain("hermes/memory/custom-index.dat");
+    expect(defaultResult.sqliteDatabases).toEqual(["hub/hub.db"]);
 
     // Inspect default archive contents & verify manifest SHA-256 digests
     const defaultEntries = parseTarZstBuffer(readFileSync(defaultArchivePath));
@@ -191,15 +122,6 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     expect(entryMap.has("hub/audit/2026-12-11.jsonl")).toBe(true);
     expect(entryMap.has("hub/attachments/att-001.bin")).toBe(false);
     expect(entryMap.has("hub/.hub-writer.lock.sqlite")).toBe(false);
-    expect(entryMap.has("hermes/state.db")).toBe(true);
-    expect(entryMap.has("hermes/kanban.db")).toBe(true);
-    expect(entryMap.has("hermes/SOUL.md")).toBe(true);
-    expect(entryMap.has("hermes/.env")).toBe(true);
-    expect(entryMap.has("hermes/config.yaml")).toBe(true);
-    expect(entryMap.has("hermes/cache/ephemeral.bin")).toBe(false);
-    expect(entryMap.has("hermes/tmp/scratch.txt")).toBe(false);
-    expect(entryMap.has("hermes/gateway.sock.path")).toBe(false);
-    expect(entryMap.has("hermes/gateway.pid")).toBe(false);
 
     const manifest = JSON.parse(
       entryMap.get("manifest.json")?.content.toString("utf8") ?? "{}",
@@ -225,7 +147,6 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     const withAttPath = join(root, "backup-with-attachments.tar.zst");
     const withAttResult = runHubBackup({
       dataDir: hubDir,
-      hermesHome,
       outputPath: withAttPath,
       includeAttachments: true,
     });
@@ -237,22 +158,19 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
   it("refuses restore while HubDaemon is running and rejects tampered archives without mutating live /data", async () => {
     const root = makeTempDir("koto-hub-restore-guards-");
     const hubDir = join(root, "hub");
-    const hermesHome = join(root, "hermes");
 
     const daemon = new HubDaemon({
       dataDir: hubDir,
-      hermesHome,
       host: "127.0.0.1",
       port: 0,
       drainTimeoutMs: 1_000,
     });
     await daemon.start();
-    const { stateDb, kanbanDb } = createSampleHermesHome(hermesHome);
+    writeFileSync(join(hubDir, "config.txt"), "original");
 
     const archivePath = join(root, "good.tar.zst");
     runHubBackup({
       dataDir: hubDir,
-      hermesHome,
       outputPath: archivePath,
     });
 
@@ -261,24 +179,21 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
       runHubRestore({
         archivePath,
         dataDir: hubDir,
-        hermesHome,
         force: true,
       }),
     ).toThrow(/running|lock|stop/i);
 
-    // Stop Hub and Hermes DBs for offline restore tests
+    // Stop Hub for offline restore tests
     await daemon.shutdown({ drainTimeoutMs: 1_000 });
-    stateDb.close();
-    kanbanDb.close();
 
-    // Mutate live SOUL.md so we can prove failed restores never mutate live /data
-    writeFileSync(join(hermesHome, "SOUL.md"), "# Live Unchanged Soul\n", { mode: 0o600 });
+    // Mutate live config.txt so we can prove failed restores never mutate live /data
+    writeFileSync(join(hubDir, "config.txt"), "# Live Unchanged configuration\n", { mode: 0o600 });
 
     // 2. Tamper with a file inside the archive (breaks manifest SHA-256 verification)
     const goodEntries = parseTarZstBuffer(readFileSync(archivePath));
     const tamperedEntries = goodEntries.map((entry) =>
-      entry.path === "hermes/SOUL.md"
-        ? { ...entry, content: Buffer.from("# TAMPERED SOUL\n", "utf8") }
+      entry.path === "hub/config.txt"
+        ? { ...entry, content: Buffer.from("# TAMPERED CONFIG\n", "utf8") }
         : entry,
     );
     const tamperedArchivePath = join(root, "tampered.tar.zst");
@@ -288,12 +203,13 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
       runHubRestore({
         archivePath: tamperedArchivePath,
         dataDir: hubDir,
-        hermesHome,
       }),
     ).toThrow(/sha-?256|checksum|digest|mismatch|size/i);
 
-    // Live SOUL.md must remain completely untouched
-    expect(readFileSync(join(hermesHome, "SOUL.md"), "utf8")).toBe("# Live Unchanged Soul\n");
+    // Live config.txt must remain completely untouched
+    expect(readFileSync(join(hubDir, "config.txt"), "utf8")).toBe(
+      "# Live Unchanged configuration\n",
+    );
 
     // 3. Cross-Hub safety guard: restoring onto a directory with a different hubId requires --force
     const otherHubDir = join(root, "other-hub");
@@ -306,7 +222,6 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
       runHubRestore({
         archivePath,
         dataDir: otherHubDir,
-        hermesHome: join(root, "other-hermes"),
         force: false,
       }),
     ).toThrow(/hubId|mismatch|--force/i);
@@ -315,7 +230,6 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     const forced = runHubRestore({
       archivePath,
       dataDir: otherHubDir,
-      hermesHome: join(root, "other-hermes"),
       force: true,
     });
     expect(forced.newEpochId).not.toBe(forced.previousEpochId);
@@ -324,13 +238,11 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
   it("restores offline backup, forcibly rotates epochId, cleans WAL/SHM, preserves 0600/0700 perms, and works via koto-hub CLI", async () => {
     const root = makeTempDir("koto-hub-cli-backup-restore-");
     const hubDir = join(root, "hub");
-    const hermesHome = join(root, "hermes");
     mkdirSync(join(hubDir, "audit"), { recursive: true, mode: 0o700 });
     mkdirSync(join(hubDir, "attachments"), { recursive: true, mode: 0o700 });
 
     const daemon = new HubDaemon({
       dataDir: hubDir,
-      hermesHome,
       host: "127.0.0.1",
       port: 0,
       drainTimeoutMs: 1_000,
@@ -343,23 +255,11 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     writeFileSync(join(hubDir, "audit", "audit.jsonl"), '{"seq":1}\n', { mode: 0o600 });
     writeFileSync(join(hubDir, "attachments", "blob.txt"), "att-v1", { mode: 0o600 });
 
-    const { stateDb, kanbanDb } = createSampleHermesHome(hermesHome);
-
     // Run `koto-hub backup --include-attachments --json` via CLI while Hub is LIVE
     const archivePath = join(root, "cli-backup.tar.zst");
     const backupIo = createBufferStreams();
     const backupExit = await runHubCli(
-      [
-        "backup",
-        "--data-dir",
-        hubDir,
-        "--hermes-home",
-        hermesHome,
-        "--output",
-        archivePath,
-        "--include-attachments",
-        "--json",
-      ],
+      ["backup", "--data-dir", hubDir, "--output", archivePath, "--include-attachments", "--json"],
       { stdout: backupIo.stdout, stderr: backupIo.stderr, env: {} },
     );
     expect(backupExit).toBe(0);
@@ -370,26 +270,19 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     // Mutate state AFTER backup
     daemon.publishEvent("hub.status_changed", { stage: "after-backup" });
     writeFileSync(join(hubDir, "attachments", "blob.txt"), "att-v2-mutated");
-    stateDb.exec("INSERT INTO mind_sessions VALUES ('ms-2', 'Post-backup session');");
-    kanbanDb.exec("INSERT INTO tasks VALUES ('task-2', 'Post-backup task', 'open');");
-    writeFileSync(join(hermesHome, "SOUL.md"), "# Mutated Soul v2\n");
-
-    // Stop Hub & close Hermes DBs
     await daemon.shutdown({ drainTimeoutMs: 1_000 });
-    stateDb.close();
-    kanbanDb.close();
 
     // Plant stale -wal/-shm files to confirm restore removes them cleanly
     writeFileSync(join(hubDir, "hub.db-wal"), "stale-wal-bytes");
     writeFileSync(join(hubDir, "hub.db-shm"), "stale-shm-bytes");
-    writeFileSync(join(hermesHome, "state.db-wal"), "stale-hermes-wal");
 
     // Run `koto-hub restore <archive.tar.zst> --json` via CLI
     const restoreIo = createBufferStreams();
-    const restoreExit = await runHubCli(
-      ["restore", archivePath, "--data-dir", hubDir, "--hermes-home", hermesHome, "--json"],
-      { stdout: restoreIo.stdout, stderr: restoreIo.stderr, env: {} },
-    );
+    const restoreExit = await runHubCli(["restore", archivePath, "--data-dir", hubDir, "--json"], {
+      stdout: restoreIo.stdout,
+      stderr: restoreIo.stderr,
+      env: {},
+    });
     expect(restoreExit).toBe(0);
     const restoreReport = JSON.parse(restoreIo.getStdout()) as HubRestoreResult;
     expect(restoreReport.hubId).toBe(originalHubId);
@@ -400,13 +293,10 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     // Stale WAL/SHM files must be gone
     expect(existsSync(join(hubDir, "hub.db-wal"))).toBe(false);
     expect(existsSync(join(hubDir, "hub.db-shm"))).toBe(false);
-    expect(existsSync(join(hermesHome, "state.db-wal"))).toBe(false);
 
     // Verify permissions hardened (0700 dirs, 0600 secrets & DBs)
     expect(statSync(hubDir).mode & 0o777).toBe(0o700);
-    expect(statSync(hermesHome).mode & 0o777).toBe(0o700);
     expect(statSync(join(hubDir, "hub.db")).mode & 0o777).toBe(0o600);
-    expect(statSync(join(hermesHome, ".env")).mode & 0o777).toBe(0o600);
 
     // Verify Hub DB has rotated epochId, reset hubSeq=0, and preserved hubId
     const restoredStore = new HubStore({ dbPath: join(hubDir, "hub.db") });
@@ -418,44 +308,21 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
       restoredStore.close();
     }
 
-    // Verify restored attachments & Hermes DBs match backup point (pre-mutation)
+    // Verify restored attachments match backup point (pre-mutation)
     expect(readFileSync(join(hubDir, "attachments", "blob.txt"), "utf8")).toBe("att-v1");
-    expect(readFileSync(join(hermesHome, "SOUL.md"), "utf8")).toBe(
-      "# Mind Soul v1\nFocus on clean code.\n",
-    );
-
-    const restoredStateDb = new DatabaseSync(join(hermesHome, "state.db"), { readOnly: true });
-    try {
-      const rows = restoredStateDb.prepare("SELECT id FROM mind_sessions").all() as Array<{
-        id: string;
-      }>;
-      expect(rows.map((r) => r.id)).toEqual(["ms-1"]);
-    } finally {
-      restoredStateDb.close();
-    }
-
-    const restoredKanbanDb = new DatabaseSync(join(hermesHome, "kanban.db"), { readOnly: true });
-    try {
-      const rows = restoredKanbanDb.prepare("SELECT id FROM tasks").all() as Array<{ id: string }>;
-      expect(rows.map((r) => r.id)).toEqual(["task-1"]);
-    } finally {
-      restoredKanbanDb.close();
-    }
   });
 
   it("stages backup and restore work directories on the dataDir filesystem (never os.tmpdir()) and cleans up cleanly", async () => {
     const root = makeTempDir("koto-hub-samefs-");
     const dataRoot = join(root, "data");
     const hubDir = join(dataRoot, "hub");
-    const hermesHome = join(dataRoot, "hermes");
     const isolatedTmp = join(root, "isolated-tmpdir");
     mkdirSync(hubDir, { recursive: true, mode: 0o700 });
-    mkdirSync(hermesHome, { recursive: true, mode: 0o700 });
     mkdirSync(isolatedTmp, { recursive: true, mode: 0o700 });
 
     const store = new HubStore({ dbPath: join(hubDir, "hub.db") });
     store.close();
-    writeFileSync(join(hermesHome, "SOUL.md"), "# Same-FS Soul\n", { mode: 0o600 });
+    writeFileSync(join(hubDir, "config.txt"), "# Same-FS configuration\n", { mode: 0o600 });
 
     // Plant a stray leftover work directory inside hubDir to confirm backup ignores it
     mkdirSync(join(hubDir, ".koto-work-stale"), { recursive: true, mode: 0o700 });
@@ -470,7 +337,6 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     try {
       const backupRes = runHubBackup({
         dataDir: hubDir,
-        hermesHome,
         outputPath: archivePath,
       });
       expect(backupRes.fileCount).toBeGreaterThanOrEqual(2);
@@ -481,7 +347,6 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
       const restoreRes = runHubRestore({
         archivePath,
         dataDir: hubDir,
-        hermesHome,
       });
       expect(restoreRes.newEpochId).not.toBe(restoreRes.previousEpochId);
       expect(readdirSync(isolatedTmp)).toEqual([]);
@@ -503,9 +368,7 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     // Also verify fallback inside dataDir when dirname(dataDir) is read-only
     const roParent = join(root, "ro-parent");
     const roHubDir = join(roParent, "hub");
-    const roHermesDir = join(root, "ro-hermes");
     mkdirSync(roHubDir, { recursive: true, mode: 0o700 });
-    mkdirSync(roHermesDir, { recursive: true, mode: 0o700 });
     const roStore = new HubStore({ dbPath: join(roHubDir, "hub.db") });
     roStore.close();
 
@@ -514,14 +377,12 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     try {
       const roBackup = runHubBackup({
         dataDir: roHubDir,
-        hermesHome: roHermesDir,
         outputPath: roArchive,
       });
       expect(roBackup.fileCount).toBeGreaterThanOrEqual(1);
       const roRestore = runHubRestore({
         archivePath: roArchive,
         dataDir: roHubDir,
-        hermesHome: roHermesDir,
       });
       expect(roRestore.newEpochId).not.toBe(roRestore.previousEpochId);
       expect(readdirSync(roHubDir).filter((n) => n.startsWith(".koto-work-"))).toEqual([]);
@@ -533,16 +394,14 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
   it("hardens manifest validation against duplicate paths, reserved writer lock files, and unexpected attachments", () => {
     const root = makeTempDir("koto-hub-manifest-hardening-");
     const hubDir = join(root, "hub");
-    const hermesHome = join(root, "hermes");
     mkdirSync(hubDir, { recursive: true, mode: 0o700 });
-    mkdirSync(hermesHome, { recursive: true, mode: 0o700 });
 
     const store = new HubStore({ dbPath: join(hubDir, "hub.db") });
     store.close();
-    writeFileSync(join(hermesHome, "SOUL.md"), "# Original Safe Soul\n", { mode: 0o600 });
+    writeFileSync(join(hubDir, "config.txt"), "# Original Safe configuration\n", { mode: 0o600 });
 
     const goodArchive = join(root, "good.tar.zst");
-    runHubBackup({ dataDir: hubDir, hermesHome, outputPath: goodArchive });
+    runHubBackup({ dataDir: hubDir, outputPath: goodArchive });
     const baseEntries = parseTarZstBuffer(readFileSync(goodArchive));
     const baseManifest = JSON.parse(
       baseEntries.find((e) => e.path === "manifest.json")?.content.toString("utf8") ?? "{}",
@@ -578,9 +437,7 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
       files: [...baseManifest.files, firstManifestFile],
     };
     const dupArchive = writeCraftedArchive("dup.tar.zst", dupManifest);
-    expect(() => runHubRestore({ archivePath: dupArchive, dataDir: hubDir, hermesHome })).toThrow(
-      /duplicate/i,
-    );
+    expect(() => runHubRestore({ archivePath: dupArchive, dataDir: hubDir })).toThrow(/duplicate/i);
 
     // 2. Reserved writer lock paths in manifest.json
     for (const lockRelPath of ["hub/.hub-writer.lock.sqlite", "hub/.hub-writer.lock.sqlite-wal"]) {
@@ -603,9 +460,9 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
         lockManifest,
         [{ path: lockRelPath, content: lockBytes }],
       );
-      expect(() =>
-        runHubRestore({ archivePath: lockArchive, dataDir: hubDir, hermesHome }),
-      ).toThrow(/reserved|lock/i);
+      expect(() => runHubRestore({ archivePath: lockArchive, dataDir: hubDir })).toThrow(
+        /reserved|lock/i,
+      );
     }
 
     // 3. hub/attachments/* declared when includesAttachments === false
@@ -627,20 +484,20 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     const attArchive = writeCraftedArchive("unexpected-att.tar.zst", attManifest, [
       { path: "hub/attachments/sneaky.bin", content: attBytes },
     ]);
-    expect(() => runHubRestore({ archivePath: attArchive, dataDir: hubDir, hermesHome })).toThrow(
+    expect(() => runHubRestore({ archivePath: attArchive, dataDir: hubDir })).toThrow(
       /attachments|includesAttachments/i,
     );
 
     // Confirm live data stayed untouched across all rejected restores
-    expect(readFileSync(join(hermesHome, "SOUL.md"), "utf8")).toBe("# Original Safe Soul\n");
+    expect(readFileSync(join(hubDir, "config.txt"), "utf8")).toBe(
+      "# Original Safe configuration\n",
+    );
   });
 
   it("does not leave stray .pre-v*.bak migration artifacts behind when rotating epochId on an older-schema hub.db", () => {
     const root = makeTempDir("koto-hub-restore-no-prebak-");
     const hubDir = join(root, "hub");
-    const hermesHome = join(root, "hermes");
     mkdirSync(hubDir, { recursive: true, mode: 0o700 });
-    mkdirSync(hermesHome, { recursive: true, mode: 0o700 });
 
     const store = new HubStore({ dbPath: join(hubDir, "hub.db") });
     store.close();
@@ -656,12 +513,11 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     }
 
     const archivePath = join(root, "older-schema.tar.zst");
-    runHubBackup({ dataDir: hubDir, hermesHome, outputPath: archivePath });
+    runHubBackup({ dataDir: hubDir, outputPath: archivePath });
 
     const restoreRes = runHubRestore({
       archivePath,
       dataDir: hubDir,
-      hermesHome,
     });
     expect(restoreRes.newEpochId).not.toBe(restoreRes.previousEpochId);
 
@@ -669,11 +525,10 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     expect(remainingFiles.filter((name) => /\.pre-v.+\.bak$/.test(name))).toEqual([]);
   });
 
-  it("cleans up rollback trees containing read-only (0500/0400) HERMES_HOME subdirectories without EACCES", () => {
+  it("cleans up rollback trees containing read-only (0500/0400) Hub subdirectories without EACCES", () => {
     const root = makeTempDir("koto-hub-restore-readonly-cleanup-");
     const hubDir = join(root, "hub");
-    const hermesHome = join(root, "hermes");
-    const roDir = join(hermesHome, "bundled-readonly");
+    const roDir = join(hubDir, "bundled-readonly");
     mkdirSync(hubDir, { recursive: true, mode: 0o700 });
     mkdirSync(roDir, { recursive: true, mode: 0o700 });
 
@@ -686,13 +541,12 @@ describe("koto-hub backup & restore (hot VACUUM INTO + SHA-256 manifest + forced
     chmodSync(roDir, 0o500);
 
     try {
-      const archivePath = join(root, "ro-hermes.tar.zst");
-      runHubBackup({ dataDir: hubDir, hermesHome, outputPath: archivePath });
+      const archivePath = join(root, "ro-hub.tar.zst");
+      runHubBackup({ dataDir: hubDir, outputPath: archivePath });
 
       const restoreRes = runHubRestore({
         archivePath,
         dataDir: hubDir,
-        hermesHome,
       });
       expect(restoreRes.newEpochId).not.toBe(restoreRes.previousEpochId);
       // Rollback and staging work dirs must be completely removed without EACCES
