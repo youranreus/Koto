@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   classifyComposerKey,
+  composerUsage,
   computeContextUsage,
   evaluateComposerCompact,
   formatCompactTokens,
@@ -183,4 +184,35 @@ describe("composer-logic: context usage calculation & compact formatting", () =>
     expect(formatCompactTokens(1_048_576)).toBe("1M");
     expect(formatCompactTokens(1_250_000)).toBe("1.3M");
   });
+});
+
+test("usage details preserve scope and count cache reads once", () => {
+  const sample = {
+    inputTokens: 211629,
+    cachedInputTokens: 2050468,
+    outputTokens: 7425,
+    totalTokens: 2269522,
+    contextTokens: 199366,
+  };
+  const legacy = composerUsage(sample, "antigravity");
+  expect(legacy.turnTokens).toBe(2269522);
+  expect(legacy.cumulativeTokens).toBeUndefined();
+  expect(legacy.details?.inputTokens).toBe(2262097);
+  const normalized = { ...sample, inputTokens: 2262097, sessionTokens: 3000000 };
+  for (const id of ["antigravity", "claude", "cursor"]) {
+    expect(composerUsage({ ...normalized, scope: "turn" }, id)).toMatchObject({
+      turnTokens: 2269522,
+      cumulativeTokens: 3000000,
+      details: { scope: "turn", inputTokens: 2262097 },
+    });
+  }
+  expect(composerUsage({ ...sample, scope: "session", turnTokens: 123 }, "codex")).toMatchObject({
+    cumulativeTokens: 2269522,
+    turnTokens: 123,
+    details: { scope: "session" },
+  });
+  const snapshot = composerUsage({ ...sample, scope: "context" }, "antigravity");
+  expect(snapshot.details).toBeUndefined();
+  expect(snapshot.turnTokens).toBeUndefined();
+  expect(snapshot.cumulativeTokens).toBeUndefined();
 });

@@ -130,7 +130,20 @@ rl.on("line", async (line) => {
         },
       },
     });
+    if (mode === "agy_turn_usage" && params.prompt.at(-1)?.text === "/compact") {
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn",
+        usage: { inputTokens: 3003, cachedReadTokens: 19440, outputTokens: 440, totalTokens: 22883 }
+      } });
+      return;
+    }
     if (mode === "agy_turn_usage") {
+      for (const [used,totalTokens] of [[67269,67269],[37078,104347]]) {
+        send({ jsonrpc: "2.0", method: "session/update", params: {
+          sessionId: params.sessionId,
+          update: { sessionUpdate:"usage_update", used, size:1048576,
+            _meta:{ antigravity:{ turnUsage:{ inputTokens:totalTokens-20, outputTokens:20, totalTokens } } } }
+        } });
+      }
       send({
         jsonrpc: "2.0",
         method: "session/update",
@@ -138,15 +151,15 @@ rl.on("line", async (line) => {
           sessionId: params.sessionId,
           update: {
             sessionUpdate: "usage_update",
-            used: 13535,
+            used: 46687,
             size: 1048576,
             _meta: {
               antigravity: {
                 turnUsage: {
-                  inputTokens: 13514,
+                  inputTokens: 149813,
                   outputTokens: 21,
                   cachedReadTokens: 1200,
-                  totalTokens: 13535,
+                  totalTokens: 151034,
                 },
               },
             },
@@ -159,10 +172,10 @@ rl.on("line", async (line) => {
         result: {
           stopReason: "end_turn",
           usage: {
-            inputTokens: 13514,
+            inputTokens: 149813,
             outputTokens: 21,
             cachedReadTokens: 1200,
-            totalTokens: 13535,
+            totalTokens: 151034,
           },
         },
       });
@@ -382,6 +395,7 @@ describe("AcpHarnessAdapter & AntigravityHarnessAdapter rich tool chain, plan, u
       interactionMode: "default",
     });
 
+    const compactions: unknown[] = [];
     const telemetries: HarnessTelemetryUpdate[] = [];
     await adapter.prompt(
       {
@@ -396,6 +410,7 @@ describe("AcpHarnessAdapter & AntigravityHarnessAdapter rich tool chain, plan, u
         onThinkingDelta: () => {},
         onToolCall: () => {},
         onToolCallUpdate: () => {},
+        onContextCompaction: (event) => compactions.push(event),
         onTelemetryUpdate: (t) => telemetries.push(t),
         onPermissionRequest: async () => ({
           outcome: "selected",
@@ -405,15 +420,43 @@ describe("AcpHarnessAdapter & AntigravityHarnessAdapter rich tool chain, plan, u
       },
     );
 
+    expect(compactions).toEqual([
+      {
+        status: "completed",
+        trigger: "auto",
+        inferred: true,
+        beforeTokens: 67269,
+        afterTokens: 37078,
+      },
+    ]);
     expect(telemetries.length).toBeGreaterThanOrEqual(2);
     const latest = telemetries.at(-1)?.tokenUsage;
     expect(latest).toMatchObject({
-      contextTokens: 13535,
+      contextTokens: 46687,
       modelContextWindow: 1048576,
-      inputTokens: 13514,
+      scope: "turn",
+      inputTokens: 151013,
       outputTokens: 21,
       cachedInputTokens: 1200,
-      totalTokens: 13535,
+      totalTokens: 151034,
     });
+    await adapter.compactContext(
+      {
+        sessionId: "sess-agy-usage",
+        harnessSessionId: handle.harnessSessionId,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+      },
+      {
+        onTextDelta: () => {},
+        onThinkingDelta: () => {},
+        onToolCall: () => {},
+        onToolCallUpdate: () => {},
+        onPermissionRequest: async () => ({ outcome: "cancelled" }),
+        onContextCompaction: (event) => compactions.push(event),
+      },
+    );
+    expect(compactions).toHaveLength(2);
+    expect(compactions[1]).toEqual({ status: "completed", trigger: "manual" });
   });
 });

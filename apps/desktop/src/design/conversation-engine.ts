@@ -878,7 +878,7 @@ export function getToolVerbAndTarget(item: ActivityTurnItem): ToolVerbAndTarget 
             ? "上下文压缩失败"
             : item.status === "aborted"
               ? "上下文压缩已中断"
-              : "已压缩上下文",
+              : item.label || "已压缩上下文",
         target: "",
       };
 

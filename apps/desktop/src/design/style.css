@@ -4413,10 +4413,38 @@ body {
   color: var(--koto-text-secondary);
   font-variant-numeric: tabular-nums;
 }
-.usageCumulative {
+.usageRow {
   display: flex;
   justify-content: space-between;
   gap: 12px;
+}
+.usageNested {
+  position: relative;
+  padding-left: 18px;
+  color: var(--koto-text-tertiary);
+}
+.usageNested::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: -2px;
+  bottom: 50%;
+  width: 8px;
+  border-left: 1px solid var(--koto-border-primary);
+  border-bottom: 1px solid var(--koto-border-primary);
+  border-bottom-left-radius: 3px;
+}
+.usageNested:has(+ .usageNested)::before {
+  border-bottom-left-radius: 0;
+}
+.usageNested + .usageNested::before {
+  top: calc(-50% - var(--usage-row-gap));
+}
+.usageCumulative {
+  --usage-row-gap: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--usage-row-gap);
   padding-top: 6px;
   border-top: 1px solid var(--koto-border-tertiary);
   color: var(--koto-text-secondary);

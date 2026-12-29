@@ -1672,6 +1672,8 @@ export class CursorHarnessAdapter implements HarnessAdapter {
         const cachedInputTokens = billingUsage?.cacheReadTokens;
         const reasoningOutputTokens = billingUsage?.reasoningTokens;
         const tokenUsage: SessionTokenUsage = {
+          scope: billingUsage ? "turn" : "context",
+          ...(billingUsage ? { cacheWriteTokens: billingUsage.cacheWriteTokens } : {}),
           inputTokens,
           outputTokens,
           totalTokens: inputTokens + outputTokens,

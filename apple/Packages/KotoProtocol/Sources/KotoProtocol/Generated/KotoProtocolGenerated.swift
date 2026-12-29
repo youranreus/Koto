@@ -10583,6 +10583,7 @@ public struct KotoSessionContextCompactionPayload: Codable, Sendable, Equatable 
     public let turnId: String
     public let status: KotoContextCompactionStatus
     public let trigger: KotoContextCompactionTrigger?
+    public let inferred: Bool?
     public let beforeTokens: Int?
     public let afterTokens: Int?
     public let errorMessage: String?
@@ -10595,6 +10596,7 @@ public struct KotoSessionContextCompactionPayload: Codable, Sendable, Equatable 
         turnId: String,
         status: KotoContextCompactionStatus,
         trigger: KotoContextCompactionTrigger? = nil,
+        inferred: Bool? = nil,
         beforeTokens: Int? = nil,
         afterTokens: Int? = nil,
         errorMessage: String? = nil,
@@ -10606,6 +10608,7 @@ public struct KotoSessionContextCompactionPayload: Codable, Sendable, Equatable 
         self.turnId = turnId
         self.status = status
         self.trigger = trigger
+        self.inferred = inferred
         self.beforeTokens = beforeTokens
         self.afterTokens = afterTokens
         self.errorMessage = errorMessage
@@ -12132,6 +12135,11 @@ public struct KotoSessionThinkingPayload: Codable, Sendable, Equatable {
 }
 
 public struct KotoSessionTokenUsage: Codable, Sendable, Equatable {
+    public let scope: String?
+    public let turnTokens: Int?
+    public let sessionTokens: Int?
+    public let cacheWriteTokens: Int?
+    public let estimatedContext: Bool?
     public let contextTokens: Int?
     public let totalTokens: Int
     public let inputTokens: Int
@@ -12141,6 +12149,11 @@ public struct KotoSessionTokenUsage: Codable, Sendable, Equatable {
     public let modelContextWindow: Int?
 
     public init(
+        scope: String? = nil,
+        turnTokens: Int? = nil,
+        sessionTokens: Int? = nil,
+        cacheWriteTokens: Int? = nil,
+        estimatedContext: Bool? = nil,
         contextTokens: Int? = nil,
         totalTokens: Int,
         inputTokens: Int,
@@ -12149,6 +12162,11 @@ public struct KotoSessionTokenUsage: Codable, Sendable, Equatable {
         reasoningOutputTokens: Int? = nil,
         modelContextWindow: Int? = nil
     ) {
+        self.scope = scope
+        self.turnTokens = turnTokens
+        self.sessionTokens = sessionTokens
+        self.cacheWriteTokens = cacheWriteTokens
+        self.estimatedContext = estimatedContext
         self.contextTokens = contextTokens
         self.totalTokens = totalTokens
         self.inputTokens = inputTokens

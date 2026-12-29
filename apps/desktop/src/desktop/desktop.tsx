@@ -45,6 +45,7 @@ import { flushSync } from "react-dom";
 import appIcon from "../../assets/app-icon/icon-256.png";
 import type { DesktopBridge, Intent, View } from "../access.ts";
 import type { CollaborationIntent } from "../assistant-actions.ts";
+import { composerUsage } from "../design/composer-logic.ts";
 import {
   CascadingModelPicker,
   type ComposerPanelProps,
@@ -2722,11 +2723,7 @@ function ConnectedWindow({
     }),
     assistantMessages: assistantTranscript.messages,
     assistantWaiting: assistantTranscript.waitingVariant,
-    usage: {
-      reportedTotal: view.tokenUsage?.contextTokens,
-      capacity: view.tokenUsage?.modelContextWindow,
-      cumulativeTokens: view.tokenUsage?.totalTokens,
-    },
+    usage: composerUsage(view.tokenUsage, view.strategy?.harnessId),
     workbench: blankWorkbench(current.id, path),
   };
 

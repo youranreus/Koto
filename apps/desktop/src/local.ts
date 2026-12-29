@@ -640,7 +640,9 @@ export function transcript(
                 ? "上下文压缩失败"
                 : effectiveStatus === "interrupted"
                   ? "上下文压缩已中断"
-                  : "已压缩上下文",
+                  : compaction.inferred
+                    ? "上下文可能已自动压缩"
+                    : "已压缩上下文",
           status:
             effectiveStatus === "running"
               ? "running"
@@ -2043,6 +2045,8 @@ function latestHandoffBrief(
 export function latestUsage(state: Pick<LocalSnapshot, "session" | "events" | "historyTruncated">) {
   if (!state.session) return;
   let latest: import("@koto/protocol").SessionTokenUsage | undefined;
+  let snapshot: import("@koto/protocol").SessionTokenUsage | undefined;
+  let snapshotTurn: string | undefined;
   let fallbackWindow: number | undefined;
   let fallbackContextTokens: number | undefined;
   for (let i = state.events.length - 1; i >= 0; i--) {
@@ -2050,7 +2054,29 @@ export function latestUsage(state: Pick<LocalSnapshot, "session" | "events" | "h
     if (event?.event !== "session.telemetry.updated") continue;
     const payload = sessionTelemetryUpdatedPayloadSchema.safeParse(event.payload).data;
     if (payload?.sessionId !== state.session.sessionId || !payload.tokenUsage) continue;
-    const usage = payload.tokenUsage;
+    if (!latest && payload.tokenUsage.scope === "context") {
+      if (!snapshot) {
+        snapshot = payload.tokenUsage;
+        snapshotTurn = payload.turnId;
+      }
+      continue;
+    }
+    if (snapshot && snapshotTurn !== payload.turnId) {
+      // A window-only update on resume must not present the previous turn as this turn.
+      const sessionTokens = payload.tokenUsage.sessionTokens;
+      return sessionTokens === undefined ? snapshot : { ...snapshot, sessionTokens };
+    }
+    const usage = snapshot
+      ? {
+          ...payload.tokenUsage,
+          ...(snapshot.contextTokens !== undefined
+            ? { contextTokens: snapshot.contextTokens }
+            : {}),
+          ...(snapshot.modelContextWindow !== undefined
+            ? { modelContextWindow: snapshot.modelContextWindow }
+            : {}),
+        }
+      : payload.tokenUsage;
     if (
       fallbackWindow === undefined &&
       usage.modelContextWindow !== undefined &&
@@ -2098,7 +2124,7 @@ export function latestUsage(state: Pick<LocalSnapshot, "session" | "events" | "h
         : resolved;
     }
   }
-  if (!latest) return;
+  if (!latest) return snapshot;
   const resolved =
     latest.contextTokens === undefined &&
     state.session.harnessId === "codex" &&

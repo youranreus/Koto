@@ -252,6 +252,7 @@ export interface HarnessContextCompactionUpdate {
   readonly itemId?: string;
   readonly status: ContextCompactionStatus;
   readonly trigger?: ContextCompactionTrigger;
+  readonly inferred?: boolean;
   readonly beforeTokens?: number;
   readonly afterTokens?: number;
   readonly errorMessage?: string;

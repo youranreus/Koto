@@ -144,6 +144,7 @@ it("negotiates restricted modes, filters slash commands, and only sends trusted 
     } as const;
     const probe = await agy.probe({ cwd: settingsDirectory });
     expect(probe.capabilities.slashCommands).toEqual(["compact"]);
+    expect(probe.capabilities.compactContext).toBe(true);
     expect(probe.capabilities.availableModes).toEqual(["default", "plan"]);
     await expect(legacy.createSession(base)).rejects.toThrow("不支持追加系统指令");
     const results: string[] = [];

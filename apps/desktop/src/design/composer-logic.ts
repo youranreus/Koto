@@ -97,6 +97,54 @@ export function classifyComposerKey(input: ComposerKeyInput): ComposerKeyIntent 
   return input.isRunning ? "steer" : "submit";
 }
 
+export interface SessionUsageTelemetry {
+  reportedTotal?: number | undefined;
+  capacity?: number | undefined;
+  cumulativeTokens?: number | undefined;
+  turnTokens?: number | undefined;
+  estimated?: boolean | undefined;
+  details?: import("@koto/protocol").SessionTokenUsage | undefined;
+}
+
+export function composerUsage(
+  usage: import("@koto/protocol").SessionTokenUsage | undefined,
+  harnessId?: string,
+): SessionUsageTelemetry {
+  if (!usage) return {};
+  // Older events have no scope. A bare ACP window snapshot is not billable usage.
+  const scope =
+    usage.scope ??
+    (harnessId === "codex"
+      ? "session"
+      : harnessId === "antigravity" &&
+          usage.outputTokens === 0 &&
+          usage.totalTokens === usage.contextTokens
+        ? "context"
+        : ["antigravity", "cursor", "claude"].includes(harnessId ?? "")
+          ? "turn"
+          : "context");
+  return {
+    reportedTotal: usage.contextTokens,
+    capacity: usage.modelContextWindow,
+    estimated: usage.estimatedContext ?? (harnessId === "claude" && !usage.scope),
+    cumulativeTokens: usage.sessionTokens ?? (scope === "session" ? usage.totalTokens : undefined),
+    turnTokens: usage.turnTokens ?? (scope === "turn" ? usage.totalTokens : undefined),
+    details:
+      scope === "context"
+        ? undefined
+        : {
+            ...usage,
+            scope,
+            // Historical agy input excluded cache reads. Use the reported total so
+            // backends that already include cache hits never count them twice.
+            inputTokens:
+              harnessId === "antigravity"
+                ? Math.max(0, usage.totalTokens - usage.outputTokens)
+                : usage.inputTokens,
+          },
+  };
+}
+
 export type ContextUsageTone = "neutral" | "attention" | "danger";
 
 export interface ContextUsageSummary {

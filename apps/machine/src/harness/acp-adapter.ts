@@ -158,6 +158,9 @@ interface ActiveAcpProcess {
   availableThinkingLevels: HarnessThinkingOption[];
   lastContextWindow?: number;
   lastContextTokens?: number;
+  turnUsage?: SessionTokenUsage;
+  nativeCompaction?: boolean;
+  compactError?: boolean;
   activeCallbacks: HarnessPromptCallbacks | null;
   sessionPermissionHandler?: HarnessPermissionHandler;
   onProcessExit?: (error: Error) => void;
@@ -413,7 +416,7 @@ function normalizeAcpPlanStatus(raw: unknown): PlanStepStatus {
   }
 }
 
-function extractAcpTokenUsage(raw: unknown): SessionTokenUsage | undefined {
+function extractAcpTokenUsage(raw: unknown, antigravity: boolean): SessionTokenUsage | undefined {
   const rec = asRecord(raw);
   if (rec === null) return undefined;
   const turnUsage = asRecord(asRecord(asRecord(rec._meta)?.antigravity)?.turnUsage);
@@ -467,17 +470,36 @@ function extractAcpTokenUsage(raw: unknown): SessionTokenUsage | undefined {
         : typeof turnUsage?.totalTokens === "number"
           ? turnUsage.totalTokens
           : inputTokens !== undefined || outputTokens !== undefined
-            ? (inputTokens ?? 0) + (outputTokens ?? 0)
+            ? (inputTokens ?? 0) +
+              (outputTokens ?? 0) +
+              (antigravity ? (cachedInputTokens ?? 0) : 0)
             : used;
 
   if (totalTokens === undefined && used === undefined) {
     return undefined;
   }
 
+  const hasDetails = inputTokens !== undefined || outputTokens !== undefined;
+  const cacheWrite = rec.cachedWriteTokens ?? turnUsage?.cachedWriteTokens;
+  const reasoning = rec.thoughtTokens ?? turnUsage?.thoughtTokens;
   return {
+    ...(!hasDetails
+      ? { scope: "context" as const }
+      : antigravity
+        ? { scope: "turn" as const }
+        : {}),
+    ...(typeof cacheWrite === "number" && cacheWrite > 0
+      ? { cacheWriteTokens: Math.round(cacheWrite) }
+      : {}),
+    ...(typeof reasoning === "number" && reasoning > 0
+      ? { reasoningOutputTokens: Math.round(reasoning) }
+      : {}),
     totalTokens: Math.max(0, Math.round(totalTokens ?? used ?? 0)),
     ...(used !== undefined && used >= 0 ? { contextTokens: Math.round(used) } : {}),
-    inputTokens: Math.max(0, Math.round(inputTokens ?? used ?? 0)),
+    inputTokens:
+      antigravity && hasDetails && totalTokens !== undefined
+        ? Math.max(0, Math.round(totalTokens - (outputTokens ?? 0)))
+        : Math.max(0, Math.round(inputTokens ?? used ?? 0)),
     ...(cachedInputTokens !== undefined && cachedInputTokens >= 0
       ? { cachedInputTokens: Math.round(cachedInputTokens) }
       : {}),
@@ -1266,6 +1288,9 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       await this.applyModelAndThinking(proc, input.model, input.thinkingLevel);
     }
     await this.prepareTurn(proc.client, input, proc.capabilities);
+    delete proc.turnUsage;
+    delete proc.nativeCompaction;
+    delete proc.compactError;
     proc.activeInput = input;
     const timeline = summarizeQueries(callbacks, proc.kotoMcp ? "koto" : undefined);
     proc.activeCallbacks = timeline;
@@ -1373,7 +1398,10 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         this.promptTimeoutMs,
       );
       const rec = asRecord(rawResult);
-      const rawResultUsage = extractAcpTokenUsage(rec?.usage ?? rec?.tokenUsage);
+      const rawResultUsage = extractAcpTokenUsage(
+        rec?.usage ?? rec?.tokenUsage,
+        this.harnessId === "antigravity",
+      );
       if (rawResultUsage !== undefined) {
         if (
           rawResultUsage.modelContextWindow !== undefined &&
@@ -1385,6 +1413,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           proc.lastContextTokens = rawResultUsage.contextTokens;
         }
         const mergedUsage: SessionTokenUsage = {
+          ...(proc.turnUsage?.totalTokens === rawResultUsage.totalTokens ? proc.turnUsage : {}),
           ...rawResultUsage,
           ...(rawResultUsage.contextTokens === undefined && proc.lastContextTokens !== undefined
             ? { contextTokens: proc.lastContextTokens }
@@ -1400,6 +1429,22 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         typeof rec?.stopReason === "string" && rec.stopReason.length > 0
           ? rec.stopReason
           : "end_turn";
+      if (
+        this.harnessId === "antigravity" &&
+        /^\s*\/compact(?:\s|$)/.test(input.prompt) &&
+        !proc.nativeCompaction &&
+        stopReason !== "cancelled"
+      ) {
+        const success =
+          stopReason === "end_turn" &&
+          !proc.compactError &&
+          (proc.turnUsage !== undefined || rawResultUsage?.scope === "turn");
+        callbacks.onContextCompaction?.({
+          status: success ? "completed" : "failed",
+          trigger: "manual",
+        });
+        if (!success) throw new Error("未能确认上下文压缩完成");
+      }
       if (stopReason !== "cancelled") {
         if (/^\s*\/compact(?:\s|$)/.test(input.prompt)) proc.runtime = {};
         else if (parts.length) Object.assign(runtime, context);
@@ -1478,6 +1523,11 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       proc.availableThinkingLevels = [...parsed.availableThinkingLevels];
     }
     if (parsed.currentModel !== undefined) {
+      if (proc.currentModel !== parsed.currentModel) {
+        delete proc.turnUsage;
+        delete proc.lastContextWindow;
+        delete proc.lastContextTokens;
+      }
       proc.currentModel = parsed.currentModel;
     }
     if (parsed.currentThinkingLevel !== undefined) {
@@ -1705,6 +1755,8 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     if (updateKind === "context_compacted") {
       // Replace the object so completion of an in-flight prompt cannot restore stale state.
       proc.runtime = {};
+      proc.nativeCompaction = true;
+      delete proc.turnUsage;
       const meta = asRecord(update._meta);
       const rawTrigger = update.trigger ?? meta?.trigger;
       const trigger = rawTrigger === "auto" || rawTrigger === "manual" ? rawTrigger : undefined;
@@ -1757,6 +1809,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       case "agent_message_chunk": {
         const text = extractTextFromContent(update.content);
         if (text.length > 0) {
+          if (/^\s*⚠.*error/i.test(text)) proc.compactError = true;
           callbacks.onTextDelta(text, target);
         }
         break;
@@ -1816,7 +1869,10 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         break;
       }
       case "usage_update": {
-        const tokenUsage = extractAcpTokenUsage(update.usage ?? update);
+        const tokenUsage = extractAcpTokenUsage(
+          update.usage ?? update,
+          this.harnessId === "antigravity",
+        );
         if (tokenUsage !== undefined) {
           if (tokenUsage.modelContextWindow !== undefined && tokenUsage.modelContextWindow > 0) {
             proc.lastContextWindow = tokenUsage.modelContextWindow;
@@ -1830,6 +1886,37 @@ export class AcpHarnessAdapter implements HarnessAdapter {
               ? { modelContextWindow: proc.lastContextWindow }
               : {}),
           };
+          if (this.harnessId === "antigravity" && tokenUsage.scope === "turn") {
+            const previous = proc.turnUsage;
+            const before = previous?.contextTokens;
+            const after = tokenUsage.contextTokens;
+            // agy sends no checkpoint notification. Compare only consecutive, same-window
+            // samples within this prompt, never a restore snapshot or a new turn.
+            if (
+              previous &&
+              before !== undefined &&
+              after !== undefined &&
+              after > 0 &&
+              before - after >= 16000 &&
+              after <= before * 0.6 &&
+              previous.modelContextWindow !== undefined &&
+              previous.modelContextWindow === tokenUsage.modelContextWindow &&
+              tokenUsage.totalTokens > previous.totalTokens &&
+              !proc.nativeCompaction &&
+              !/^\s*\//.test(proc.activeInput?.prompt ?? "")
+            ) {
+              callbacks.onContextCompaction?.({
+                status: "completed",
+                trigger: "auto",
+                inferred: true,
+                beforeTokens: before,
+                afterTokens: after,
+              });
+            }
+            proc.turnUsage = tokenUsage;
+          } else if (tokenUsage.scope === "context") {
+            delete proc.turnUsage;
+          }
           callbacks.onTelemetryUpdate?.({ tokenUsage: enriched });
         }
         break;

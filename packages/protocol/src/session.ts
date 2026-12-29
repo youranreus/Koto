@@ -448,6 +448,7 @@ export const sessionContextCompactionPayloadSchema = z.object({
   turnId: nonEmptyString,
   status: contextCompactionStatusSchema,
   trigger: contextCompactionTriggerSchema.optional(),
+  inferred: z.boolean().optional(),
   beforeTokens: nonNegativeInt.optional(),
   afterTokens: nonNegativeInt.optional(),
   errorMessage: z.string().optional(),
@@ -456,6 +457,11 @@ export const sessionContextCompactionPayloadSchema = z.object({
 export type SessionContextCompactionPayload = z.infer<typeof sessionContextCompactionPayloadSchema>;
 
 export const sessionTokenUsageSchema = z.object({
+  scope: z.enum(["context", "turn", "session"]).optional(),
+  turnTokens: nonNegativeInt.optional(),
+  sessionTokens: nonNegativeInt.optional(),
+  cacheWriteTokens: nonNegativeInt.optional(),
+  estimatedContext: z.boolean().optional(),
   contextTokens: nonNegativeInt.optional(),
   totalTokens: nonNegativeInt,
   inputTokens: nonNegativeInt,

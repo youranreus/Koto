@@ -4155,6 +4155,7 @@ export class SessionManager {
             sessionId: session.sessionId,
             turnId: turn.turnId,
             status: update.status,
+            ...(update.inferred ? { inferred: true } : {}),
             ...(trigger !== undefined ? { trigger } : {}),
             ...(update.beforeTokens !== undefined ? { beforeTokens: update.beforeTokens } : {}),
             ...(update.afterTokens !== undefined ? { afterTokens: update.afterTokens } : {}),
@@ -4180,6 +4181,7 @@ export class SessionManager {
       const prompt = inherited
         ? `以下是主会话的历史记录，仅供参考。请只执行末尾的新请求。\n${inherited}\n\n新请求\n${turn.prompt}`
         : turn.prompt;
+      let previousTotal: number | undefined;
       const callbacks: HarnessPromptCallbacks = {
         // Background tasks may keep reporting after their launching turn ends.
         onChildEvent: this.childSink(session.sessionId, turn.turnId),
@@ -4215,6 +4217,22 @@ export class SessionManager {
           )
             draft.activeCompaction.afterTokens = update.tokenUsage.contextTokens;
           if (update.quota) onUsage?.(update.quota);
+          const usage = update.tokenUsage && { ...update.tokenUsage };
+          if (usage && (usage.scope === "session" || usage.scope === "turn")) {
+            previousTotal ??= this.store.previousUsageTotal(
+              session.sessionId,
+              turn.turnId,
+              usage.scope === "session",
+            );
+            if (usage.scope === "session") {
+              usage.sessionTokens = usage.totalTokens;
+              if (usage.totalTokens >= previousTotal)
+                usage.turnTokens = usage.totalTokens - previousTotal;
+            } else {
+              usage.turnTokens = usage.totalTokens;
+              usage.sessionTokens = previousTotal + usage.totalTokens;
+            }
+          }
           this.emitValidatedSessionEvent(
             session.sessionId,
             "session.telemetry.updated",
@@ -4222,7 +4240,7 @@ export class SessionManager {
             {
               sessionId: session.sessionId,
               turnId: turn.turnId,
-              ...(update.tokenUsage !== undefined ? { tokenUsage: update.tokenUsage } : {}),
+              ...(usage !== undefined ? { tokenUsage: usage } : {}),
               ...(update.quota !== undefined ? { quota: update.quota } : {}),
               updatedAt: new Date().toISOString(),
             },

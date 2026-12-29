@@ -2015,11 +2015,15 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         if (total !== undefined && typeof total.totalTokens === "number") {
           const contextTokens = usageNotif.tokenUsage.last?.totalTokens;
           const tokenUsage: SessionTokenUsage = {
+            scope: "session",
             ...(typeof contextTokens === "number"
               ? { contextTokens: Math.max(0, Math.round(contextTokens)) }
               : {}),
             totalTokens: Math.max(0, Math.round(total.totalTokens)),
             inputTokens: Math.max(0, Math.round(total.inputTokens ?? 0)),
+            ...(typeof total.cacheWriteInputTokens === "number" && total.cacheWriteInputTokens > 0
+              ? { cacheWriteTokens: Math.round(total.cacheWriteInputTokens) }
+              : {}),
             ...(typeof total.cachedInputTokens === "number"
               ? { cachedInputTokens: Math.max(0, Math.round(total.cachedInputTokens)) }
               : {}),

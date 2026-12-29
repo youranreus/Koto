@@ -287,6 +287,7 @@ function taskResult(
 }
 
 interface ActiveClaudeTurn {
+  lastInputTokens?: number;
   readonly tasks: Map<string, SessionPlanStep>;
   readonly planInputs: Map<string, unknown>;
   compacted?: boolean;
@@ -891,6 +892,8 @@ function extractTokenUsageFromResult(
 
   return {
     totalTokens: Math.round(totalTokens),
+    scope: "turn",
+    ...(cacheCreate > 0 ? { cacheWriteTokens: Math.round(cacheCreate) } : {}),
     contextTokens: Math.round(totalInput),
     inputTokens: Math.round(totalInput),
     ...(cacheRead > 0 ? { cachedInputTokens: Math.round(cacheRead) } : {}),
@@ -2404,6 +2407,16 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
 
     if (msg.type === "assistant") {
       const messageObj = asRecord(msg.message);
+      const usage = asRecord(messageObj?.usage);
+      if (typeof usage?.input_tokens === "number" && !msg.parent_tool_use_id) {
+        const tokens =
+          usage.input_tokens +
+          (typeof usage.cache_read_input_tokens === "number" ? usage.cache_read_input_tokens : 0) +
+          (typeof usage.cache_creation_input_tokens === "number"
+            ? usage.cache_creation_input_tokens
+            : 0);
+        if (tokens > 0) turn.lastInputTokens = Math.round(tokens);
+      }
       const content = messageObj?.content;
       if (!Array.isArray(content)) {
         return;
@@ -2555,6 +2568,8 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     if (msg.type === "result") {
       const tokenUsage = extractTokenUsageFromResult(msg);
       if (tokenUsage !== undefined) {
+        if (turn.lastInputTokens !== undefined) tokenUsage.contextTokens = turn.lastInputTokens;
+        else tokenUsage.estimatedContext = true;
         turn.callbacks.onTelemetryUpdate?.({ tokenUsage });
       }
 

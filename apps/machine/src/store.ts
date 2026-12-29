@@ -2379,6 +2379,41 @@ export class MachineStore {
     return outcome;
   }
 
+  // A prompt may publish many cumulative snapshots, including a duplicate at completion.
+  previousUsageTotal(sessionId: string, turnId: string, cumulative: boolean): number {
+    this.assertOpen();
+    const rows = this.db
+      .prepare(`
+      SELECT json_extract(payload_json, '$.turnId') AS turnId,
+             json_extract(payload_json, '$.tokenUsage.sessionTokens') AS sessionTotal,
+             json_extract(payload_json, '$.tokenUsage.totalTokens') AS total
+      FROM session_events
+      WHERE session_id = ? AND epoch_id = ? AND event = 'session.telemetry.updated'
+        AND json_extract(payload_json, '$.tokenUsage.totalTokens') IS NOT NULL
+        AND COALESCE(json_extract(payload_json, '$.tokenUsage.scope'), '') != 'context'
+        AND json_extract(payload_json, '$.turnId') != ?
+        AND NOT (
+          json_extract(payload_json, '$.tokenUsage.scope') IS NULL
+          AND COALESCE(json_extract(payload_json, '$.tokenUsage.outputTokens'), 0) = 0
+          AND json_extract(payload_json, '$.tokenUsage.totalTokens') =
+              COALESCE(json_extract(payload_json, '$.tokenUsage.contextTokens'), -1)
+        )
+      ORDER BY seq DESC
+    `)
+      .iterate(sessionId, this.epochId, turnId);
+    const seen = new Set<string>();
+    let sum = 0;
+    for (const row of rows) {
+      if (typeof row.total !== "number" || typeof row.turnId !== "string") continue;
+      if (cumulative) return row.total;
+      if (typeof row.sessionTotal === "number") return sum + row.sessionTotal;
+      if (seen.has(row.turnId)) continue;
+      seen.add(row.turnId);
+      sum += row.total;
+    }
+    return sum;
+  }
+
   countTurnsForSession(sessionId: string): number {
     this.assertOpen();
     const row = this.db

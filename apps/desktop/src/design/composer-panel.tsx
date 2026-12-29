@@ -28,6 +28,7 @@ import {
   COMPOSER_DEFAULT_SINGLE_LINE_PX,
   classifyComposerKey,
   computeContextUsage,
+  type SessionUsageTelemetry,
   evaluateComposerCompact,
   formatCompactTokens,
   type SendShortcutMode,
@@ -42,16 +43,12 @@ export const OpenSessionUsage = createContext<((source: UsageSource) => void) | 
   undefined,
 );
 
+export type { SessionUsageTelemetry } from "./composer-logic.ts";
+
 export interface ComposerAttachment {
   id: string;
   name: string;
   kind: "file" | "image";
-}
-
-export interface SessionUsageTelemetry {
-  reportedTotal?: number | undefined;
-  capacity?: number | undefined;
-  cumulativeTokens?: number | undefined;
 }
 
 export interface ModelCatalogEntry {
@@ -1006,6 +1003,24 @@ export function ComposerPanel(props: ComposerPanelProps) {
   const formatUsageTokens = (tokens: number) =>
     showExactUsage ? tokens.toLocaleString() : formatCompactTokens(tokens);
 
+  const details = usage.details;
+  const usageRow = (label: string, value: number | undefined, nested = false) =>
+    value !== undefined && (
+      <span className={nested ? "usageRow usageNested" : "usageRow"}>
+        <span>{label}</span>
+        <span>{formatUsageTokens(value)}</span>
+      </span>
+    );
+  const usageDetails = details && (
+    <>
+      {usageRow("输入", details.inputTokens)}
+      {usageRow("缓存读取", details.cachedInputTokens, true)}
+      {usageRow("缓存写入", details.cacheWriteTokens, true)}
+      {usageRow("输出", details.outputTokens)}
+      {usageRow("推理", details.reasoningOutputTokens, true)}
+    </>
+  );
+
   const applyMentionCandidate = (value: string) => {
     if (!mentionTrigger) return;
     const nextDraft = `${draft.slice(0, mentionTrigger.tokenStart)}${draft.slice(mentionTrigger.caret)}`;
@@ -1461,7 +1476,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
 
           {!connected?.hideUsage && (
             <div className="composerUsageArea">
-              {usageSummary.showRing ? (
+              {usageSummary.showRing || details ? (
                 <Popover.Root
                   open={contextOpen}
                   onOpenChange={(open) => {
@@ -1470,28 +1485,35 @@ export function ComposerPanel(props: ComposerPanelProps) {
                   }}
                 >
                   <Popover.Trigger asChild>
-                    <button
-                      type="button"
-                      className="usageRingTrigger"
-                      aria-label={`上下文用量 ${usageSummary.percent}%`}
-                      title={`上下文用量 ${usageSummary.percent}%`}
-                      data-usage-ring="true"
-                      data-usage-percent={usageSummary.percent}
-                      data-usage-tone={usageSummary.tone}
-                    >
-                      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                        <circle cx="8" cy="8" r={ringRadius} className="usageRingTrack" />
-                        <circle
-                          cx="8"
-                          cy="8"
-                          r={ringRadius}
-                          className="usageRingFill"
-                          data-tone={usageSummary.tone}
-                          strokeDasharray={ringCirc}
-                          strokeDashoffset={ringDash}
-                        />
-                      </svg>
-                    </button>
+                    {!usageSummary.showRing && details ? (
+                      <button type="button" className="usageTextOnly" data-usage-ring="false">
+                        {details.scope === "turn" ? "本轮用量" : "累计用量"}{" "}
+                        {formatCompactTokens(details.totalTokens)}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="usageRingTrigger"
+                        aria-label={`上下文用量 ${usageSummary.percent}%`}
+                        title={`上下文用量 ${usageSummary.percent}%`}
+                        data-usage-ring="true"
+                        data-usage-percent={usageSummary.percent}
+                        data-usage-tone={usageSummary.tone}
+                      >
+                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                          <circle cx="8" cy="8" r={ringRadius} className="usageRingTrack" />
+                          <circle
+                            cx="8"
+                            cy="8"
+                            r={ringRadius}
+                            className="usageRingFill"
+                            data-tone={usageSummary.tone}
+                            strokeDasharray={ringCirc}
+                            strokeDashoffset={ringDash}
+                          />
+                        </svg>
+                      </button>
+                    )}
                   </Popover.Trigger>
                   <Popover.Content
                     align="end"
@@ -1507,15 +1529,26 @@ export function ComposerPanel(props: ComposerPanelProps) {
                       title={showExactUsage ? "点击切换为简写单位" : "点击查看完整数值"}
                       onClick={() => setShowExactUsage((prev) => !prev)}
                     >
-                      <strong>上下文占用</strong>
-                      <span className="usageSummaryLine">
-                        {formatUsageTokens(usageSummary.totalTokens)} /{" "}
-                        {formatUsageTokens(usageSummary.capacityTokens)}（{usageSummary.percent}%）
-                      </span>
+                      {usageSummary.showRing && (
+                        <>
+                          <strong>{usage.estimated ? "上下文占用（估算）" : "上下文占用"}</strong>
+                          <span className="usageSummaryLine">
+                            {formatUsageTokens(usageSummary.totalTokens)} /{" "}
+                            {formatUsageTokens(usageSummary.capacityTokens)}（{usageSummary.percent}
+                            %）
+                          </span>
+                        </>
+                      )}
+                      {usage.turnTokens !== undefined && (
+                        <span className="usageCumulative">
+                          {usageRow("本轮用量", usage.turnTokens)}
+                          {details?.scope === "turn" && usageDetails}
+                        </span>
+                      )}
                       {usage.cumulativeTokens !== undefined && (
                         <span className="usageCumulative">
-                          <span>本次会话累计用量</span>
-                          <span>{formatUsageTokens(usage.cumulativeTokens)}</span>
+                          {usageRow("本次会话累计用量", usage.cumulativeTokens)}
+                          {details?.scope === "session" && usageDetails}
                         </span>
                       )}
                     </button>

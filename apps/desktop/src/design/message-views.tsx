@@ -1083,7 +1083,7 @@ function ContextCompactionRow({
       ? "上下文压缩失败"
       : isAborted
         ? "上下文压缩已中断"
-        : "已压缩上下文";
+        : item.label || "已压缩上下文";
   const tokenDelta =
     !isRunning &&
     !isError &&

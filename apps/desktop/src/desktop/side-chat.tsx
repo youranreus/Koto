@@ -2,6 +2,7 @@ import { Button, Icon } from "@koto/design";
 import { quoteToken } from "@koto/protocol/message-quote";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopBridge, Intent, View } from "../access.ts";
+import { composerUsage } from "../design/composer-logic.ts";
 import {
   CascadingModelPicker,
   ComposerPanel,
@@ -727,11 +728,7 @@ function SideBody({
         expanded={expanded}
         model={model ?? ""}
         effort={overrides.thinkingLevel ?? strategy?.thinkingLevel ?? ""}
-        usage={{
-          reportedTotal: view.tokenUsage?.contextTokens,
-          capacity: view.tokenUsage?.modelContextWindow,
-          cumulativeTokens: view.tokenUsage?.totalTokens,
-        }}
+        usage={composerUsage(view.tokenUsage, view.strategy?.harnessId)}
         isRunning={!!turnActive}
         disabled={sending || view.pending}
         sendShortcut={shortcut}

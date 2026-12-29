@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { CodexHarnessAdapter } from "./harness/codex-adapter.ts";
 import { deriveGitProjectMetadata, normalizeGitRemoteUrl } from "./repo-identity.ts";
 import { MachineStore } from "./store.ts";
 
@@ -157,4 +158,36 @@ describe("MachineStore (machine.db persistence, epochId, machineSeq, retention)"
     expect(store.getLatestSeq()).toBe(0);
     store.close();
   });
+});
+
+it("counts the last usage per earlier turn and ignores restore snapshots", () => {
+  const store = new MachineStore({ machineId: "local", dbPath: ":memory:" });
+  try {
+    const project = store.registerProject({ name: "test", rootPath: process.cwd() }).project;
+    const { sessionId } = store.createSession({
+      projectId: project.projectId,
+      cwd: project.rootPath,
+      title: "Usage",
+      harnessId: "codex",
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      origin: "user",
+      capabilities: new CodexHarnessAdapter().getDefaultCapabilities(),
+    }).session;
+    const record = (turnId: string, totalTokens: number, scope = "turn") =>
+      store.appendSessionEvent(sessionId, "session.telemetry.updated", {
+        turnId,
+        tokenUsage: { totalTokens, scope },
+      });
+    record("one", 10);
+    record("one", 30);
+    record("one", 30);
+    record("two", 40);
+    record("restore", 900, "context");
+    record("three", 50);
+    expect(store.previousUsageTotal(sessionId, "three", false)).toBe(70);
+    expect(store.previousUsageTotal(sessionId, "three", true)).toBe(40);
+  } finally {
+    store.close();
+  }
 });

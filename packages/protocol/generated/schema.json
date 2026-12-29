@@ -10716,6 +10716,9 @@
         "errorMessage": {
           "type": "string"
         },
+        "inferred": {
+          "type": "boolean"
+        },
         "itemId": {
           "minLength": 1,
           "type": "string"
@@ -12965,6 +12968,11 @@
       "$id": "#/$defs/SessionTokenUsage",
       "additionalProperties": false,
       "properties": {
+        "cacheWriteTokens": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
         "cachedInputTokens": {
           "maximum": 9007199254740991,
           "minimum": 0,
@@ -12974,6 +12982,9 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "estimatedContext": {
+          "type": "boolean"
         },
         "inputTokens": {
           "maximum": 9007199254740991,
@@ -12995,7 +13006,25 @@
           "minimum": 0,
           "type": "integer"
         },
+        "scope": {
+          "enum": [
+            "context",
+            "turn",
+            "session"
+          ],
+          "type": "string"
+        },
+        "sessionTokens": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
         "totalTokens": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turnTokens": {
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"

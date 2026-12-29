@@ -13,6 +13,8 @@ import type {
 import { AcpHarnessAdapter, type AcpHarnessAdapterOptions } from "./acp-adapter.ts";
 import type { AcpJsonRpcClient } from "./acp-jsonrpc.ts";
 import type {
+  HarnessCompactInput,
+  HarnessPromptCallbacks,
   HarnessPermissionDecision,
   HarnessPermissionRequest,
   HarnessPromptInput,
@@ -190,7 +192,12 @@ export class AntigravityHarnessAdapter extends AcpHarnessAdapter {
         }),
       ),
     ].slice(0, 512);
+    caps.compactContext = caps.slashCommands.includes("compact");
     this.commandWaiters.get(caps)?.();
+  }
+
+  compactContext(input: HarnessCompactInput, callbacks: HarnessPromptCallbacks) {
+    return this.prompt({ ...input, prompt: "/compact" }, callbacks);
   }
 
   protected override sessionExtras(caps: HarnessCapabilities, stable?: string) {
