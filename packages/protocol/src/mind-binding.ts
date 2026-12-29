@@ -95,6 +95,8 @@ export const mindConnectorFrameSchema = z.discriminatedUnion("type", [
     name: id,
     arguments: jsonObjectSchema,
   }),
+  z.strictObject({ type: z.literal("prepare"), code: id, adapter: id, capabilities }),
+  z.strictObject({ type: z.literal("confirm"), token: id }),
   z.strictObject({ type: z.literal("pair"), code: id, adapter: id, capabilities }),
   z.strictObject({ type: z.literal("resume"), token: id, capabilities }),
   z.strictObject({ type: z.literal("disconnect") }),
@@ -119,6 +121,7 @@ export const mindConnectorFrameSchema = z.discriminatedUnion("type", [
 export type MindConnectorFrame = z.infer<typeof mindConnectorFrameSchema>;
 export const mindHubFrameSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("toolResult"), requestId: id, result: jsonObjectSchema }),
+  z.strictObject({ type: z.literal("prepared"), bindingId: id, sessionId: id, token: id }),
   z.strictObject({ type: z.literal("ready"), bindingId: id, sessionId: id, token: id.optional() }),
   z.strictObject({
     type: z.literal("prompt"),

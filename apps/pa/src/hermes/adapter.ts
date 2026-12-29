@@ -194,7 +194,7 @@ export async function openHermes(
       stopBoard?.();
     },
     handle(
-      frame: Exclude<MindHubFrame, { type: "ready" | "toolResult" }>,
+      frame: Exclude<MindHubFrame, { type: "prepared" | "ready" | "toolResult" }>,
       stored: string | undefined,
       save: (id: string) => void,
     ) {

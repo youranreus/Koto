@@ -1,0 +1,96 @@
+import { once } from "node:events";
+import { existsSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { expect, it, vi } from "vitest";
+import WebSocket from "ws";
+import { MindRelay } from "./mind-binding.ts";
+
+vi.mock(import("node:fs"), async (original) => {
+  const fs = await original();
+  return { ...fs, renameSync: vi.fn(fs.renameSync) };
+});
+vi.mock("../../pa/src/hermes/adapter.ts", () => ({
+  adapterInfo: { id: "demo", capabilities: [] },
+  discover: async () => ({ control: { reloadPlugins() {} } }),
+  openHermes: async () => ({ attach() {}, detach() {}, close() {} }),
+}));
+vi.mock("../../pa/src/hermes/context.ts", () => ({ install() {} }));
+
+it("keeps the active PA until credentials are saved and recovers a lost confirmation reply", async ({
+  onTestFinished,
+}) => {
+  const home = mkdtempSync(join(tmpdir(), "pa-pair-"));
+  vi.stubEnv("HOME", home);
+  const db = new DatabaseSync(":memory:");
+  const relay = new MindRelay(db, Date.now, () => {});
+  const server = createServer();
+  server.on("upgrade", relay.handleUpgrade.bind(relay));
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+    relay.close();
+    server.close();
+    db.close();
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("no port");
+  const url = `ws://127.0.0.1:${address.port}/mind`;
+  const old = new WebSocket(url);
+  await once(old, "open");
+  old.send(
+    JSON.stringify({ type: "pair", code: relay.issue().code, adapter: "old", capabilities: [] }),
+  );
+  const original = JSON.parse(String((await once(old, "message"))[0]));
+  const { serve, readBinding } = await import("../../pa/src/connection.ts");
+  const target = { url, base: home, profile: "new", code: relay.issue().code };
+  const pending = join(home, ".koto-pa", "pending.json");
+  vi.mocked(renameSync).mockImplementationOnce(() => {
+    throw new Error("disk full");
+  });
+  await expect(serve(target)).rejects.toThrow("disk full");
+  expect(relay.getStatus()).toMatchObject({ status: "online", bindingId: original.bindingId });
+  const stale = new WebSocket(url);
+  await once(stale, "open");
+  stale.send(
+    JSON.stringify({ type: "prepare", code: target.code, adapter: "demo", capabilities: [] }),
+  );
+  const prepared = JSON.parse(String((await once(stale, "message"))[0]));
+  target.code = relay.issue().code;
+  stale.send(JSON.stringify({ type: "confirm", token: prepared.token }));
+  expect((await once(stale, "close"))[0]).toBe(4401);
+  expect(relay.getStatus()).toMatchObject({ status: "online", bindingId: original.bindingId });
+  db.exec(
+    "CREATE TRIGGER fail_history BEFORE INSERT ON mind_history BEGIN SELECT RAISE(ABORT,'disk full'); END",
+  );
+  await expect(serve(target)).rejects.toThrow();
+  expect(existsSync(pending)).toBe(false);
+  expect(relay.getStatus()).toMatchObject({ status: "online", bindingId: original.bindingId });
+  db.exec("DROP TRIGGER fail_history");
+  const send = WebSocket.prototype.send;
+  const spy = vi.spyOn(WebSocket.prototype, "send").mockImplementation(function (
+    this: WebSocket,
+    data,
+  ) {
+    if (JSON.parse(String(data)).type === "ready") {
+      spy.mockRestore();
+      this.terminate();
+      return;
+    }
+    send.call(this, data, {});
+  });
+  const worker = serve(target);
+  await once(old, "close");
+  expect(existsSync(pending)).toBe(true);
+  expect(readBinding()?.bindingId).toBe(relay.getStatus().bindingId);
+  await vi.waitFor(() => expect(existsSync(pending)).toBe(false));
+  const replacement = readBinding();
+  if (!replacement) throw new Error("missing binding");
+  relay.disconnect(replacement.bindingId);
+  await worker;
+});

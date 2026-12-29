@@ -21,7 +21,12 @@ async function main() {
   });
   if (command === "serve" && process.connected) {
     const [target] = await once(process, "message");
-    return serve(target);
+    return serve(target, () => {
+      if (process.connected) {
+        process.send?.({ ok: true });
+        process.disconnect?.();
+      }
+    });
   }
   const current = readBinding();
   if (command === "doctor") {

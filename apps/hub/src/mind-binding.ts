@@ -43,6 +43,15 @@ type Metadata = {
 function reject(message: string): never {
   throw new KotoTransportError(createKotoError("invalid_request", message, false));
 }
+type PairFrame = Extract<MindConnectorFrame, { type: "pair" | "prepare" }>;
+function candidate(frame: PairFrame) {
+  return {
+    frame,
+    token: randomBytes(32).toString("hex"),
+    bindingId: randomUUID(),
+    sessionId: randomUUID(),
+  };
+}
 function digest(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -212,12 +221,50 @@ export class MindRelay {
         clearTimeout(timer);
         if (this.active === ws) this.active = undefined;
       });
+      let pending: ReturnType<typeof candidate> | undefined;
       ws.on("message", (data, binary) => {
         if (ws.readyState !== WebSocket.OPEN) return;
+        let frame: MindConnectorFrame;
         try {
-          const frame = mindConnectorFrameSchema.parse(binary ? null : JSON.parse(data.toString()));
-          if (frame.type === "pair" || frame.type === "resume") {
-            if (this.active === ws || !this.authenticate(ws, frame)) ws.close(4401);
+          frame = mindConnectorFrameSchema.parse(binary ? null : JSON.parse(data.toString()));
+        } catch {
+          return ws.close(this.active === ws ? 1011 : 4401);
+        }
+        try {
+          if (pending) {
+            if (
+              frame.type !== "confirm" ||
+              pending.token !== frame.token ||
+              !this.authenticate(ws, pending)
+            )
+              return ws.close(4401);
+            pending = undefined;
+            clearTimeout(timer);
+            return;
+          }
+          if (frame.type === "prepare" || frame.type === "pair" || frame.type === "resume") {
+            if (this.active === ws) return ws.close(4401);
+            if (frame.type === "prepare") {
+              if (!this.validCode(frame.code)) return ws.close(4401);
+              pending = candidate(frame);
+              const { bindingId, sessionId, token } = pending;
+              ws.send(
+                JSON.stringify({
+                  type: "prepared",
+                  bindingId,
+                  sessionId,
+                  token,
+                } satisfies MindHubFrame),
+              );
+              return;
+            }
+            if (
+              !this.authenticate(
+                ws,
+                frame.type === "pair" ? candidate(frame) : { frame, token: frame.token },
+              )
+            )
+              ws.close(4401);
             else clearTimeout(timer);
             return;
           }
@@ -246,31 +293,37 @@ export class MindRelay {
             this.revoke(1000);
           }
         } catch {
-          ws.close(this.active === ws ? 1011 : 4401);
+          // A storage failure does not prove the credential was revoked.
+          ws.close(1011);
         }
       });
     });
   }
 
+  private validCode(code: string) {
+    return this.code?.value === code && this.now() < this.code.deadline;
+  }
+
   private authenticate(
     ws: WebSocket,
-    frame: Extract<MindConnectorFrame, { type: "pair" | "resume" }>,
+    auth:
+      | ReturnType<typeof candidate>
+      | { frame: Extract<MindConnectorFrame, { type: "resume" }>; token: string },
   ) {
+    const { frame, token } = auth;
     const now = this.now();
-    let token: string;
     let metadata: Omit<Metadata, "lastConnectedAt" | "capabilities">;
-    if (frame.type === "pair") {
-      if (this.code?.value !== frame.code || now >= this.code.deadline) return false;
-      token = randomBytes(32).toString("hex");
+    const pairing = "bindingId" in auth;
+    if (pairing) {
+      if (!this.validCode(auth.frame.code)) return false;
       metadata = {
         createdAt: new Date(now).toISOString(),
-        bindingId: randomUUID(),
-        sessionId: randomUUID(),
+        bindingId: auth.bindingId,
+        sessionId: auth.sessionId,
         displayName: "助理",
-        adapter: frame.adapter,
+        adapter: auth.frame.adapter,
       };
     } else {
-      token = frame.token;
       const row = this.db
         .prepare("SELECT metadata FROM mind_binding WHERE token_hash=?")
         .get(digest(token));
@@ -282,17 +335,26 @@ export class MindRelay {
       lastConnectedAt: new Date(now).toISOString(),
       capabilities: frame.capabilities,
     };
-    if (frame.type === "pair" && this.getStatus().bindingId) this.tools?.cancel();
-    // Replacing the binding cascades to the avatar. Resume preserves the original row.
-    if (frame.type === "pair")
-      this.db
-        .prepare("INSERT OR REPLACE INTO mind_binding VALUES(1,?,?)")
-        .run(digest(token), JSON.stringify(status));
-    else this.db.prepare("UPDATE mind_binding SET metadata=?").run(JSON.stringify(status));
-    this.recordSession();
-    if (frame.type === "pair") this.code = undefined;
-    this.active?.close(4401);
+    const replacing = pairing && this.getStatus().bindingId;
+    this.db.exec("BEGIN");
+    try {
+      // Replacing the binding cascades to the avatar. Resume preserves the original row.
+      if (pairing)
+        this.db
+          .prepare("INSERT OR REPLACE INTO mind_binding VALUES(1,?,?)")
+          .run(digest(token), JSON.stringify(status));
+      else this.db.prepare("UPDATE mind_binding SET metadata=?").run(JSON.stringify(status));
+      this.recordSession();
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    if (pairing) this.code = undefined;
+    const previous = this.active;
     this.active = ws;
+    previous?.close(4401);
+    if (replacing) this.tools?.cancel();
     ws.send(
       JSON.stringify({
         type: "ready",
@@ -301,7 +363,7 @@ export class MindRelay {
         ...(frame.type === "pair" ? { token } : {}),
       } satisfies MindHubFrame),
     );
-    if (frame.type === "pair")
+    if (pairing)
       this.publish("mind.session.created", jsonObjectSchema.parse({ session: this.session() }));
     const turnId = this.getActiveTurnId(status.sessionId);
     if (turnId) {
