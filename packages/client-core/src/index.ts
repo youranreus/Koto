@@ -22,6 +22,7 @@ import {
   type SessionHandoffPreviewParams,
   type SessionStrategyUpdateParams,
   sessionCancelResultSchema,
+  sessionCompactResultSchema,
   sessionCreateResultSchema,
   sessionDeleteResultSchema,
   sessionGitCheckoutResultSchema,
@@ -1994,6 +1995,12 @@ export class LocalClient {
       this.publish();
     }
     return result.turn;
+  }
+  async compactSession(sessionId: string): Promise<void> {
+    const connection = this.online();
+    sessionCompactResultSchema.parse(
+      await connection.request("session.compact", { sessionId }, this.newId()),
+    );
   }
   async cancelQueuedTurn(sessionId: string, turnId: string) {
     const connection = this.online();
