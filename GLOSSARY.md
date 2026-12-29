@@ -7,11 +7,14 @@ Koto 是一个面向单人多机场景的一体化个人智能体与开发工作
 ## Language
 
 **Mind**:
-归属于单一用户的统一个人智能体（日常亦称 PA），跨所有设备持有长期记忆、自主 **Task** 看板与全局开发上下文，对用户表现为单一连续的主对话流。
+用户自行运行并接入 **Hub** 的个人智能体（日常亦称 PA）。用户在各台 **Client** 上通过同一条主对话流与它交互。
 _Avoid_: Bot, Assistant
 
+**Mind Binding**（助理接入关系）:
+**Hub** 与一个 **Mind** 之间的独立配对关系，标识接入身份与 **Mind Session** 的归属。每个 **Hub** 同时最多有一个有效绑定，离线保留绑定，解配后重新接入会建立新绑定。
+
 **Hub**:
-用户自建的常驻中枢，承载 **Mind**、多台 **Machine** 与客户端的互联路由以及全局上下文索引。
+用户自建的常驻中枢，负责 **Client**、**Machine** 与 **Mind** 之间的消息中继、全局上下文索引和跨设备授权。每个 **Hub** 可接入一个 **Mind**，未接入时仍支持设备管理和开发会话。
 _Avoid_: Server, Relay, Cloud
 
 **Machine**:
@@ -94,7 +97,7 @@ _Avoid_: Task, Todo
 执行会话的 **Machine** 上，当前 **Harness** 登录账号在各额度周期内的使用比例与重置时间。同一账号的多个会话共享额度。
 
 **Task**:
-由 **Mind** 在内嵌看板中维护的自主研究条目或个人待办/复查项，独立于运行在各 **Machine** 上的 **Coding Session**。
+由 **Mind** 在其任务看板中维护的自主研究条目或个人待办/复查项，独立于运行在各 **Machine** 上的 **Coding Session**。
 _Avoid_: Card, Ticket, Todo
 
 **Handoff**:
@@ -105,7 +108,7 @@ _Avoid_: Migration, Transfer, Sync Session
 由目标 **Machine** 持有的硬限制，分别约束 **Mind** 的跨设备操作、所有 **Coding Session** 的执行权限以及 **Mind** 派发会话的额外执行权限。
 
 **Remote Grant**:
-独立于 **Machine Security Ceiling** 的跨设备授权，包括 **Mind** 的操作授权和助理会话的执行权限限制。
+独立于 **Machine Security Ceiling** 的跨设备授权，包括 **Mind** 的操作授权和助理会话的执行权限限制。更换 **Mind** 时默认沿用已有授权。
 
 **Dispatch Proposal**:
 当 **Mind** 请求向目标 **Machine** 的 **Project** 发起、续写、**Handoff** 或中断 **Coding Session** 且受策略约束需人工审批时，由 **Hub** 持久化生成的带时效异步授权单，供用户在 **Client** 上审阅、微调参数并批准或拒绝。
