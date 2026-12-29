@@ -195,7 +195,7 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   });
   await page.goto(`${server.url}/app?desktop=koto`);
   const input = page.getByRole("textbox", { name: "消息" });
-  await expect(page.locator("nav .mind")).toContainText("助理");
+  await expect(page.locator("nav .mind")).toHaveCount(0);
   await expect(page.locator("nav footer")).toContainText("本机");
   await expect(page.locator(".navTools [aria-label=搜索会话]")).toBeEnabled();
   await expect(page.locator(".chatBar .actions")).toHaveCount(0);
@@ -1040,6 +1040,7 @@ test("复制等待写入确认，拒绝后显示错误并允许重试", async ({
       });
   });
   const copy = page.getByRole("button", { name: "复制本轮回复" });
+  await page.locator(".codingReplyLane").filter({ has: copy }).hover();
   await copy.click();
   await expect(copy).toBeVisible();
   await page.evaluate(() => Reflect.get(window, "rejectCopy")());

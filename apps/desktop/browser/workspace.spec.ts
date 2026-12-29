@@ -1611,7 +1611,7 @@ test("setup, menu settings, protected Escape, cancel, retry and rename", async (
   await dialog.getByRole("tab", { name: "Hub 与多机" }).click();
   await expect(dialog.getByText("已连接 Hub", { exact: true })).toBeVisible();
   await tab.click();
-  await expect(dialog.getByRole("button", { name: "保存设置", exact: true })).toBeInViewport({
+  await expect(dialog.getByRole("button", { name: "编辑名称", exact: true })).toBeInViewport({
     ratio: 1,
   });
   const name = dialog.getByLabel("显示名");
@@ -1619,11 +1619,14 @@ test("setup, menu settings, protected Escape, cancel, retry and rename", async (
     await page.emulateMedia({ colorScheme });
     await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
   }
+  await click("编辑名称");
   await name.fill("临时改名");
   await name.dispatchEvent("compositionstart");
-  await page.keyboard.press("Escape");
+  await name.dispatchEvent("keydown", { key: "Escape", isComposing: true });
+  await expect(name).toHaveValue("临时改名");
   await expect(dialog).toBeVisible();
   await name.dispatchEvent("compositionend");
+  await name.fill("小助");
   await send({ kind: "panel", open: true });
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
@@ -1631,13 +1634,16 @@ test("setup, menu settings, protected Escape, cancel, retry and rename", async (
   await click("取消");
   await send({ kind: "command", command: "settings" });
   await tab.click();
+  await click("编辑名称");
   await expect(name).toHaveValue("小助");
   await name.fill("新名字");
-  await click("保存设置");
-  await expect(dialog.getByRole("alert")).toContainText("未保存");
-  await expect(name).toHaveValue("新名字");
-  await click("保存设置");
-  await expect(dialog).toContainText("新名字 · 在线");
+  await name.press("Enter");
+  await expect(page.getByText(/名称未保存/)).toBeVisible();
+  await click("编辑名称");
+  await expect(name).toHaveValue("小助");
+  await name.fill("新名字");
+  await name.press("Enter");
+  await expect(dialog.getByText("新名字", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, "violations"))).toEqual([]);
 });
 
