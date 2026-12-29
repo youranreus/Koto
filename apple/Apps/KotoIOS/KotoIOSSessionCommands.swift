@@ -80,9 +80,13 @@ struct SessionCommandOverlay: View {
                         Text("暂时没有上下文用量数据").foregroundStyle(.secondary)
                     }
                 } else {
-                    let account = model.store.harnessEntry(for: harness, machineId: machine)?.account
-                    SubscriptionUsagePanel(store: model.store, machine: machine, harness: harness)
-                        .id([account?.email, account?.plan, account?.organization, account?.authType])
+                    let entry = model.store.harnessEntry(for: harness, machineId: machine)
+                    let account = entry?.account
+                    SubscriptionUsagePanel(store: model.store, machine: machine, harness: harness,
+                                           sessionId: session?.sessionId, running: session?.activeTurnId != nil || model.isActiveCodingTurnRunning)
+                        .id([machine, KotoHarnessSettingsPresentation.key(for: harness),
+                             entry?.resolvedCliPath, entry?.detectedHomeDir, account?.email,
+                             account?.plan, account?.organization, account?.authType])
                 }
             }
             .monospacedDigit()
@@ -167,36 +171,64 @@ private struct SubscriptionUsagePanel: View {
     let store: KotoStore
     let machine: String
     let harness: KotoHarnessId
+    let sessionId: String?
+    let running: Bool
+    @State private var showProgress = false
     @State private var usage: KotoSubscriptionUsage?
     @State private var failed = false
+    private enum Read { case normal, nativeUpdate, retry }
+    @State private var read = Read.normal
     @State private var refresh = 0
+
+    private func reload(_ reason: Read) {
+        read = reason
+        refresh += 1
+    }
+
+    private var quota: KotoSessionQuotaTelemetry? {
+        guard let sessionId else { return nil }
+        return store.sessionDetailsById[sessionId]?.latestTelemetry?.quota
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if failed {
-                Button("读取失败，点按重试") { failed = false; refresh += 1 }
-            } else if let usage {
+                Button("读取失败，点按重试") { failed = false; reload(.retry) }
+            }
+            if let usage {
                 if usage.windows.isEmpty { Text("当前账号没有可用的订阅用量数据") }
                 else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
-                            ForEach(usage.windows) { window in windowRow(window) }
+                            ForEach(usage.windows, id: \.id) { window in windowRow(window) }
                         }
                     }
                     .frame(height: min(230, CGFloat(usage.windows.count) * 78))
                     .scrollBounceBehavior(.basedOnSize)
                 }
-            } else { ProgressView() }
+            } else if !failed && showProgress { ProgressView() }
         }
+        .onChange(of: quota) { reload(.nativeUpdate) }
+        .onChange(of: running) { if !running { reload(.normal) } }
         .task(id: refresh) {
-            let result = try? await store.subscriptionUsage(machine: machine, harness: harness, force: refresh > 0)
+            showProgress = false
+            let progress = Task { @MainActor in
+                try await Task.sleep(for: .milliseconds(200))
+                showProgress = true
+            }
+            let result = try? await store.subscriptionUsage(
+                machine: machine, harness: harness, force: read == .retry,
+                cacheOnly: read == .nativeUpdate && usage != nil
+            )
+            progress.cancel()
             guard !Task.isCancelled else { return }
-            usage = result
+            showProgress = false
             failed = result == nil || result?.status == "failed"
+            if !failed || result?.windows.isEmpty == false { usage = result }
         }
     }
 
-    private func windowRow(_ window: KotoSubscriptionUsage.Window) -> some View {
+    private func windowRow(_ window: KotoSubscriptionWindow) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(period(window))
@@ -214,7 +246,7 @@ private struct SubscriptionUsagePanel: View {
         }
     }
 
-    private func period(_ window: KotoSubscriptionUsage.Window) -> String {
+    private func period(_ window: KotoSubscriptionWindow) -> String {
         var parts = [window.group].compactMap { $0 }
         if let minutes = window.windowDurationMins, minutes > 0 {
             if minutes == 10080 { parts.append("每周") }
@@ -262,7 +294,7 @@ private struct SessionModelChoices: View {
                                 }
                                 .buttonStyle(.plain)
                                 .background(row.id == highlight ? KotoDesignTokens.Colors.fillHover : .clear,
-                                            in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.menuRow))
+                                            in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl, style: .continuous))
                                 .id(row.id)
                             }
                         }

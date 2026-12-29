@@ -13410,6 +13410,96 @@
       ],
       "type": "object"
     },
+    "SubscriptionUsage": {
+      "$id": "#/$defs/SubscriptionUsage",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "ready",
+            "hidden",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "updatedAt": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/SubscriptionWindow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "status",
+        "windows"
+      ],
+      "type": "object"
+    },
+    "SubscriptionUsageParams": {
+      "$id": "#/$defs/SubscriptionUsageParams",
+      "additionalProperties": false,
+      "properties": {
+        "cacheOnly": {
+          "type": "boolean"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "harnessId": {
+          "$ref": "#/$defs/HarnessId"
+        }
+      },
+      "required": [
+        "harnessId"
+      ],
+      "type": "object"
+    },
+    "SubscriptionWindow": {
+      "$id": "#/$defs/SubscriptionWindow",
+      "additionalProperties": false,
+      "properties": {
+        "group": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "modelFamilies": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "resetsAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "usedPercent": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "windowDurationMins": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "usedPercent"
+      ],
+      "type": "object"
+    },
     "TimelineMessage": {
       "$id": "#/$defs/TimelineMessage",
       "additionalProperties": false,

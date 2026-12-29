@@ -143,6 +143,9 @@ import {
   harnessSkillsListParamsSchema,
   harnessSkillsListResultSchema,
   harnessThinkingOptionSchema,
+  subscriptionUsageParamsSchema,
+  subscriptionUsageSchema,
+  subscriptionWindowSchema,
 } from "./harness.ts";
 import {
   deviceStatusSchema,
@@ -608,6 +611,9 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(harnessSkillEntrySchema, { id: "HarnessSkillEntry" });
   registry.add(harnessSkillsListParamsSchema, { id: "HarnessSkillsListParams" });
   registry.add(harnessSkillsListResultSchema, { id: "HarnessSkillsListResult" });
+  registry.add(subscriptionUsageParamsSchema, { id: "SubscriptionUsageParams" });
+  registry.add(subscriptionWindowSchema, { id: "SubscriptionWindow" });
+  registry.add(subscriptionUsageSchema, { id: "SubscriptionUsage" });
   registry.add(sideChatContext, { id: "SideChatContext" });
   registry.add(sideChatOrigin, { id: "SideChatOrigin" });
   registry.add(sideChatSchema, { id: "SideChat" });

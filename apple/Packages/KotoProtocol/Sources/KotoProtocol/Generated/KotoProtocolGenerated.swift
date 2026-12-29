@@ -12427,6 +12427,63 @@ public struct KotoSubFrame: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoSubscriptionUsage: Codable, Sendable, Equatable {
+    public let status: String
+    public let windows: [KotoSubscriptionWindow]
+    public let updatedAt: Int?
+
+    public init(
+        status: String,
+        windows: [KotoSubscriptionWindow],
+        updatedAt: Int? = nil
+    ) {
+        self.status = status
+        self.windows = windows
+        self.updatedAt = updatedAt
+    }
+}
+
+public struct KotoSubscriptionUsageParams: Codable, Sendable, Equatable {
+    public let cacheOnly: Bool?
+    public let harnessId: KotoHarnessId
+    public let force: Bool?
+
+    public init(
+        cacheOnly: Bool? = nil,
+        harnessId: KotoHarnessId,
+        force: Bool? = nil
+    ) {
+        self.cacheOnly = cacheOnly
+        self.harnessId = harnessId
+        self.force = force
+    }
+}
+
+public struct KotoSubscriptionWindow: Codable, Sendable, Equatable {
+    public let modelFamilies: [String]?
+    public let id: String
+    public let group: String?
+    public let windowDurationMins: Int?
+    public let usedPercent: Double
+    public let resetsAt: String?
+
+    public init(
+        modelFamilies: [String]? = nil,
+        id: String,
+        group: String? = nil,
+        windowDurationMins: Int? = nil,
+        usedPercent: Double,
+        resetsAt: String? = nil
+    ) {
+        self.modelFamilies = modelFamilies
+        self.id = id
+        self.group = group
+        self.windowDurationMins = windowDurationMins
+        self.usedPercent = usedPercent
+        self.resetsAt = resetsAt
+    }
+}
+
 public struct KotoTimelineMessage: Codable, Sendable, Equatable {
     public let itemId: String
     public let kind: String
