@@ -92,6 +92,7 @@ import {
   resyncRequiredPayloadSchema,
   type SubFrame,
   sessionCancelParamsSchema,
+  sessionCompactParamsSchema,
   sessionCreateParamsSchema,
   sessionCreationGetParamsSchema,
   sessionDeleteParamsSchema,
@@ -1065,6 +1066,10 @@ export class MachineDaemon {
         );
       }
       this.harnessAdapters = adapters;
+      for (const [id, adapter] of adapters) {
+        if (adapter.compactContext && adapter.getDefaultCapabilities().compactContext)
+          this.store.backfillCompactCapability(id);
+      }
 
       const codexAdapter = adapters.get("codex");
       this.skillDiscovery = new HarnessSkillDiscoveryService({
@@ -3015,6 +3020,23 @@ export class MachineDaemon {
                 : {}),
             }),
           )) as unknown as JsonObject;
+        }
+
+        case "session.compact": {
+          this.assertAcceptingMutations();
+          const clientActionId = this.requireClientActionId(req);
+          if (!this.sessions) {
+            throw new KotoTransportError(
+              createKotoError("internal_error", "会话服务尚未就绪", true),
+            );
+          }
+          const parsed = sessionCompactParamsSchema.safeParse(req.params ?? {});
+          if (!parsed.success) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", "请选择要压缩的会话", false),
+            );
+          }
+          return await this.sessions.compactSession(parsed.data.sessionId, clientActionId);
         }
 
         case "session.turn.update": {

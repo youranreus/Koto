@@ -32,6 +32,7 @@ import type {
 import type { DiskSpaceCheckOptions } from "../fs-atomic.ts";
 import {
   type HarnessAdapter,
+  type HarnessCompactInput,
   type HarnessCreateSessionInput,
   type HarnessProbeOptions,
   type HarnessProbeResult,
@@ -236,6 +237,7 @@ export function createDefaultCursorCapabilities(): HarnessCapabilities {
     listSessions: false,
     cancelTurn: true,
     steerTurn: true,
+    compactContext: true,
     requestPermission: false,
     thinkingStream: true,
     planStream: true,
@@ -1353,11 +1355,6 @@ export class CursorHarnessAdapter implements HarnessAdapter {
       }
       if (result.status === "error") {
         const errMsg = result.error?.message || "上下文压缩失败";
-        callbacks.onContextCompaction?.({
-          status: "failed",
-          trigger: "manual",
-          errorMessage: errMsg,
-        });
         throw new Error(errMsg);
       }
 
@@ -1379,6 +1376,38 @@ export class CursorHarnessAdapter implements HarnessAdapter {
         errorMessage: classified.message,
       });
       throw classified;
+    }
+  }
+
+  private createTurnState(): ActiveCursorTurnState {
+    return {
+      sendId: null,
+      runId: null,
+      runStartPromise: null,
+      cancelled: false,
+      repeatStopped: false,
+      turnEnded: false,
+      compactedDuringTurn: false,
+      stepAnswered: false,
+      answerPasses: 0,
+      emittedText: false,
+      usage: undefined,
+      textStream: { currentItemId: null, nextSegment: 0 },
+      thinkingStream: { currentItemId: null, nextSegment: 0 },
+      startedTools: new Map(),
+      subagentCallIds: new Set(),
+    };
+  }
+
+  async compactContext(input: HarnessCompactInput, callbacks: HarnessPromptCallbacks) {
+    const session = this.loadedSessions.get(input.sessionId);
+    if (!session) throw new Error("Grok Build 会话未加载");
+    const state = this.createTurnState();
+    session.activeTurn = state;
+    try {
+      return await this.runCompressTurn(session, state, callbacks);
+    } finally {
+      if (session.activeTurn === state) session.activeTurn = null;
     }
   }
 
@@ -1405,23 +1434,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
       throw new Error("当前模型不支持快速模式，请刷新模型列表。");
     }
 
-    const state: ActiveCursorTurnState = {
-      sendId: null,
-      runId: null,
-      runStartPromise: null,
-      cancelled: false,
-      repeatStopped: false,
-      turnEnded: false,
-      compactedDuringTurn: false,
-      stepAnswered: false,
-      answerPasses: 0,
-      emittedText: false,
-      usage: undefined,
-      textStream: { currentItemId: null, nextSegment: 0 },
-      thinkingStream: { currentItemId: null, nextSegment: 0 },
-      startedTools: new Map(),
-      subagentCallIds: new Set(),
-    };
+    const state = this.createTurnState();
     session.activeTurn = state;
 
     try {

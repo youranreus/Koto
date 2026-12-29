@@ -363,7 +363,7 @@ export interface EnqueueSessionTurnInput {
   readonly fastMode?: boolean;
   readonly thinkingLevel?: string;
   readonly queued: boolean;
-  readonly action?: "session.create" | "session.prompt";
+  readonly action?: "session.create" | "session.prompt" | "session.compact";
   readonly clientActionId?: string;
 }
 
@@ -1952,6 +1952,15 @@ export class MachineStore {
     };
   }
 
+  // Sessions persisted by older Machines predate the optional capability.
+  backfillCompactCapability(harnessId: HarnessId): void {
+    this.db
+      .prepare(`UPDATE coding_sessions SET capabilities_json =
+      json_set(capabilities_json, '$.compactContext', json('true'))
+      WHERE harness_id = ? AND json_type(capabilities_json, '$.compactContext') IS NULL`)
+      .run(harnessId);
+  }
+
   updateSession(
     sessionId: string,
     patch: UpdateCodingSessionPatch,
@@ -2133,7 +2142,7 @@ export class MachineStore {
           createKotoError("conflict", "Invalid initial turn reservation", false),
         );
       }
-    } else if (input.clientActionId !== undefined) {
+    } else if (input.clientActionId !== undefined && input.action !== "session.compact") {
       const cached = this.lookupClientAction(input.clientActionId, "session.prompt", nowMs);
       if (cached !== null) {
         const parsed = cached as {
@@ -2228,22 +2237,24 @@ export class MachineStore {
         );
 
       const sessionEvents: EventFrame[] = [];
-      const userMsgEvent = this.insertSessionEventInTx(
-        input.sessionId,
-        "session.user_message",
-        {
-          sessionId: input.sessionId,
-          turnId: turn.turnId,
-          text: turn.prompt,
-          ...(turn.attachments !== undefined
-            ? { attachments: turn.attachments as unknown as JsonObject["attachments"] }
-            : {}),
-          ...(turn.clientActionId !== undefined ? { clientActionId: turn.clientActionId } : {}),
-        },
-        nowMs,
-        input.clientActionId,
-      );
-      sessionEvents.push(userMsgEvent);
+      if (input.action !== "session.compact") {
+        const userMsgEvent = this.insertSessionEventInTx(
+          input.sessionId,
+          "session.user_message",
+          {
+            sessionId: input.sessionId,
+            turnId: turn.turnId,
+            text: turn.prompt,
+            ...(turn.attachments !== undefined
+              ? { attachments: turn.attachments as unknown as JsonObject["attachments"] }
+              : {}),
+            ...(turn.clientActionId !== undefined ? { clientActionId: turn.clientActionId } : {}),
+          },
+          nowMs,
+          input.clientActionId,
+        );
+        sessionEvents.push(userMsgEvent);
+      }
 
       if (input.queued) {
         const queuedEv = this.insertSessionEventInTx(
@@ -2327,21 +2338,23 @@ export class MachineStore {
         this.recordClientActionInTx(
           input.clientActionId,
           input.action ?? "session.prompt",
-          input.action === "session.create"
-            ? {
-                session,
-                turn,
-                epochId: this.epochId,
-                machineSeq: machineEvent.seq,
-                sessionSeq: latestSessionSeq,
-              }
-            : {
-                sessionId: input.sessionId,
-                turn,
-                queued: input.queued,
-                epochId: this.epochId,
-                sessionSeq: latestSessionSeq,
-              },
+          input.action === "session.compact"
+            ? { accepted: true }
+            : input.action === "session.create"
+              ? {
+                  session,
+                  turn,
+                  epochId: this.epochId,
+                  machineSeq: machineEvent.seq,
+                  sessionSeq: latestSessionSeq,
+                }
+              : {
+                  sessionId: input.sessionId,
+                  turn,
+                  queued: input.queued,
+                  epochId: this.epochId,
+                  sessionSeq: latestSessionSeq,
+                },
           nowMs,
         );
       }
@@ -2974,6 +2987,16 @@ export class MachineStore {
     );
   }
 
+  getLatestContextTokens(sessionId: string): number | undefined {
+    const row = this.db
+      .prepare(`SELECT json_extract(payload_json, '$.tokenUsage.contextTokens') AS tokens
+      FROM session_events WHERE session_id = ? AND epoch_id = ? AND event = 'session.telemetry.updated'
+      AND json_extract(payload_json, '$.tokenUsage.contextTokens') IS NOT NULL
+      ORDER BY seq DESC LIMIT 1`)
+      .get(sessionId, this.epochId);
+    return typeof row?.tokens === "number" ? row.tokens : undefined;
+  }
+
   // The plan may predate the contiguous replay window by many turns.
   getSessionPlan(sessionId: string) {
     const row = this.db
@@ -3449,6 +3472,21 @@ export class MachineStore {
 
       for (const turn of runningTurns) {
         this.promoteMessages(turn.session_id, turn.turn_id, nowMs);
+        const latest = this.db
+          .prepare(`SELECT payload_json FROM session_events
+          WHERE session_id=? AND epoch_id=? AND event='session.context_compaction'
+          AND json_extract(payload_json, '$.turnId')=? ORDER BY seq DESC LIMIT 1`)
+          .get(turn.session_id, this.epochId, turn.turn_id);
+        if (typeof latest?.payload_json === "string") {
+          const item = JSON.parse(latest.payload_json) as JsonObject;
+          if (item.status === "running")
+            this.insertSessionEventInTx(
+              turn.session_id,
+              "session.context_compaction",
+              { ...item, status: "interrupted", updatedAt: nowIso },
+              nowMs,
+            );
+        }
         const errorMessage = "Machine daemon restarted while turn was in progress";
         this.db
           .prepare(

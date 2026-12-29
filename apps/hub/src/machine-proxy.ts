@@ -59,6 +59,7 @@ export const PROXIABLE_MACHINE_RPC_METHODS = new Set<string>([
   "session.list",
   "session.get",
   "session.prompt",
+  "session.compact",
   "session.cancel",
   "session.snapshot",
   "session.events.page",

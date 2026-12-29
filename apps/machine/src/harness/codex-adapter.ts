@@ -24,6 +24,7 @@ import { formSchema, questionsFrom } from "../questions.ts";
 import { AcpJsonRpcClient, AcpJsonRpcError, type AcpProcessCrashError } from "./acp-jsonrpc.ts";
 import {
   type HarnessAdapter,
+  type HarnessCompactInput,
   type HarnessCreateSessionInput,
   type HarnessExternalSessionInfo,
   type HarnessPermissionDecision,
@@ -111,6 +112,7 @@ export interface CodexHarnessAdapterOptions {
 }
 
 interface PendingTurnCompletion {
+  manualCompaction?: boolean;
   earlyPlans?: Record<string, unknown>[];
   compacted?: boolean;
   turnId: string | null;
@@ -198,6 +200,7 @@ export function createDefaultCodexCapabilities(): HarnessCapabilities {
     listSessions: true,
     cancelTurn: true,
     steerTurn: true,
+    compactContext: true,
     requestPermission: true,
     thinkingStream: true,
     planStream: true,
@@ -1180,8 +1183,16 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     }
   }
 
-  async prompt(
-    input: HarnessPromptInput,
+  compactContext(input: HarnessCompactInput, callbacks: HarnessPromptCallbacks) {
+    return this.runTurn(input, callbacks);
+  }
+
+  prompt(input: HarnessPromptInput, callbacks: HarnessPromptCallbacks) {
+    return this.runTurn(input, callbacks);
+  }
+
+  private async runTurn(
+    input: HarnessPromptInput | HarnessCompactInput,
     callbacks: HarnessPromptCallbacks,
   ): Promise<HarnessPromptResult> {
     const proc = this.processes.get(input.sessionId);
@@ -1230,6 +1241,30 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     }
 
     try {
+      if (!("prompt" in input)) {
+        // The acknowledgement carries no turn ID. turn/started binds the subsequent native turn.
+        pendingTurn.manualCompaction = true;
+        const startTimeout = setTimeout(() => {
+          if (!pendingTurn.settled && pendingTurn.turnId === null) {
+            pendingTurn.settled = true;
+            pendingTurn.reject(new Error("智能体未开始压缩上下文，请稍后重试"));
+          }
+        }, this.initTimeoutMs);
+        startTimeout.unref();
+        void turnStartPromise.then(() => clearTimeout(startTimeout));
+        const [, turn] = await Promise.all([
+          proc.client.request(
+            "thread/compact/start",
+            { threadId: input.harnessSessionId },
+            this.initTimeoutMs,
+          ),
+          turnFinishedPromise,
+        ]);
+        if (turn.status === "failed") throw new Error("上下文压缩失败，请稍后重试");
+        if (turn.status === "interrupted") return { stopReason: "cancelled" };
+        delete proc.sentContext;
+        return { stopReason: "end_turn" };
+      }
       const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, proc.cwd);
       const turnInput = codexTurnInput(input, proc.capabilities.imageInput);
       if (input.model !== undefined && input.model.length > 0) {
@@ -1415,8 +1450,10 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     if (proc === undefined || !proc.client.isAlive()) {
       return;
     }
-    const turnId = proc.activeTurnId;
-    if (turnId === null) {
+    const turnId =
+      proc.activeTurnId ??
+      (proc.pendingTurn?.manualCompaction ? await proc.pendingTurnStart?.promise : null);
+    if (!turnId || proc.activeTurnId !== turnId) {
       return;
     }
     try {
@@ -1800,6 +1837,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           return;
         }
         if (proc.pendingTurn !== null && !proc.pendingTurn.settled) {
+          if (proc.pendingTurn.manualCompaction && proc.pendingTurn.turnId === null) return;
           if (proc.pendingTurn.turnId === null || proc.pendingTurn.turnId === turn.id) {
             settlePendingTurnStart(proc.pendingTurnStart, null);
             proc.pendingTurn.settled = true;

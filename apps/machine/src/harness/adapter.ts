@@ -223,6 +223,11 @@ export interface HarnessPromptAttachment {
   readonly textPreview?: string;
 }
 
+export type HarnessCompactInput = Pick<
+  HarnessPromptInput,
+  "sessionId" | "harnessSessionId" | "runtimeMode" | "interactionMode"
+>;
+
 export interface HarnessPromptInput {
   readonly previousPlan?: readonly SessionPlanStep[] | undefined;
   readonly kotoMcp?: KotoMcp;
@@ -317,6 +322,10 @@ export interface HarnessAdapter {
   updateSessionConfig?(
     input: HarnessUpdateSessionConfigInput,
   ): Promise<HarnessSessionModelConfigState>;
+  compactContext?(
+    input: HarnessCompactInput,
+    callbacks: HarnessPromptCallbacks,
+  ): Promise<HarnessPromptResult>;
   prompt(
     input: HarnessPromptInput,
     callbacks: HarnessPromptCallbacks,

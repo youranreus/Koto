@@ -652,7 +652,23 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
       interactionMode: "default",
       queued: false,
     });
+    const orphan = store.getActiveTurn(sessionId);
+    store.appendSessionEvent(sessionId, "session.context_compaction", {
+      sessionId,
+      turnId: orphan?.turnId ?? "",
+      status: "running",
+      trigger: "manual",
+      itemId: "aborted-compaction",
+      afterSeq: store.getLatestSessionSeq(sessionId) + 1,
+      updatedAt: new Date().toISOString(),
+    });
     const recoveries = store.recoverInterruptedSessionsOnBoot();
+    expect(
+      store
+        .getRecentSessionEvents(sessionId)
+        .filter((e) => e.event === "session.context_compaction")
+        .at(-1)?.payload,
+    ).toMatchObject({ itemId: "aborted-compaction", status: "interrupted" });
     expect(recoveries).toHaveLength(1);
     expect(recoveries[0]?.sessionId).toBe(sessionId);
     expect(store.getSession(sessionId)?.status).toBe("interrupted");

@@ -53,6 +53,7 @@ import {
   type SessionTurnUpdateParams,
   type SessionTurnUpdateResult,
   sessionCancelResultSchema,
+  sessionCompactResultSchema,
   sessionContextCompactionPayloadSchema,
   sessionCreateResultSchema,
   sessionDeleteResultSchema,
@@ -89,6 +90,8 @@ import {
   type HarnessPlanUpdate,
   HarnessProcessCrashError,
   type HarnessPromptAttachment,
+  type HarnessPromptCallbacks,
+  type HarnessPromptResult,
   type HarnessSessionModelConfigState,
   type HarnessToolCallUpdate,
   HarnessUnresumableContextError,
@@ -145,6 +148,7 @@ export interface SessionManagerOptions {
 }
 
 interface ActiveTurnDraft {
+  readonly manualCompaction: boolean;
   readonly cwd: string;
   readonly started: number;
   lastPlan?: string;
@@ -153,6 +157,8 @@ interface ActiveTurnDraft {
     afterSeq: number;
     nativeId?: string;
     trigger?: ContextCompactionTrigger;
+    beforeTokens?: number;
+    afterTokens?: number;
   };
   lastCompletedCompaction?: {
     itemId: string;
@@ -499,6 +505,7 @@ export class SessionManager {
       | "session.turn.update"
       | "session.prompt"
       | "session.runtime_request.respond"
+      | "session.compact"
       | "session.cancel"
       | "session.strategy.update"
       | "session.settle"
@@ -1942,6 +1949,56 @@ export class SessionManager {
     return pending;
   }
 
+  async compactSession(sessionId: string, clientActionId: string) {
+    return this.runWithClientActionIdempotency(
+      "session.compact",
+      clientActionId,
+      (cached) => sessionCompactResultSchema.parse(cached),
+      async () => {
+        const session = this.store.getSession(sessionId);
+        if (!session)
+          throw new KotoTransportError(createKotoError("not_found", "找不到会话", false));
+        this.assertSideAvailable(session);
+        const adapter = this.getAdapterOrThrow(session.harnessId);
+        if (!session.capabilities.compactContext || !adapter.compactContext) {
+          throw new KotoTransportError(
+            createKotoError("invalid_request", "当前智能体不支持压缩上下文", false),
+          );
+        }
+        if (session.status === "settled" || session.status === "archived") {
+          throw new KotoTransportError(createKotoError("conflict", "请先重新打开会话", false));
+        }
+        if (
+          session.status === "running" ||
+          session.status === "awaiting_approval" ||
+          session.activeTurnId ||
+          session.queuedTurnCount ||
+          session.pendingRuntimeRequestCount ||
+          this.activeDrafts.has(sessionId) ||
+          this.promptTails.has(sessionId)
+        ) {
+          throw new KotoTransportError(
+            createKotoError("conflict", "请等当前任务结束后再压缩上下文", false),
+          );
+        }
+        // Keep admission synchronous: a compact operation may never wait behind a pending prompt.
+        const outcome = this.store.enqueueSessionTurn({
+          sessionId,
+          clientActionId,
+          action: "session.compact",
+          queued: false,
+          prompt: "",
+          runtimeMode: session.runtimeMode,
+          interactionMode: session.interactionMode,
+        });
+        for (const event of outcome.sessionEvents) this.onSessionEvent(sessionId, event);
+        if (outcome.machineEvent) this.onMachineEvent(outcome.machineEvent);
+        this.startTurnExecution(outcome.session, outcome.turn, true);
+        return { accepted: true as const };
+      },
+    );
+  }
+
   async promptSession(
     params: SessionPromptParams,
     clientActionId?: string,
@@ -2027,6 +2084,7 @@ export class SessionManager {
       params.deliveryMode !== "queue" &&
       hasActiveTurn &&
       (strictSteer || attachmentIds.length === 0) &&
+      !activeDraft?.manualCompaction &&
       session.capabilities.steerTurn &&
       adapter.steerTurn !== undefined
     ) {
@@ -3491,7 +3549,11 @@ export class SessionManager {
     }
   }
 
-  private startTurnExecution(session: CodingSession, turn: SessionTurn): void {
+  private startTurnExecution(
+    session: CodingSession,
+    turn: SessionTurn,
+    manualCompaction = false,
+  ): void {
     this.clearIdleTimer(session.sessionId);
 
     let resolveDispatchReady!: () => void;
@@ -3500,6 +3562,7 @@ export class SessionManager {
     });
 
     const draft: ActiveTurnDraft = {
+      manualCompaction,
       cwd: session.cwd,
       started: Date.now(),
       messages: [],
@@ -3527,6 +3590,29 @@ export class SessionManager {
     if (this.dispatchedTurns.has(turn.turnId)) this.delegatedSessions.add(session.sessionId);
     else this.delegatedSessions.delete(session.sessionId);
     this.activeDrafts.set(session.sessionId, draft);
+    if (manualCompaction) {
+      const afterSeq = this.store.getLatestSessionSeq(session.sessionId) + 1;
+      const itemId = `${turn.turnId}:compaction:${afterSeq}`;
+      const beforeTokens = this.store.getLatestContextTokens(session.sessionId);
+      draft.activeCompaction = {
+        itemId,
+        afterSeq,
+        trigger: "manual",
+        ...(beforeTokens !== undefined ? { beforeTokens } : {}),
+      };
+      this.emitValidatedSessionEvent(
+        session.sessionId,
+        "session.context_compaction",
+        sessionContextCompactionPayloadSchema,
+        {
+          ...draft.activeCompaction,
+          sessionId: session.sessionId,
+          turnId: turn.turnId,
+          status: "running",
+          updatedAt: new Date().toISOString(),
+        },
+      );
+    }
 
     const executionPromise = this.executeTurn(session, turn, draft);
     void this.trackActiveTurn(turn.turnId, executionPromise);
@@ -3835,6 +3921,8 @@ export class SessionManager {
           sessionId,
           turnId,
           status: settledStatus,
+          ...(pending.beforeTokens !== undefined ? { beforeTokens: pending.beforeTokens } : {}),
+          ...(pending.afterTokens !== undefined ? { afterTokens: pending.afterTokens } : {}),
           ...(pending.trigger !== undefined ? { trigger: pending.trigger } : {}),
           updatedAt: new Date().toISOString(),
         },
@@ -3934,7 +4022,9 @@ export class SessionManager {
 
       const turnModel = turn.model ?? session.model;
       const turnThinkingLevel = turn.thinkingLevel ?? session.thinkingLevel;
-      const runtimeContext = await this.runtimeContext({ ...session, ...strategy });
+      const runtimeContext = draft.manualCompaction
+        ? {}
+        : await this.runtimeContext({ ...session, ...strategy });
       if (this.activeDrafts.get(session.sessionId) !== draft) {
         draft.resolveDispatchReady();
         return;
@@ -3974,6 +4064,13 @@ export class SessionManager {
         draft.throttler.flush();
         const nowMs = Date.now();
         const active = draft.activeCompaction;
+        // A manual turn has a single item. Wait for the native turn to finish so late usage
+        // and a failure or interruption after an item notification are reflected together.
+        if (draft.manualCompaction && active) {
+          if (update.beforeTokens !== undefined) active.beforeTokens = update.beforeTokens;
+          if (update.afterTokens !== undefined) active.afterTokens = update.afterTokens;
+          return;
+        }
         const sameNative = (a?: string, b?: string) =>
           a === undefined || b === undefined || a === b;
 
@@ -4076,81 +4173,105 @@ export class SessionManager {
         if (steps) onPlanUpdate({ steps });
       };
       const inherited =
+        !draft.manualCompaction &&
         session.sideChat?.context === "limited" &&
         this.store.countTurnsForSession(session.sessionId) === 1 &&
         this.store.inheritedContext(session.sessionId);
       const prompt = inherited
         ? `以下是主会话的历史记录，仅供参考。请只执行末尾的新请求。\n${inherited}\n\n新请求\n${turn.prompt}`
         : turn.prompt;
-      const promptPromise = adapter.prompt(
-        {
-          ...runtimeContext,
-          sessionId: session.sessionId,
-          harnessSessionId: session.harnessSessionId,
-          ...harnessPrompt(prompt, harnessAttachments),
-          previousPlan:
-            session.harnessId === "claude"
-              ? this.store.getSessionPlan(session.sessionId)?.steps
-              : undefined,
-          runtimeMode: effectiveRuntimeMode,
-          interactionMode,
-          ...(turnModel !== undefined ? { model: turnModel } : {}),
-          fastMode: this.resolveFastMode(session.harnessId, turnModel, turn.fastMode),
-          ...(turnThinkingLevel !== undefined ? { thinkingLevel: turnThinkingLevel } : {}),
+      const callbacks: HarnessPromptCallbacks = {
+        // Background tasks may keep reporting after their launching turn ends.
+        onChildEvent: this.childSink(session.sessionId, turn.turnId),
+        onTextDelta: (delta, target) => this.queueMessage(draft, "text", delta, target),
+        onThinkingDelta: (delta, target) => this.queueMessage(draft, "thinking", delta, target),
+        onToolCall: (tool) => onTool(tool, false),
+        onToolCallUpdate: (tool) => onTool(tool, true),
+        onPlanUpdate,
+        onContextCompaction,
+        onDiffUpdate: (update) => {
+          if (this.activeDrafts.get(session.sessionId) !== draft) return;
+          this.emitValidatedSessionEvent(
+            session.sessionId,
+            "session.diff.updated",
+            sessionDiffUpdatedPayloadSchema,
+            {
+              sessionId: session.sessionId,
+              turnId: turn.turnId,
+              diffHash: update.diffHash,
+              files: update.files,
+              totalAdditions: update.totalAdditions,
+              totalDeletions: update.totalDeletions,
+              updatedAt: new Date().toISOString(),
+            },
+          );
         },
-        {
-          // Background tasks may keep reporting after their launching turn ends.
-          onChildEvent: this.childSink(session.sessionId, turn.turnId),
-          onTextDelta: (delta, target) => this.queueMessage(draft, "text", delta, target),
-          onThinkingDelta: (delta, target) => this.queueMessage(draft, "thinking", delta, target),
-          onToolCall: (tool) => onTool(tool, false),
-          onToolCallUpdate: (tool) => onTool(tool, true),
-          onPlanUpdate,
-          onContextCompaction,
-          onDiffUpdate: (update) => {
-            if (this.activeDrafts.get(session.sessionId) !== draft) return;
-            this.emitValidatedSessionEvent(
-              session.sessionId,
-              "session.diff.updated",
-              sessionDiffUpdatedPayloadSchema,
+        onTelemetryUpdate: (update) => {
+          if (this.activeDrafts.get(session.sessionId) !== draft) return;
+          if (
+            draft.manualCompaction &&
+            draft.activeCompaction &&
+            update.tokenUsage?.contextTokens !== undefined
+          )
+            draft.activeCompaction.afterTokens = update.tokenUsage.contextTokens;
+          if (update.quota) onUsage?.(update.quota);
+          this.emitValidatedSessionEvent(
+            session.sessionId,
+            "session.telemetry.updated",
+            sessionTelemetryUpdatedPayloadSchema,
+            {
+              sessionId: session.sessionId,
+              turnId: turn.turnId,
+              ...(update.tokenUsage !== undefined ? { tokenUsage: update.tokenUsage } : {}),
+              ...(update.quota !== undefined ? { quota: update.quota } : {}),
+              updatedAt: new Date().toISOString(),
+            },
+          );
+        },
+        onPermissionRequest: (req) => {
+          draft.throttler.flush();
+          if (this.activeDrafts.get(session.sessionId) !== draft) {
+            return Promise.resolve({ outcome: "cancelled" });
+          }
+          return permissionHandler !== undefined
+            ? permissionHandler(session.sessionId, turn.turnId, req)
+            : this.handleHarnessRuntimeRequest(session.sessionId, turn.turnId, req);
+        },
+      };
+      let promptPromise: Promise<HarnessPromptResult>;
+      if (draft.manualCompaction) {
+        if (!adapter.compactContext) throw new Error("当前智能体不支持压缩上下文");
+        promptPromise = draft.cancelled
+          ? Promise.resolve({ stopReason: "cancelled" })
+          : adapter.compactContext(
               {
                 sessionId: session.sessionId,
-                turnId: turn.turnId,
-                diffHash: update.diffHash,
-                files: update.files,
-                totalAdditions: update.totalAdditions,
-                totalDeletions: update.totalDeletions,
-                updatedAt: new Date().toISOString(),
+                harnessSessionId: session.harnessSessionId,
+                runtimeMode: effectiveRuntimeMode,
+                interactionMode,
               },
+              callbacks,
             );
+      } else {
+        promptPromise = adapter.prompt(
+          {
+            ...runtimeContext,
+            sessionId: session.sessionId,
+            harnessSessionId: session.harnessSessionId,
+            ...harnessPrompt(prompt, harnessAttachments),
+            previousPlan:
+              session.harnessId === "claude"
+                ? this.store.getSessionPlan(session.sessionId)?.steps
+                : undefined,
+            runtimeMode: effectiveRuntimeMode,
+            interactionMode,
+            ...(turnModel !== undefined ? { model: turnModel } : {}),
+            fastMode: this.resolveFastMode(session.harnessId, turnModel, turn.fastMode),
+            ...(turnThinkingLevel !== undefined ? { thinkingLevel: turnThinkingLevel } : {}),
           },
-          onTelemetryUpdate: (update) => {
-            if (this.activeDrafts.get(session.sessionId) !== draft) return;
-            if (update.quota) onUsage?.(update.quota);
-            this.emitValidatedSessionEvent(
-              session.sessionId,
-              "session.telemetry.updated",
-              sessionTelemetryUpdatedPayloadSchema,
-              {
-                sessionId: session.sessionId,
-                turnId: turn.turnId,
-                ...(update.tokenUsage !== undefined ? { tokenUsage: update.tokenUsage } : {}),
-                ...(update.quota !== undefined ? { quota: update.quota } : {}),
-                updatedAt: new Date().toISOString(),
-              },
-            );
-          },
-          onPermissionRequest: (req) => {
-            draft.throttler.flush();
-            if (this.activeDrafts.get(session.sessionId) !== draft) {
-              return Promise.resolve({ outcome: "cancelled" });
-            }
-            return permissionHandler !== undefined
-              ? permissionHandler(session.sessionId, turn.turnId, req)
-              : this.handleHarnessRuntimeRequest(session.sessionId, turn.turnId, req);
-          },
-        },
-      );
+          callbacks,
+        );
+      }
       draft.resolveDispatchReady();
       const result = await promptPromise;
 
@@ -4224,7 +4345,14 @@ export class SessionManager {
         isProcessCrash ? "harness_crashed" : "turn_failed",
       );
 
-      if (!this.finalizeDraft(session.sessionId, turn.turnId, draft, "failed")) {
+      if (
+        !this.finalizeDraft(
+          session.sessionId,
+          turn.turnId,
+          draft,
+          isProcessCrash ? "cancelled" : "failed",
+        )
+      ) {
         return;
       }
 

@@ -1027,6 +1027,32 @@ rl.on("line", (line) => {
       break;
     }
 
+    case "thread/compact/start": {
+      const threadId = params?.threadId;
+      if (!threads.has(threadId)) throw new Error("unknown thread");
+      const turnId = `codex-turn-${nextTurnNum++}`;
+      const item = { id: "native-compact", type: "contextCompaction" };
+      send({ jsonrpc: "2.0", id, result: {} });
+      if (process.argv.includes("--stall-compact")) break;
+      if (process.argv.includes("--interrupt-compact")) {
+        notify("turn/completed", { threadId, turn: { id: "previous", status: "completed" } });
+        notify("turn/started", { threadId, turn: { id: turnId, status: "inProgress" } });
+        notify("turn/completed", { threadId, turn: { id: turnId, status: "interrupted" } });
+        break;
+      }
+      notify("turn/started", { threadId, turn: { id: turnId, status: "inProgress" } });
+      notify("item/started", { threadId, turnId, item });
+      notify("item/completed", { threadId, turnId, item });
+      notify("thread/compacted", { threadId, turnId });
+      notify("thread/tokenUsage/updated", {
+        threadId,
+        turnId,
+        tokenUsage: { total: { totalTokens: 6100 }, last: { totalTokens: 720 } },
+      });
+      notify("turn/completed", { threadId, turn: { id: turnId, status: "completed" } });
+      break;
+    }
+
     case "turn/start": {
       const threadId = params?.threadId;
       const turnId = `codex-turn-${nextTurnNum++}`;

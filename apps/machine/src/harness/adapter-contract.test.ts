@@ -132,6 +132,8 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       mindMaxRuntimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
       projectMaxRuntimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
       idleUnloadMs?: number;
+      summarizeError?: string;
+      codexCompact?: "interrupt" | "stall";
     } = {},
   ) {
     const tmpRoot = mkdtempSync(join(tmpdir(), "koto-contract-"));
@@ -140,7 +142,9 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
     const { mkdirSync } = await import("node:fs");
     mkdirSync(projectDir, { recursive: true });
     const fakeClaude = createFakeClaudeSdk();
-    const fakeCursor = createFakeCursorSdk();
+    const fakeCursor = createFakeCursorSdk(
+      opts.summarizeError ? { summarizeError: opts.summarizeError } : {},
+    );
 
     const daemon = new MachineDaemon({
       baseDir,
@@ -154,7 +158,8 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       },
       codexOptions: {
         command: process.execPath,
-        args: [FAKE_CODEX_SERVER],
+        ...(opts.codexCompact === "stall" ? { initTimeoutMs: 1500 } : {}),
+        args: [FAKE_CODEX_SERVER, ...(opts.codexCompact ? [`--${opts.codexCompact}-compact`] : [])],
       },
       claudeOptions: {
         queryFn: fakeClaude.queryFn,
@@ -203,6 +208,7 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
 
     return {
       daemon,
+      baseDir,
       discovery,
       fakeClaude,
       fakeCursor,
@@ -850,6 +856,219 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
         "koto.host": { value: "host" },
         "koto.session": { value: "next" },
       });
+    });
+  });
+
+  describe("manual compaction", () => {
+    async function observeSession(
+      harnessId: HarnessId,
+      options?: Parameters<typeof bootTestEnv>[0],
+    ) {
+      const { mux, projectId, subscribeSession, fakeCursor } = await bootTestEnv(options);
+      const {
+        session: { sessionId },
+      } = sessionCreateResultSchema.parse(
+        await mux.request("session.create", { projectId, harnessId }, { clientActionId: "create" }),
+      );
+      const events: EventFrame[] = [];
+      mux.onEvent((e) => {
+        if (e.channel === sessionChannel(sessionId)) events.push(e);
+      });
+      await subscribeSession(sessionId);
+      return { mux, sessionId, events, fakeCursor };
+    }
+
+    it("does not fall back to a prompt on adapters that only report compaction events", async () => {
+      const { mux, projectId } = await bootTestEnv();
+      const { session } = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          { projectId, harnessId: "claude" },
+          { clientActionId: "create" },
+        ),
+      );
+      expect(session.capabilities.compactContext).toBeFalsy();
+      const { sessionId } = session;
+      await expect(
+        mux.request("session.compact", { sessionId }, { clientActionId: "compact" }),
+      ).rejects.toMatchObject({ code: "invalid_request" });
+      expect(await mux.request("session.get", { sessionId })).toMatchObject({
+        session: { sessionSeq: session.sessionSeq, status: "idle" },
+        queuedTurns: [],
+      });
+    });
+    it("rejects a compact request after the session became busy without steering, interrupting or queuing", async () => {
+      const { mux, sessionId, events } = await observeSession("codex");
+      await mux.request(
+        "session.prompt",
+        { sessionId, prompt: "SLOW_STREAM initial" },
+        { clientActionId: "initial" },
+      );
+      await expect(
+        mux.request("session.compact", { sessionId }, { clientActionId: "compact" }),
+      ).rejects.toMatchObject({ code: "conflict" });
+      await waitFor(() => events.find((e) => e.event === "session.turn.completed"));
+      expect(
+        events.filter((e) =>
+          ["session.turn.queued", "session.context_compaction", "session.turn.cancelled"].includes(
+            e.event,
+          ),
+        ),
+      ).toEqual([]);
+      expect(events.filter((e) => e.event === "session.user_message")).toHaveLength(1);
+    });
+
+    it("fails instead of leaving an acknowledged compact request running without a native turn", async () => {
+      const { mux, sessionId, events } = await observeSession("codex", { codexCompact: "stall" });
+      await mux.request("session.compact", { sessionId }, { clientActionId: "compact" });
+      await waitFor(() => events.find((e) => e.event === "session.turn.failed"), 3000);
+      expect(
+        events.filter((e) => e.event === "session.context_compaction").map((e) => e.payload.status),
+      ).toEqual(["running", "failed"]);
+    });
+
+    it("ignores stale completions and reports interruption of the bound Codex turn", async () => {
+      const { mux, sessionId, events } = await observeSession("codex", {
+        codexCompact: "interrupt",
+      });
+      await mux.request("session.compact", { sessionId }, { clientActionId: "compact" });
+      await waitFor(() =>
+        events.find(
+          (e) => e.event === "session.context_compaction" && e.payload.status !== "running",
+        ),
+      );
+      expect(
+        events.filter((e) => e.event === "session.context_compaction").map((e) => e.payload.status),
+      ).toEqual(["running", "interrupted"]);
+    });
+
+    it("restores native capability on existing Codex sessions after upgrade", async () => {
+      const { mux, projectId, daemon, baseDir } = await bootTestEnv();
+      const { session } = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          { projectId, harnessId: "codex" },
+          { clientActionId: "create" },
+        ),
+      );
+      const { sessionId, capabilities } = session;
+      delete capabilities.compactContext;
+      daemon.getStore().updateSession(sessionId, { capabilities });
+      await daemon.shutdown();
+      const restarted = new MachineDaemon({
+        baseDir,
+        port: 0,
+        shellCapturer: async () => ({}),
+        codexOptions: { command: process.execPath, args: [FAKE_CODEX_SERVER] },
+      });
+      const discovery = await restarted.start();
+      const reader = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+      try {
+        expect(await reader.mux.request("session.get", { sessionId })).toMatchObject({
+          session: { capabilities: { compactContext: true } },
+        });
+        expect(
+          await reader.mux.request(
+            "session.compact",
+            { sessionId },
+            { clientActionId: "new-compact" },
+          ),
+        ).toEqual({ accepted: true });
+      } finally {
+        await reader.conn.close();
+        await restarted.shutdown();
+      }
+    });
+
+    it("captures context usage before and after a native compact turn, including late usage", async () => {
+      const { mux, sessionId, events } = await observeSession("codex");
+      await mux.request(
+        "session.prompt",
+        { sessionId, prompt: "RICH_EVENTS" },
+        { clientActionId: "rich" },
+      );
+      await waitFor(() => events.find((e) => e.event === "session.turn.completed"));
+      await mux.request("session.compact", { sessionId }, { clientActionId: "compact" });
+      await waitFor(() => events.filter((e) => e.event === "session.turn.completed").length === 2);
+      const items = events
+        .filter((e) => e.event === "session.context_compaction")
+        .map((e) => e.payload);
+      expect(items.at(-1)).toMatchObject({
+        status: "completed",
+        beforeTokens: 3400,
+        afterTokens: 720,
+      });
+    });
+
+    it("settles a failed Grok Build summary on the original running item", async () => {
+      const { mux, sessionId, events } = await observeSession("cursor", {
+        summarizeError: "failure",
+      });
+      await mux.request("session.compact", { sessionId }, { clientActionId: "compact" });
+      await waitFor(() => events.find((e) => e.event === "session.turn.failed"));
+      const items = events
+        .filter((e) => e.event === "session.context_compaction")
+        .map((e) => e.payload);
+      expect(items.map((i) => i.status)).toEqual(["running", "failed"]);
+      expect(items[1]?.itemId).toBe(items[0]?.itemId);
+    });
+
+    it("invokes Grok Build summarize directly without sending text", async () => {
+      const { mux, sessionId, events, fakeCursor } = await observeSession("cursor");
+      await mux.request("session.compact", { sessionId }, { clientActionId: "compact" });
+      await waitFor(() => events.find((e) => e.event === "session.turn.completed"));
+      expect(fakeCursor.summarizeCalls).toHaveLength(1);
+      expect(fakeCursor.sendCalls).toHaveLength(0);
+      expect(
+        events.filter((e) => e.event === "session.context_compaction").map((e) => e.payload.status),
+      ).toEqual(["running", "completed"]);
+    });
+
+    it("keeps one Codex timeline item across duplicate notifications and replay without a user message", async () => {
+      const { mux, projectId, discovery } = await bootTestEnv();
+      const { session } = sessionCreateResultSchema.parse(
+        await mux.request(
+          "session.create",
+          { projectId, harnessId: "codex" },
+          { clientActionId: "create" },
+        ),
+      );
+      const { sessionId } = session;
+      const action = { clientActionId: "compact" };
+      expect(await mux.request("session.compact", { sessionId }, action)).toEqual({
+        accepted: true,
+      });
+      expect(session.capabilities.compactContext).toBe(true);
+      expect(await mux.request("session.compact", { sessionId }, action)).toEqual({
+        accepted: true,
+      });
+      const reader = await connectClient(discovery.wsUrl, discovery.loopbackToken);
+      try {
+        const events: EventFrame[] = [];
+        reader.mux.onEvent((ev) => {
+          if (ev.channel === sessionChannel(sessionId)) events.push(ev);
+        });
+        await reader.mux.subscribe({
+          id: "replay",
+          channel: sessionChannel(sessionId),
+          epochId: discovery.epochId,
+          afterSeq: 0,
+        });
+        await waitFor(() => events.find((e) => e.event === "session.turn.completed"));
+        const items = events
+          .filter((e) => e.event === "session.context_compaction")
+          .map((e) => e.payload);
+        expect(items.map((i) => i.status)).toEqual(["running", "completed"]);
+        expect(items[0]).toMatchObject({ trigger: "manual" });
+        expect(items[1]).toMatchObject({ trigger: "manual", itemId: items[0]?.itemId });
+        expect(
+          events.some(
+            (e) => e.event === "session.user_message" || e.event === "session.turn.queued",
+          ),
+        ).toBe(false);
+      } finally {
+        await reader.conn.close();
+      }
     });
   });
 
