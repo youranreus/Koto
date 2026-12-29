@@ -6,6 +6,7 @@ export function sessionUsageSource(
   bridge: DesktopBridge,
   tool: View["harnesses"][number] | undefined,
   model: string | undefined,
+  harnessId = view.strategy?.harnessId,
 ): UsageSource | undefined {
   const { targetKey, sessionId } = view;
   if (
@@ -14,7 +15,7 @@ export function sessionUsageSource(
     !bridge.subscriptionUsage ||
     !view.connected ||
     !tool ||
-    tool.id !== view.strategy?.harnessId ||
+    tool.id !== harnessId ||
     tool.enabled === false ||
     tool.status === "not_authenticated" ||
     tool.status === "not_installed" ||

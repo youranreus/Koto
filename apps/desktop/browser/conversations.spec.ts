@@ -841,7 +841,9 @@ test("侧聊命令使用自己的上下文、订阅用量和压缩目标", async
   await input.press("Escape");
   await page.keyboard.insertText("/usage");
   await input.press("Enter");
-  await expect(page.getByRole("region", { name: "订阅用量" })).toContainText("other sid");
+  await expect(
+    page.getByRole("dialog", { name: "会话信息" }).getByRole("region", { name: "订阅用量" }),
+  ).toContainText("other sid");
   await input.press("Escape");
   await page.keyboard.insertText("/compact");
   await input.press("Enter");

@@ -26,7 +26,6 @@ import {
 } from "lexical";
 import {
   type ClipboardEvent,
-  Fragment,
   useEffect,
   useId,
   useImperativeHandle,
@@ -767,106 +766,98 @@ function Editor({
       {selected && !nested && (
         <div ref={menuRef} className={styles.menu} id={id} role="listbox" aria-label="补全">
           {items.map((item, i) => (
-            <Fragment key={item.token}>
-              {slash && (i === 0 || i === actions.length) && (
-                <span className={styles.group}>{i < actions.length ? "命令" : "技能"}</span>
+            <button
+              key={item.token}
+              type="button"
+              role="option"
+              disabled={isCommand(item) && item.disabled}
+              aria-selected={i === index}
+              id={id + i}
+              title={item.detail}
+              tabIndex={-1}
+              ref={(element) => {
+                if (i === index) element?.scrollIntoView?.({ block: "nearest" });
+              }}
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseMove={() => setIndex(i)}
+              onClick={() => choose(item)}
+            >
+              {item.kind === "file" ? (
+                <>
+                  <FileIcon path={item.path ?? item.label} />
+                  <span className={styles.name}>{item.label}</span>
+                  {(item.directory || (item.detail && item.detail !== item.label)) && (
+                    <span className={styles.dir}>{item.directory ?? item.detail}</span>
+                  )}
+                </>
+              ) : item.kind === "directory" ? (
+                <>
+                  <Icon name="folder" size="sm" />
+                  <span className={styles.name}>
+                    {item.label.length > 1 ? item.label.replace(/\/+$/, "") : item.label}
+                  </span>
+                  {(item.directory || (item.detail && item.detail !== item.label)) && (
+                    <span className={styles.dir}>{item.directory ?? item.detail}</span>
+                  )}
+                </>
+              ) : item.kind === "skill" ? (
+                <>
+                  <span className={styles.skillIcon}>
+                    <Icon name={inline ? "zap" : "book-open"} size="sm" />
+                  </span>
+                  <span className={styles.skillLabel}>
+                    {!inline && item.prefix && <span className={styles.prefix}>{item.prefix}</span>}
+                    <span className={styles.name}>
+                      {inline ? (item.displayName ?? skillDisplayName(item.label)) : item.label}
+                    </span>
+                  </span>
+                  {!inline && item.detail && <span className={styles.desc}>{item.detail}</span>}
+                  {item.scope && (
+                    <span className={styles.scopeBadge}>
+                      <Icon name={item.scope === "project" ? "folder" : "user"} size="xs" />
+                      {item.scope === "project" ? "项目" : "用户"}
+                    </span>
+                  )}
+                </>
+              ) : item.kind === "command" ? (
+                <>
+                  <span className={styles.cmdIcon}>
+                    <Icon name="terminal" size="sm" />
+                  </span>
+                  <span className={styles.name}>
+                    {item.label.startsWith("/") ? item.label : `${item.prefix ?? "/"}${item.label}`}
+                  </span>
+                  {item.detail && <span className={styles.desc}>{item.detail}</span>}
+                </>
+              ) : item.kind === "machine" ||
+                item.kind === "project" ||
+                item.kind === "session" ||
+                item.kind === "task" ? (
+                <>
+                  {item.kind === "machine" ? (
+                    <MachineIcon target={item} size="sm" />
+                  ) : (
+                    <Icon
+                      name={
+                        item.kind === "project"
+                          ? "folder"
+                          : item.kind === "session"
+                            ? "messages"
+                            : "columns-2"
+                      }
+                      size="sm"
+                    />
+                  )}
+                  <span className={styles.name}>{item.label}</span>
+                  {item.detail && <span className={styles.dir}>{item.detail}</span>}
+                </>
+              ) : (
+                <>
+                  <span className={styles.name}>{item.label}</span>
+                  {item.detail && <small>{item.detail}</small>}
+                </>
               )}
-              <button
-                type="button"
-                role="option"
-                disabled={isCommand(item) && item.disabled}
-                aria-selected={i === index}
-                id={id + i}
-                title={item.detail}
-                tabIndex={-1}
-                ref={(element) => {
-                  if (i === index) element?.scrollIntoView?.({ block: "nearest" });
-                }}
-                onMouseDown={(e) => e.preventDefault()}
-                onMouseMove={() => setIndex(i)}
-                onClick={() => choose(item)}
-              >
-                {item.kind === "file" ? (
-                  <>
-                    <FileIcon path={item.path ?? item.label} />
-                    <span className={styles.name}>{item.label}</span>
-                    {(item.directory || (item.detail && item.detail !== item.label)) && (
-                      <span className={styles.dir}>{item.directory ?? item.detail}</span>
-                    )}
-                  </>
-                ) : item.kind === "directory" ? (
-                  <>
-                    <Icon name="folder" size="sm" />
-                    <span className={styles.name}>
-                      {item.label.length > 1 ? item.label.replace(/\/+$/, "") : item.label}
-                    </span>
-                    {(item.directory || (item.detail && item.detail !== item.label)) && (
-                      <span className={styles.dir}>{item.directory ?? item.detail}</span>
-                    )}
-                  </>
-                ) : item.kind === "skill" ? (
-                  <>
-                    <span className={styles.skillIcon}>
-                      <Icon name={inline ? "zap" : "book-open"} size="sm" />
-                    </span>
-                    <span className={styles.skillLabel}>
-                      {!inline && item.prefix && (
-                        <span className={styles.prefix}>{item.prefix}</span>
-                      )}
-                      <span className={styles.name}>
-                        {inline ? (item.displayName ?? skillDisplayName(item.label)) : item.label}
-                      </span>
-                    </span>
-                    {!inline && item.detail && <span className={styles.desc}>{item.detail}</span>}
-                    {item.scope && (
-                      <span className={styles.scopeBadge}>
-                        <Icon name={item.scope === "project" ? "folder" : "user"} size="xs" />
-                        {item.scope === "project" ? "项目" : "用户"}
-                      </span>
-                    )}
-                  </>
-                ) : item.kind === "command" ? (
-                  <>
-                    <span className={styles.cmdIcon}>
-                      <Icon name="terminal" size="sm" />
-                    </span>
-                    <span className={styles.name}>
-                      {item.label.startsWith("/")
-                        ? item.label
-                        : `${item.prefix ?? "/"}${item.label}`}
-                    </span>
-                    {item.detail && <span className={styles.desc}>{item.detail}</span>}
-                  </>
-                ) : item.kind === "machine" ||
-                  item.kind === "project" ||
-                  item.kind === "session" ||
-                  item.kind === "task" ? (
-                  <>
-                    {item.kind === "machine" ? (
-                      <MachineIcon target={item} size="sm" />
-                    ) : (
-                      <Icon
-                        name={
-                          item.kind === "project"
-                            ? "folder"
-                            : item.kind === "session"
-                              ? "messages"
-                              : "columns-2"
-                        }
-                        size="sm"
-                      />
-                    )}
-                    <span className={styles.name}>{item.label}</span>
-                    {item.detail && <span className={styles.dir}>{item.detail}</span>}
-                  </>
-                ) : (
-                  <>
-                    <span className={styles.name}>{item.label}</span>
-                    {item.detail && <small>{item.detail}</small>}
-                  </>
-                )}
-              </button>
-            </Fragment>
+            </button>
           ))}
         </div>
       )}

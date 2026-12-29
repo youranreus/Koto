@@ -1884,7 +1884,7 @@ function ConnectedWindow({
   const model =
     tool?.models.find((m) => m.id === (strategy?.model ?? draft.model ?? tool.defaultModel)) ??
     tool?.models[0];
-  const subscription = sessionUsageSource(view, bridge, tool, model?.id);
+  const subscription = sessionUsageSource(view, bridge, tool, model?.id, activeHarnessId);
   const levels = strategy?.levels.length ? strategy.levels : (model?.levels ?? []);
   const supportsFastMode =
     !!model?.supportsFastMode &&
@@ -4586,7 +4586,6 @@ function ConnectedWindow({
             },
             activeHarnessId,
             subscription,
-            notifyUsage: (message) => pushToast({ message, tone: "danger" }),
             compact:
               sessionId &&
               view.connected &&

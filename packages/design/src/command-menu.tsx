@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import styles from "./composer.module.css";
-import { Icon } from "./widgets.tsx";
+import { Icon, Keycap } from "./widgets.tsx";
 
 export type CommandChoice = {
   token: string;
@@ -61,15 +61,6 @@ export function CommandMenu({
   return (
     <>
       <div className={styles.commandSearch}>
-        <button
-          type="button"
-          aria-label="返回"
-          tabIndex={-1}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={pop}
-        >
-          <Icon name="chevron-left" size="sm" />
-        </button>
         <input
           ref={input}
           aria-label={`搜索${label}`}
@@ -107,6 +98,9 @@ export function CommandMenu({
             }
           }}
         />
+        <button type="button" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={pop}>
+          <Keycap>ESC 返回</Keycap>
+        </button>
       </div>
       <div role="listbox" className={styles.commandChoices} id={id} aria-label={label}>
         {rows.map((row, i) => (

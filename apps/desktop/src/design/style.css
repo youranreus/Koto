@@ -4641,6 +4641,54 @@ body {
   min-height: 42px;
   padding-block: 6px;
 }
+/* Keep the surface and its shadow opaque while rows fade into the scroll edges. */
+@supports (container-type: scroll-state) {
+  :is(
+    [data-inline-editor] [role="listbox"],
+    .sessionInfoPanel,
+    .sessionPlan ul,
+    .cascadeModelList,
+    .effortSubPanel
+  ) {
+    --scroll-gap: 0px;
+    &:is(.sessionInfoPanel, .cascadeModelList, .effortSubPanel) {
+      --scroll-gap: 2px;
+    }
+    container-type: scroll-state;
+    scroll-padding-block: 18px;
+    &::before,
+    &::after {
+      content: "";
+      display: block;
+      position: sticky;
+      z-index: 1;
+      flex: none;
+      height: 18px;
+      pointer-events: none;
+      opacity: 0;
+      background: linear-gradient(to bottom, var(--koto-bg-elevated), transparent);
+      @media (prefers-reduced-motion: no-preference) {
+        transition: opacity var(--koto-motion-fast) ease;
+      }
+    }
+    &::before {
+      top: 0;
+      margin-bottom: calc(-18px - var(--scroll-gap));
+      @container scroll-state(scrollable: top) {
+        opacity: 1;
+      }
+    }
+    &::after {
+      bottom: 0;
+      margin-top: calc(-18px - var(--scroll-gap));
+      transform: rotate(180deg);
+      @container scroll-state(scrollable: bottom) {
+        opacity: 1;
+      }
+    }
+  }
+}
+
 /* Floating Session Info Panel (right-anchored to chat edge, persistent when wide, dismissible when narrow) */
 .sessionInfoPanel {
   max-height: calc(100% - 76px);
@@ -5154,12 +5202,8 @@ body {
   flex: none;
   font-size: var(--koto-font-size-xs);
 }
-.sessionChildren,
-.composerQuota {
+.sessionChildren {
   width: min(284px, calc(100vw - 32px));
-}
-.composerQuota .sessionInfoDivider {
-  display: none;
 }
 .subscriptionUsage {
   font-size: var(--koto-font-size-xs);

@@ -88,7 +88,8 @@ test("斜杠命令排在技能前，中文筛选后查看上下文并回到草�
   await input.fill("前 后");
   await input.press("ArrowLeft");
   await page.keyboard.insertText("/");
-  await expect(menu).toContainText(/命令.*\/context.*技能.*review/i);
+  await expect(menu).toContainText(/\/context.*review/i);
+  await expect(menu.getByText(/^(命令|技能)$/)).toHaveCount(0);
   await page.keyboard.insertText("上下文");
   await menu.getByRole("option", { name: /\/context/ }).click();
   await expect(page.getByText("上下文占用")).toBeVisible();
@@ -141,7 +142,13 @@ test("订阅用量使用当前设备和会话，组词回车只确认输入", as
   await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
   await expect(input).toHaveText("草稿 /usage");
   await input.press("Enter");
-  const usage = page.getByRole("region", { name: "订阅用量" });
+  const panel = page.getByRole("dialog", { name: "会话信息" });
+  await expect(page.getByRole("button", { name: "会话信息" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByRole("region", { name: "订阅用量" })).toHaveCount(1);
+  const usage = panel.getByRole("region", { name: "订阅用量" });
   await expect(usage).toContainText("desktop session");
   await expect(usage).toContainText("已用 35%");
   await input.press("Escape");
@@ -200,6 +207,7 @@ test("模型面板定位当前模型，搜索与逐级返回不改草稿，确�
   await page.keyboard.insertText("/mod");
   await input.press("Enter");
   const selected = menu.getByRole("option", { selected: true });
+  await expect(page.getByText("ESC 返回", { exact: true })).toBeVisible();
   await expect(selected).toContainText("当前");
   await expect(menu).not.toContainText("Sonnet");
   await page.keyboard.type("alt");
@@ -320,4 +328,40 @@ test("Tab 离开命令或模型面板时保留原草稿，只补全技能", asyn
   await expect(menu).toContainText("Review");
   await input.press("Tab");
   await expect(input).toContainText("Review");
+});
+
+test("长模型列表只有可继续滚动的边缘渐隐，搜索缩短列表后恢复", async ({ page }) => {
+  const { input, menu } = await openComposer(page, {
+    harnesses: [
+      {
+        id: "codex",
+        name: "Codex",
+        models: Array.from({ length: 35 }, (_, i) => ({
+          id: i ? "m" + i : "m",
+          name: "模型 " + i,
+        })),
+      },
+    ],
+  });
+  await input.fill("/model");
+  await input.press("Enter");
+  const search = page.getByRole("combobox", { name: /搜索模型/ });
+  const fades = () =>
+    menu.evaluate((node) =>
+      ["::before", "::after"].map((p) => Number(getComputedStyle(node, p).opacity)),
+    );
+  await expect.poll(fades).toEqual([0, 1]);
+  await menu.evaluate((node) => {
+    node.scrollTop = 150;
+  });
+  await expect.poll(fades).toEqual([1, 1]);
+  await menu.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect.poll(fades).toEqual([1, 0]);
+  await search.fill("模型 34");
+  await expect.poll(fades).toEqual([0, 0]);
+  await page.getByRole("button", { name: "ESC 返回" }).click();
+  await expect(input).toBeFocused();
+  await expect(menu.getByRole("option", { name: /\/model/ })).toBeVisible();
 });

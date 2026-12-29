@@ -17,7 +17,7 @@ import { AssistantAvatar } from "../desktop/assistant-avatar.tsx";
 import type { ConnectedDesktop } from "../desktop/desktop.tsx";
 import { HistoryTopDivider, useHistoryAutoLoad } from "../desktop/use-history-auto-load.tsx";
 import type { AssistantMessage, AssistantWaitingVariant } from "./assistant-bubble.ts";
-import { type ComposerAttachment, ComposerPanel } from "./composer-panel.tsx";
+import { type ComposerAttachment, ComposerPanel, OpenSessionUsage } from "./composer-panel.tsx";
 import { extractPendingApprovals, type TurnItem } from "./conversation-engine.ts";
 import { ConversationSearch } from "./conversation-search.tsx";
 import { DraftControls } from "./draft-controls.tsx";
@@ -65,6 +65,7 @@ import {
 import { resolveSessionInfoMode, SessionInfoPanel } from "./session-info-popover.tsx";
 import { initial, motions, Settings, scrollbars, themes } from "./settings.tsx";
 import { Modal } from "./shared.tsx";
+import type { UsageSource } from "./subscription-usage.tsx";
 import {
   openBlankFileTab,
   openDiffTab,
@@ -626,12 +627,19 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     : fresh?.id === active
       ? fresh
       : sessions.find((s) => s.id === active);
+  const [usageTarget, setUsageTarget] = useState<{
+    owner: string;
+    source: UsageSource;
+    parentScope: string | undefined;
+  }>();
+  const parentScope = connected?.sessionInfo?.usage?.scope;
   const controlledSessionInfo = connected?.sessionInfo?.onOpenChange;
   const sessionInfoOpen =
     controlledSessionInfo !== undefined
       ? Boolean(connected?.sessionInfo?.open)
       : Boolean(current?.id && sessionInfoById[current.id]);
   const setSessionInfoOpen = (next: boolean) => {
+    if (!next) setUsageTarget(undefined);
     if (controlledSessionInfo) {
       controlledSessionInfo(next);
       return;
@@ -2077,7 +2085,13 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               onClose={() => setSessionInfoOpen(false)}
               session={current}
               live={live}
-              info={connected?.sessionInfo}
+              info={
+                connected?.sessionInfo &&
+                usageTarget?.owner === active &&
+                usageTarget.parentScope === parentScope
+                  ? { ...connected.sessionInfo, usage: usageTarget.source }
+                  : connected?.sessionInfo
+              }
               onNotify={notify}
             />
           )}
@@ -2650,7 +2664,19 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
       )}
     </DesignProvider>
   );
-  if (connected) return content;
+  if (connected)
+    return (
+      <OpenSessionUsage.Provider
+        value={(source) => {
+          setUsageTarget(
+            source.scope === parentScope ? undefined : { owner: active, source, parentScope },
+          );
+          setSessionInfoOpen(true);
+        }}
+      >
+        {content}
+      </OpenSessionUsage.Provider>
+    );
   const byId = new Map(
     previewProjects.map((project) => [project.device, machineIcon(project.formFactor)] as const),
   );

@@ -778,7 +778,6 @@ function SideBody({
           skillLabels: catalog.labels,
           skillCatalog: catalog,
           subscription: sessionUsageSource(view, bridge, tool, model),
-          notifyUsage: fail,
           compact:
             sessionId && !blocked && strategy?.capabilities?.compactContext
               ? () => void act({ kind: "compact", projectId, sessionId })

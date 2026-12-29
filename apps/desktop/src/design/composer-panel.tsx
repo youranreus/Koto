@@ -12,6 +12,8 @@ import {
 import { motion } from "motion/react";
 import {
   type ComponentProps,
+  createContext,
+  useContext,
   Fragment,
   type ReactNode,
   type RefObject,
@@ -33,8 +35,12 @@ import {
 import type { ActivityTurnItem } from "./conversation-engine.ts";
 import { HarnessMark, harnessIdForTool } from "./harness-meta.tsx";
 import type { Tool } from "./scenes.ts";
-import { UsageSection, type UsageSource, useSubscriptionUsage } from "./subscription-usage.tsx";
+import type { UsageSource } from "./subscription-usage.tsx";
 import { useCascadeHover } from "./use-cascade-hover.ts";
+
+export const OpenSessionUsage = createContext<((source: UsageSource) => void) | undefined>(
+  undefined,
+);
 
 export interface ComposerAttachment {
   id: string;
@@ -119,7 +125,6 @@ export interface ComposerPanelProps {
         picker?: ModelPickerProps | undefined;
         activeHarnessId?: string;
         subscription?: UsageSource | undefined;
-        notifyUsage?: (text: string) => void;
         compact?: (() => void) | undefined;
         skillCatalog?: ComponentProps<typeof ComposerEditor>["skillCatalog"];
         completeEmptyMessages?:
@@ -665,7 +670,7 @@ function sessionCommands(
   isRunning: boolean,
   showRing: boolean,
   openContext: () => void,
-  openQuota: () => void,
+  openUsage: ((source: UsageSource) => void) | undefined,
 ) {
   const commands: ComposerCommand[] = [];
   const subscription = connected.subscription;
@@ -682,11 +687,11 @@ function sessionCommands(
       detail: "查看上下文用量",
       execute: openContext,
     });
-  if (subscription)
+  if (subscription && openUsage)
     commands.push({
       ...command("usage"),
       detail: "查看订阅用量",
-      execute: openQuota,
+      execute: () => openUsage(subscription),
     });
   const picker = connected.picker;
   if (picker && !picker.disabled && picker.catalog?.length) {
@@ -803,14 +808,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
   const composingRef = useRef(false);
   const restoringSelectionRef = useRef(false);
   const [boxWidth, setBoxWidth] = useState(0);
-  const [quotaScope, setQuotaScope] = useState<string>();
-  const subscription = connected?.subscription;
-  const quotaOpen = !!subscription && quotaScope === subscription.scope;
-  const quota = useSubscriptionUsage(
-    quotaOpen ? subscription : undefined,
-    quotaOpen,
-    connected?.notifyUsage ?? (() => {}),
-  );
+  const openUsage = useContext(OpenSessionUsage);
   const [contextOpen, setContextOpen] = useState(false);
   const [showExactUsage, setShowExactUsage] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -1389,7 +1387,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
                               isRunning,
                               usageSummary.showRing,
                               () => setContextOpen(true),
-                              () => setQuotaScope(subscription?.scope),
+                              openUsage,
                             )
                         : undefined
                     }
@@ -1463,32 +1461,6 @@ export function ComposerPanel(props: ComposerPanelProps) {
 
           {!connected?.hideUsage && (
             <div className="composerUsageArea">
-              {subscription && (
-                <Popover.Root
-                  open={quotaOpen}
-                  onOpenChange={(open) => {
-                    if (!open) setQuotaScope(undefined);
-                  }}
-                >
-                  <Popover.Anchor asChild>
-                    <span />
-                  </Popover.Anchor>
-                  <Popover.Content
-                    side="top"
-                    align="end"
-                    aria-label="账号用量"
-                    className="composerQuota"
-                    onOpenAutoFocus={(e) => e.preventDefault()}
-                    onCloseAutoFocus={(e) => e.preventDefault()}
-                  >
-                    {quota.usage?.status === "hidden" ? (
-                      "当前账号暂无订阅用量"
-                    ) : (
-                      <UsageSection model={subscription.model} {...quota} />
-                    )}
-                  </Popover.Content>
-                </Popover.Root>
-              )}
               {usageSummary.showRing ? (
                 <Popover.Root
                   open={contextOpen}
