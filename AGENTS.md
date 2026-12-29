@@ -29,5 +29,6 @@
 按 [ADR 0019](docs/adr/0019-local-checks-and-desktop-release.md) 执行。用户明确指定的流程优先。普通改动可在 master 直接提交和推送，无需强制 Issue、分支、PR 或等待 Actions。
 
 - 编辑、任务收尾和提交不自动跑测试、类型检查、Lint 或构建。调试时只运行针对性检查，失败优先修复和复测对应项。用户要求测试时按要求执行。
+- 单独跑 Vitest 用例时从仓库根目录执行 `pnpm exec vitest run <测试文件>`。它与 `pnpm check` 共用 [Vitest 配置](vitest.config.ts)，自动隔离 Koto 终端继承的生产模式、Cursor 凭据和桌面托管参数。遇到 `act is not a function` 时，先确认加载了这份配置并用原用例复测。
 - 推送前运行 `pnpm check`，纯文档跳过。同一任务中输入和配置未变的成功结果可复用。失败暂停推送，除非用户明确要求跳过。没有 Git Hook，直接 git push 不会触发校验。
 - 正式发布前按[桌面发布说明](docs/release/desktop.md)准备中文说明，运行 `pnpm release X.Y.Z`，由脚本重新完整校验。只上传草稿，展示版本、说明、文件大小、签名与公证结果和链接。用户确认后才公开。体验包用 `pnpm build:dmg`。
