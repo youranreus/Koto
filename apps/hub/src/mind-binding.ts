@@ -552,15 +552,15 @@ export class MindRelay {
       this.db.exec("ROLLBACK");
       throw error;
     }
+    const timeline = this.db
+      .prepare(
+        "SELECT message FROM mind_visible_messages WHERE session_id=? AND turn_id=? AND role!='user' ORDER BY rowid",
+      )
+      .all(sessionId, turnId)
+      .map((row) => mindMessageSchema.parse(JSON.parse(String(row.message))));
     if (frame.type !== "result") {
       if (frame.type === "question")
         this.publish("mind.session.updated", jsonObjectSchema.parse({ session: this.session() }));
-      const timeline = this.db
-        .prepare(
-          "SELECT message FROM mind_visible_messages WHERE session_id=? AND turn_id=? AND role!='user' ORDER BY rowid",
-        )
-        .all(sessionId, turnId)
-        .map((row) => mindMessageSchema.parse(JSON.parse(String(row.message))));
       this.stream?.(
         sessionId,
         jsonObjectSchema.parse({
@@ -587,6 +587,7 @@ export class MindRelay {
           text: message.text,
           status: message.status,
           message,
+          timeline,
         }),
       );
     this.publish("mind.session.updated", jsonObjectSchema.parse({ session }));

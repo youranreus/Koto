@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
-import { connectHub, enrollHub } from "../packages/client-core/src/index.ts";
+import { connectHub, enrollHub, MindClient } from "../packages/client-core/src/index.ts";
 import {
   attachmentUploadResponseSchema,
   mindBindingPairResultSchema,
@@ -252,6 +252,10 @@ it("answers the original synchronous request and accepts an asynchronous one aft
     questionResponse: { requestId: "sync" },
   });
   await expect(send("sync")).rejects.toThrow();
+  const completed: unknown[] = [];
+  c.onEvent((frame) => {
+    if (frame.event === "mind.turn.completed") completed.push(frame.payload);
+  });
   ask("async");
   pa.ws.send(
     JSON.stringify({
@@ -264,6 +268,15 @@ it("answers the original synchronous request and accepts an asynchronous one aft
     }),
   );
   await vi.waitFor(async () => expect(await read()).toMatchObject({ session: { status: "idle" } }));
+  await vi.waitFor(() =>
+    expect(completed[0]).toMatchObject({
+      timeline: [
+        { questionRequest: { status: "resolved" } },
+        { questionRequest: { requestId: "async", status: "pending" } },
+        { text: "ok" },
+      ],
+    }),
+  );
   const next = pa.next();
   await send("async");
   expect(await next).toMatchObject({
@@ -383,4 +396,31 @@ it("projects the entire board, links only the current conversation and follows b
     randomUUID(),
   );
   expect(await prompt).toMatchObject({ linkedTaskId: "t" });
+});
+
+it("opens a previous binding in the desktop client without sending its history to a replacement", async () => {
+  const { open, connect } = await setup(),
+    c = await open();
+  async function pair() {
+    const { code } = mindBindingPairResultSchema.parse(await c.request("mind.binding.pair", {}));
+    return connect({ type: "pair", adapter: "demo", capabilities: [], code });
+  }
+  const old = await pair();
+  const sessionId = String(old.reply.sessionId);
+  await c.request("mind.session.send", { sessionId, text: "private" }, randomUUID());
+  const current = await pair();
+  const dir = mkdtempSync(join(tmpdir(), "history-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const mind = new MindClient(dir, c.hubId, c.deviceId);
+  await mind.connect(c);
+  expect(mind.snapshot().messages).toHaveLength(0);
+  await mind.selectSession(sessionId);
+  expect(mind.snapshot().messages[0]?.text).toBe("private");
+  mind.saveDraft("new draft");
+  await expect(mind.send()).rejects.toThrow();
+  await mind.selectSession(String(current.reply.sessionId));
+  expect(mind.snapshot().messages).toHaveLength(0);
+  const prompt = current.next();
+  await mind.send();
+  expect(await prompt).toMatchObject({ text: "new draft", sessionId: current.reply.sessionId });
 });

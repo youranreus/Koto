@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   DispatchClient,
   type HubServices,
@@ -185,12 +186,14 @@ export class AssistantDesktop {
     });
     stop = watchMindBinding(services, (binding) => {
       if (this.services !== services) return;
+      const switched = binding?.bindingId !== this.binding?.bindingId;
       this.binding = binding;
-      if (!binding?.capabilities.includes("kanban")) this.tasks.disconnect();
+      if (switched || !binding?.capabilities.includes("kanban")) this.tasks.disconnect();
       if (
         binding &&
         this.mind.snapshot().connected &&
-        binding.sessionId !== this.mind.snapshot().session?.sessionId
+        binding.sessionId !== this.mind.snapshot().primaryId &&
+        (binding.bindingId || switched)
       )
         this.mind.disconnect();
       this.syncRetry();
@@ -239,6 +242,7 @@ export class AssistantDesktop {
   view() {
     const {
       connected,
+      sessions,
       busy,
       checked,
       session,
@@ -276,6 +280,7 @@ export class AssistantDesktop {
         this.binding?.status === "online" &&
         this.binding.sessionId === session?.sessionId,
       ...(this.binding && { binding: this.binding }),
+      ...(sessions.length > 1 && { sessions }),
       busy,
       checked,
       ...(this.connectionError && !connected ? { connectionError: this.connectionError } : {}),
@@ -296,7 +301,7 @@ export class AssistantDesktop {
         admissionId: unknown.admissionId,
         executionGeneration: unknown.executionGeneration,
       },
-      tasks: this.tasks.snapshot(),
+      tasks: { ...this.tasks.snapshot(), ...(this.binding && { readOnly: true }) },
       dispatch: this.dispatch.snapshot(),
     };
   }
@@ -306,13 +311,25 @@ export class AssistantDesktop {
     current: () => boolean,
     dropped?: readonly string[],
   ) {
-    if (intent.kind === "task") return this.tasks.run(intent.action);
+    if (intent.kind === "task") {
+      if (intent.action.kind === "attach" && this.binding?.sessionId) {
+        await this.mind.selectSession(this.binding.sessionId);
+        await this.services?.request(
+          "kanban.task.open_mind_session",
+          { taskId: intent.action.taskId, mindSessionId: this.binding.sessionId },
+          randomUUID(),
+        );
+      }
+      return this.tasks.run(intent.action);
+    }
     if (intent.kind === "dispatch") return this.dispatch.run(intent.action);
     const a = intent.action;
     const mind = this.mind;
     if (["retry", "interrupt", "answerQuestion"].includes(a.kind) && !this.view().connected)
       throw Error("offline");
     switch (a.kind) {
+      case "selectSession":
+        return mind.selectSession(a.id);
       case "answerQuestion":
         return mind.answerQuestion(a.answer);
       case "refresh": {

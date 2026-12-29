@@ -7,7 +7,7 @@ export type AssistantAction =
   | { kind: "draft"; text: string }
   | { kind: "pasteText"; text: string }
   | { kind: "send"; text: string; attachmentIds: string[]; references: string[] }
-  | { kind: "removeAttachment"; id: string }
+  | { kind: "selectSession" | "removeAttachment"; id: string }
   | { kind: "addReference" | "removeReference" | "pin" | "unpin"; uri: string }
   | { kind: "retry" | "discard" | "editFailed"; id: string; confirmUnknown: boolean }
   | { kind: "resolveUnknown"; admissionId: string; executionGeneration: number };
@@ -54,6 +54,7 @@ export function assistantAction(input: Record<string, unknown>): AssistantAction
       return count === 2 && typeof text === "string" && validPastes([text])
         ? { kind, text }
         : undefined;
+    case "selectSession":
     case "removeAttachment":
       return count === 2 && id(input.id) ? { kind, id: input.id } : undefined;
     case "addReference":

@@ -62,6 +62,7 @@ export type TaskItem = Pick<
   | "comments"
 >;
 export interface TaskView {
+  readOnly?: boolean;
   scope: string;
   connected: boolean;
   busy: boolean;
@@ -131,6 +132,7 @@ export class TaskClient {
   disconnect() {
     this.hub = undefined;
     this.scope = "";
+    this.tasks = [];
     this.busy = false;
     this.pending = undefined;
     this.stale = true;

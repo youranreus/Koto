@@ -60,6 +60,7 @@ struct KotoIOSRootView: View {
             }
         }
         .onChange(of: model.store.mindBinding?.sessionId, initial: true) { _, id in
+            model.isTaskBoardPresented = false
             if let id, model.selectedMindSessionId != id {
                 model.selectedMindSessionId = id
                 model.refreshMindAndKanbanState()
@@ -219,10 +220,14 @@ struct KotoIOSRootView: View {
                         .id(key)
                         .padding(.horizontal, 19)
                     }
+                    if model.isArchivedMindSession {
+                        Text("历史记录 · 仅供查看").font(.footnote).padding()
+                    } else {
                     KotoIOSMindFloatingComposer(model: model, focus: $composing)
                         .padding(.horizontal, 19)
                         .padding(.vertical, 6)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { conversationComposerHeight = $0 }
+                    }
                 }
                 Color.clear
                     .frame(maxWidth: .infinity)
@@ -267,6 +272,26 @@ struct KotoIOSRootView: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("切换会话")
+            .overlay(alignment: .trailing) {
+                if model.store.mindBinding?.capabilities.contains("kanban") == true {
+                    Button { model.isTaskBoardPresented = true } label: {
+                        KotoIcon(.listChecks, size: KotoDesignTokens.Icon.Size.xl)
+                            .frame(width: 44, height: 44)
+                    }
+                    .kotoFloatingOrbGlass(interactive: true)
+                    .accessibilityLabel("任务看板")
+                    .offset(x: 54)
+                }
+            }
+            .sheet(isPresented: $model.isTaskBoardPresented) {
+                NavigationStack {
+                    KotoIOSTaskTabView(model: model)
+                        .navigationTitle("任务看板")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { Button("关闭") { model.isTaskBoardPresented = false } }
+                        .onAppear { model.refreshKanbanBoard() }
+                }
+            }
         } else {
             HStack {
                 Text(tab.headerTitle).font(.largeTitle.bold())
@@ -360,7 +385,7 @@ struct KotoIOSRootView: View {
             .padding(19)
         }
         .sheet(isPresented: Binding(
-            get: { model.selectedTaskForDetail != nil },
+            get: { !model.isTaskBoardPresented && model.selectedTaskForDetail != nil },
             set: { if !$0 { model.selectedTaskIdForDetail = nil } }
         )) {
             if let task = model.selectedTaskForDetail {

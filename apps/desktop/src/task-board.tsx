@@ -97,15 +97,17 @@ export function TaskBoard(props: BoardProps) {
         >
           刷新
         </Button>
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={disabled}
-          onClick={() => setEditor({ scope: view.scope })}
-        >
-          <Icon name="plus" size="sm" />
-          新建任务
-        </Button>
+        {!view.readOnly && (
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={disabled}
+            onClick={() => setEditor({ scope: view.scope })}
+          >
+            <Icon name="plus" size="sm" />
+            新建任务
+          </Button>
+        )}
       </div>
       <div className={styles.row}>
         <Input
@@ -317,175 +319,196 @@ function TaskEditor({
             </Button>
           </Dialog.Close>
         </div>
-        <Dialog.Description>
-          {task ? "保存后会同步到其他设备。" : `添加任务后，可以转入${assistantName}。`}
-        </Dialog.Description>
-        <label htmlFor={`${id}-2`}>
-          标题
-          <Input
-            id={`${id}-2`}
-            value={title}
-            disabled={saving}
-            onChange={(e) => setTitle(e.target.value)}
-            maxLength={512}
-          />
-        </label>
-        <label htmlFor={`${id}-3`}>
-          描述
-          <TextArea
-            id={`${id}-3`}
-            value={description}
-            disabled={saving}
-            onChange={(e) => setDescription(e.target.value)}
-            maxLength={65536}
-          />
-        </label>
-        <label htmlFor={`${id}-4`}>
-          标签
-          <Input
-            id={`${id}-4`}
-            placeholder="用逗号分隔"
-            value={labels}
-            disabled={saving}
-            onChange={(e) => setLabels(e.target.value)}
-          />
-        </label>
-        <div className={styles.row}>
-          <Choices
-            label="优先级"
-            value={priority}
-            options={priorityNames}
-            change={setPriority}
-            disabled={saving}
-          />
-          {!task && (
-            <Choices
-              label="状态"
-              value={status}
-              options={statuses}
-              change={setStatus}
-              disabled={saving}
-            />
-          )}
-          <Button variant="primary" disabled={!title.trim() || disabled} onClick={save}>
-            {task ? "保存修改" : "创建任务"}
-          </Button>
-        </div>
-        {changed ? (
-          <span role="alert">任务或连接已变化，请核对后重新打开。</span>
+        {view.readOnly && task ? (
+          <section className={styles.stack}>
+            <Dialog.Description>
+              {task.title} · {statusNames[task.status]}
+            </Dialog.Description>
+            <div>{task.description}</div>
+            {task.comments.map((c) => (
+              <div key={c.commentId}>{c.body}</div>
+            ))}
+            {changed && <small>任务已更新，请重新打开。</small>}
+            {error && <small>{error}</small>}
+            <Button disabled={disabled} onClick={() => void submit({ kind: "attach", ...target })}>
+              转入{assistantName}会话
+            </Button>
+          </section>
         ) : (
-          error && <span role="alert">{error}</span>
-        )}
-        {task && (
           <>
+            <Dialog.Description>
+              {task ? "保存后会同步到其他设备。" : `添加任务后，可以转入${assistantName}。`}
+            </Dialog.Description>
+            <label htmlFor={`${id}-2`}>
+              标题
+              <Input
+                id={`${id}-2`}
+                value={title}
+                disabled={saving}
+                onChange={(e) => setTitle(e.target.value)}
+                maxLength={512}
+              />
+            </label>
+            <label htmlFor={`${id}-3`}>
+              描述
+              <TextArea
+                id={`${id}-3`}
+                value={description}
+                disabled={saving}
+                onChange={(e) => setDescription(e.target.value)}
+                maxLength={65536}
+              />
+            </label>
+            <label htmlFor={`${id}-4`}>
+              标签
+              <Input
+                id={`${id}-4`}
+                placeholder="用逗号分隔"
+                value={labels}
+                disabled={saving}
+                onChange={(e) => setLabels(e.target.value)}
+              />
+            </label>
             <div className={styles.row}>
               <Choices
-                label="更改状态"
-                value={task.status}
-                options={task.status === "scheduled" ? statusNames : statuses}
-                change={(next) => {
-                  if (next !== "scheduled")
-                    void submit({ kind: "change", ...target, status: next });
-                }}
-                disabled={disabled}
+                label="优先级"
+                value={priority}
+                options={priorityNames}
+                change={setPriority}
+                disabled={saving}
               />
-              <Button
-                disabled={disabled}
-                onClick={() => void submit({ kind: "attach", ...target })}
-              >
-                转入{assistantName}
+              {!task && (
+                <Choices
+                  label="状态"
+                  value={status}
+                  options={statuses}
+                  change={setStatus}
+                  disabled={saving}
+                />
+              )}
+              <Button variant="primary" disabled={!title.trim() || disabled} onClick={save}>
+                {task ? "保存修改" : "创建任务"}
               </Button>
-              <AlertDialog.Root>
-                <AlertDialog.Trigger asChild>
-                  <Button size="sm" variant="quiet" disabled={disabled}>
-                    <Icon name="trash" size="sm" />
-                    删除任务
-                  </Button>
-                </AlertDialog.Trigger>
-                <AlertDialog.Content>
-                  <AlertDialog.Title>删除任务？</AlertDialog.Title>
-                  <AlertDialog.Description>
-                    确定要删除任务「{task.title}」吗？此操作无法撤销。
-                  </AlertDialog.Description>
-                  <div className={styles.row}>
-                    <AlertDialog.Cancel asChild>
-                      <Button>取消</Button>
-                    </AlertDialog.Cancel>
-                    <AlertDialog.Action asChild>
-                      <Button
-                        disabled={disabled}
-                        data-delete-task={task.taskId}
-                        data-task-scope={target.scope}
-                        onClick={() => void submit({ kind: "delete", ...target, confirmed: true })}
-                      >
-                        确认删除
-                      </Button>
-                    </AlertDialog.Action>
-                  </div>
-                </AlertDialog.Content>
-              </AlertDialog.Root>
             </div>
-            <details open={!!task.scheduledUntil}>
-              <summary>
-                定时挂起
-                {task.scheduledUntil &&
-                  ` · ${new Date(task.scheduledUntil).toLocaleString("zh-CN")}`}
-              </summary>
-              <div className={styles.stack}>
-                <label htmlFor={`${id}-5`}>
-                  挂起至
-                  <Input
-                    id={`${id}-5`}
-                    type="datetime-local"
-                    value={until}
-                    onChange={(e) => setUntil(e.target.value)}
-                  />
-                </label>
-                <label htmlFor={`${id}-6`}>
-                  原因
-                  <Input
-                    id={`${id}-6`}
-                    value={reason}
-                    maxLength={1024}
-                    onChange={(e) => setReason(e.target.value)}
-                  />
-                </label>
+            {changed ? (
+              <span role="alert">任务或连接已变化，请核对后重新打开。</span>
+            ) : (
+              error && <span role="alert">{error}</span>
+            )}
+            {task && (
+              <>
                 <div className={styles.row}>
-                  <Button disabled={disabled} onClick={schedule}>
-                    设置定时
+                  <Choices
+                    label="更改状态"
+                    value={task.status}
+                    options={task.status === "scheduled" ? statusNames : statuses}
+                    change={(next) => {
+                      if (next !== "scheduled")
+                        void submit({ kind: "change", ...target, status: next });
+                    }}
+                    disabled={disabled}
+                  />
+                  <Button
+                    disabled={disabled}
+                    onClick={() => void submit({ kind: "attach", ...target })}
+                  >
+                    转入{assistantName}
                   </Button>
-                  {task.scheduledUntil && (
-                    <Button
-                      disabled={disabled}
-                      onClick={() => void submit({ kind: "clear", ...target })}
-                    >
-                      清除定时
-                    </Button>
-                  )}
+                  <AlertDialog.Root>
+                    <AlertDialog.Trigger asChild>
+                      <Button size="sm" variant="quiet" disabled={disabled}>
+                        <Icon name="trash" size="sm" />
+                        删除任务
+                      </Button>
+                    </AlertDialog.Trigger>
+                    <AlertDialog.Content>
+                      <AlertDialog.Title>删除任务？</AlertDialog.Title>
+                      <AlertDialog.Description>
+                        确定要删除任务「{task.title}」吗？此操作无法撤销。
+                      </AlertDialog.Description>
+                      <div className={styles.row}>
+                        <AlertDialog.Cancel asChild>
+                          <Button>取消</Button>
+                        </AlertDialog.Cancel>
+                        <AlertDialog.Action asChild>
+                          <Button
+                            disabled={disabled}
+                            data-delete-task={task.taskId}
+                            data-task-scope={target.scope}
+                            onClick={() =>
+                              void submit({ kind: "delete", ...target, confirmed: true })
+                            }
+                          >
+                            确认删除
+                          </Button>
+                        </AlertDialog.Action>
+                      </div>
+                    </AlertDialog.Content>
+                  </AlertDialog.Root>
                 </div>
-              </div>
-            </details>
-            <section className={styles.stack}>
-              <strong>评论</strong>
-              {task.comments.map((c) => (
-                <div key={c.commentId}>
-                  <small>{new Date(c.createdAt).toLocaleString("zh-CN")}</small>
-                  <div>{c.body}</div>
-                </div>
-              ))}
-              <TextArea
-                aria-label="写评论"
-                maxLength={65536}
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-              />
-              <Button
-                disabled={disabled || !comment.trim()}
-                onClick={() => void submit({ kind: "comment", ...target, body: comment })}
-              >
-                添加评论
-              </Button>
-            </section>
+                <details open={!!task.scheduledUntil}>
+                  <summary>
+                    定时挂起
+                    {task.scheduledUntil &&
+                      ` · ${new Date(task.scheduledUntil).toLocaleString("zh-CN")}`}
+                  </summary>
+                  <div className={styles.stack}>
+                    <label htmlFor={`${id}-5`}>
+                      挂起至
+                      <Input
+                        id={`${id}-5`}
+                        type="datetime-local"
+                        value={until}
+                        onChange={(e) => setUntil(e.target.value)}
+                      />
+                    </label>
+                    <label htmlFor={`${id}-6`}>
+                      原因
+                      <Input
+                        id={`${id}-6`}
+                        value={reason}
+                        maxLength={1024}
+                        onChange={(e) => setReason(e.target.value)}
+                      />
+                    </label>
+                    <div className={styles.row}>
+                      <Button disabled={disabled} onClick={schedule}>
+                        设置定时
+                      </Button>
+                      {task.scheduledUntil && (
+                        <Button
+                          disabled={disabled}
+                          onClick={() => void submit({ kind: "clear", ...target })}
+                        >
+                          清除定时
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </details>
+                <section className={styles.stack}>
+                  <strong>评论</strong>
+                  {task.comments.map((c) => (
+                    <div key={c.commentId}>
+                      <small>{new Date(c.createdAt).toLocaleString("zh-CN")}</small>
+                      <div>{c.body}</div>
+                    </div>
+                  ))}
+                  <TextArea
+                    aria-label="写评论"
+                    maxLength={65536}
+                    value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                  />
+                  <Button
+                    disabled={disabled || !comment.trim()}
+                    onClick={() => void submit({ kind: "comment", ...target, body: comment })}
+                  >
+                    添加评论
+                  </Button>
+                </section>
+              </>
+            )}
           </>
         )}
       </Dialog.Content>

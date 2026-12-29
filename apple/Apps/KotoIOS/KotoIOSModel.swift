@@ -62,6 +62,7 @@ final class KotoIOSModel {
     var isSettingsSheetPresented: Bool = false
     var isPanicSheetPresented: Bool = false
     var isApprovalSheetPresented: Bool = false
+    var isTaskBoardPresented = false
     var isMindSessionSwitcherPresented: Bool = false
     var isReferencePickerPresented: Bool = false
     private var approvalAfterReferenceDismiss = false
@@ -630,10 +631,15 @@ final class KotoIOSModel {
         return activeMindSessionDetail?.activeDraft != nil
     }
 
+    var isArchivedMindSession: Bool {
+        guard let binding = store.mindBinding, let session = activeMindSessionId else { return false }
+        return session != binding.sessionId
+    }
+
     var mindComposerGate: KotoMindComposerGateState {
         KotoMindComposerGateState.evaluate(
             hubConnectionState: store.hubConnectionState,
-            bindingStatus: store.mindBinding?.status,
+            bindingStatus: isArchivedMindSession ? "archived" : store.mindBinding?.status,
             hasUnknownTurn: activeMindUnknownTurn != nil,
             draftText: currentMindDraftText,
             pendingAttachmentCount: currentMindPendingAttachments.count,
@@ -650,12 +656,13 @@ final class KotoIOSModel {
 
     func referencePickerCandidates(query: String) -> [KotoMindMentionCandidate] {
         let stagedURIs = Set(currentMindStagedReferences.map(\.uri))
+        let context = store.mindBinding?.capabilities.contains("context") == true
         return KotoMindMentionAutocompleteEngine.candidates(
             query: query,
-            machines: store.machines,
-            projects: store.projects,
-            sessions: mainSessions,
-            tasks: store.kanbanTasks,
+            machines: context ? store.machines : [],
+            projects: context ? store.projects : [],
+            sessions: context ? mainSessions : [],
+            tasks: store.mindBinding?.capabilities.contains("kanban") == true ? store.kanbanTasks : [],
             excludingURIs: stagedURIs,
             limit: 40
         )
@@ -1242,7 +1249,7 @@ final class KotoIOSModel {
     }
 
     func retryFailedMindUserMessage(entryId: String) {
-        guard store.isMindOnline, !isMindSubmitting, !reconcilingMindEntryIds.contains(entryId) else {
+        guard !isArchivedMindSession, store.isMindOnline, !isMindSubmitting, !reconcilingMindEntryIds.contains(entryId) else {
             return
         }
         mindInlineErrorMessage = nil
@@ -1540,7 +1547,7 @@ final class KotoIOSModel {
     }
 
     func interruptActiveMindSession() {
-        guard store.isMindOnline, store.mindBinding?.capabilities.contains("interrupt") == true, let sessionId = activeMindSessionId else { return }
+        guard !isArchivedMindSession, store.isMindOnline, store.mindBinding?.capabilities.contains("interrupt") == true, let sessionId = activeMindSessionId else { return }
         Task {
             do {
                 _ = try await store.interruptMindSession(sessionId: sessionId)
@@ -1915,6 +1922,8 @@ final class KotoIOSModel {
     /// One-tap transition from a Kanban Task into the Mind tab composer carrying
     /// the structured `koto://kanban/<taskId>` context reference chip.
     func handOffTaskToMind(_ task: KotoKanbanTask) {
+        guard let target = store.mindBinding?.sessionId else { return }
+        isTaskBoardPresented = false
         let taskURI = KotoURIFormatter.kanban(taskId: task.taskId)
         let refInput = KotoMindContextReferenceInput(uri: taskURI, label: task.title)
         selectedTaskIdForDetail = nil
@@ -1940,7 +1949,7 @@ final class KotoIOSModel {
 
         // If offline, still attach the koto://kanban/<taskId> chip locally as a preserved draft
         guard store.isHubConnected else {
-            attachChipAndFocusMind(sessionId: activeMindSessionId)
+            attachChipAndFocusMind(sessionId: target)
             return
         }
 
@@ -1955,12 +1964,12 @@ final class KotoIOSModel {
             do {
                 let result = try await store.openMindSessionForTask(
                     taskId: task.taskId,
-                    mindSessionId: activeMindSessionId
+                    mindSessionId: target
                 )
                 attachChipAndFocusMind(sessionId: result.session.sessionId)
             } catch {
                 // Fallback: still switch to Mind with the chip attached so user isn't blocked
-                attachChipAndFocusMind(sessionId: activeMindSessionId)
+                attachChipAndFocusMind(sessionId: target)
             }
         }
     }

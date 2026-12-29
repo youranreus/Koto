@@ -566,6 +566,11 @@ extension KotoStore {
         let hub = try requireConnectedHubRouter()
         let status: KotoMindBindingStatus = try await hub.sendRequest(method: "mind.binding.get", params: [String: String]())
         guard !Task.isCancelled, isHubConnected else { return }
+        if mindBinding?.bindingId != status.bindingId {
+            kanbanBoard = nil
+            kanbanTasksById.removeAll()
+            kanbanUnreadCount = 0
+        }
         mindBinding = status
     }
 
@@ -1007,6 +1012,7 @@ extension KotoStore {
                     try? cache?.upsertMindSession(updated)
                 }
                 var detail = mindSessionDetailsById[sessionId] ?? MindSessionDetailState(sessionId: sessionId)
+                if activeSubscribedMindSessionIds.contains(sessionId) { Task { try? await self.openMindSession(sessionId) } }
                 detail.unknownTurn = unknown
                 detail.activeDraft = nil
                 mindSessionDetailsById[sessionId] = detail

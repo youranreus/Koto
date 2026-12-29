@@ -20,6 +20,7 @@ import {
   formatKotoMentionToken,
   Icon,
   MachineIcons,
+  Select,
   type ToastInput,
   ToastStack,
   useToastQueue,
@@ -3882,16 +3883,40 @@ function ConnectedWindow({
       branchControl: null,
       footerLeft: (
         <>
+          {view.assistant.sessions && (
+            <Select.Root
+              value={view.assistant.sessionId ?? ""}
+              onValueChange={(id) => {
+                if (id) void handleAssistantAction({ kind: "selectSession", id });
+              }}
+            >
+              <Select.Trigger aria-label="切换会话">
+                <Select.Value />
+                <Select.Icon />
+              </Select.Trigger>
+              <Select.Content>
+                {view.assistant.sessions.map((s) => (
+                  <Select.Item key={s.sessionId} value={s.sessionId}>
+                    {s.title} · {new Date(s.createdAt).toLocaleString("zh-CN")}
+                  </Select.Item>
+                ))}
+              </Select.Content>
+            </Select.Root>
+          )}
           <span className="envTag">
             <Icon name="laptop" size="xs" />
             <span>
-              {view.assistant.connected
-                ? onlineMachinesCount > 0
-                  ? `Hub 在线 · ${onlineMachinesCount} 台设备`
-                  : "Hub 在线"
-                : view.assistant.binding?.status === "unpaired"
-                  ? "未接入 · 请在设置中生成配对命令"
-                  : "离线 · 仍可编辑草稿"}
+              {view.assistant.sessionId &&
+              view.assistant.binding &&
+              view.assistant.binding.sessionId !== view.assistant.sessionId
+                ? "历史记录 · 仅供查看"
+                : view.assistant.connected
+                  ? onlineMachinesCount > 0
+                    ? `Hub 在线 · ${onlineMachinesCount} 台设备`
+                    : "Hub 在线"
+                  : view.assistant.binding?.status === "unpaired"
+                    ? "未接入 · 请在设置中生成配对命令"
+                    : "离线 · 仍可编辑草稿"}
             </span>
           </span>
         </>

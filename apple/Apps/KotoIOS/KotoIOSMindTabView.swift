@@ -609,7 +609,7 @@ struct KotoIOSMindFloatingComposer: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("停止\(model.assistantDisplayName)回复")
-                } else if model.currentMindDraftText.isEmpty && attachments.isEmpty && stagedRefs.isEmpty {
+                } else if model.currentMindDraftText.isEmpty && attachments.isEmpty && stagedRefs.isEmpty && model.store.mindBinding?.capabilities.contains(where: { $0 == "context" || $0 == "kanban" }) == true {
                     Button { model.isReferencePickerPresented = true } label: {
                         KotoIOSComposerIcon(.atSign)
                     }
@@ -622,7 +622,7 @@ struct KotoIOSMindFloatingComposer: View {
                         KotoIOSComposerIcon(.arrowUp)
                     }
                     .buttonStyle(.plain)
-                    .disabled(!gate.canSend)
+                    .disabled(!gate.canSend || model.isActiveMindSessionRunning)
                     .accessibilityLabel("发送给\(model.assistantDisplayName)")
                 }
             }

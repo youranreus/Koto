@@ -97,6 +97,8 @@ export class MindClient {
   private off: (() => void)[] = [];
   private refreshing: Promise<void> | undefined;
   private dirty = false;
+  private sessions: MindSession[] = [];
+  private archive: { session: MindSession; messages: MindMessage[] } | undefined;
   private finding: Promise<void> | undefined;
 
   readonly hubId: string;
@@ -139,19 +141,29 @@ export class MindClient {
         attachments: this.optimisticUser.attachments,
       });
     }
+    const visible = this.archive?.messages.map((m) => mindBubble(m, [])) ?? messages;
     return structuredClone({
       ...state,
-      messages,
+      session: this.archive?.session ?? state.session,
+      sessions: this.sessions.map(({ title, sessionId, createdAt }) => ({
+        title,
+        sessionId,
+        createdAt,
+      })),
+      primaryId: state.session?.sessionId,
+      messages: visible,
       connected: this.ready && !!this.hub?.connected,
       busy: this.busy,
       checked: this.checked,
       pinnedFocus: this.session?.pinnedFocus ?? [],
-      groups: groupMindMessages(messages),
-      stream: reply
-        ? { turnId: reply.turnId, text: reply.text, reasoning: this.stream?.reasoning ?? "" }
-        : this.activeMessages.length
-          ? undefined
-          : this.stream,
+      groups: groupMindMessages(visible),
+      stream: this.archive
+        ? undefined
+        : reply
+          ? { turnId: reply.turnId, text: reply.text, reasoning: this.stream?.reasoning ?? "" }
+          : this.activeMessages.length
+            ? undefined
+            : this.stream,
     });
   }
   private current(hub = this.hub) {
@@ -159,6 +171,7 @@ export class MindClient {
     return hub;
   }
   disconnect() {
+    this.archive = undefined;
     this.ready = false;
     this.checked = false;
     this.generation++;
@@ -212,6 +225,7 @@ export class MindClient {
       const list = mindSessionListResultSchema.parse(await hub.request("mind.session.list", {}));
       this.current(hub);
       if (list.epochId !== hub.epochId) throw Error("wrong_hub");
+      this.sessions = list.sessions;
       const primary = list.sessions[0];
       const existing = this.session
         ? list.sessions.find((s) => s.sessionId === this.session?.sessionId)
@@ -235,6 +249,26 @@ export class MindClient {
     this.finding = finding;
     return finding;
   }
+  async selectSession(sessionId: string) {
+    if (this.busy || this.store.state.pending) throw Error("unavailable");
+    const hub = this.current();
+    if (this.session?.sessionId === sessionId) this.archive = undefined;
+    else {
+      if (!this.sessions.some((s) => s.sessionId === sessionId)) throw Error("wrong_session");
+      const detail = mindSessionGetResultSchema.parse(
+        await hub.request("mind.session.get", { sessionId }),
+      );
+      this.current(hub);
+      if (
+        detail.session.sessionId !== sessionId ||
+        detail.messages.some((m) => m.sessionId !== sessionId)
+      )
+        throw Error("wrong_session");
+      this.archive = detail;
+    }
+    this.publish();
+  }
+
   private async open(hub: HubServices, session: MindSession) {
     const id = session.sessionId;
     const off = await hub.subscribeMind(id, (frame) => {
@@ -616,7 +650,7 @@ export class MindClient {
     this.generation++;
   }
   private async submit(input: MindDraft, retry: boolean) {
-    if (this.session?.unknownTurn || this.session?.status === "unknown_turn")
+    if (this.archive || this.session?.unknownTurn || this.session?.status === "unknown_turn")
       throw Error("unavailable");
     const text = outbound(input);
     return this.exclusive(async (hub) => {

@@ -37,23 +37,6 @@ struct KotoIOSTaskTabView: View {
                             .fill(KotoDesignTokens.Colors.surfaceElevated)
                     )
 
-                    Button {
-                        model.isCreateTaskSheetPresented = true
-                    } label: {
-                        KotoIcon(.plus, size: KotoDesignTokens.Icon.Size.base, color: .white)
-                            .frame(width: 36, height: 36)
-                            .background(
-                                RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
-                                    .fill(
-                                        model.store.isHubConnected
-                                            ? KotoDesignTokens.accentColor
-                                            : KotoDesignTokens.Colors.textTertiary.opacity(0.45)
-                                    )
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!model.store.isHubConnected)
-                    .accessibilityLabel("新建任务")
                 }
 
                 // 5 status filter chips: 全部 / 待复查 / 自主研究 / 个人待办 / 已完成
@@ -156,26 +139,12 @@ struct KotoIOSTaskTabView: View {
                     )
                 }
             }
-            .padding(.top, model.topChromeContentInset)
+            .padding(.top, 12)
             .padding(.horizontal, 16)
             .padding(.bottom, 20)
         }
         .refreshable {
             model.refreshKanbanBoard()
-        }
-        .sheet(isPresented: $model.isCreateTaskSheetPresented) {
-            KotoIOSTaskEditorSheet(
-                existingTask: nil,
-                onSave: { title, desc, status, priority, labels in
-                    model.createTask(
-                        title: title,
-                        description: desc,
-                        status: status,
-                        priority: priority,
-                        labels: labels
-                    )
-                }
-            )
         }
         .sheet(
             isPresented: Binding(
@@ -191,38 +160,11 @@ struct KotoIOSTaskTabView: View {
 
     private func taskRow(_ task: KotoKanbanTask) -> some View {
         let isDone = KotoIOSTaskFilter.isCompleted(task)
-        let isBusy = model.inFlightTaskIds.contains(task.taskId)
         let statusTint = KotoKanbanTaskStatusPresentation.tint(for: task.status)
         let statusLabel = KotoKanbanTaskStatusPresentation.label(for: task.status)
         let priorityTint = KotoKanbanTaskStatusPresentation.priorityTint(for: task.priority)
 
         return HStack(alignment: .top, spacing: 10) {
-            // One-tap mark done / restore button
-            Button {
-                model.toggleTaskCompletion(task)
-            } label: {
-                Group {
-                    if isBusy {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        KotoIcon(
-                            isDone ? .circleCheck : .circle,
-                            size: KotoDesignTokens.Icon.Size.lg,
-                            variant: isDone ? .fill : .outline,
-                            color: isDone
-                                ? KotoDesignTokens.Colors.statusOnline
-                                : (model.store.isHubConnected ? KotoDesignTokens.Colors.textTertiary : KotoDesignTokens.Colors.borderSubtle)
-                        )
-                    }
-                }
-                .frame(width: 26, height: 26)
-                .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!model.store.isHubConnected || isBusy)
-            .accessibilityLabel(isDone ? "恢复为待办" : "标记为已完成")
-
             // Main content (tap opens detail sheet)
             Button {
                 model.selectedTaskIdForDetail = task.taskId
@@ -326,10 +268,8 @@ struct KotoIOSTaskDetailSheet: View {
     @Bindable var model: KotoIOSModel
     let task: KotoKanbanTask
     @Environment(\.dismiss) private var dismiss
-    @State private var commentDraft: String = ""
 
     var body: some View {
-        let isDone = KotoIOSTaskFilter.isCompleted(task)
         NavigationStack {
             List {
                 Section("基本信息") {
@@ -351,25 +291,8 @@ struct KotoIOSTaskDetailSheet: View {
                     HStack {
                         Text("状态")
                         Spacer()
-                        Menu {
-                            ForEach(Array(KotoKanbanTaskStatusPresentation.coreTransitionStatuses.enumerated()), id: \.offset) { _, status in
-                                Button {
-                                    model.transitionTask(task, to: status)
-                                } label: {
-                                    let statusLabel = KotoKanbanTaskStatusPresentation.label(for: status)
-                                    if status == task.status {
-                                        KotoIconLabel(statusLabel, icon: .check, size: KotoDesignTokens.Icon.Size.xs)
-                                    } else {
-                                        Text(statusLabel)
-                                    }
-                                }
-                            }
-                        } label: {
-                            Text(KotoKanbanTaskStatusPresentation.label(for: task.status))
-                                .fontWeight(.semibold)
-                                .foregroundStyle(KotoKanbanTaskStatusPresentation.tint(for: task.status))
-                        }
-                        .disabled(!model.store.isHubConnected)
+                        Text(KotoKanbanTaskStatusPresentation.label(for: task.status))
+                            .foregroundStyle(KotoKanbanTaskStatusPresentation.tint(for: task.status))
                     }
 
                     HStack {
@@ -389,30 +312,6 @@ struct KotoIOSTaskDetailSheet: View {
                             .foregroundStyle(KotoDesignTokens.accentColor)
                     }
 
-                    Button {
-                        model.toggleTaskCompletion(task)
-                    } label: {
-                        KotoIconLabel(
-                            isDone ? "恢复为个人待办" : "一键标记已完成",
-                            icon: isDone ? .undo2 : .circleCheck,
-                            size: KotoDesignTokens.Icon.Size.sm
-                        )
-                    }
-                    .disabled(!model.store.isHubConnected)
-
-                    Button {
-                        model.editingTask = task
-                    } label: {
-                        KotoIconLabel("编辑任务", icon: .pencil, size: KotoDesignTokens.Icon.Size.sm)
-                    }
-                    .disabled(!model.store.isHubConnected)
-
-                    Button(role: .destructive) {
-                        model.pendingTaskDeletion = task
-                    } label: {
-                        KotoIconLabel("删除任务", icon: .trash, size: KotoDesignTokens.Icon.Size.sm)
-                    }
-                    .disabled(!model.store.isHubConnected)
                 }
 
                 Section("评论 (\(task.comments.count))") {
@@ -432,16 +331,6 @@ struct KotoIOSTaskDetailSheet: View {
                         }
                     }
 
-                    HStack(spacing: 8) {
-                        TextField("添加评论…", text: $commentDraft)
-                            .disabled(!model.store.isHubConnected)
-                        Button("发送") {
-                            let body = commentDraft
-                            commentDraft = ""
-                            model.addComment(to: task.taskId, body: body)
-                        }
-                        .disabled(!model.store.isHubConnected || commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
                 }
             }
             .navigationTitle("任务详情")
@@ -450,38 +339,6 @@ struct KotoIOSTaskDetailSheet: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("关闭") { dismiss() }
                 }
-            }
-            .sheet(item: $model.editingTask) { editing in
-                KotoIOSTaskEditorSheet(
-                    existingTask: editing,
-                    onSave: { title, desc, status, priority, labels in
-                        model.updateTask(
-                            taskId: editing.taskId,
-                            title: title,
-                            description: desc,
-                            status: status,
-                            priority: priority,
-                            labels: labels
-                        )
-                    }
-                )
-            }
-            .alert(
-                "删除任务",
-                isPresented: Binding(
-                    get: { model.pendingTaskDeletion != nil },
-                    set: { if !$0 { model.pendingTaskDeletion = nil } }
-                ),
-                presenting: model.pendingTaskDeletion
-            ) { _ in
-                Button("取消", role: .cancel) {
-                    model.pendingTaskDeletion = nil
-                }
-                Button("删除", role: .destructive) {
-                    model.confirmDeleteTask()
-                }
-            } message: { target in
-                Text("确定永久删除任务「\(target.title)」？")
             }
         }
     }
