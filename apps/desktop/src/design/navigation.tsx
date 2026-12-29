@@ -613,44 +613,46 @@ export function Navigation({
           <Icon name="plus" size="base" />
         </Button>
       </div>
-      <button
-        type="button"
-        className="mind"
-        data-sidebar-mind="true"
-        aria-current={active === "mind" || active === "kanban" ? "page" : undefined}
-        onClick={() => {
-          if (connected?.onSelectAssistant) connected.onSelectAssistant();
-          else select("mind");
-        }}
-      >
-        <span className="avatar">
-          <AssistantAvatar size={56} avatar={connected?.assistantAvatar} />
-          {(() => {
-            const mindOnline = connected ? Boolean(connected.assistantSidebar?.online) : !offline;
-            return (
-              <span
-                className={mindOnline ? "online" : "offline"}
-                role="img"
-                aria-label={mindOnline ? "在线" : "离线"}
-              />
-            );
-          })()}
-        </span>
-        <strong className="mindName">{name}</strong>
-        {connected?.assistantSidebar?.globalLocked && (
-          <span className="mindStatusBadge danger" title="已全局紧急停止">
-            <Icon name="lock" size="xs" />
+      {(!connected || connected.assistantSidebar?.paired) && (
+        <button
+          type="button"
+          className="mind"
+          data-sidebar-mind="true"
+          aria-current={active === "mind" || active === "kanban" ? "page" : undefined}
+          onClick={() => {
+            if (connected?.onSelectAssistant) connected.onSelectAssistant();
+            else select("mind");
+          }}
+        >
+          <span className="avatar">
+            <AssistantAvatar size={56} avatar={connected?.assistantAvatar} />
+            {(() => {
+              const mindOnline = connected ? Boolean(connected.assistantSidebar?.online) : !offline;
+              return (
+                <span
+                  className={mindOnline ? "online" : "offline"}
+                  role="img"
+                  aria-label={mindOnline ? "在线" : "离线"}
+                />
+              );
+            })()}
           </span>
-        )}
-        {connected?.assistantSidebar && connected.assistantSidebar.pendingProposals > 0 && (
-          <span
-            className="mindStatusBadge attention"
-            title={`${connected.assistantSidebar.pendingProposals} 条待审批派发`}
-          >
-            {connected.assistantSidebar.pendingProposals}
-          </span>
-        )}
-      </button>
+          <strong className="mindName">{name}</strong>
+          {connected?.assistantSidebar?.globalLocked && (
+            <span className="mindStatusBadge danger" title="已全局紧急停止">
+              <Icon name="lock" size="xs" />
+            </span>
+          )}
+          {connected?.assistantSidebar && connected.assistantSidebar.pendingProposals > 0 && (
+            <span
+              className="mindStatusBadge attention"
+              title={`${connected.assistantSidebar.pendingProposals} 条待审批派发`}
+            >
+              {connected.assistantSidebar.pendingProposals}
+            </span>
+          )}
+        </button>
+      )}
 
       <div
         className="historyContainer history koto-scroll-area"

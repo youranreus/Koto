@@ -6642,6 +6642,125 @@
       ],
       "type": "string"
     },
+    "MindAvatar": {
+      "$id": "#/$defs/MindAvatar",
+      "additionalProperties": false,
+      "properties": {
+        "design": {
+          "$ref": "#/$defs/MindAvatarDesign"
+        },
+        "mode": {
+          "enum": [
+            "robot",
+            "create",
+            "upload"
+          ],
+          "type": "string"
+        },
+        "shell": {
+          "enum": [
+            "cream",
+            "neutral",
+            "blue",
+            "purple",
+            "green",
+            "orange",
+            "pink",
+            "yellow"
+          ],
+          "type": "string"
+        },
+        "upload": {
+          "$ref": "#/$defs/MindAvatarUpload"
+        }
+      },
+      "required": [
+        "mode",
+        "shell",
+        "design"
+      ],
+      "type": "object"
+    },
+    "MindAvatarDesign": {
+      "$id": "#/$defs/MindAvatarDesign",
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "type": "string"
+        },
+        "expression": {
+          "enum": [
+            "natural",
+            "focus",
+            "curious",
+            "unsure",
+            "smile",
+            "surprise",
+            "concern",
+            "firm",
+            "drowsy"
+          ],
+          "type": "string"
+        },
+        "material": {
+          "enum": [
+            "flat",
+            "plush",
+            "sticker",
+            "matrix"
+          ],
+          "type": "string"
+        },
+        "shape": {
+          "enum": [
+            "circle",
+            "triangle",
+            "diamond",
+            "squircle",
+            "capsule",
+            "hexagon",
+            "pebble",
+            "cloud",
+            "droplet",
+            "ghost",
+            "spark",
+            "pentagon",
+            "octopus",
+            "flower"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "shape",
+        "material",
+        "expression",
+        "color"
+      ],
+      "type": "object"
+    },
+    "MindAvatarUpload": {
+      "$id": "#/$defs/MindAvatarUpload",
+      "additionalProperties": false,
+      "properties": {
+        "image": {
+          "maxLength": 3500000,
+          "pattern": "^data:image\\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/]+=*$",
+          "type": "string"
+        },
+        "rows": {
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rows",
+        "image"
+      ],
+      "type": "object"
+    },
     "MindBindingDisconnectParams": {
       "$id": "#/$defs/MindBindingDisconnectParams",
       "additionalProperties": false,
@@ -6693,6 +6812,11 @@
           "pattern": "^data:image\\/jpeg;base64,.*",
           "type": "string"
         },
+        "avatarRevision": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
         "bindingId": {
           "maxLength": 128,
           "minLength": 1,
@@ -6729,6 +6853,11 @@
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
         },
+        "lastViewedReply": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
         "sessionId": {
           "maxLength": 128,
           "minLength": 1,
@@ -6757,6 +6886,9 @@
       "$id": "#/$defs/MindBindingUpdateParams",
       "additionalProperties": false,
       "properties": {
+        "appearance": {
+          "$ref": "#/$defs/MindAvatar"
+        },
         "avatar": {
           "anyOf": [
             {
@@ -6782,6 +6914,11 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "lastViewedReply": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
         },
         "machineId": {
           "maxLength": 128,

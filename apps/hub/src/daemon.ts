@@ -3290,12 +3290,17 @@ export class HubDaemon {
       }
 
       // ---- Mind binding and sessions (client-only) ----
+      case "mind.avatar.get":
       case "mind.binding.update":
       case "mind.binding.disconnect":
       case "mind.binding.get":
       case "mind.binding.pair": {
         assertDeviceRole(device, "client", req.method);
         if (!this.mindRelay) throw Error("Hub unavailable");
+        if (req.method === "mind.avatar.get")
+          return this.mindRelay.appearance(
+            parseRpcParams(mindBindingDisconnectParamsSchema, req.params, req.method).bindingId,
+          ) as unknown as JsonObject;
         if (req.method === "mind.binding.update")
           return this.mindRelay.update(
             parseRpcParams(mindBindingUpdateParamsSchema, req.params, req.method),

@@ -7,6 +7,7 @@ import { themes } from "../design/settings.tsx";
 import { ConversationSkeleton, DelayedStatus } from "../design/waiting.tsx";
 import { initialTheme } from "../theme-preference.ts";
 import { CopyNotice } from "../use-copy-feedback.ts";
+import { AvatarProvider } from "./avatar-state.tsx";
 import { ChildProvider } from "./children.tsx";
 import { QuoteProvider } from "./quote-navigation.tsx";
 import { formatInlineQuoteToken, SelectionTools } from "./selection.tsx";
@@ -5086,7 +5087,9 @@ function ConnectedWindow({
           return true;
         }}
       >
-        {workbench}
+        <AvatarProvider view={view} bridge={bridge} active={activeSurface === "assistant"}>
+          {workbench}
+        </AvatarProvider>
       </QuoteProvider>
     </UpdateProvider>
   );

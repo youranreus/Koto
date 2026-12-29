@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// Content stream remains strictly solid opaque (§5.3); only the floating composer & switcher chrome use Liquid Glass / Sheets.
 struct KotoIOSMindTabView: View {
     @Bindable var model: KotoIOSModel
+    @Environment(\.scenePhase) private var scenePhase
     @State private var scrollControls = ConversationScrollControls()
     @State private var preview: MindAttachment?
     @State private var history = KotoIOSMessageHistory()
@@ -34,8 +35,26 @@ struct KotoIOSMindTabView: View {
         let assistantDisplayName: String
     }
 
+    private var visibleReply: String? {
+        guard scenePhase == .active, model.selectedTab == .mind, model.codingPath.isEmpty,
+              model.store.isHubConnected, !scrollControls.showsBottomButton,
+              !model.isMindSessionSwitcherPresented, !model.isReferencePickerPresented, preview == nil,
+              let binding = model.store.mindBinding, let detail = model.activeMindSessionDetail,
+              detail.sessionId == binding.sessionId,
+              let reply = detail.messages.last(where: {
+                  $0.role == .assistant && $0.status == .complete && !$0.text.isEmpty && $0.questionRequest == nil
+              }), reply.messageId != binding.lastViewedReply else { return nil }
+        return reply.messageId
+    }
+
     var body: some View {
         mindTimelineScrollView
+            .task(id: visibleReply) {
+                guard let id = visibleReply, let bindingId = model.store.mindBinding?.bindingId else { return }
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, visibleReply == id, model.store.mindBinding?.bindingId == bindingId else { return }
+                try? await model.store.updateMindAccess(.init(lastViewedReply: id, bindingId: bindingId))
+            }
             .sheet(isPresented: $model.isMindSessionSwitcherPresented) {
                 KotoIOSMindSessionSwitcherSheet(model: model)
                     .overlay(alignment: .top) { KotoTopFeedback(model: model) }
@@ -592,7 +611,6 @@ struct KotoIOSMindFloatingComposer: View {
 
         VStack(alignment: .leading, spacing: 8) {
 
-            if let notice = gate.offlineNotice { Text(notice).font(.footnote).padding(.horizontal) }
             HStack(alignment: .bottom, spacing: 2) {
                 KotoIOSComposerInput(
                     model: model, destination: .mind, focus: focus, selection: selection, skills: nil,

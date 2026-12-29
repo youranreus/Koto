@@ -455,9 +455,11 @@ export function mergeHandoffLineage(input: {
 }
 
 export function summarizeAssistantSidebar(view: View): AssistantSidebarSummary {
-  const paired =
-    Boolean(view.assistant) || (view.hubStatus !== undefined && view.hubStatus !== "unpaired");
-  const online = view.hubStatus === "connected" && Boolean(view.assistant?.connected);
+  const paired = Boolean(
+    view.assistant?.binding?.bindingId && view.assistant.binding.status !== "unpaired",
+  );
+  const online =
+    paired && view.assistant?.binding?.status === "online" && view.hubStatus === "connected";
   const pendingProposals =
     view.assistant?.dispatch.proposals.filter((p) => p.status === "pending").length ?? 0;
   const globalLocked = Boolean(view.assistant?.dispatch.globalLocked);

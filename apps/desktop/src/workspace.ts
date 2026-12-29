@@ -17,6 +17,7 @@ import { type HubStatus, type Intent, type Mode, StatusDenied, type View } from 
 import { AssistantDesktop, assistantFailure } from "./assistant.ts";
 import { displayAttachment } from "./attachment-display.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
+import { avatarSettings } from "./avatar-main.ts";
 import type { DiffRequest } from "./diff-access.ts";
 import type { FileRequest, FileResult } from "./file-access.ts";
 import { LayoutStore } from "./layout-store.ts";
@@ -1110,6 +1111,16 @@ export class DesktopWorkspace {
         this.stopping = false;
         if (!this.closed) this.retry();
       }
+    }
+    if (
+      input.kind === "avatarGet" ||
+      input.kind === "avatarRead" ||
+      input.kind === "petList" ||
+      input.kind === "petImport"
+    ) {
+      const result = await avatarSettings(input, this.dual.services());
+      if (!valid()) throw new StatusDenied();
+      return result;
     }
     if (input.kind === "editor") {
       this.profile.save({ ...this.profile.current, editor: input.editor });

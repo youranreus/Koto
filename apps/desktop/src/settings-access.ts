@@ -6,6 +6,7 @@ import type {
   HarnessConfigPatch,
   HarnessConfigRecord,
   HarnessId,
+  MindAvatar,
   MindBindingStatus,
 } from "@koto/protocol";
 import { HARNESS_IDS, mindBindingUpdateParamsSchema } from "@koto/protocol";
@@ -31,13 +32,17 @@ export type SettingsRequest =
       | { kind: "update"; action: UpdateCommand; version?: string }
       | { kind: "service"; action: import("./service-settings.ts").ServiceAction }
       | { kind: "editor"; editor: Editor }
+      | { kind: "avatarGet"; bindingId: string }
+      | { kind: "avatarRead"; bindingId: string; messageId: string }
+      | { kind: "petList" }
+      | { kind: "petImport"; id: string }
       | { kind: "assistant" | "pairAssistant" }
       | { kind: "disconnectAssistant"; bindingId: string }
       | {
           kind: "updateAssistant";
           patch:
             | { displayName: string }
-            | { bindingId: string; avatar: string | null }
+            | { bindingId: string; avatar: string | null; appearance?: MindAvatar }
             | { bindingId: string; trustedChannels: boolean }
             | { bindingId: string; machineId: string; enabled: boolean };
         }
@@ -53,6 +58,10 @@ export type SettingsResult =
   | { editor: Editor }
   | { service: import("./service-settings.ts").ServiceReport }
   | { assistant: AssistantPreferences }
+  | { appearance: MindAvatar; revision: string }
+  | { pets: { id: string; name: string }[] }
+  | { sheet: Uint8Array }
+  | { viewed: boolean }
   | { command: string; expiresAt: string }
   | { tools: HarnessConfigRecord[]; catalogStale?: boolean }
   | {
@@ -187,6 +196,16 @@ export function parseSettings(args: unknown[]): SettingsRequest {
       case "tool":
         if (count === 3 && tool(v.patch)) return v;
         break;
+      case "petList":
+        if (count === 2) return v;
+        break;
+      case "petImport":
+        if (count === 3 && text(v.id, 128) && /^[a-zA-Z0-9_-]+$/.test(v.id)) return v;
+        break;
+      case "avatarRead":
+        if (count === 4 && text(v.bindingId, 128) && text(v.messageId, 128)) return v;
+        break;
+      case "avatarGet":
       case "disconnectAssistant":
         if (count === 3 && text(v.bindingId, 256) && v.bindingId.trim()) return v;
         break;
@@ -197,7 +216,7 @@ export function parseSettings(args: unknown[]): SettingsRequest {
         } else if (text(v.patch.bindingId, 128) && v.patch.bindingId.trim()) {
           if ("avatar" in v.patch) {
             if (
-              fields(v.patch, ["bindingId", "avatar"]) &&
+              fields(v.patch, ["bindingId", "avatar", "appearance"]) &&
               v.patch.avatar !== undefined &&
               mindBindingUpdateParamsSchema.safeParse(v.patch).success
             )
@@ -241,12 +260,15 @@ export function parseSettings(args: unknown[]): SettingsRequest {
 export function settingsGesture(input: SettingsRequest) {
   if (
     (input.kind === "update" && input.action === "background") ||
+    input.kind === "avatarGet" ||
+    input.kind === "avatarRead" ||
     input.kind === "assistant" ||
     input.kind === "tools" ||
     (input.kind === "service" && input.action === "inspect") ||
     (input.kind === "harnessAuth" && input.action === "poll")
   )
     return;
+  if (input.kind === "petImport") return JSON.stringify([input.targetKey, input.kind, input.id]);
   if (input.kind === "harnessAuth")
     return JSON.stringify([input.targetKey, input.kind, input.action, input.harnessId]);
   if (input.kind === "pickToolPath")

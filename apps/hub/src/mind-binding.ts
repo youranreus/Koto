@@ -26,7 +26,12 @@ import {
   mindQuestionResponseSchema,
   parseKotoUri,
 } from "@koto/protocol";
-import { createKotoError, KotoTransportError, validAvatarDimensions } from "@koto/transport";
+import {
+  createKotoError,
+  KotoTransportError,
+  validAvatarDimensions,
+  validAvatarUpload,
+} from "@koto/transport";
 import { WebSocket, WebSocketServer } from "ws";
 import type { HubMcpServerOptions } from "./context/mcp-server.ts";
 import { MindTools, toolDenied } from "./context/mind-tools.ts";
@@ -37,7 +42,7 @@ type Publish = (event: HubEventType, payload: JsonObject) => void;
 type Metadata = {
   [K in Exclude<
     keyof MindBindingStatus,
-    "status" | "trustedChannels" | "grants" | "avatar"
+    "status" | "trustedChannels" | "grants" | "avatar" | "avatarRevision" | "lastViewedReply"
   >]-?: NonNullable<MindBindingStatus[K]>;
 } & { createdAt: string };
 function reject(message: string): never {
@@ -78,6 +83,10 @@ export class MindRelay {
         token_hash TEXT NOT NULL,
         metadata TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS mind_appearance (
+        singleton INTEGER PRIMARY KEY REFERENCES mind_binding(singleton) ON DELETE CASCADE,
+        revision TEXT, config TEXT, viewed TEXT
+      );
       CREATE TABLE IF NOT EXISTS mind_avatar (
         singleton INTEGER PRIMARY KEY REFERENCES mind_binding(singleton) ON DELETE CASCADE,
         avatar TEXT NOT NULL
@@ -117,14 +126,53 @@ export class MindRelay {
         .get(machineId)?.enabled !== 0
     );
   }
+  appearance(bindingId: string) {
+    if (this.getStatus().bindingId !== bindingId) reject("请刷新连接状态后重试");
+    const row = this.db.prepare("SELECT config,revision FROM mind_appearance").get();
+    return { revision: row?.revision, appearance: JSON.parse(String(row?.config ?? "null")) };
+  }
   update(input: MindBindingUpdateParams) {
+    if (input.lastViewedReply) {
+      const current = this.getStatus();
+      if (!input.bindingId || input.bindingId !== current.bindingId || !current.sessionId)
+        reject("请刷新连接状态后重试");
+      const last = this.db
+        .prepare(
+          "SELECT message FROM mind_visible_messages WHERE session_id=? AND role='assistant' AND json_extract(message,'$.status')='complete' AND trim(json_extract(message,'$.text'))!='' ORDER BY rowid DESC LIMIT 1",
+        )
+        .get(current.sessionId!);
+      if (last && JSON.parse(String(last.message)).messageId === input.lastViewedReply)
+        this.db
+          .prepare(
+            "INSERT INTO mind_appearance(singleton,viewed) VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET viewed=excluded.viewed",
+          )
+          .run(input.lastViewedReply);
+      return this.clientStatus();
+    }
     if (input.avatar !== undefined) {
       if (!input.bindingId || this.getStatus().bindingId !== input.bindingId)
         reject("请刷新连接状态后重试");
-      if (input.avatar === null) this.db.exec("DELETE FROM mind_avatar");
-      else {
-        if (!validAvatarDimensions(input.avatar)) reject("请重新选择头像");
-        this.db.prepare("INSERT OR REPLACE INTO mind_avatar VALUES(1,?)").run(input.avatar);
+      if (input.appearance?.upload && !validAvatarUpload(input.appearance.upload))
+        reject("请重新选择头像");
+      if (input.avatar && !validAvatarDimensions(input.avatar)) reject("请重新选择头像");
+      this.db.exec("SAVEPOINT save_avatar");
+      try {
+        this.db
+          .prepare(
+            "INSERT INTO mind_appearance(singleton,revision,config) VALUES(1,?,?) ON CONFLICT(singleton) DO UPDATE SET revision=excluded.revision,config=excluded.config",
+          )
+          .run(
+            input.appearance ? randomUUID() : null,
+            input.appearance ? JSON.stringify(input.appearance) : null,
+          );
+        if (input.avatar === null) this.db.exec("DELETE FROM mind_avatar");
+        else {
+          this.db.prepare("INSERT OR REPLACE INTO mind_avatar VALUES(1,?)").run(input.avatar);
+        }
+        this.db.exec("RELEASE save_avatar");
+      } catch (error) {
+        this.db.exec("ROLLBACK TO save_avatar; RELEASE save_avatar");
+        throw error;
       }
       return this.clientStatus();
     }
@@ -184,9 +232,12 @@ export class MindRelay {
   clientStatus(): MindBindingStatus {
     const status = this.getStatus();
     if (!status.bindingId) return status;
+    const profile = this.db.prepare("SELECT revision,viewed FROM mind_appearance").get();
     const avatar = this.db.prepare("SELECT avatar FROM mind_avatar").get()?.avatar;
     return {
       ...status,
+      ...(typeof profile?.revision === "string" && { avatarRevision: profile.revision }),
+      ...(typeof profile?.viewed === "string" && { lastViewedReply: profile.viewed }),
       ...(typeof avatar === "string" ? { avatar } : {}),
       grants: this.tools?.grants((id) => this.enabled(id)) ?? [],
     };

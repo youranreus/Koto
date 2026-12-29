@@ -251,6 +251,9 @@ importers:
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5
+      '@meowsora/bloub-react':
+        specifier: ^3.0.1
+        version: 3.0.1(react@19.3.1)
       '@pierre/diffs':
         specifier: ^1.7.3
         version: 1.7.3(@shikijs/themes@4.6.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -263,6 +266,9 @@ importers:
       '@xterm/xterm':
         specifier: ^6.0.0
         version: 6.0.0
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
       get-nonce:
         specifier: ^1.0.1
         version: 1.0.1
@@ -1521,6 +1527,14 @@ packages:
     peerDependencies:
       '@types/react': '>=16'
       react: '>=16'
+
+  '@meowsora/bloub-core@3.0.1':
+    resolution: {integrity: sha512-Pgk8ihNs57HMXMUhlTBk2RMzrXKZVdQG/byY4eLRu3B6JWpIa63V0LTWbwp0no8+IUoyCZQm40iNbOQ6svNG3g==}
+
+  '@meowsora/bloub-react@3.0.1':
+    resolution: {integrity: sha512-NDFwaHNnjtzPwf5XK1AvHSvBlUwyzE1MOwEuFu3TbBfnFUh751tpqnIbEOQ/WSu5AJuEpcl92ugdF56E81TagA==}
+    peerDependencies:
+      react: ^19.0.0
 
   '@mermaid-js/core@13.0.0':
     resolution: {integrity: sha512-JRZ3X1hfxN/WOmtM+7eAAFoqOmnPWjti4i6O7csP7YVSVtwETZFMHdtj7uZ+sP1AqbOElO9cPCCPMdF6NZmjmQ==}
@@ -3871,6 +3885,9 @@ packages:
       picomatch:
         optional: true
 
+  fflate@0.8.4:
+    resolution: {integrity: sha512-31zLjOeUJqsPvFbeH42HtJbWsD1yuoqmx8qkBr34rC7FbWbN8R8wdFydoXLcT2zM+LjOdXZxUQ6e7lcub5vuoQ==}
+
   filename-reserved-regex@3.0.0:
     resolution: {integrity: sha512-hn4cQfU6GOT/7cFHXBqeBg2TbrMBgdD0kcjLhvSQYYwm3s4B6cjvBfb7nBALJLAXqmU5xajSa7X2NnUud/VCdw==}
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
@@ -6175,6 +6192,13 @@ snapshots:
       '@types/react': 19.3.3
       react: 19.3.1
 
+  '@meowsora/bloub-core@3.0.1': {}
+
+  '@meowsora/bloub-react@3.0.1(react@19.3.1)':
+    dependencies:
+      '@meowsora/bloub-core': 3.0.1
+      react: 19.3.1
+
   '@mermaid-js/core@13.0.0': {}
 
   '@mermaid-js/diagram-agentflow@13.0.0(@mermaid-js/core@13.0.0)(@mermaid-js/shared@13.0.0(@mermaid-js/core@13.0.0))':
@@ -8094,6 +8118,8 @@ snapshots:
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
       picomatch: 4.0.7
+
+  fflate@0.8.4: {}
 
   filename-reserved-regex@3.0.0: {}
 

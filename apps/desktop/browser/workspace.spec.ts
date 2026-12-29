@@ -120,9 +120,16 @@ async function openAssistantWorkspace(page: import("@playwright/test").Page, bas
       machines: [{ machineId: "one", local: true, connected: true, name: "工作室" }],
       assistantName: "小满",
       assistant: {
+        binding: {
+          bindingId: "a",
+          status: "online" as const,
+          displayName: "小满",
+          capabilities: ["kanban" as const, "context" as const, "dispatch" as const],
+        },
         ...(basic && {
           sessionId: "now",
           binding: {
+            bindingId: "a",
             status: "online" as const,
             sessionId: "now",
             displayName: "小满",
@@ -479,6 +486,13 @@ test("one assistant surface handles shell commands, native task links, streaming
       ...view,
       assistantName: "小满",
       assistant: {
+        binding: {
+          bindingId: "b",
+          status: "online",
+          displayName: "小满",
+          sessionId: "s",
+          capabilities: ["kanban", "context", "dispatch", "interrupt"],
+        },
         connected: true,
         busy: false,
         checked: true,

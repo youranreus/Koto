@@ -1,14 +1,5 @@
 import type { DispatchAction, TaskAction } from "@koto/client-core";
-import {
-  Button,
-  Dialog,
-  DropdownMenu,
-  Icon,
-  type IconName,
-  Popover,
-  Select,
-  TextArea,
-} from "@koto/design";
+import { Button, Dialog, DropdownMenu, Icon, type IconName, Select, TextArea } from "@koto/design";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { DesktopBridge, HubStatus, View } from "../access.ts";
 import type { AssistantAction } from "../assistant-actions.ts";
@@ -20,8 +11,8 @@ import { runtimeNames } from "../session-actions.ts";
 import { type Draft, WorkspaceOptionsEditor } from "../session-options.tsx";
 import type { AssistantPreferences } from "../settings-access.ts";
 import { TaskBoard } from "../task-board.tsx";
-import { AssistantAvatar, AVATAR_COLOR_OPTIONS, useAssistantAvatar } from "./assistant-avatar.tsx";
 import { type CollaborationSource, resolveCollaborationSource } from "./assistant-controller.ts";
+import { AvatarEditor } from "./avatar-editor.tsx";
 
 type AssistantData = NonNullable<View["assistant"]>;
 type DispatchViewData = AssistantData["dispatch"];
@@ -729,9 +720,6 @@ export function AssistantInspectorDrawer({
   onTask: (action: TaskAction) => Promise<boolean>;
   onToast: (toast: { message: string; tone?: "default" | "danger" }) => void;
 }) {
-  const [avatarColor, setAvatarColor] = useAssistantAvatar();
-  const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
-
   const [globalPanicConfirm, setGlobalPanicConfirm] = useState(false);
   const [machinePanicConfirmId, setMachinePanicConfirmId] = useState<string | null>(null);
 
@@ -784,50 +772,13 @@ export function AssistantInspectorDrawer({
 
       <div className="m7InspectorScroll koto-scroll-area">
         <div className="m7InspectorHero">
-          {assistant.binding?.avatar ? (
-            <AssistantAvatar size={64} avatar={assistant.binding.avatar} />
-          ) : (
-            <Popover.Root open={avatarMenuOpen} onOpenChange={setAvatarMenuOpen}>
-              <Popover.Trigger asChild>
-                <button
-                  type="button"
-                  className="m7AvatarTrigger"
-                  aria-label="更改头像颜色"
-                  title="更改头像颜色"
-                  data-assistant-avatar-trigger="true"
-                >
-                  <AssistantAvatar size={64} />
-                  <span className="m7AvatarTriggerOverlay" aria-hidden="true">
-                    <Icon name="pencil" size="sm" />
-                  </span>
-                </button>
-              </Popover.Trigger>
-              <Popover.Content
-                side="bottom"
-                align="center"
-                sideOffset={8}
-                className="m7AvatarPopover"
-                aria-label="选择头像颜色"
-              >
-                <fieldset className="m7AvatarColorRow" aria-label="头像颜色">
-                  {AVATAR_COLOR_OPTIONS.map((item) => (
-                    <button
-                      type="button"
-                      key={item.id}
-                      className="m7AvatarColorSwatch"
-                      aria-label={item.label}
-                      title={item.label}
-                      aria-pressed={avatarColor === item.id}
-                      onClick={() => setAvatarColor(item.id)}
-                    >
-                      <span style={{ backgroundColor: item.fill }} />
-                    </button>
-                  ))}
-                </fieldset>
-              </Popover.Content>
-            </Popover.Root>
-          )}
-
+          <AvatarEditor
+            key={assistant.binding?.bindingId}
+            bridge={bridge}
+            binding={assistant.binding}
+            targetKey={targetKey}
+            size={64}
+          />
           {profile.editing ? (
             profile.input("m7DrawerNameInput", "编辑显示名")
           ) : (

@@ -174,7 +174,7 @@ struct KotoIOSSettingsSheet: View {
 
     private func setting(_ icon: KotoIconName, _ title: String, _ detail: String? = nil, avatar: String? = nil) -> some View {
         HStack(spacing: 12) {
-            AssistantAvatar(source: avatar, size: 20) { KotoIcon(icon, size: 20) }
+            AssistantAvatar(source: avatar, size: 20, revision: avatar == nil ? nil : model.store.mindBinding?.avatarRevision, usePortrait: avatar != nil) { KotoIcon(icon, size: 20) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                 if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
@@ -365,7 +365,7 @@ struct KotoIOSSettingsSheet: View {
     private func assistantProfile(_ status: KotoMindBindingStatus) -> some View {
         Section("基础信息") {
             HStack {
-                AssistantAvatar(source: status.avatar, size: 54) {
+                AssistantAvatar(source: status.avatar, size: 54, revision: status.avatarRevision) {
                     AssistantRobot()
                 }
                 Spacer()

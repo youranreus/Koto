@@ -14,6 +14,7 @@ import {
 import {
   attachmentUploadResponseSchema,
   mindBindingPairResultSchema,
+  mindSessionGetResultSchema,
   mindSessionSendResultSchema,
 } from "../packages/protocol/src/index.ts";
 
@@ -125,8 +126,21 @@ it("shares an avatar across clients and resumes, isolating replacement bindings"
   expect(await c.request("mind.binding.update", { bindingId, avatar: null })).not.toHaveProperty(
     "avatar",
   );
-  await update();
+  const appearance = {
+    mode: "create",
+    shell: "cream",
+    design: { shape: "cloud", material: "plush", expression: "natural", color: "#92b9ef" },
+  };
+  const updated = await c.request("mind.binding.update", { bindingId, avatar, appearance });
+  expect(updated).toHaveProperty("avatarRevision");
+  expect(updated).not.toHaveProperty("appearance");
+  expect(await (await open()).request("mind.avatar.get", { bindingId })).toMatchObject({
+    appearance,
+  });
   await pair();
+  await expect(c.request("mind.avatar.get", { bindingId })).rejects.toMatchObject({
+    code: "invalid_request",
+  });
   await expect(update()).rejects.toMatchObject({ code: "invalid_request" });
   expect(await c.request("mind.binding.get", {})).not.toHaveProperty("avatar");
 });
@@ -190,6 +204,13 @@ it("shares one conversation across clients, with read-only history while offline
       { role: "assistant", text: "收到" },
     ],
   });
+  const history = mindSessionGetResultSchema.parse(
+    await second.request("mind.session.get", { sessionId }),
+  );
+  const lastViewedReply = history.messages.at(-1)!.messageId;
+  expect(lastViewedReply).toBeTruthy();
+  await second.request("mind.binding.update", { bindingId: pa.reply.bindingId, lastViewedReply });
+  expect(await c.request("mind.binding.get", {})).toMatchObject({ lastViewedReply });
   await expect(second.request("mind.session.send", input, randomUUID())).rejects.toThrow();
   const resumed = await connect({ type: "resume", token: pa.reply.token, capabilities: [] });
   expect(resumed.reply).toMatchObject({ sessionId, bindingId: pa.reply.bindingId });

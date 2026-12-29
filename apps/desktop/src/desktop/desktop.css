@@ -3467,57 +3467,6 @@
   opacity: 1;
 }
 
-[data-koto-layer].m7AvatarPopover {
-  width: max-content;
-  max-width: calc(100vw - 24px);
-  padding: 12px;
-  border-radius: var(--koto-radius-menu);
-}
-
-.m7AvatarColorRow {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 4px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
-}
-
-.m7AvatarColorSwatch {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  cursor: pointer;
-}
-
-.m7AvatarColorSwatch > span {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-}
-
-.m7AvatarColorSwatch:hover {
-  box-shadow: inset 0 0 0 0.5px var(--koto-border-secondary);
-}
-
-.m7AvatarColorSwatch[aria-pressed="true"] > span {
-  box-shadow:
-    0 0 0 3px var(--koto-bg-elevated),
-    0 0 0 4px var(--koto-border-primary);
-}
-
-.m7AvatarColorSwatch:focus-visible {
-  outline: 2px solid var(--koto-border-focus);
-  outline-offset: 1px;
-}
-
 .m7DrawerNameBtn,
 .m7InspectorHero input.m7DrawerNameInput {
   width: 100%;

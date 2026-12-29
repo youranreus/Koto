@@ -153,7 +153,7 @@ nav {
   border-radius: var(--koto-radius-xxl);
   width: 100%;
 }
-.avatar span {
+.avatar > :is(.online, .offline) {
   position: absolute;
   inset: auto 2px 3px auto;
   width: 13px;
@@ -1142,7 +1142,7 @@ svg.cursorMark {
     width: 30px;
     height: 30px;
   }
-  .avatar span {
+  .avatar > :is(.online, .offline) {
     width: 10px;
     height: 10px;
     right: 0;

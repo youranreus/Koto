@@ -1,9 +1,9 @@
 import { Button, Icon, Input, Switch } from "@koto/design";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { DesktopBridge, View } from "./access.ts";
 import { useAssistantName } from "./assistant-name.tsx";
 import { AssistantPermissions } from "./assistant-permissions.tsx";
-import { AssistantAvatar } from "./desktop/assistant-avatar.tsx";
+import { AvatarEditor } from "./desktop/avatar-editor.tsx";
 import {
   type AssistantPreferences,
   type SettingsRequest,
@@ -19,48 +19,14 @@ type Props = {
   onToast?: (toast: { message: string; tone?: "default" | "danger" }) => void;
 };
 
-async function prepareAvatar(file: File) {
-  if (file.size > 12 * 1024 * 1024) throw Error();
-  const bitmap = await createImageBitmap(file);
-  try {
-    const side = Math.min(bitmap.width, bitmap.height);
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = Math.min(256, side);
-    const ctx = canvas.getContext("2d");
-    if (!ctx || !side) throw Error();
-    ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(
-      bitmap,
-      (bitmap.width - side) / 2,
-      (bitmap.height - side) / 2,
-      side,
-      side,
-      0,
-      0,
-      canvas.width,
-      canvas.height,
-    );
-    for (const quality of [0.9, 0.75, 0.55]) {
-      const data = canvas.toDataURL("image/jpeg", quality);
-      if (atob(data.slice(data.indexOf(",") + 1)).length <= 64 * 1024) return data;
-    }
-    throw Error();
-  } finally {
-    bitmap.close();
-  }
-}
-
 export function AssistantSettingsForm({ bridge, view, initial, onToast }: Props) {
   const targetKey = view.targetKey ?? "";
   const [saved, setSaved] = useState(initial);
-  const [preview, setPreview] = useState<string | null>();
   const [command, setCommand] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState(new Set<string>());
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const picker = useRef<HTMLInputElement>(null);
   const binding = view.assistant?.binding;
   useEffect(() => {
     if (binding) setSaved(binding);
@@ -74,7 +40,6 @@ export function AssistantSettingsForm({ bridge, view, initial, onToast }: Props)
     .sort((a, b) => Number(b.machineId === localId) - Number(a.machineId === localId));
   const update = (patch: Patch) => ({ kind: "updateAssistant", targetKey, patch }) as const;
   const profile = useAssistantName(bridge, targetKey, displayName, onToast);
-  const avatar = update({ bindingId: bindingId ?? "", avatar: preview ?? null });
   const pair = { kind: "pairAssistant", targetKey } as const;
   const remove = { kind: "disconnectAssistant", targetKey, bindingId: bindingId ?? "" } as const;
   function error(key: string, message = "") {
@@ -88,7 +53,6 @@ export function AssistantSettingsForm({ bridge, view, initial, onToast }: Props)
       const result = await bridge.settings?.(input);
       if (result && "assistant" in result) {
         setSaved(result.assistant);
-        if (key === "avatar") setPreview(undefined);
         if (key === "remove") {
           setConfirm(false);
           setCommand("");
@@ -134,40 +98,12 @@ export function AssistantSettingsForm({ bridge, view, initial, onToast }: Props)
       <h4>基础信息</h4>
       <div className="formGroup">
         <div className="row dailySettingsRow" data-setting-id="assistant-name">
-          <button
-            type="button"
-            className="assistantPhoto m7AvatarTrigger"
-            title="更换头像"
-            aria-label="更换头像"
-            disabled={!bindingId || pending.has("avatar")}
-            onClick={() => picker.current?.click()}
-          >
-            <AssistantAvatar
-              size={48}
-              avatar={preview === undefined ? saved.avatar : (preview ?? undefined)}
-            />
-            {bindingId && (
-              <span className="m7AvatarTriggerOverlay" aria-hidden="true">
-                <Icon name="pencil" size="xs" />
-              </span>
-            )}
-          </button>
-          <input
-            hidden
-            ref={picker}
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            onChange={async (event) => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              if (!file) return;
-              error("avatar");
-              try {
-                setPreview(await prepareAvatar(file));
-              } catch {
-                error("avatar", "请选择不超过 12 MB 的 JPG、PNG 或 WebP 图片");
-              }
-            }}
+          <AvatarEditor
+            key={bindingId}
+            size={48}
+            binding={saved}
+            bridge={bridge}
+            targetKey={targetKey}
           />
           <div className="dailySettingsRowText">
             {profile.editing ? (
@@ -183,7 +119,6 @@ export function AssistantSettingsForm({ bridge, view, initial, onToast }: Props)
                 .join(" · ")}
             </small>
             {profile.error && <small role="alert">{profile.error}</small>}
-            {feedback("avatar")}
           </div>
           {bindingId && (
             <Button
@@ -196,37 +131,6 @@ export function AssistantSettingsForm({ bridge, view, initial, onToast }: Props)
             </Button>
           )}
         </div>
-        {bindingId && preview !== undefined && (
-          <div className="row dailySettingsRow">
-            <span>{preview ? "头像预览" : "恢复默认头像"}</span>
-            <div className="dailySettingsActions">
-              <Button
-                size="sm"
-                disabled={pending.has("avatar")}
-                onClick={() => setPreview(undefined)}
-              >
-                取消
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={pending.has("avatar")}
-                data-settings-action={settingsGesture(avatar)}
-                onClick={() => void run("avatar", avatar)}
-              >
-                使用头像
-              </Button>
-            </div>
-          </div>
-        )}
-        {bindingId && preview === undefined && saved.avatar && (
-          <div className="row dailySettingsRow">
-            <span>自定义头像</span>
-            <Button size="sm" onClick={() => setPreview(null)}>
-              恢复默认
-            </Button>
-          </div>
-        )}
       </div>
       {bindingId && hasTools && (
         <>

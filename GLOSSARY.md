@@ -13,6 +13,9 @@ _Avoid_: Bot, Assistant
 **Mind Binding**（助理接入关系）:
 **Hub** 与一个 **Mind** 之间的独立配对关系，标识接入身份与 **Mind Session** 的归属。每个 **Hub** 同时最多有一个有效绑定，离线保留绑定，解配后重新接入会建立新绑定。
 
+**Mind Avatar**（助理头像）:
+用户为当前 **Mind Binding** 选择的助理形象，在各 **Client** 上标识同一个 **Mind**。头像可以通过表情和动作传达工作进度或提醒用户查看回复。
+
 **Hub**:
 用户自建的常驻中枢，负责 **Client**、**Machine** 与 **Mind** 之间的消息中继、全局上下文索引和跨设备授权。每个 **Hub** 可接入一个 **Mind**，未接入时仍支持设备管理和开发会话。
 _Avoid_: Server, Relay, Cloud

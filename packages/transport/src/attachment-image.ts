@@ -11,6 +11,24 @@ const run = promisify(execFile);
 const pixelBudget = 32_000_000;
 let running = 0;
 
+export function validAvatarUpload({ image, rows }: { image: string; rows: number }): boolean {
+  try {
+    const bytes = Buffer.from(image.slice(image.indexOf(",") + 1), "base64");
+    const { type, width, height } = imageSize(bytes);
+    if (
+      !type ||
+      !["jpg", "webp", "png"].includes(type) ||
+      !image.startsWith("data:image/" + (type === "jpg" ? "jpeg" : type) + ";base64,")
+    )
+      return false;
+    return rows === 1
+      ? width > 0 && height > 0 && width * height <= pixelBudget
+      : width === 1536 && height === 208 * rows;
+  } catch {
+    return false;
+  }
+}
+
 export function validAvatarDimensions(dataUrl: string): boolean {
   try {
     const bytes = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");

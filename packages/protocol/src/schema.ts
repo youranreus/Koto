@@ -352,6 +352,9 @@ import {
   mindUnknownTurnSchema,
 } from "./mind.ts";
 import {
+  mindAvatarDesignSchema,
+  mindAvatarSchema,
+  mindAvatarUploadSchema,
   mindBindingDisconnectParamsSchema,
   mindBindingPairResultSchema,
   mindBindingStatusSchema,
@@ -868,6 +871,9 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(mindTurnCompletedPayloadSchema, { id: "MindTurnCompletedPayload" });
   registry.add(mindTurnUnknownPayloadSchema, { id: "MindTurnUnknownPayload" });
   registry.add(mindGrantSchema, { id: "MindGrant" });
+  registry.add(mindAvatarDesignSchema, { id: "MindAvatarDesign" });
+  registry.add(mindAvatarUploadSchema, { id: "MindAvatarUpload" });
+  registry.add(mindAvatarSchema, { id: "MindAvatar" });
   registry.add(mindBindingStatusSchema, { id: "MindBindingStatus" });
   registry.add(mindBindingPairResultSchema, { id: "MindBindingPairResult" });
   registry.add(mindBindingUpdateParamsSchema, { id: "MindBindingUpdateParams" });

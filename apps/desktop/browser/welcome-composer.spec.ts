@@ -192,6 +192,13 @@ test("composer menus, file and skill completion across coding, assistant and new
       ],
       assistantName: "小满",
       assistant: {
+        binding: {
+          bindingId: "b",
+          status: "online",
+          displayName: "小满",
+          sessionId: "s",
+          capabilities: ["kanban", "context", "dispatch", "interrupt"],
+        },
         connected: true,
         busy: false,
         checked: true,

@@ -1,0 +1,183 @@
+.paPortrait {
+  display: block;
+  position: relative;
+  flex: none;
+  margin: auto;
+  line-height: 0;
+}
+.paPortrait[data-mood="think"] .robotEyes {
+  translate: 4px -7px;
+}
+.paPortrait[data-mood="ask"] .robotHead {
+  rotate: -12deg;
+}
+.paPortrait[data-mood="review"] .robotEyes {
+  scale: 1.2;
+}
+.paPortrait[data-mood="sleep"] {
+  opacity: 0.65;
+  filter: saturate(0.4);
+}
+.paPortrait[data-mood="work"] .robotEyes {
+  scale: 1 0.65;
+}
+.paPortrait[data-motion="true"][data-mood="speak"] .robotMouth {
+  transform-origin: 50px 56px;
+  animation: paTalk 0.3s ease-in-out infinite alternate;
+}
+.paPortrait[data-motion="true"][data-mood="work"],
+.paPortrait[data-motion="true"][data-mood="speak"] img {
+  animation: paFloat 0.65s ease-in-out infinite alternate;
+}
+.paPortrait[data-motion="true"][data-mood="review"] {
+  animation: paNotice 5s ease-in-out infinite;
+}
+.paPortrait[data-motion="true"][data-mood="done"] {
+  animation: paHop 0.55s ease-in-out 2;
+}
+.paPortrait[data-motion="true"][data-mood="error"] {
+  animation: paShake 0.24s ease-in-out 3;
+}
+.paPortrait[data-motion="true"][data-mood="ask"] img {
+  rotate: -10deg;
+}
+.paPortrait[data-motion="true"][data-mood="think"] img {
+  animation: paFloat 1.8s ease-in-out infinite alternate;
+}
+@keyframes paFloat {
+  to {
+    translate: 0 -5%;
+    scale: 1.03;
+  }
+}
+@keyframes paHop {
+  50% {
+    translate: 0 -12%;
+  }
+}
+@keyframes paNotice {
+  6% {
+    rotate: -8deg;
+  }
+  12% {
+    rotate: 6deg;
+  }
+  18% {
+    rotate: 0deg;
+  }
+}
+@keyframes paShake {
+  25% {
+    translate: -4%;
+  }
+  75% {
+    translate: 4%;
+  }
+}
+@keyframes paTalk {
+  to {
+    scale: 1 0.25;
+  }
+}
+@keyframes petFrames {
+  from {
+    background-position-x: 0;
+  }
+  to {
+    background-position-x: var(--pet-distance);
+  }
+}
+:root[data-reduced-motion="reduce"] .paPortrait,
+:root[data-reduced-motion="reduce"] .paPortrait * {
+  animation: none !important;
+}
+[data-koto-layer].paEditor {
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.paEditor > * {
+  flex-shrink: 0;
+}
+.paStage {
+  display: grid;
+  place-items: center;
+  min-height: 152px;
+  background: var(--koto-bg-pane);
+  border-radius: var(--koto-radius-xl);
+}
+.paField,
+.paModes,
+.paActions,
+.paSwatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.paModes > * {
+  flex: 1;
+}
+.paActions {
+  padding-top: 8px;
+}
+.paActions > :first-child {
+  margin-right: auto;
+}
+.paSwatches {
+  padding: 10px 6px;
+  flex-wrap: wrap;
+}
+.paSwatches button {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.paSwatches button[aria-pressed="true"] {
+  outline: 2px solid var(--koto-text-primary);
+  outline-offset: 3px;
+}
+.paField input[type="color"] {
+  width: 36px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.paEditor [role="alert"] {
+  color: var(--koto-status-danger-text);
+}
+
+.paStage {
+  position: relative;
+}
+.paPoster {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  pointer-events: none;
+}
+.paEmpty {
+  display: grid;
+  gap: 8px;
+  text-align: center;
+}
+.paEmpty small {
+  color: var(--koto-text-secondary);
+}
+.paPortrait[data-motion="true"][data-mood="idle"] img {
+  animation: paBreathe 3s ease-in-out infinite alternate;
+}
+@keyframes paBreathe {
+  to {
+    scale: 1.025;
+  }
+}

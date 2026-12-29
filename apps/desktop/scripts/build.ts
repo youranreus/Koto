@@ -34,6 +34,12 @@ await copyFile(
   createRequire(import.meta.url).resolve("pdfjs-dist/build/pdf.worker.min.mjs"),
   `${out}/renderer/pdf.worker.mjs`,
 );
+for (const dependency of ["@meowsora/bloub-react", "fflate"]) {
+  await copyFile(
+    `node_modules/${dependency}/LICENSE`,
+    `${out}/LICENSE-${dependency.split("/").at(-1)}`,
+  );
+}
 await copyFile("src/index.html", `${out}/renderer/index.html`);
 await build({
   entryPoints: ["src/main.ts", "src/update-helper.ts", "src/preload.ts", "src/tool-preload.ts"],

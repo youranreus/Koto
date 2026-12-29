@@ -7902,6 +7902,57 @@ public struct KotoManagedWorktree: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoMindAvatar: Codable, Sendable, Equatable {
+    public let mode: String
+    public let shell: String
+    public let design: KotoMindAvatarDesign
+    public let upload: KotoMindAvatarUpload?
+
+    public init(
+        mode: String,
+        shell: String,
+        design: KotoMindAvatarDesign,
+        upload: KotoMindAvatarUpload? = nil
+    ) {
+        self.mode = mode
+        self.shell = shell
+        self.design = design
+        self.upload = upload
+    }
+}
+
+public struct KotoMindAvatarDesign: Codable, Sendable, Equatable {
+    public let shape: String
+    public let material: String
+    public let expression: String
+    public let color: String
+
+    public init(
+        shape: String,
+        material: String,
+        expression: String,
+        color: String
+    ) {
+        self.shape = shape
+        self.material = material
+        self.expression = expression
+        self.color = color
+    }
+}
+
+public struct KotoMindAvatarUpload: Codable, Sendable, Equatable {
+    public let rows: Int
+    public let image: String
+
+    public init(
+        rows: Int,
+        image: String
+    ) {
+        self.rows = rows
+        self.image = image
+    }
+}
+
 public struct KotoMindBindingDisconnectParams: Codable, Sendable, Equatable {
     public let bindingId: String
 
@@ -7929,6 +7980,8 @@ public struct KotoMindBindingStatus: Codable, Sendable, Equatable {
     public let status: String
     public let displayName: String
     public let avatar: String?
+    public let avatarRevision: String?
+    public let lastViewedReply: String?
     public let bindingId: String?
     public let sessionId: String?
     public let adapter: String?
@@ -7941,6 +7994,8 @@ public struct KotoMindBindingStatus: Codable, Sendable, Equatable {
         status: String,
         displayName: String,
         avatar: String? = nil,
+        avatarRevision: String? = nil,
+        lastViewedReply: String? = nil,
         bindingId: String? = nil,
         sessionId: String? = nil,
         adapter: String? = nil,
@@ -7952,6 +8007,8 @@ public struct KotoMindBindingStatus: Codable, Sendable, Equatable {
         self.status = status
         self.displayName = displayName
         self.avatar = avatar
+        self.avatarRevision = avatarRevision
+        self.lastViewedReply = lastViewedReply
         self.bindingId = bindingId
         self.sessionId = sessionId
         self.adapter = adapter
@@ -7965,6 +8022,8 @@ public struct KotoMindBindingStatus: Codable, Sendable, Equatable {
 public struct KotoMindBindingUpdateParams: Codable, Sendable, Equatable {
     public let displayName: String?
     public let avatar: KotoJSONValue?
+    public let appearance: KotoMindAvatar?
+    public let lastViewedReply: String?
     public let bindingId: String?
     public let trustedChannels: Bool?
     public let machineId: String?
@@ -7973,6 +8032,8 @@ public struct KotoMindBindingUpdateParams: Codable, Sendable, Equatable {
     public init(
         displayName: String? = nil,
         avatar: KotoJSONValue? = nil,
+        appearance: KotoMindAvatar? = nil,
+        lastViewedReply: String? = nil,
         bindingId: String? = nil,
         trustedChannels: Bool? = nil,
         machineId: String? = nil,
@@ -7980,6 +8041,8 @@ public struct KotoMindBindingUpdateParams: Codable, Sendable, Equatable {
     ) {
         self.displayName = displayName
         self.avatar = avatar
+        self.appearance = appearance
+        self.lastViewedReply = lastViewedReply
         self.bindingId = bindingId
         self.trustedChannels = trustedChannels
         self.machineId = machineId

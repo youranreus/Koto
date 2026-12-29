@@ -574,6 +574,18 @@ extension KotoStore {
         mindBinding = status
     }
 
+    public func mindAvatar(bindingId: String, revision: String) async throws -> KotoMindAvatar? {
+        struct Response: Decodable, Sendable {
+            let revision: String?
+            let appearance: KotoMindAvatar?
+        }
+        let hub = try requireConnectedHubRouter()
+        let result: Response = try await hub.sendRequest(method: "mind.avatar.get", params: ["bindingId": bindingId])
+        guard result.revision == revision, mindBinding?.avatarRevision == revision,
+              mindBinding?.bindingId == bindingId else { return nil }
+        return result.appearance
+    }
+
     public func mindPairingCommand() async throws -> String {
         let hub = try requireConnectedHubRouter()
         guard let url = hubCredential?.hubUrl,

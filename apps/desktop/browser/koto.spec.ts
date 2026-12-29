@@ -5983,6 +5983,13 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
     const listeners = new Set<(view: unknown) => void>();
 
     const assistant = {
+      binding: {
+        bindingId: "b",
+        status: "online",
+        displayName: "小琴",
+        sessionId: "mind-primary",
+        capabilities: ["kanban", "context", "dispatch", "interrupt"],
+      },
       connected: true,
       busy: false,
       checked: true,
@@ -6508,13 +6515,15 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   await expect(drawerSash).toHaveValue("420");
   const avatar = drawer.locator("[data-assistant-avatar-trigger='true']");
   await avatar.click();
-  const palette = page.getByRole("dialog", { name: "选择头像颜色" });
-  await expect(palette.getByRole("button")).toHaveCount(8);
+  const palette = page.getByRole("dialog", { name: "自定义头像" });
+  await expect(palette.locator(".paSwatches button")).toHaveCount(8);
   await expect(palette.locator('input[type="file"]')).toHaveCount(0);
   const mint = palette.getByRole("button", { name: "薄荷绿" });
   await mint.click();
   await expect(mint).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator('svg.assistantAvatar[data-color="green"]')).toHaveCount(3);
+  await expect(
+    palette.locator('.paStage > .paPortrait svg.assistantAvatar[data-color="green"]'),
+  ).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(palette).toHaveCount(0);
   await expect(drawer).toBeVisible();
@@ -6596,6 +6605,13 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
     const listeners = new Set<(v: unknown) => void>();
 
     const assistant = {
+      binding: {
+        bindingId: "b",
+        status: "online",
+        displayName: "小琴",
+        sessionId: "mind-primary",
+        capabilities: ["kanban", "context", "dispatch", "interrupt"],
+      },
       connected: true,
       busy: false,
       checked: false,

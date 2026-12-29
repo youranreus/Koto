@@ -9,6 +9,7 @@ import {
   resolveCollaborationSource,
   summarizeAssistantSidebar,
 } from "./assistant-controller.ts";
+import { avatarMood } from "./avatar-state.tsx";
 
 type AssistantData = NonNullable<View["assistant"]>;
 
@@ -669,10 +670,26 @@ describe("mergeHandoffLineage & summarizeAssistantSidebar", () => {
     ]);
   });
 
+  it("requires a paired assistant even when the Hub is connected", () => {
+    expect(summarizeAssistantSidebar(makeView({ assistant: makeAssistant() })).paired).toBe(false);
+    const binding = {
+      displayName: "小满",
+      capabilities: [],
+      status: "offline",
+      bindingId: "b",
+    } as const;
+    expect(
+      summarizeAssistantSidebar(
+        makeView({ assistant: makeAssistant({ binding: { ...binding, capabilities: [] } }) }),
+      ),
+    ).toMatchObject({ paired: true, online: false });
+  });
+
   it("summarizes pending proposals and global lock for sidebar Mind button", () => {
     const summary = summarizeAssistantSidebar(
       makeView({
         assistant: makeAssistant({
+          binding: { bindingId: "b", status: "online", displayName: "小满", capabilities: [] },
           dispatch: {
             token: "tok-1",
             connected: true,
@@ -795,4 +812,29 @@ it("keeps completed Mind questions with no prose in the visible conversation", (
   expect(mapAssistantTranscript(assistant).messages).toMatchObject([
     { questionHistory: "选哪个？\n甲" },
   ]);
+});
+
+describe("assistant avatar priority", () => {
+  it("distinguishes work from an unread response and interrupts animation while offline", () => {
+    const a = makeAssistant({
+      binding: { bindingId: "b", status: "online", displayName: "小满", capabilities: [] },
+    });
+    expect(avatarMood(a, false, false)).toBe("idle");
+    expect(avatarMood(a, false, true)).toBe("review");
+    expect(avatarMood(a, true, true)).toBe("done");
+    expect(avatarMood({ ...a, status: "running" }, false, true)).toBe("think");
+    expect(
+      avatarMood({ ...a, stream: { turnId: "t", text: "你好", reasoning: "" } }, false, true),
+    ).toBe("speak");
+    expect(
+      avatarMood(
+        {
+          ...a,
+          binding: { bindingId: "b", status: "offline", displayName: "小满", capabilities: [] },
+        },
+        true,
+        true,
+      ),
+    ).toBe("sleep");
+  });
 });

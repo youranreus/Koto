@@ -28,6 +28,35 @@ const avatar = z
       return false;
     }
   });
+export const mindAvatarDesignSchema = z.strictObject({
+  shape: z.enum(
+    "circle triangle diamond squircle capsule hexagon pebble cloud droplet ghost spark pentagon octopus flower".split(
+      " ",
+    ),
+  ),
+  material: z.enum(["flat", "plush", "sticker", "matrix"]),
+  expression: z.enum("natural focus curious unsure smile surprise concern firm drowsy".split(" ")),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+});
+export const mindAvatarUploadSchema = z.strictObject({
+  rows: z
+    .number()
+    .int()
+    .refine((v): v is 1 | 9 | 11 => v === 1 || v === 9 || v === 11),
+  image: z
+    .string()
+    .max(3500000)
+    .regex(/^data:image\/(?:webp|jpeg|png);base64,[A-Za-z0-9+/]+=*$/),
+});
+export const mindAvatarSchema = z
+  .strictObject({
+    mode: z.enum(["robot", "create", "upload"]),
+    shell: z.enum(["cream", "neutral", "blue", "purple", "green", "orange", "pink", "yellow"]),
+    design: mindAvatarDesignSchema,
+    upload: mindAvatarUploadSchema.optional(),
+  })
+  .refine((v) => v.mode !== "upload" || !!v.upload);
+export type MindAvatar = z.infer<typeof mindAvatarSchema>;
 const capability = z.enum(["streaming", "interrupt", "questions", "kanban", "context", "dispatch"]);
 export type MindCapability = z.infer<typeof capability>;
 const capabilities = z
@@ -46,6 +75,8 @@ export const mindBindingStatusSchema = z.object({
   status: z.enum(["unpaired", "online", "offline"]),
   displayName: id,
   avatar: avatar.optional(),
+  avatarRevision: id.optional(),
+  lastViewedReply: id.optional(),
   bindingId: id.optional(),
   sessionId: id.optional(),
   adapter: id.optional(),
@@ -61,18 +92,24 @@ export const mindBindingUpdateParamsSchema = z
   .strictObject({
     displayName: id.optional(),
     avatar: avatar.nullish(),
+    appearance: mindAvatarSchema.optional(),
+    lastViewedReply: id.optional(),
     bindingId: id.optional(),
     trustedChannels: z.boolean().optional(),
     machineId: id.optional(),
     enabled: z.boolean().optional(),
   })
   .refine((p) =>
-    p.displayName !== undefined
-      ? Object.keys(p).length === 1
-      : !!p.bindingId &&
-        (p.trustedChannels !== undefined || p.avatar !== undefined
-          ? Object.keys(p).length === 2
-          : !!p.machineId && p.enabled !== undefined),
+    p.appearance !== undefined
+      ? !!p.bindingId && p.avatar !== undefined && Object.keys(p).length === 3
+      : p.lastViewedReply !== undefined
+        ? !!p.bindingId && Object.keys(p).length === 2
+        : p.displayName !== undefined
+          ? Object.keys(p).length === 1
+          : !!p.bindingId &&
+            (p.trustedChannels !== undefined || p.avatar !== undefined
+              ? Object.keys(p).length === 2
+              : !!p.machineId && p.enabled !== undefined),
   );
 export type MindBindingUpdateParams = z.infer<typeof mindBindingUpdateParamsSchema>;
 export const mindBindingDisconnectParamsSchema = z.strictObject({ bindingId: id });

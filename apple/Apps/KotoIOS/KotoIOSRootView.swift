@@ -3,10 +3,13 @@ import KotoDesign
 import KotoProtocol
 import SwiftUI
 import UIKit
+import WebKit
 
 struct KotoIOSRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoIOSModel
+    @State private var portrait = MindPortrait.cached()
+    @State private var renderRequest: PortraitRequest?
     @State private var composing = false
     private static let tabHeight: CGFloat = 44
     @State private var conversationHeaderHeight: CGFloat = 0
@@ -53,9 +56,38 @@ struct KotoIOSRootView: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
+        .onChange(of: model.store.hubCredential?.deviceId) { _, _ in
+            clearPortrait()
+        }
+        .onChange(of: model.store.mindBinding?.status) { _, status in
+            if status == "unpaired" { clearPortrait() }
+        }
+        .background {
+            if let request = renderRequest {
+                PortraitRenderer(request: request) { image in
+                    guard request.revision == renderRequest?.revision,
+                          request.scope == currentScope,
+                          request.revision == model.store.mindBinding?.avatarRevision else { return }
+                    if let image {
+                        portrait = MindPortrait(scope: request.scope, revision: request.revision, image: image)
+                        portrait?.cache()
+                    }
+                    renderRequest = nil
+                }
+                .id(request.revision)
+                .frame(width: 260, height: 260)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
         .task(id: model.store.isHubConnected) {
             while model.store.isHubConnected && !Task.isCancelled {
-                try? await model.store.refreshMindBinding()
+                do {
+                    try await model.store.refreshMindBinding()
+                    if !Task.isCancelled { await loadPortrait() }
+                } catch {
+                    // Keep the last confirmed portrait during a transient disconnect.
+                }
                 try? await Task.sleep(for: .seconds(3))
             }
         }
@@ -105,6 +137,79 @@ struct KotoIOSRootView: View {
         .sheet(isPresented: $model.isApprovalSheetPresented) {
             KotoIOSApprovalSheetView(model: model)
         }
+        .environment(\.mindPortrait, visiblePortrait)
+
+    }
+
+    private var currentScope: PortraitScope? {
+        guard let credential = model.store.hubCredential, let id = model.store.mindBinding?.bindingId else { return nil }
+        return PortraitScope(hub: credential.hubId, device: credential.deviceId, binding: id)
+    }
+
+    private var visiblePortrait: MindPortrait? {
+        guard let portrait, let credential = model.store.hubCredential,
+              portrait.scope.hub == credential.hubId, portrait.scope.device == credential.deviceId else { return nil }
+        // Before the first successful poll only the local Hub enrollment is known.
+        guard let binding = model.store.mindBinding else { return portrait }
+        guard binding.status != "unpaired", currentScope == portrait.scope,
+              binding.avatarRevision != nil || binding.avatar != nil else { return nil }
+        return portrait
+    }
+
+    private func clearPortrait() {
+        renderRequest = nil
+        guard portrait != nil else { return }
+        portrait = nil
+        MindPortrait.clear()
+    }
+
+    private func loadPortrait() async {
+        guard let binding = model.store.mindBinding else { return }
+        guard let scope = currentScope, binding.status != "unpaired" else {
+            clearPortrait()
+            return
+        }
+        if let portrait, portrait.scope != scope { clearPortrait() }
+        guard let revision = binding.avatarRevision else {
+            renderRequest = nil
+            guard let source = binding.avatar, let data = MindPortrait.jpeg(source) else {
+                clearPortrait()
+                return
+            }
+            if portrait?.revision == nil, portrait?.legacyJPEG == data { return }
+            guard let image = UIImage(data: data) else { return }
+            portrait = MindPortrait(scope: scope, revision: nil, image: image, photo: true, legacyJPEG: data)
+            portrait?.cache()
+            return
+        }
+        guard portrait?.revision != revision, renderRequest?.revision != revision else { return }
+        let id = scope.binding
+        guard let avatar = try? await model.store.mindAvatar(bindingId: id, revision: revision),
+              !Task.isCancelled else { return }
+        renderRequest = nil
+        if avatar.mode == "upload", let upload = avatar.upload {
+            guard let payload = upload.image.split(separator: ",").last,
+                  let data = Data(base64Encoded: String(payload)), let image = UIImage(data: data) else { return }
+            if upload.rows == 1 {
+                portrait = MindPortrait(scope: scope, revision: revision, image: image, photo: true)
+            } else if let frame = image.cgImage?.cropping(to: CGRect(x: 0, y: 0, width: 192, height: 208)) {
+                portrait = MindPortrait(scope: scope, revision: revision, image: UIImage(cgImage: frame))
+            }
+            portrait?.cache()
+        } else {
+            renderRequest = PortraitRequest(scope: scope, revision: revision, avatar: avatar)
+        }
+    }
+
+    private var mindConnectionTip: String? {
+        guard model.selectedTab == .mind, model.codingPath.isEmpty, model.store.isHubConnected,
+              model.recovery == nil, !model.isArchivedMindSession else { return nil }
+        switch model.store.mindBinding?.status {
+        case "online": return nil
+        case "offline": return "\(model.assistantDisplayName)离线"
+        case "unpaired": return "尚未接入助理"
+        default: return "正在读取连接状态…"
+        }
     }
 
     // MARK: - Main Tab Shell
@@ -112,7 +217,7 @@ struct KotoIOSRootView: View {
     @State private var showRecoveryTip = false
     private var needsRecoveryTip: Bool {
         model.lifecycleController.scenePhase == .active && !model.showsUnpairedOnboarding &&
-            (model.recovery != nil || !model.store.isHubConnected)
+            (model.recovery != nil || !model.store.isHubConnected || mindConnectionTip != nil)
     }
 
     private var mainShell: some View {
@@ -261,7 +366,7 @@ struct KotoIOSRootView: View {
                 model.isMindSessionSwitcherPresented = true
             } label: {
                 VStack(spacing: -3) {
-                    AssistantAvatar(source: model.store.mindBinding?.avatar, size: 54) {
+                    AssistantAvatar(source: model.store.mindBinding?.avatar, size: 54, customSize: 58, revision: model.store.mindBinding?.avatarRevision) {
                         AssistantRobot()
                     }
                     Text(model.assistantDisplayName)
@@ -274,15 +379,9 @@ struct KotoIOSRootView: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("切换会话")
-            .overlay(alignment: .trailing) {
+            .contextMenu {
                 if model.store.mindBinding?.capabilities.contains("kanban") == true {
-                    Button { model.isTaskBoardPresented = true } label: {
-                        KotoIcon(.listChecks, size: KotoDesignTokens.Icon.Size.xl)
-                            .frame(width: 44, height: 44)
-                    }
-                    .kotoFloatingOrbGlass(interactive: true)
-                    .accessibilityLabel("任务看板")
-                    .offset(x: 54)
+                    Button("任务看板") { model.isTaskBoardPresented = true }
                 }
             }
             .sheet(isPresented: $model.isTaskBoardPresented) {
@@ -434,7 +533,13 @@ struct KotoIOSRootView: View {
         let state = model.store.hubConnectionState
         let summary = KotoHubConnectionPresentation.summary(for: state)
         return HStack(spacing: 7) {
-            if state.isConnected {
+            if let message = mindConnectionTip {
+                if model.store.mindBinding == nil { ProgressView().controlSize(.small) }
+                Text(message).lineLimit(1)
+                if model.store.mindBinding?.status == "unpaired" {
+                    Button("设置") { model.isSettingsSheetPresented = true }
+                }
+            } else if state.isConnected {
                 ProgressView().controlSize(.small)
                 Text("正在同步会话…")
             } else {
@@ -491,7 +596,7 @@ struct KotoIOSRootView: View {
                         model.selectedTab = tab
                     }
                 } label: {
-                    AssistantAvatar(source: tab == .mind ? model.store.mindBinding?.avatar : nil, size: 24) {
+                    AssistantAvatar(source: tab == .mind ? model.store.mindBinding?.avatar : nil, size: 24, customSize: 30, revision: tab == .mind ? model.store.mindBinding?.avatarRevision : nil, usePortrait: tab == .mind) {
                         KotoIcon(tab.icon, size: 24, variant: selected ? .fill : .outline)
                     }
                         .foregroundStyle(selected ? KotoDesignTokens.Colors.textPrimary : KotoDesignTokens.Colors.iconSecondary)
@@ -579,28 +684,134 @@ struct KotoTopFeedback: View {
 struct AssistantAvatar<Fallback: View>: View {
     let source: String?
     let size: CGFloat
+    var customSize: CGFloat? = nil
+    var revision: String? = nil
+    var usePortrait = true
     @ViewBuilder let fallback: () -> Fallback
     @State private var image: UIImage?
+    @Environment(\.mindPortrait) private var portrait
 
     var body: some View {
         Group {
-            if let image {
+            if usePortrait, let portrait, !portrait.photo {
+                let side = customSize ?? size
+                Image(uiImage: portrait.image).resizable().interpolation(.high).scaledToFit()
+                    .frame(width: side, height: side)
+                    .accessibilityHidden(true)
+            } else if let image = (usePortrait ? portrait?.image : nil) ?? image {
+                let side = customSize ?? size
                 Image(uiImage: image).resizable().scaledToFill()
-                    .frame(width: size, height: size).clipShape(Circle())
+                    .frame(width: side, height: side).clipShape(Circle())
                     .accessibilityHidden(true)
             } else {
                 fallback()
             }
         }
-        .onChange(of: source, initial: true) { _, value in
-            let prefix = "data:image/jpeg;base64,"
-            guard let value, value.hasPrefix(prefix),
-                  let bytes = Data(base64Encoded: String(value.dropFirst(prefix.count))),
-                  bytes.count <= 64 * 1024 else {
-                image = nil
-                return
+        .task(id: revision ?? source) {
+            image = revision == nil ? source.flatMap(MindPortrait.jpeg).flatMap { UIImage(data: $0) } : nil
+        }
+    }
+}
+
+private struct PortraitScope: Codable, Equatable {
+    let hub: String
+    let device: String
+    let binding: String
+}
+
+private struct MindPortrait {
+    let scope: PortraitScope
+    let revision: String?
+    let image: UIImage
+    var photo = false
+    var legacyJPEG: Data? = nil
+
+    private struct Snapshot: Codable {
+        let scope: PortraitScope
+        let revision: String?
+        let photo: Bool
+        let data: Data
+    }
+
+    private static var cacheURL: URL {
+        URL.cachesDirectory.appending(path: "mind-portrait.plist")
+    }
+
+    static func jpeg(_ source: String) -> Data? {
+        let prefix = "data:image/jpeg;base64,"
+        guard source.hasPrefix(prefix), let bytes = Data(base64Encoded: String(source.dropFirst(prefix.count))),
+              bytes.count <= 64 * 1024 else { return nil }
+        return bytes
+    }
+
+    static func cached() -> Self? {
+        guard let bytes = try? Data(contentsOf: cacheURL),
+              let record = try? PropertyListDecoder().decode(Snapshot.self, from: bytes),
+              let image = UIImage(data: record.data) else { return nil }
+        return Self(scope: record.scope, revision: record.revision, image: image, photo: record.photo,
+                    legacyJPEG: record.revision == nil ? record.data : nil)
+    }
+
+    static func clear() { try? FileManager.default.removeItem(at: cacheURL) }
+
+    func cache() {
+        guard let data = legacyJPEG ?? image.pngData(),
+              let bytes = try? PropertyListEncoder().encode(Snapshot(scope: scope, revision: revision, photo: photo, data: data)) else { return }
+        try? bytes.write(to: Self.cacheURL, options: [.atomic, .completeFileProtection])
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var mindPortrait: MindPortrait? = nil
+}
+
+private struct PortraitRequest {
+    let scope: PortraitScope
+    let revision: String
+    let avatar: KotoMindAvatar
+}
+
+// Render a single transparent frame per revision. No web view remains after capture.
+private struct PortraitRenderer: UIViewRepresentable {
+    let request: PortraitRequest
+    let finish: (UIImage?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = context.coordinator
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.loadHTMLString("""
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+        <body style="margin:0;opacity:0"></body>
+        """, baseURL: nil)
+        return view
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {}
+
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate {
+        let parent: PortraitRenderer
+        init(_ parent: PortraitRenderer) { self.parent = parent }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            let avatar = parent.request.avatar
+            let design = avatar.design
+            let options = avatar.mode == "robot" ? ["shell": avatar.shell] :
+                ["shape": design.shape, "color": design.color, "expression": design.expression, "material": design.material]
+            guard let data = NSDataAsset(name: "BloubPortrait")?.data,
+                  let script = String(data: data, encoding: .utf8) else { parent.finish(nil); return }
+            webView.callAsyncJavaScript(script + "\nreturn await window.renderPortrait(options);",
+                                        arguments: ["options": options], in: nil, in: .page) { [parent] result in
+                guard case .success(let value) = result, let url = value as? String,
+                      let payload = url.split(separator: ",").last,
+                      let bytes = Data(base64Encoded: String(payload)) else { parent.finish(nil); return }
+                parent.finish(UIImage(data: bytes))
             }
-            image = UIImage(data: bytes)
         }
     }
 }

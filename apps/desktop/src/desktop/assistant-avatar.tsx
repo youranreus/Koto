@@ -1,4 +1,22 @@
-import { useEffect, useId, useRef, useState } from "react";
+import type { MindAvatar } from "@koto/protocol";
+import {
+  type AvatarHandle,
+  BloubBot,
+  type ExpressionId,
+  type ShapeId,
+} from "@meowsora/bloub-react";
+import { useReducedMotion } from "motion/react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { AvatarContext, type Mood } from "./avatar-state.tsx";
+import "./avatar.css";
 
 export const AVATAR_COLOR_OPTIONS = [
   { id: "cream", label: "奶油白", fill: "#e5d4bb" },
@@ -13,41 +31,13 @@ export const AVATAR_COLOR_OPTIONS = [
 
 type Color = (typeof AVATAR_COLOR_OPTIONS)[number]["id"];
 const STORAGE_KEY = "koto.assistant.avatar.color.v2";
-const CHANGE_EVENT = "koto:assistant-avatar-changed";
-
-function loadColor(): Color {
+export function loadColor(): Color {
   try {
     const id = window.localStorage.getItem(STORAGE_KEY);
     return AVATAR_COLOR_OPTIONS.find((item) => item.id === id)?.id ?? "cream";
   } catch {
     return "cream";
   }
-}
-
-function saveColor(color: Color) {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, color);
-  } catch {
-    // Still update the current window when storage is unavailable.
-  }
-  window.dispatchEvent(new CustomEvent(CHANGE_EVENT, { detail: color }));
-}
-
-export function useAssistantAvatar() {
-  const [color, setColor] = useState(loadColor);
-  useEffect(() => {
-    const change = (event: Event) => setColor((event as CustomEvent<Color>).detail);
-    const storage = (event: StorageEvent) => {
-      if (event.key === STORAGE_KEY || event.key === null) setColor(loadColor());
-    };
-    window.addEventListener(CHANGE_EVENT, change);
-    window.addEventListener("storage", storage);
-    return () => {
-      window.removeEventListener(CHANGE_EVENT, change);
-      window.removeEventListener("storage", storage);
-    };
-  }, []);
-  return [color, saveColor] as const;
 }
 
 function useGaze(size: number) {
@@ -92,30 +82,181 @@ function useGaze(size: number) {
   return ref;
 }
 
-export function AssistantAvatar({
+const rows = {
+  idle: [0, 6],
+  think: [8, 6],
+  speak: [7, 6],
+  work: [1, 8],
+  review: [3, 4],
+  ask: [6, 6],
+  done: [4, 5],
+  error: [5, 8],
+  sleep: [0, 1],
+} as const;
+function Sprite({
+  upload,
+  mood,
   size,
-  avatar,
+  paused,
 }: {
+  upload: NonNullable<MindAvatar["upload"]>;
+  mood: Mood;
   size: number;
-  avatar?: string | null | undefined;
+  paused: boolean;
 }) {
-  const [failed, setFailed] = useState<string>();
-  if (!avatar || avatar === failed) return <RobotAvatar size={size} />;
+  const [row, count] = rows[mood];
+  const width = (size * 192) / 208;
   return (
-    <img
-      className="assistantAvatar"
-      src={avatar}
-      width={size}
-      height={size}
-      alt=""
-      style={{ borderRadius: "30%", objectFit: "cover" }}
-      onError={() => setFailed(avatar)}
+    <span
+      style={
+        {
+          display: "block",
+          margin: "auto",
+          width,
+          height: size,
+          backgroundImage: "url(" + upload.image + ")",
+          backgroundSize: "800% " + upload.rows * 100 + "%",
+          backgroundPositionY: -row * size,
+          animation:
+            paused || count === 1 ? "none" : `petFrames ${count * 145}ms steps(${count}) infinite`,
+          "--pet-distance": -width * count + "px",
+        } as CSSProperties
+      }
     />
   );
 }
-
-function RobotAvatar({ size }: { size: number }) {
-  const [color] = useAssistantAvatar();
+function Creation({
+  design,
+  mood,
+  size,
+  paused,
+  fallback,
+}: {
+  design: MindAvatar["design"];
+  mood: Mood;
+  size: number;
+  paused: boolean;
+  fallback: ReactNode;
+}) {
+  const handle = useRef<AvatarHandle>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (paused) return;
+    if (mood === "done") handle.current?.play("hop");
+    if (mood === "ask") handle.current?.play("tilt");
+    if (mood === "error") handle.current?.play("shake");
+    if (mood === "review") {
+      const timer = setInterval(() => handle.current?.play("wink"), 5600);
+      return () => clearInterval(timer);
+    }
+  }, [mood, paused]);
+  return failed ? (
+    <>{fallback}</>
+  ) : (
+    <BloubBot
+      ref={handle}
+      size={size}
+      paused={paused}
+      follow={!paused}
+      shape={design.shape as ShapeId}
+      material={design.material === "plush" ? { type: "plush", brush: !paused } : design.material}
+      color={design.color as `#${string}`}
+      expression={
+        mood === "error"
+          ? "concern"
+          : mood === "done"
+            ? "smile"
+            : mood === "ask"
+              ? "curious"
+              : (design.expression as ExpressionId)
+      }
+      state={
+        mood === "ask" || mood === "review"
+          ? "listen"
+          : mood === "error" || mood === "done"
+            ? "idle"
+            : mood
+      }
+      onRenderStatus={(status) => setFailed(status === "error" || status === "unavailable")}
+    />
+  );
+}
+export function AssistantAvatar({
+  size,
+  avatar,
+  still = false,
+  appearance,
+  mood,
+}: {
+  size: number;
+  avatar?: string | null | undefined;
+  appearance?: MindAvatar;
+  still?: boolean;
+  mood?: Mood;
+}) {
+  const context = useContext(AvatarContext);
+  const config = appearance ?? context.appearance;
+  const state = mood ?? context.mood;
+  const systemMotion = useReducedMotion();
+  const paused =
+    still ||
+    size <= 24 ||
+    (typeof document !== "undefined" &&
+      document.documentElement.dataset.reducedMotion === "reduce") ||
+    !!systemMotion;
+  const [failed, setFailed] = useState<string>();
+  const robot = <RobotAvatar size={size} shellColor={config?.shell} mood={state} />;
+  const source = config?.mode === "upload" ? config.upload?.image : avatar;
+  const photo =
+    source && failed !== source ? (
+      <img
+        className="assistantAvatar"
+        src={source}
+        width={size}
+        height={size}
+        alt=""
+        style={{ borderRadius: "30%", objectFit: "cover" }}
+        onError={() => setFailed(source)}
+      />
+    ) : (
+      robot
+    );
+  return (
+    <span
+      className="paPortrait"
+      data-mood={state}
+      data-motion={!paused}
+      style={{ width: size, height: size }}
+      aria-hidden="true"
+    >
+      {config?.mode === "robot" ? (
+        robot
+      ) : config?.mode === "create" ? (
+        <Creation
+          design={config.design}
+          size={size}
+          mood={state}
+          paused={paused}
+          fallback={photo}
+        />
+      ) : config?.mode === "upload" && config.upload && config.upload.rows !== 1 ? (
+        <Sprite upload={config.upload} size={size} paused={paused} mood={state} />
+      ) : (
+        photo
+      )}
+    </span>
+  );
+}
+function RobotAvatar({
+  size,
+  shellColor,
+  mood,
+}: {
+  size: number;
+  shellColor: Color | undefined;
+  mood: Mood;
+}) {
+  const color = shellColor ?? loadColor();
   const ref = useGaze(size);
   const id = useId();
   const shell = AVATAR_COLOR_OPTIONS.find((item) => item.id === color)?.fill;
@@ -150,11 +291,37 @@ function RobotAvatar({ size }: { size: number }) {
           />
           <g className="robotFace" fill="#fffaf0">
             <g className="robotEyes">
-              <rect x="30" y="40" width="6" height="15" rx="3" />
-              <rect x="64" y="40" width="6" height="15" rx="3" />
+              {mood === "sleep" || mood === "done" ? (
+                <path
+                  stroke="currentColor"
+                  color="#fffaf0"
+                  strokeWidth="5"
+                  strokeLinecap="round"
+                  fill="none"
+                  d={
+                    mood === "done"
+                      ? "M26 49Q33 38 40 49M60 49Q67 38 74 49"
+                      : "M26 48Q33 53 40 48M60 48Q67 53 74 48"
+                  }
+                />
+              ) : (
+                <>
+                  <rect x="30" y="40" width="6" height="15" rx="3" />
+                  <rect x="64" y="40" width="6" height="15" rx="3" />
+                </>
+              )}
             </g>
             <path
-              d="M44 54Q50 60 56 54"
+              className="robotMouth"
+              d={
+                mood === "error"
+                  ? "M44 59Q50 52 56 59"
+                  : mood === "speak" || mood === "ask"
+                    ? "M46 56a4 4 0 1 0 8 0a4 4 0 1 0 -8 0"
+                    : mood === "sleep" || mood === "think"
+                      ? "M47 56h6"
+                      : "M44 54Q50 60 56 54"
+              }
               fill="none"
               stroke="#fffaf0"
               strokeWidth="2.6"
