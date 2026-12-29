@@ -42,6 +42,11 @@ final class ComposerTextView: UITextView {
     static let spinnerSpace: CGFloat = 20
     var handlePickerKey: ((UIKeyboardHIDUsage) -> Bool)?
 
+    override func insertText(_ text: String) {
+        if text == "\n", markedTextRange == nil, handlePickerKey?(.keyboardReturnOrEnter) == true { return }
+        super.insertText(text)
+    }
+
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         if markedTextRange == nil, let key = presses.first?.key,
            key.modifierFlags.intersection([.command, .control, .alternate, .shift]).isEmpty,
@@ -515,7 +520,7 @@ struct ComposerSuggestions<Item: Identifiable, Row: View>: View {
                                         .buttonStyle(.plain)
                                         .disabled(disabled(item))
                                         .background(item.id == highlighted ? KotoDesignTokens.Colors.fillHover : .clear,
-                                                    in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.menuRow))
+                                                    in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl, style: .continuous))
                                         .id(item.id)
                                     }
                                 }

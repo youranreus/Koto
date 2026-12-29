@@ -688,6 +688,23 @@ extension KotoIOSModel {
             return
         }
 
+        if let save = store.pendingStrategySave(for: sessionId) {
+            isCodingSubmitting = true
+            Task {
+                let result = await save.result
+                isCodingSubmitting = false
+                guard activeCodingSessionId == sessionId else { return }
+                guard case .success = result else {
+                    codingInlineErrorMessage = "会话设置未保存，请重试"
+                    return
+                }
+                guard store.composerDraft(for: sessionId) == rawText,
+                      (codingPendingAttachmentsBySessionId[sessionId] ?? []) == attachments else { return }
+                sendCodingPrompt()
+            }
+            return
+        }
+
         let sendingRetry = newDraft.retryText(for: sessionId) != nil
         let actionId = UUID().uuidString
         let entryId = KotoStore.actionEntryId(actionId)

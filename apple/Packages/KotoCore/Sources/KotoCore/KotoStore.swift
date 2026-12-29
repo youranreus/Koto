@@ -1372,6 +1372,16 @@ public final class KotoStore {
         }
     }
 
+    /// Capture synchronously when the user taps Send, before attachment work
+    /// or any suspension can let a failed batch disappear from the queue.
+    public func pendingStrategySave(for sessionId: String) -> Task<Void, Error>? {
+        guard let pending = strategyBatches[sessionId], !pending.isEmpty else { return nil }
+        strategyBatches[sessionId]?[pending.count - 1].sealed = true
+        return Task {
+            for batch in pending { try await batch.completion.value }
+        }
+    }
+
     /// Sends a user prompt to a Coding Session.
     ///
     /// This is the ONLY operation that inserts a local pending UI placeholder (keyed by `clientActionId`).
@@ -1389,11 +1399,7 @@ public final class KotoStore {
         clientActionId: String = UUID().uuidString,
         clearDraft: Bool = true
     ) async throws -> KotoSessionPromptResult {
-        let pending = strategyBatches[sessionId] ?? []
-        if !pending.isEmpty {
-            strategyBatches[sessionId]?[pending.count - 1].sealed = true
-            for batch in pending { try await batch.completion.value }
-        }
+        try await pendingStrategySave(for: sessionId)?.value
         let confirmed = sessionsById[sessionId]
         let runtimeMode = runtimeMode ?? confirmed?.runtimeMode
         let interactionMode = interactionMode ?? confirmed?.interactionMode

@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		10000001000000000000B192 /* TestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000B192; };
+		10000001000000000000B190 /* ComposerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000B190; };
 		100000010000000000000002 /* KotoIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000002 /* KotoIOSApp.swift */; };
 		100000010000000000000060 /* KotoIOSModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000060 /* KotoIOSModel.swift */; };
 		100000010000000000000061 /* KotoIOSRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000061 /* KotoIOSRootView.swift */; };
@@ -65,6 +67,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		20000001000000000000B192 /* TestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Packages/KotoCore/Tests/KotoCoreTests/TestSupport.swift; sourceTree = "<group>"; };
+		20000001000000000000B190 /* ComposerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/ComposerTests.swift; sourceTree = "<group>"; };
+		20000001000000000000B191 /* KotoIOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = KotoIOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		200000010000000000000002 /* KotoIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSApp.swift; sourceTree = "<group>"; };
 		200000010000000000000060 /* KotoIOSModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSModel.swift; sourceTree = "<group>"; };
 		200000010000000000000061 /* KotoIOSRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSRootView.swift; sourceTree = "<group>"; };
@@ -124,6 +129,8 @@
 		400000010000000000000001 = {
 			isa = PBXGroup;
 			children = (
+				20000001000000000000B192 /* TestSupport.swift */,
+				20000001000000000000B190 /* ComposerTests.swift */,
 				400000010000000000000002 /* Apps */,
 				400000010000000000000005 /* Products */,
 			);
@@ -171,6 +178,7 @@
 		400000010000000000000005 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				20000001000000000000B191 /* KotoIOSTests.xctest */,
 				200000010000000000000004 /* KotoIOS.app */,
 				200000010000000000000083 /* KotoIOSWidgets.appex */,
 			);
@@ -191,6 +199,16 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		50000001000000000000B190 /* KotoIOSTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 90000001000000000000B190;
+			buildPhases = (60000001000000000000B190,);
+			dependencies = (73000001000000000000B190,);
+			name = KotoIOSTests;
+			productName = KotoIOSTests;
+			productReference = 20000001000000000000B191;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		500000010000000000000002 /* KotoIOS */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 900000010000000000000003 /* Build configuration list for PBXNativeTarget "KotoIOS" */;
@@ -268,6 +286,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				50000001000000000000B190 /* KotoIOSTests */,
 				500000010000000000000002 /* KotoIOS */,
 				500000010000000000000003 /* KotoIOSWidgets */,
 			);
@@ -309,6 +328,7 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		60000001000000000000B190 = {isa = PBXSourcesBuildPhase; files = (10000001000000000000B190, 10000001000000000000B192,); };
 		600000010000000000000002 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -347,6 +367,7 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		73000001000000000000B190 = {isa = PBXTargetDependency; target = 500000010000000000000002; };
 		730000010000000000000001 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 500000010000000000000003 /* KotoIOSWidgets */;
@@ -355,6 +376,34 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		A0000001000000000000B191 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.ios.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/KotoIOS.app/KotoIOS";
+			};
+			name = Release;
+		};
+		A0000001000000000000B190 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.koto.ios.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/KotoIOS.app/KotoIOS";
+			};
+			name = Debug;
+		};
 		A00000010000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -364,6 +413,7 @@
 				GCC_OPTIMIZATION_LEVEL = 0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				ONLY_ACTIVE_ARCH = YES;
+				ENABLE_TESTABILITY = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
@@ -486,6 +536,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		90000001000000000000B190 = {isa = XCConfigurationList; buildConfigurations = (A0000001000000000000B190, A0000001000000000000B191,); defaultConfigurationName = Release; };
 		900000010000000000000001 /* Build configuration list for PBXProject "Koto" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

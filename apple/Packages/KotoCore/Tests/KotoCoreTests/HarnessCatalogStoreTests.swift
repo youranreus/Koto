@@ -13,6 +13,7 @@ struct HarnessCatalogStoreTests {
         store.sessionsById[id] = original
         store.setComposerDraft("Keep this", for: id)
         let save = store.stageStrategy(sessionId: id, interactionMode: .plan, fastMode: true)
+        let beforeSend = try #require(store.pendingStrategySave(for: id))
         #expect(store.displaySession(id)?.fastMode == true)
         #expect(store.displaySession(id)?.model == original.model)
         #expect(store.displaySession(id)?.thinkingLevel == original.thinkingLevel)
@@ -21,6 +22,7 @@ struct HarnessCatalogStoreTests {
             _ = try await store.sendPrompt(sessionId: id, prompt: "Keep this")
         }
         _ = await save.result
+        await #expect(throws: KotoCoreError.readOnlyDisconnected) { try await beforeSend.value }
         #expect(store.displaySession(id) == original)
         #expect(store.composerDraft(for: id) == "Keep this")
     }
@@ -456,6 +458,12 @@ struct HarnessCatalogStoreTests {
         let usage = try await store.subscriptionUsage(machine: session.machineId, harness: session.harnessId)
         #expect(usage.windows.first?.usedPercent == 37)
         #expect(usage.windows.first?.resetsAt == "2026-12-18T08:00:00Z")
+        _ = try await store.subscriptionUsage(machine: session.machineId, harness: session.harnessId, cacheOnly: true)
+        let reads = conn.sentFrames.compactMap { frame -> KotoReqFrame? in
+            guard case .req(let req) = frame, req.method == "harness.usage.read" else { return nil }
+            return req
+        }
+        #expect(reads.last?.params?["cacheOnly"] == .bool(true))
         let first = store.stageStrategy(sessionId: session.sessionId, runtimeMode: .auto)
         let latest = store.stageStrategy(sessionId: session.sessionId, runtimeMode: .fullAccess)
         let second = store.stageStrategy(sessionId: session.sessionId, interactionMode: .plan)
