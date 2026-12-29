@@ -118,6 +118,9 @@ _Avoid_: Approval Ticket, Action Request, Pending Command
 当某条 **Coding Session** 内的 **Harness** 尝试执行受策略限制的工具调用、高危命令或发起同步的 **Structured Question** 时，由所属 **Machine** 实时挂起并推送至各在线 **Client** 的会话内交互请求（独立于跨机派发层的 **Dispatch Proposal**）。
 _Avoid_: Tool Prompt, Permission Popup, Elicitation Dialog
 
+**Session Command**（会话命令）:
+用户在 **Coding Session** 中以 `/` 调用的操作，用于查看会话信息、调整配置或请求 **Harness** 执行特定动作。**Session Command** 与 **Skill** 共用选择入口，前者由 Koto 处理，后者随消息交给 **Harness**。
+
 **Skill**:
 由特定 **Harness** 按其原生规则在用户级或 **Project** 级目录中发现的可复用能力说明包（含名称、描述与指令文档），在 **Coding Session** 中以规范化 `$skill-name` 语法显式唤起并由对应 **Harness** 适配执行。
 _Avoid_: Plugin, Preset, Prompt Template
