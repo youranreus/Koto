@@ -320,8 +320,12 @@ it("answers the original synchronous request and accepts an asynchronous one aft
     turnId: expect.not.stringMatching(String(turnId)),
     questionResponse: { requestId: "async" },
   });
+  const dir = mkdtempSync(join(tmpdir(), "interrupt-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const mind = new MindClient(dir, c.hubId, c.deviceId);
+  await mind.connect(c);
   const stop = pa.next();
-  await c.request("mind.session.interrupt", { sessionId }, randomUUID());
+  await mind.interrupt();
   expect(await stop).toMatchObject({ type: "interrupt" });
 });
 

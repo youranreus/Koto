@@ -768,7 +768,11 @@ export class MindClient {
         await hub.request("mind.session.interrupt", { sessionId }, randomUUID()),
       );
       this.current(hub);
-      if (result.sessionId !== sessionId || !result.interrupted) throw Error("not_running");
+      if (
+        result.sessionId !== sessionId ||
+        (!result.interrupted && result.status !== "interrupting")
+      )
+        throw Error("not_running");
       await this.refresh();
     });
   }

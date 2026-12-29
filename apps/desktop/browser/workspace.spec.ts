@@ -83,7 +83,7 @@ test("resizing and toggling panes preserves draft and focus", async ({ page, con
   }
 });
 
-async function openAssistantWorkspace(page: import("@playwright/test").Page) {
+async function openAssistantWorkspace(page: import("@playwright/test").Page, basic = false) {
   await serveWorkspace(page);
   await page.addInitScript(
     (initial) => {
@@ -120,6 +120,19 @@ async function openAssistantWorkspace(page: import("@playwright/test").Page) {
       machines: [{ machineId: "one", local: true, connected: true, name: "工作室" }],
       assistantName: "小满",
       assistant: {
+        ...(basic && {
+          sessionId: "now",
+          binding: {
+            status: "online" as const,
+            sessionId: "now",
+            displayName: "小满",
+            capabilities: [],
+          },
+          sessions: [
+            { sessionId: "now", title: "小满", createdAt: "2026-12-28T00:00:00Z" },
+            { sessionId: "then", title: "小满 · 历史记录", createdAt: "2026-12-27T00:00:00Z" },
+          ],
+        }),
         connected: true,
         busy: false,
         checked: true,
@@ -1936,4 +1949,14 @@ test("file and change trees restore both widths on live session switches and ign
   await button("收起目录").click();
   await button("变更审阅").click();
   await expect(tree.locator("summary")).toBeVisible();
+});
+
+test("basic assistant offers read-only history without unsupported tools", async ({ page }) => {
+  await openAssistantWorkspace(page, true);
+  await page.locator("aside").getByRole("button", { name: "小满" }).click();
+  await expect(page.getByRole("button", { name: "停止小满回复" })).toHaveCount(0);
+  await expect(page.getByText(/引用跨设备项目/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "任务看板" })).toHaveCount(0);
+  await page.getByLabel("切换会话", { exact: true }).click();
+  await expect(page.getByText(/小满 · 历史记录/).first()).toBeVisible();
 });

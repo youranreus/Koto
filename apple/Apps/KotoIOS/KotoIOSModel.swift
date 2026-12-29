@@ -1550,8 +1550,8 @@ final class KotoIOSModel {
         guard !isArchivedMindSession, store.isMindOnline, store.mindBinding?.capabilities.contains("interrupt") == true, let sessionId = activeMindSessionId else { return }
         Task {
             do {
-                _ = try await store.interruptMindSession(sessionId: sessionId)
-                showFeedback("已停止\(assistantDisplayName)回复")
+                let result = try await store.interruptMindSession(sessionId: sessionId)
+                showFeedback(result.interrupted ? "已停止\(assistantDisplayName)回复" : "已请求停止回复")
             } catch {
                 mindInlineErrorMessage = KotoMindDeliveryFailurePresentation.localizedMessage(
                     for: error,

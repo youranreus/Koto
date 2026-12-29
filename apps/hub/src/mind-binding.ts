@@ -507,7 +507,7 @@ export class MindRelay {
     this.active.send(
       JSON.stringify({ type: "interrupt", sessionId, turnId } satisfies MindHubFrame),
     );
-    return { sessionId, interrupted: false, status: "streaming" };
+    return { sessionId, interrupted: false, status: "interrupting" };
   }
 
   resolveUnknownPrompt(input: MindPromptResolveUnknownParams) {

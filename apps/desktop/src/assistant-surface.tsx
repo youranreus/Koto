@@ -11,6 +11,7 @@ import { type ReactNode, useState } from "react";
 import type { View } from "./access.ts";
 import styles from "./assistant.module.css";
 import type { AssistantAction, CollaborationIntent } from "./assistant-actions.ts";
+import { AssistantHistory } from "./assistant-history.tsx";
 import { copyText } from "./clipboard.ts";
 import { pasteSize, pasteThreshold } from "./paste.ts";
 import { TaskBoard } from "./task-board.tsx";
@@ -266,7 +267,11 @@ export function AssistantSurface({
   const [resolve, setResolve] = useState<string>();
   const name = view.assistantName ?? "助理";
   const page = commands.page;
-  const options = sourceOptions(view, commands);
+  const context = data.binding?.capabilities.includes("context") ?? true;
+  const kanban = data.binding?.capabilities.includes("kanban") ?? true;
+  const options = sourceOptions(view, commands).filter((o) =>
+    o.uri.startsWith("koto://kanban/") ? kanban : context,
+  );
   function act(action: AssistantAction) {
     setProblem("");
     void run({ kind: "assistant", action }).catch((error: Error) => setProblem(error.message));
@@ -299,7 +304,7 @@ export function AssistantSurface({
       run={(action) => run({ kind: "task", action })}
     />
   );
-  if (page?.kind === "kanban")
+  if (kanban && page?.kind === "kanban")
     return (
       <>
         <Button size="sm" onClick={commands.assistant}>
@@ -336,15 +341,20 @@ export function AssistantSurface({
     <section className={styles.area}>
       <div className={styles.row}>
         <strong>{name}</strong>
-        <Button variant="quiet" size="sm" onClick={() => setDrawer(!drawer)}>
-          {drawer ? "关闭任务抽屉" : "任务抽屉"}
-        </Button>
-        <Button size="sm" onClick={() => commands.board()}>
-          任务看板
-        </Button>
+        <AssistantHistory data={data} act={act} />
+        {kanban && (
+          <>
+            <Button variant="quiet" size="sm" onClick={() => setDrawer(!drawer)}>
+              {drawer ? "关闭任务抽屉" : "任务抽屉"}
+            </Button>
+            <Button size="sm" onClick={() => commands.board()}>
+              任务看板
+            </Button>
+          </>
+        )}
         {!data.connected && <span role="status">离线 · 仍可编辑草稿</span>}
       </div>
-      {drawer && <aside className={styles.drawer}>{board}</aside>}
+      {kanban && drawer && <aside className={styles.drawer}>{board}</aside>}
       {data.pinnedFocus.length > 0 && (
         <div className={styles.row}>
           固定上下文
@@ -443,7 +453,9 @@ export function AssistantSurface({
             label={`发送给${name}`}
             value={text}
             panel={commands.panel}
-            placeholder={`向${name}提问，输入 @ 引用跨设备项目、会话、任务或设备…`}
+            placeholder={
+              context ? `向${name}提问，输入 @ 引用跨设备项目、会话、任务或设备…` : `向${name}提问…`
+            }
             complete={async ({ kind, query }) =>
               kind !== "file"
                 ? []
@@ -509,28 +521,30 @@ export function AssistantSurface({
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Root>
-            <Select.Root
-              value=""
-              disabled={!options.length}
-              onValueChange={(uri) => act({ kind: "addReference", uri })}
-            >
-              <Select.Trigger aria-label="添加引用" className={styles.composerTrigger}>
-                <Icon name="at-sign" size="xs" />
-                <Select.Value placeholder="引用" />
-                <Select.Icon asChild>
-                  <Icon name="chevron-down" size="xs" />
-                </Select.Icon>
-              </Select.Trigger>
-              <Select.Content>
-                {options.map((item) => (
-                  <Select.Item key={item.uri} value={item.uri}>
-                    {item.title}
-                  </Select.Item>
-                ))}
-              </Select.Content>
-            </Select.Root>
+            {(context || kanban) && (
+              <Select.Root
+                value=""
+                disabled={!options.length}
+                onValueChange={(uri) => act({ kind: "addReference", uri })}
+              >
+                <Select.Trigger aria-label="添加引用" className={styles.composerTrigger}>
+                  <Icon name="at-sign" size="xs" />
+                  <Select.Value placeholder="引用" />
+                  <Select.Icon asChild>
+                    <Icon name="chevron-down" size="xs" />
+                  </Select.Icon>
+                </Select.Trigger>
+                <Select.Content>
+                  {options.map((item) => (
+                    <Select.Item key={item.uri} value={item.uri}>
+                      {item.title}
+                    </Select.Item>
+                  ))}
+                </Select.Content>
+              </Select.Root>
+            )}
             <span className={styles.spacer} />
-            {running ? (
+            {running && (data.binding?.capabilities.includes("interrupt") ?? true) ? (
               <button
                 type="button"
                 className={styles.stopButton}
