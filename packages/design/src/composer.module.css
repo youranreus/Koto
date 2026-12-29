@@ -250,3 +250,44 @@
 .input li:has(> :is(ul, ol)) {
   list-style: none;
 }
+.group {
+  padding: var(--koto-spacing-xs) var(--koto-spacing-sm);
+  font-size: var(--koto-font-size-xs);
+  color: var(--koto-text-secondary);
+}
+.commandSearch {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  background: var(--koto-bg-elevated);
+  padding: var(--koto-spacing-xs);
+  gap: var(--koto-spacing-xs);
+}
+.commandSearch input,
+.commandSearch button {
+  font: inherit;
+  color: var(--koto-text-primary);
+  background: transparent;
+  border: none;
+  outline: none;
+}
+.commandSearch input {
+  flex: 1;
+  min-width: 0;
+}
+.commandSearch button {
+  display: flex;
+  cursor: pointer;
+}
+.menu [role="option"]:disabled {
+  cursor: default;
+  color: var(--koto-text-tertiary);
+}
+.menu [role="option"]:disabled .name {
+  color: inherit;
+}
+
+.commandChoices {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

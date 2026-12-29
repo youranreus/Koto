@@ -10,6 +10,7 @@ import { QuoteProvider } from "./quote-navigation.tsx";
 import { formatInlineQuoteToken, SelectionTools } from "./selection.tsx";
 import { activeSides, SidePanel, SidePicker, sideHistory, useSideChat } from "./side-chat.tsx";
 import { SoftwareSettings, UpdateProvider } from "./software-update.tsx";
+import { sessionUsageSource } from "./usage-source.ts";
 import { useSkillCatalog } from "./use-skill-catalog.ts";
 import "../design/style.css";
 import "./desktop.css";
@@ -48,6 +49,7 @@ import {
   CascadingModelPicker,
   type ComposerPanelProps,
   type ModelCatalogEntry,
+  type ModelPickerProps,
 } from "../design/composer-panel.tsx";
 import type { FileChangeEntry } from "../design/conversation-engine.ts";
 import { DraftControls } from "../design/draft-controls.tsx";
@@ -367,6 +369,17 @@ export default function Desktop({
         const error = next?.error ?? next?.assistantError;
         if (!next || error) pushToast({ message: error ?? "无法粘贴，请重试。", tone: "danger" });
         return { ok: !!next && !error, last: next };
+      }
+      // SessionStrategies serializes saves. Keep the draft editable and let sends
+      // reach the same queue while the device confirms a change.
+      if (actions.length === 1 && route?.kind === "strategy") {
+        const next = await bridge
+          .local({ ...route, ...(targetKey ? { targetKey } : {}) })
+          .catch(() => undefined);
+        if (next) receive(next);
+        if (reportErrors && (!next || next.error))
+          pushToast({ message: next?.error ?? "会话设置未保存，请重新选择。", tone: "danger" });
+        return { ok: !!next && !next.error, last: next };
       }
       if (lock.current) return { ok: false, ignored: true };
       lock.current = true;
@@ -1878,6 +1891,7 @@ function ConnectedWindow({
     tool?.models.find(
       (m) => m.id === (nextStrategy?.model ?? strategy?.model ?? draft.model ?? tool.defaultModel),
     ) ?? tool?.models[0];
+  const subscription = sessionUsageSource(view, bridge, tool, model?.id);
   const levels =
     !nextStrategy?.model && strategy?.levels.length ? strategy.levels : (model?.levels ?? []);
   const supportsFastMode =
@@ -2580,6 +2594,88 @@ function ConnectedWindow({
     return entries;
   }, [model?.id, activeHarnessId, orderedHarnesses]);
 
+  function changeDraftSettings(patch: Partial<Draft>) {
+    update((previous) => {
+      const next = { ...previous, ...patch };
+      scheduleDraftPersist(next);
+      return next;
+    });
+  }
+  const picker: ModelPickerProps = {
+    sessionKind: "coding",
+    tool: activeToolName,
+    model: model?.id ?? (isCatalogPending ? "加载智能体中…" : "暂无模型"),
+    effort,
+    disabled: disabled || isCatalogPending || !modelCatalog.length,
+    ...(supportsFastMode ? { fastMode } : {}),
+    deferred: !!nextStrategy,
+    catalog: modelCatalog,
+    levels: levels.map((l) => ({ value: l.value, label: thinkingLevelName(l.value, l.label) })),
+    onChangeFastMode: (enabled) => {
+      if (sessionId && nextStrategy?.model) {
+        setNextStrategy((prev) => ({ ...prev, fastMode: enabled }));
+      } else if (sessionId) {
+        void run({ kind: "strategy", projectId, sessionId, fastMode: enabled });
+      } else {
+        changeDraftSettings({ fastMode: enabled });
+      }
+    },
+    onChangeModel: (nextModel, pickedHarnessId) => {
+      if (sessionId && pickedHarnessId && pickedHarnessId !== activeHarnessId) {
+        setHandoffModal({
+          sessionId,
+          targetHarnessId: pickedHarnessId as HarnessId,
+          modelId: nextModel,
+        });
+        return;
+      }
+      const keepFastMode =
+        fastMode && !!tool?.models.find((m) => m.id === nextModel)?.supportsFastMode;
+      if (sessionId && view.turnActive) {
+        setNextStrategy({ model: nextModel, fastMode: keepFastMode });
+      } else if (sessionId) {
+        void run({
+          kind: "strategy",
+          projectId,
+          sessionId,
+          model: nextModel,
+          ...(!keepFastMode && fastMode ? { fastMode: false } : {}),
+        });
+      } else {
+        const nextHarness = pickedHarnessId ?? draft.harnessId ?? activeHarnessId;
+        if (pickedHarnessId) {
+          setDefaultHarnessId(pickedHarnessId);
+          writeStoredDefaultHarness(pickedHarnessId);
+        }
+        const nextTool = view.harnesses.find((h) => h.id === nextHarness);
+        const nextMode = resolveRuntimeModeForHarness(
+          draft.runtimeMode ?? permission,
+          view.maxRuntimeMode,
+          {
+            harnessId: nextHarness,
+            supportedRuntimeModes: nextTool?.capabilities?.supportedRuntimeModes,
+            canSwitchRuntimeMode: nextTool?.capabilities?.canSwitchRuntimeMode,
+          },
+        ).mode;
+        changeDraftSettings({
+          harnessId: nextHarness,
+          ...(nextMode ? { runtimeMode: nextMode } : {}),
+          model: nextModel,
+          fastMode: nextHarness === activeHarnessId && keepFastMode,
+          thinkingLevel: undefined,
+        });
+      }
+    },
+    onChangeEffort: (thinkingLevel) => {
+      if (sessionId && view.turnActive) {
+        setNextStrategy((prev) => ({ ...prev, thinkingLevel }));
+      } else if (sessionId) {
+        void run({ kind: "strategy", projectId, sessionId, thinkingLevel });
+      } else {
+        changeDraftSettings({ thinkingLevel });
+      }
+    },
+  };
   const showPendingReceiptBanner = Boolean(
     view.pending &&
       ((!submitting && !busy) ||
@@ -4352,38 +4448,7 @@ function ConnectedWindow({
                     editor: nextEditor,
                   })
               : undefined,
-            usage:
-              sessionId &&
-              view.targetKey &&
-              bridge.subscriptionUsage &&
-              view.connected &&
-              tool?.id === activeHarnessId &&
-              tool.enabled !== false &&
-              tool.status !== "not_authenticated" &&
-              tool.status !== "not_installed" &&
-              activeHarnessId !== "acp"
-                ? {
-                    scope: JSON.stringify([
-                      view.targetKey,
-                      view.machineId,
-                      activeHarnessId,
-                      tool.account,
-                      tool.resolvedCliPath,
-                      tool.detectedHomeDir,
-                    ]),
-                    sessionId,
-                    model: model?.id ?? "",
-                    revision: view.quotaRevision,
-                    running: !!view.turnActive,
-                    read: (force, cacheOnly = false) =>
-                      bridge.subscriptionUsage!({
-                        targetKey: view.targetKey!,
-                        sessionId,
-                        force,
-                        cacheOnly,
-                      }),
-                  }
-                : undefined,
+            usage: subscription,
             readMetrics: bridge.system
               ? async () => {
                   const res = await bridge.system?.({ kind: "metrics" });
@@ -4530,6 +4595,23 @@ function ConnectedWindow({
             sessionId,
             skillLabels,
             skillCatalog,
+            picker: {
+              ...picker,
+              catalog: sessionId
+                ? modelCatalog.filter((m) => m.harnessId === activeHarnessId)
+                : modelCatalog,
+            },
+            activeHarnessId,
+            subscription,
+            notifyUsage: (message) => pushToast({ message, tone: "danger" }),
+            compact:
+              sessionId &&
+              view.connected &&
+              view.detail === "ready" &&
+              strategy?.capabilities?.compactContext &&
+              !strategy.settled
+                ? () => void run({ kind: "compact", projectId, sessionId })
+                : undefined,
             attach: () => {
               void run({ kind: "attachFile", ...target });
             },
@@ -4589,7 +4671,7 @@ function ConnectedWindow({
                 kind,
                 query,
               });
-              // Slash commands are intentionally excluded for now; show skills only.
+              // The composer builds its own actions from live session capabilities.
               return kind === "slash" ? items.filter((item) => item.kind !== "command") : items;
             },
             path: effectivePath,
@@ -4611,91 +4693,7 @@ function ConnectedWindow({
                     重试上传 {file.filename}
                   </button>
                 ))}
-                <CascadingModelPicker
-                  sessionKind="coding"
-                  tool={activeToolName}
-                  model={model?.id ?? (isCatalogPending ? "加载智能体中…" : "暂无模型")}
-                  effort={effort}
-                  disabled={disabled || isCatalogPending || !modelCatalog.length}
-                  {...(supportsFastMode ? { fastMode } : {})}
-                  onChangeFastMode={(enabled) => {
-                    if (sessionId && nextStrategy?.model) {
-                      setNextStrategy((prev) => ({ ...prev, fastMode: enabled }));
-                    } else if (sessionId) {
-                      void run({ kind: "strategy", projectId, sessionId, fastMode: enabled });
-                    } else {
-                      const nextDraft = { ...draft, fastMode: enabled };
-                      update(nextDraft);
-                      scheduleDraftPersist(nextDraft);
-                    }
-                  }}
-                  deferred={!!nextStrategy}
-                  catalog={modelCatalog}
-                  levels={levels.map((l) => ({
-                    value: l.value,
-                    label: thinkingLevelName(l.value, l.label),
-                  }))}
-                  onChangeModel={(nextModel, pickedHarnessId) => {
-                    if (sessionId && pickedHarnessId && pickedHarnessId !== activeHarnessId) {
-                      setHandoffModal({
-                        sessionId,
-                        targetHarnessId: pickedHarnessId as HarnessId,
-                        modelId: nextModel,
-                      });
-                      return;
-                    }
-                    const keepFastMode =
-                      fastMode && !!tool?.models.find((m) => m.id === nextModel)?.supportsFastMode;
-                    if (sessionId && view.turnActive) {
-                      setNextStrategy({ model: nextModel, fastMode: keepFastMode });
-                    } else if (sessionId) {
-                      void run({
-                        kind: "strategy",
-                        projectId,
-                        sessionId,
-                        model: nextModel,
-                        ...(!keepFastMode && fastMode ? { fastMode: false } : {}),
-                      });
-                    } else {
-                      const nextHarness = pickedHarnessId ?? draft.harnessId ?? activeHarnessId;
-                      if (pickedHarnessId) {
-                        setDefaultHarnessId(pickedHarnessId);
-                        writeStoredDefaultHarness(pickedHarnessId);
-                      }
-                      const nextTool = view.harnesses.find((h) => h.id === nextHarness);
-                      const nextMode = resolveRuntimeModeForHarness(
-                        draft.runtimeMode ?? permission,
-                        view.maxRuntimeMode,
-                        {
-                          harnessId: nextHarness,
-                          supportedRuntimeModes: nextTool?.capabilities?.supportedRuntimeModes,
-                          canSwitchRuntimeMode: nextTool?.capabilities?.canSwitchRuntimeMode,
-                        },
-                      ).mode;
-                      const nextDraft: Draft = {
-                        ...draft,
-                        harnessId: nextHarness,
-                        ...(nextMode ? { runtimeMode: nextMode } : {}),
-                        model: nextModel,
-                        fastMode: nextHarness === activeHarnessId && keepFastMode,
-                        thinkingLevel: undefined,
-                      };
-                      update(nextDraft);
-                      scheduleDraftPersist(nextDraft);
-                    }
-                  }}
-                  onChangeEffort={(thinkingLevel) => {
-                    if (sessionId && view.turnActive) {
-                      setNextStrategy((prev) => ({ ...prev, thinkingLevel }));
-                    } else if (sessionId) {
-                      void run({ kind: "strategy", projectId, sessionId, thinkingLevel });
-                    } else {
-                      const nextDraft: Draft = { ...draft, thinkingLevel };
-                      update(nextDraft);
-                      scheduleDraftPersist(nextDraft);
-                    }
-                  }}
-                />
+                <CascadingModelPicker {...picker} />
               </>
             ),
             canStop: !!view.stopTarget && !busy,

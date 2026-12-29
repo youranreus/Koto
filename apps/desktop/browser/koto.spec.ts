@@ -579,10 +579,11 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   await page.keyboard.insertText("/");
   await expect(page.getByRole("option")).toHaveCount(0);
 
-  // Typing "/" after whitespace opens skill completion only (command items excluded).
+  // Only built-in commands appear alongside skills.
   await input.fill("aaa ");
   await page.keyboard.insertText("/");
-  await expect(page.getByRole("option")).toHaveCount(1);
+  await expect(page.getByRole("option", { name: /\/model/ })).toBeVisible();
+  await expect(page.getByRole("option", { name: /help/ })).toHaveCount(0);
   const option = page.getByRole("option", { name: /Ask Matt/ });
   await expect(option).toContainText("项目");
   await expectMenuInsets(option, '[role="listbox"]');
@@ -610,7 +611,7 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   await expect(page.locator("[role=option][aria-selected=true]")).toContainText("b.ts");
   await input.press("Enter");
   await expect(input.locator("[data-chip]")).toHaveAttribute("data-chip", "b.ts");
-  await page.keyboard.insertText("/");
+  await page.keyboard.insertText("$");
   await expect(page.getByRole("option")).toHaveCount(1);
   await input.press("Enter");
   await expect(input.locator("[data-chip]")).toHaveCount(2);
@@ -650,7 +651,7 @@ test("生成中展开工具、切换模型、在光标处插入文件与技能�
   await input.press("Escape");
   await expect(page.getByText("未找到文件")).toHaveCount(0);
   await input.fill("/rev");
-  await expect(page.getByText("未找到技能")).toBeVisible();
+  await expect(page.getByText("未找到命令或技能")).toBeVisible();
   await expect(page.getByRole("option")).toHaveCount(0);
   expect(calls.filter((intent) => intent.kind === "prompt")).toHaveLength(1);
 });
@@ -805,7 +806,13 @@ for (const group of ["local", "remote"] as const)
     });
     await expect(input.locator('[data-chip="shot.png"]')).toBeVisible();
     await expect(input.locator('[data-chip="Code Review"]')).toBeVisible();
-    await page.keyboard.insertText("右 $PATH ");
+    await page.keyboard.insertText("右 $PATH /model");
+    await input.press("Enter");
+    await expect(page.getByRole("option", { selected: true })).toContainText("测试模型");
+    await page.keyboard.press("Enter");
+    await expect(input).toBeFocused();
+    await expect(input.locator('[data-chip="shot.png"]')).toBeVisible();
+    expect(calls.some((i) => i.kind === "removeAttachment" || i.kind === "prompt")).toBe(false);
     const tokens =
       group === "local"
         ? "[shot.png](/tmp/shot.png)[two.png](/tmp/two.png)"

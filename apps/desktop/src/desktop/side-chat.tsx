@@ -6,6 +6,7 @@ import {
   CascadingModelPicker,
   ComposerPanel,
   type ComposerPanelProps,
+  type ModelPickerProps,
 } from "../design/composer-panel.tsx";
 import { toolForHarnessId } from "../design/harness-meta.tsx";
 import { CodingTurnView } from "../design/message-views.tsx";
@@ -15,6 +16,7 @@ import { HoistedRequests } from "./approval-card.tsx";
 import { ChildCards, ChildProvider } from "./children.tsx";
 import { useQuestionDrafts } from "./question-card.tsx";
 import { formatInlineQuoteToken, SelectionTools } from "./selection.tsx";
+import { sessionUsageSource } from "./usage-source.ts";
 import { HistoryTopDivider, useHistoryAutoLoad } from "./use-history-auto-load.tsx";
 import { useSkillCatalog } from "./use-skill-catalog.ts";
 
@@ -567,7 +569,36 @@ function SideBody({
     },
   );
   const source = JSON.stringify([view.machineId, sessionId]);
-  const unavailable = blocked || !!turnActive;
+  const selectedModel = tool?.models.find((m) => m.id === model);
+  const picker: ModelPickerProps | undefined =
+    tool && strategy
+      ? {
+          sessionKind: "coding",
+          tool: toolForHarnessId(harnessId),
+          model: model ?? "",
+          effort: overrides.thinkingLevel ?? strategy.thinkingLevel ?? "",
+          disabled: blocked,
+          ...(selectedModel?.supportsFastMode
+            ? { fastMode: overrides.fastMode ?? !!strategy.fastMode }
+            : {}),
+          catalog: tool.models
+            .filter((m) => m.id === model || !tool.hiddenModels?.includes(m.id))
+            .map((m) => ({ ...m, harness: tool.name, harnessId })),
+          levels: (selectedModel?.levels ?? strategy.levels).map((l) => ({
+            value: l.value,
+            label: thinkingLevelName(l.value, l.label),
+          })),
+          onChangeFastMode: (fastMode) => configure({ fastMode }),
+          onChangeModel: (model) =>
+            configure({
+              model,
+              ...(!tool.models.find((m) => m.id === model)?.supportsFastMode
+                ? { fastMode: false }
+                : {}),
+            }),
+          onChangeEffort: (thinkingLevel) => configure({ thinkingLevel }),
+        }
+      : undefined;
   return (
     <ChildProvider view={view} bridge={bridge} visible side>
       <SelectionTools
@@ -746,6 +777,12 @@ function SideBody({
             void act({ kind: "removeAttachment", ...target, attachmentId }),
           skillLabels: catalog.labels,
           skillCatalog: catalog,
+          subscription: sessionUsageSource(view, bridge, tool, model),
+          notifyUsage: fail,
+          compact:
+            sessionId && !blocked && strategy?.capabilities?.compactContext
+              ? () => void act({ kind: "compact", projectId, sessionId })
+              : undefined,
           complete: async ({ query: text, kind }) =>
             targetKey ? (bridge.complete?.({ ...query, query: text, kind }) ?? []) : [],
           canStop: !!view.stopTarget && !blocked,
@@ -760,31 +797,9 @@ function SideBody({
               <span>{branch}</span>
             </span>
           ) : null,
-          controls:
-            tool && strategy ? (
-              <CascadingModelPicker
-                sessionKind="coding"
-                tool={toolForHarnessId(harnessId)}
-                model={model ?? ""}
-                effort={overrides.thinkingLevel ?? strategy.thinkingLevel ?? ""}
-                disabled={unavailable}
-                {...(tool.models.some((m) => m.id === model && m.supportsFastMode)
-                  ? { fastMode: overrides.fastMode ?? !!strategy.fastMode }
-                  : {})}
-                catalog={tool.models.map((m) => ({ ...m, harness: tool.name, harnessId }))}
-                levels={(tool.models.find((m) => m.id === model)?.levels ?? strategy.levels).map(
-                  (l) => ({
-                    value: l.value,
-                    label: thinkingLevelName(l.value, l.label),
-                  }),
-                )}
-                onChangeFastMode={(fastMode) => configure({ fastMode })}
-                onChangeModel={(model) => configure({ model })}
-                onChangeEffort={(thinkingLevel) => configure({ thinkingLevel })}
-              />
-            ) : (
-              tool?.name
-            ),
+          picker,
+          activeHarnessId: harnessId,
+          controls: picker ? <CascadingModelPicker {...picker} /> : tool?.name,
         }}
       />
     </ChildProvider>

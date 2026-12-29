@@ -982,11 +982,9 @@ export class DesktopWorkspace {
     }
   }
   async subscriptionUsage(input: import("./access.ts").UsageRequest) {
-    if (this.closed || this.key !== input.targetKey) throw new StatusDenied();
-    const active = this.active;
+    const active = this.desktopFor(input.targetKey);
     const result = await active.subscriptionUsage(input);
-    if (this.closed || this.key !== input.targetKey || active !== this.active)
-      throw new StatusDenied();
+    if (active !== this.desktopFor(input.targetKey)) throw new StatusDenied();
     return result;
   }
   private sideView:
@@ -1254,6 +1252,7 @@ export class DesktopWorkspace {
           "answer",
           "stop",
           "strategy",
+          "compact",
           "attachFile",
           "pasteAttachment",
           "removeAttachment",

@@ -1,6 +1,7 @@
 import {
   Button,
   type Complete,
+  type ComposerCommand,
   ComposerEditor,
   DropdownMenu,
   FileIcon,
@@ -32,6 +33,7 @@ import {
 import type { ActivityTurnItem } from "./conversation-engine.ts";
 import { HarnessMark, harnessIdForTool } from "./harness-meta.tsx";
 import type { Tool } from "./scenes.ts";
+import { UsageSection, type UsageSource, useSubscriptionUsage } from "./subscription-usage.tsx";
 import { useCascadeHover } from "./use-cascade-hover.ts";
 
 export interface ComposerAttachment {
@@ -114,6 +116,11 @@ export interface ComposerPanelProps {
         removeAttachment: (id: string) => void;
         skillLabels: ReadonlyMap<string, string>;
         complete: Complete;
+        picker?: ModelPickerProps | undefined;
+        activeHarnessId?: string;
+        subscription?: UsageSource | undefined;
+        notifyUsage?: (text: string) => void;
+        compact?: (() => void) | undefined;
         skillCatalog?: ComponentProps<typeof ComposerEditor>["skillCatalog"];
         completeEmptyMessages?:
           | { file?: string | undefined; skill?: string | undefined }
@@ -223,6 +230,20 @@ function AnimatedTray({
   );
 }
 
+export interface ModelPickerProps {
+  deferred?: boolean;
+  fastMode?: boolean;
+  onChangeFastMode?: (enabled: boolean) => void;
+  catalog?: readonly ModelCatalogEntry[];
+  levels?: { value: string; label: string }[];
+  disabled?: boolean;
+  sessionKind: "assistant" | "coding";
+  tool?: Tool | undefined;
+  model: string;
+  effort: string;
+  onChangeModel: (next: string, harnessId?: string) => void;
+  onChangeEffort: (next: string) => void;
+}
 export function CascadingModelPicker({
   deferred,
   fastMode,
@@ -236,20 +257,7 @@ export function CascadingModelPicker({
   effort,
   onChangeModel,
   onChangeEffort,
-}: {
-  deferred?: boolean;
-  fastMode?: boolean;
-  onChangeFastMode?: (enabled: boolean) => void;
-  catalog?: readonly ModelCatalogEntry[];
-  levels?: { value: string; label: string }[];
-  disabled?: boolean;
-  sessionKind: "assistant" | "coding";
-  tool?: Tool | undefined;
-  model: string;
-  effort: string;
-  onChangeModel: (next: string, harnessId?: string) => void;
-  onChangeEffort: (next: string) => void;
-}) {
+}: ModelPickerProps) {
   const [open, setOpen] = useState(false);
   const [submenu, setSubmenu] = useState<"none" | "effort" | "fast" | "model">("none");
   const [query, setQuery] = useState("");
@@ -646,6 +654,110 @@ export function CascadingModelPicker({
 
 const composerTransition = { layout: { duration: 0.32, ease: [0.22, 1, 0.36, 1] as const } };
 
+const commandNames = ["compact", "context", "usage", "model", "fast"] as const;
+
+function sessionCommands(
+  connected: NonNullable<ComposerPanelProps["connected"]>,
+  isRunning: boolean,
+  showRing: boolean,
+  openContext: () => void,
+  openQuota: () => void,
+) {
+  const commands: ComposerCommand[] = [];
+  const subscription = connected.subscription;
+  if (connected.compact)
+    commands.push({
+      kind: "command",
+      label: "compact",
+      token: "/compact",
+      detail: isRunning ? "压缩上下文 · 请等待当前任务结束" : "压缩上下文",
+      disabled: isRunning,
+      execute: connected.compact,
+    });
+  if (showRing)
+    commands.push({
+      kind: "command",
+      label: "context",
+      token: "/context",
+      detail: "查看上下文用量",
+      execute: openContext,
+    });
+  if (subscription)
+    commands.push({
+      kind: "command",
+      label: "usage",
+      token: "/usage",
+      detail: "查看订阅用量",
+      execute: openQuota,
+    });
+  const picker = connected.picker;
+  if (picker && !picker.disabled && picker.catalog?.length) {
+    const toggle = picker.onChangeFastMode;
+    const choices = [];
+    if (picker.fastMode !== undefined && toggle)
+      choices.push({
+        label: "快速模式",
+        token: "fast",
+        detail: picker.fastMode ? "开启" : "关闭",
+        choices: [false, true].map((value) => ({
+          token: String(value),
+          label: value ? "开启" : "关闭",
+          current: picker.fastMode === value,
+          execute: () => toggle(value),
+        })),
+      });
+    const labels: Record<string, string> = {
+      default: "默认",
+      minimal: "极低",
+      low: "低",
+      medium: "中",
+      high: "高",
+      xhigh: "极高",
+      max: "最高",
+      none: "关闭",
+    };
+    const efforts = picker.levels?.map((l) => ({ ...l, label: labels[l.value] ?? l.label }));
+    if (efforts?.length)
+      choices.push({
+        label: "思考深度",
+        token: "effort",
+        detail: efforts.find((l) => l.value === picker.effort)?.label ?? "默认",
+        choices: efforts.map((l) => ({
+          token: l.value,
+          label: l.label,
+          current: l.value === picker.effort,
+          execute: () => picker.onChangeEffort(l.value),
+        })),
+      });
+    for (const entry of picker.catalog)
+      choices.push({
+        label: entry.name,
+        token: `${entry.harnessId}/${entry.id}`,
+        detail: entry.harness,
+        current: entry.id === picker.model && entry.harnessId === connected.activeHarnessId,
+        execute: () => picker.onChangeModel(entry.id, entry.harnessId),
+      });
+    commands.push({
+      kind: "command",
+      label: "model",
+      token: "/model",
+      detail: "选择模型和思考深度",
+      choices,
+    });
+  }
+  if (picker && !picker.disabled && picker.fastMode !== undefined && picker.onChangeFastMode) {
+    const toggle = picker.onChangeFastMode;
+    commands.push({
+      kind: "command",
+      label: "fast",
+      token: "/fast",
+      detail: picker.fastMode ? "快速模式 · 已开启" : "快速模式 · 已关闭",
+      execute: () => toggle(!picker.fastMode),
+    });
+  }
+  return commands;
+}
+
 export function ComposerPanel(props: ComposerPanelProps) {
   const {
     sessionId,
@@ -697,6 +809,15 @@ export function ComposerPanel(props: ComposerPanelProps) {
   const composingRef = useRef(false);
   const restoringSelectionRef = useRef(false);
   const [boxWidth, setBoxWidth] = useState(0);
+  const [quotaScope, setQuotaScope] = useState<string>();
+  const subscription = connected?.subscription;
+  const quotaOpen = !!subscription && quotaScope === subscription.scope;
+  const quota = useSubscriptionUsage(
+    quotaOpen ? subscription : undefined,
+    quotaOpen,
+    connected?.notifyUsage ?? (() => {}),
+  );
+  const [contextOpen, setContextOpen] = useState(false);
   const [showExactUsage, setShowExactUsage] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const dragDepthRef = useRef(0);
@@ -1266,6 +1387,19 @@ export function ComposerPanel(props: ComposerPanelProps) {
                     disabled={disabled}
                     inlineSkills={connected.skillLabels}
                     skillNames={skillNames}
+                    commands={
+                      sessionKind === "coding"
+                        ? () =>
+                            sessionCommands(
+                              connected,
+                              isRunning,
+                              usageSummary.showRing,
+                              () => setContextOpen(true),
+                              () => setQuotaScope(subscription?.scope),
+                            )
+                        : undefined
+                    }
+                    reservedCommands={sessionKind === "coding" ? commandNames : undefined}
                     complete={connected.complete}
                     skillCatalog={connected.skillCatalog}
                     completeEmptyMessages={connected.completeEmptyMessages}
@@ -1335,9 +1469,37 @@ export function ComposerPanel(props: ComposerPanelProps) {
 
           {!connected?.hideUsage && (
             <div className="composerUsageArea">
+              {subscription && (
+                <Popover.Root
+                  open={quotaOpen}
+                  onOpenChange={(open) => {
+                    if (!open) setQuotaScope(undefined);
+                  }}
+                >
+                  <Popover.Anchor asChild>
+                    <span />
+                  </Popover.Anchor>
+                  <Popover.Content
+                    side="top"
+                    align="end"
+                    aria-label="账号用量"
+                    className="composerQuota"
+                    onOpenAutoFocus={(e) => e.preventDefault()}
+                    onCloseAutoFocus={(e) => e.preventDefault()}
+                  >
+                    {quota.usage?.status === "hidden" ? (
+                      "当前账号暂无订阅用量"
+                    ) : (
+                      <UsageSection model={subscription.model} {...quota} />
+                    )}
+                  </Popover.Content>
+                </Popover.Root>
+              )}
               {usageSummary.showRing ? (
                 <Popover.Root
+                  open={contextOpen}
                   onOpenChange={(open) => {
+                    setContextOpen(open);
                     if (!open) setShowExactUsage(false);
                   }}
                 >
@@ -1365,7 +1527,12 @@ export function ComposerPanel(props: ComposerPanelProps) {
                       </svg>
                     </button>
                   </Popover.Trigger>
-                  <Popover.Content align="end" side="top">
+                  <Popover.Content
+                    align="end"
+                    side="top"
+                    onOpenAutoFocus={(e) => e.preventDefault()}
+                    onCloseAutoFocus={(e) => e.preventDefault()}
+                  >
                     <button
                       type="button"
                       className="usagePopover"

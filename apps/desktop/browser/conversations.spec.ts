@@ -30,6 +30,16 @@ test.beforeEach(async ({ page }) => {
       Object.assign(window, {
         kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
         koto: {
+          subscriptionUsage: async ({
+            targetKey,
+            sessionId,
+          }: {
+            targetKey: string;
+            sessionId: string;
+          }) => ({
+            status: "ok",
+            windows: [{ id: "one", group: targetKey + " " + sessionId, usedPercent: 43 }],
+          }),
           side: async ({ draftId, lease }: { draftId: string; lease: string }) =>
             Reflect.get(window, "rejectRead")
               ? Promise.reject(new Error())
@@ -57,7 +67,11 @@ test.beforeEach(async ({ page }) => {
                         kind: "assistant",
                       },
                     ],
-                    strategy: { ...initial.strategy, interactionMode: "default" },
+                    strategy: {
+                      ...initial.strategy,
+                      interactionMode: "default",
+                      capabilities: { compactContext: true },
+                    },
                   }
                 : {
                     ...initial,
@@ -816,4 +830,24 @@ test("侧聊长回复滚到末尾时不会被多行输入框挡住", async ({ pa
         parseFloat(getComputedStyle(el, "::before").height) > el.getBoundingClientRect().height,
     ),
   ).toBe(true);
+});
+
+test("侧聊命令使用自己的上下文、订阅用量和压缩目标", async ({ page }) => {
+  await openSideChat(page);
+  const input = page.getByRole("textbox", { name: "侧聊输入框" });
+  await input.fill("草稿 /context");
+  await input.press("Enter");
+  await expect(page.getByText(/250.*25%/)).toBeVisible();
+  await input.press("Escape");
+  await page.keyboard.insertText("/usage");
+  await input.press("Enter");
+  await expect(page.getByRole("region", { name: "订阅用量" })).toContainText("other sid");
+  await input.press("Escape");
+  await page.keyboard.insertText("/compact");
+  await input.press("Enter");
+  await expect
+    .poll(() => calls.find((i) => i.kind === "compact"))
+    .toMatchObject({ targetKey: "other", sessionId: "sid" });
+  await expect(input).toHaveText("草稿 ");
+  expect(calls.some((i) => i.kind === "send" || i.kind === "prompt")).toBe(false);
 });

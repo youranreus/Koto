@@ -148,6 +148,7 @@ export interface LocalView {
         interactionMode?: "default" | "plan";
         settled: boolean;
         capabilities?: {
+          compactContext?: boolean | undefined;
           steerTurn?: boolean;
           planStream?: boolean;
           diffStream?: boolean;
@@ -196,6 +197,7 @@ export interface LocalView {
     hiddenModels?: readonly string[] | undefined;
     customModels?: readonly { id: string; name?: string | undefined }[] | undefined;
     capabilities?: {
+      compactContext?: boolean | undefined;
       steerTurn?: boolean;
       planStream?: boolean;
       diffStream?: boolean;

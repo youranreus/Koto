@@ -5155,6 +5155,12 @@ body {
   font-size: var(--koto-font-size-xs);
 }
 .sessionChildren,
+.composerQuota {
+  width: min(284px, calc(100vw - 32px));
+}
+.composerQuota .sessionInfoDivider {
+  display: none;
+}
 .subscriptionUsage {
   font-size: var(--koto-font-size-xs);
   font-variant-numeric: tabular-nums;

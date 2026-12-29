@@ -137,6 +137,7 @@ function tools(catalog: Catalog) {
       ...(entry.hiddenModels?.length ? { hiddenModels: entry.hiddenModels } : {}),
       ...(entry.customModels?.length ? { customModels: entry.customModels } : {}),
       capabilities: {
+        compactContext: entry.capabilities.compactContext,
         steerTurn: entry.capabilities.steerTurn,
         planStream: entry.capabilities.planStream,
         diffStream: entry.capabilities.diffStream,
@@ -1319,6 +1320,9 @@ export class LocalDesktop {
               : {}),
             settled: state.session.status === "settled",
             capabilities: {
+              compactContext:
+                state.session.capabilities.compactContext ??
+                catalogHarness?.capabilities?.compactContext,
               steerTurn: state.session.capabilities.steerTurn,
               planStream: state.session.capabilities.planStream,
               diffStream: state.session.capabilities.diffStream,
@@ -1733,6 +1737,13 @@ export class LocalDesktop {
           else this.client.discardFailed(intent.failedId);
           break;
         }
+        case "compact": {
+          const { session } = this.client.snapshot();
+          if (session?.sessionId !== intent.sessionId || session.projectId !== intent.projectId)
+            throw Error("wrong_session");
+          await this.client.compactSession(intent.sessionId);
+          break;
+        }
         case "stop":
           await this.client.stopTurn({ sessionId: intent.sessionId, turnId: intent.turnId });
           break;
@@ -1886,6 +1897,13 @@ export class LocalDesktop {
         return { ...this.view(), error: "Koto 与设备上的后台服务版本不兼容，请升级后重新连接" };
       }
       const view = this.view();
+      if (intent.kind === "compact")
+        return {
+          ...view,
+          error: view.turnActive
+            ? "回复结束后才能压缩上下文。"
+            : "暂时无法压缩上下文，请稍后重试。",
+        };
       if (intent.kind === "answer") {
         if (cause instanceof Error && "code" in cause && cause.code === "already_resolved") {
           const details = "details" in cause ? cause.details : undefined;

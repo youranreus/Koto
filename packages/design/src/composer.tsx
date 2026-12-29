@@ -26,6 +26,7 @@ import {
 } from "lexical";
 import {
   type ClipboardEvent,
+  Fragment,
   useEffect,
   useId,
   useImperativeHandle,
@@ -34,6 +35,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { type CommandChoice, CommandMenu } from "./command-menu.tsx";
 import styles from "./composer.module.css";
 import {
   $blocks,
@@ -71,7 +73,13 @@ export type Completion = {
 };
 export type Trigger = { kind: "file" | "skill" | "slash"; query: string };
 export type Complete = (trigger: Trigger) => Promise<Completion[]>;
+export type ComposerCommand = Completion & CommandChoice & { disabled?: boolean };
+function isCommand(item: Completion | ComposerCommand): item is ComposerCommand {
+  return "execute" in item || "choices" in item;
+}
 type Props = {
+  commands?: (() => readonly ComposerCommand[]) | undefined;
+  reservedCommands?: readonly string[] | undefined;
   label: string;
   placeholder: string;
   value: string;
@@ -234,6 +242,8 @@ function Editor({
   onChange,
   onPaste,
   onSubmit,
+  commands,
+  reservedCommands,
   complete,
   skillCatalog,
   completeEmptyMessages,
@@ -276,7 +286,7 @@ function Editor({
     context?: string | undefined;
     items: Completion[];
   }>();
-  const [index, setIndex] = useState(0);
+  const [cursor, setIndex] = useState(0);
   const local = trigger && trigger.kind !== "file" ? skillCatalog : undefined;
   const refresh = local?.refresh;
   useEffect(() => refresh?.(), [refresh]);
@@ -287,8 +297,25 @@ function Editor({
   const resolved = local
     ? matches !== undefined
     : !!trigger && results?.target === trigger && results.context === context;
-  const items = !panel && !disabled && resolved ? (matches ?? results?.items ?? []) : [];
+  const slash = trigger?.kind === "slash" && commands?.();
+  const actions =
+    slash && !panel && !disabled
+      ? slash.filter((item) =>
+          [item.label, item.detail].some((value) =>
+            value?.toLowerCase().includes(trigger.query.toLowerCase()),
+          ),
+        )
+      : [];
+  const suggestions = !panel && !disabled && resolved ? (matches ?? results?.items ?? []) : [];
+  const items = [...actions, ...suggestions];
+  const index = cursor < items.length ? cursor : 0;
   const selected = items[index];
+  const [submenu, setSubmenu] = useState<{ token: string; range: RangeSelection }>();
+  const branch = actions.find((item) => item.token === submenu?.token);
+  const nested = branch && "choices" in branch ? branch : undefined;
+  useLayoutEffect(() => {
+    if (!nested) setSubmenu(undefined);
+  }, [nested]);
   const [waitingFor, setWaitingFor] = useState<Active>();
   useEffect(() => {
     if (!trigger || resolved || panel || disabled) return;
@@ -296,11 +323,13 @@ function Editor({
     return () => clearTimeout(id);
   }, [trigger, resolved, panel, disabled]);
   const menuRef = useRef<HTMLDivElement>(null);
-  const menuKind = selected
-    ? "listbox"
-    : inline && complete && trigger && !disabled && !panel && (resolved || waitingFor === trigger)
-      ? "status"
-      : undefined;
+  const menuKind = nested
+    ? "submenu"
+    : selected
+      ? "listbox"
+      : inline && complete && trigger && !disabled && !panel && (resolved || waitingFor === trigger)
+        ? "status"
+        : undefined;
   useLayoutEffect(() => {
     const menu = menuRef.current;
     const anchor = menu?.offsetParent;
@@ -424,12 +453,30 @@ function Editor({
       clearTimeout(timer);
     };
   }, [trigger, context, disabled, panel, refresh]);
-  function choose(option: Completion) {
+  function choose(option: Completion | ComposerCommand) {
+    if (isCommand(option)) {
+      if (option.disabled) return;
+      if ("choices" in option) {
+        editor.read(() => {
+          const selection = $getSelection();
+          if ($isRangeSelection(selection) && same(trigger, $trigger(inline)))
+            setSubmenu({ token: option.token, range: selection.clone() });
+        });
+        return;
+      }
+    }
+    let consumed = false;
     editor.update(
       () => {
+        if (submenu) $setSelection(submenu.range.clone());
         const selection = $getSelection();
         if (!trigger || !same(trigger, $trigger(inline)) || !$isRangeSelection(selection)) return;
         selection.anchor.set(trigger.key, trigger.offset - trigger.query.length - 1, "text");
+        if ("execute" in option) {
+          selection.removeText();
+          consumed = true;
+          return;
+        }
         if (
           inline &&
           (option.kind === "file" ||
@@ -462,16 +509,20 @@ function Editor({
       { tag: HISTORY_PUSH_TAG, discrete: true },
     );
     setTrigger(undefined);
+    if (submenu) editor.getRootElement()?.focus();
+    if (consumed && "execute" in option) option.execute();
   }
   return (
     <div
       className={styles.composer}
       data-inline-editor={inline || undefined}
-      onCompositionStartCapture={() => {
+      onCompositionStartCapture={(event) => {
+        if (event.target instanceof HTMLInputElement) return;
         composing.current = true;
         setTrigger(undefined);
       }}
-      onCompositionEndCapture={() => {
+      onCompositionEndCapture={(event) => {
+        if (event.target instanceof HTMLInputElement) return;
         composing.current = false;
         // Re-check auto-list conversion after Lexical clears its internal composition state.
         let attempts = 0;
@@ -488,6 +539,7 @@ function Editor({
         queueMicrotask(promote);
       }}
       onPasteCapture={(event) => {
+        if (event.target instanceof HTMLInputElement) return;
         const range = editor.read(() => {
           const selection =
             $createRangeSelectionFromDom(window.getSelection(), editor) ?? $getSelection();
@@ -558,6 +610,7 @@ function Editor({
         if (event.defaultPrevented) event.stopPropagation();
       }}
       onKeyDownCapture={(event) => {
+        if (event.target instanceof HTMLInputElement) return;
         const { key, nativeEvent } = event;
         if (
           panel ||
@@ -604,6 +657,12 @@ function Editor({
             return;
           }
         }
+        if (selected && "choices" in selected && key === "ArrowRight") {
+          event.preventDefault();
+          event.stopPropagation();
+          choose(selected);
+          return;
+        }
         if (selected && (key === "ArrowUp" || key === "ArrowDown")) {
           event.preventDefault();
           event.stopPropagation();
@@ -627,6 +686,11 @@ function Editor({
           event.stopPropagation();
           if (event.repeat) return;
           if (selected) choose(selected);
+          else if (
+            trigger?.kind === "slash" &&
+            reservedCommands?.includes(trigger.query.toLowerCase())
+          )
+            return;
           else if (!trigger || !complete || resolved || local?.failed) onSubmit();
           return;
         }
@@ -652,12 +716,14 @@ function Editor({
               aria-label={label}
               role="textbox"
               aria-autocomplete="list"
-              aria-expanded={!!selected}
-              aria-controls={selected ? id : undefined}
-              aria-activedescendant={selected ? id + index : undefined}
+              aria-expanded={!!selected && !nested}
+              aria-controls={selected && !nested ? id : undefined}
+              aria-activedescendant={selected && !nested ? id + index : undefined}
               aria-multiline={true}
               className={styles.input}
-              onBlur={() => setTrigger(undefined)}
+              onBlur={(e) => {
+                if (!(e.relatedTarget instanceof HTMLInputElement && nested)) setTrigger(undefined);
+              }}
             />
           }
         />
@@ -676,104 +742,131 @@ function Editor({
                 ? "正在查找…"
                 : trigger.kind === "file"
                   ? (completeEmptyMessages?.file ?? "未找到文件或目录")
-                  : (completeEmptyMessages?.skill ?? "未找到技能")}
+                  : slash
+                    ? "未找到命令或技能"
+                    : (completeEmptyMessages?.skill ?? "未找到技能")}
             </span>
           </div>
         )}
-      {selected && (
+      {nested && submenu && (
+        <div ref={menuRef} className={styles.menu}>
+          <CommandMenu
+            id={id}
+            title={nested.detail?.replace(/^选择/, "") ?? nested.label}
+            choices={nested.choices}
+            close={() => setTrigger(undefined)}
+            back={() => {
+              setSubmenu(undefined);
+              editor.update(() => $setSelection(submenu.range.clone()), { discrete: true });
+              editor.getRootElement()?.focus();
+            }}
+            choose={(execute) => choose({ label: nested.label, token: nested.token, execute })}
+          />
+        </div>
+      )}
+      {selected && !nested && (
         <div ref={menuRef} className={styles.menu} id={id} role="listbox" aria-label="补全">
           {items.map((item, i) => (
-            <button
-              type="button"
-              role="option"
-              aria-selected={i === index}
-              id={id + i}
-              key={item.token}
-              title={item.detail}
-              tabIndex={-1}
-              ref={(element) => {
-                if (i === index) element?.scrollIntoView?.({ block: "nearest" });
-              }}
-              onMouseDown={(e) => e.preventDefault()}
-              onMouseMove={() => setIndex(i)}
-              onClick={() => choose(item)}
-            >
-              {item.kind === "file" ? (
-                <>
-                  <FileIcon path={item.path ?? item.label} />
-                  <span className={styles.name}>{item.label}</span>
-                  {(item.directory || (item.detail && item.detail !== item.label)) && (
-                    <span className={styles.dir}>{item.directory ?? item.detail}</span>
-                  )}
-                </>
-              ) : item.kind === "directory" ? (
-                <>
-                  <Icon name="folder" size="sm" />
-                  <span className={styles.name}>
-                    {item.label.length > 1 ? item.label.replace(/\/+$/, "") : item.label}
-                  </span>
-                  {(item.directory || (item.detail && item.detail !== item.label)) && (
-                    <span className={styles.dir}>{item.directory ?? item.detail}</span>
-                  )}
-                </>
-              ) : item.kind === "skill" ? (
-                <>
-                  <span className={styles.skillIcon}>
-                    <Icon name={inline ? "zap" : "book-open"} size="sm" />
-                  </span>
-                  <span className={styles.skillLabel}>
-                    {!inline && item.prefix && <span className={styles.prefix}>{item.prefix}</span>}
-                    <span className={styles.name}>
-                      {inline ? (item.displayName ?? skillDisplayName(item.label)) : item.label}
-                    </span>
-                  </span>
-                  {!inline && item.detail && <span className={styles.desc}>{item.detail}</span>}
-                  {item.scope && (
-                    <span className={styles.scopeBadge}>
-                      <Icon name={item.scope === "project" ? "folder" : "user"} size="xs" />
-                      {item.scope === "project" ? "项目" : "用户"}
-                    </span>
-                  )}
-                </>
-              ) : item.kind === "command" ? (
-                <>
-                  <span className={styles.cmdIcon}>
-                    <Icon name="terminal" size="sm" />
-                  </span>
-                  <span className={styles.name}>
-                    {item.label.startsWith("/") ? item.label : `${item.prefix ?? "/"}${item.label}`}
-                  </span>
-                  {item.detail && <span className={styles.desc}>{item.detail}</span>}
-                </>
-              ) : item.kind === "machine" ||
-                item.kind === "project" ||
-                item.kind === "session" ||
-                item.kind === "task" ? (
-                <>
-                  {item.kind === "machine" ? (
-                    <MachineIcon target={item} size="sm" />
-                  ) : (
-                    <Icon
-                      name={
-                        item.kind === "project"
-                          ? "folder"
-                          : item.kind === "session"
-                            ? "messages"
-                            : "columns-2"
-                      }
-                      size="sm"
-                    />
-                  )}
-                  <span className={styles.name}>{item.label}</span>
-                  {item.detail && <span className={styles.dir}>{item.detail}</span>}
-                </>
-              ) : (
-                <>
-                  <span className={styles.name}>{item.label}</span>
-                  {item.detail && <small>{item.detail}</small>}
-                </>
+            <Fragment key={item.token}>
+              {slash && (i === 0 || i === actions.length) && (
+                <span className={styles.group}>{i < actions.length ? "命令" : "技能"}</span>
               )}
-            </button>
+              <button
+                type="button"
+                role="option"
+                disabled={isCommand(item) && item.disabled}
+                aria-selected={i === index}
+                id={id + i}
+                title={item.detail}
+                tabIndex={-1}
+                ref={(element) => {
+                  if (i === index) element?.scrollIntoView?.({ block: "nearest" });
+                }}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseMove={() => setIndex(i)}
+                onClick={() => choose(item)}
+              >
+                {item.kind === "file" ? (
+                  <>
+                    <FileIcon path={item.path ?? item.label} />
+                    <span className={styles.name}>{item.label}</span>
+                    {(item.directory || (item.detail && item.detail !== item.label)) && (
+                      <span className={styles.dir}>{item.directory ?? item.detail}</span>
+                    )}
+                  </>
+                ) : item.kind === "directory" ? (
+                  <>
+                    <Icon name="folder" size="sm" />
+                    <span className={styles.name}>
+                      {item.label.length > 1 ? item.label.replace(/\/+$/, "") : item.label}
+                    </span>
+                    {(item.directory || (item.detail && item.detail !== item.label)) && (
+                      <span className={styles.dir}>{item.directory ?? item.detail}</span>
+                    )}
+                  </>
+                ) : item.kind === "skill" ? (
+                  <>
+                    <span className={styles.skillIcon}>
+                      <Icon name={inline ? "zap" : "book-open"} size="sm" />
+                    </span>
+                    <span className={styles.skillLabel}>
+                      {!inline && item.prefix && (
+                        <span className={styles.prefix}>{item.prefix}</span>
+                      )}
+                      <span className={styles.name}>
+                        {inline ? (item.displayName ?? skillDisplayName(item.label)) : item.label}
+                      </span>
+                    </span>
+                    {!inline && item.detail && <span className={styles.desc}>{item.detail}</span>}
+                    {item.scope && (
+                      <span className={styles.scopeBadge}>
+                        <Icon name={item.scope === "project" ? "folder" : "user"} size="xs" />
+                        {item.scope === "project" ? "项目" : "用户"}
+                      </span>
+                    )}
+                  </>
+                ) : item.kind === "command" ? (
+                  <>
+                    <span className={styles.cmdIcon}>
+                      <Icon name="terminal" size="sm" />
+                    </span>
+                    <span className={styles.name}>
+                      {item.label.startsWith("/")
+                        ? item.label
+                        : `${item.prefix ?? "/"}${item.label}`}
+                    </span>
+                    {item.detail && <span className={styles.desc}>{item.detail}</span>}
+                  </>
+                ) : item.kind === "machine" ||
+                  item.kind === "project" ||
+                  item.kind === "session" ||
+                  item.kind === "task" ? (
+                  <>
+                    {item.kind === "machine" ? (
+                      <MachineIcon target={item} size="sm" />
+                    ) : (
+                      <Icon
+                        name={
+                          item.kind === "project"
+                            ? "folder"
+                            : item.kind === "session"
+                              ? "messages"
+                              : "columns-2"
+                        }
+                        size="sm"
+                      />
+                    )}
+                    <span className={styles.name}>{item.label}</span>
+                    {item.detail && <span className={styles.dir}>{item.detail}</span>}
+                  </>
+                ) : (
+                  <>
+                    <span className={styles.name}>{item.label}</span>
+                    {item.detail && <small>{item.detail}</small>}
+                  </>
+                )}
+              </button>
+            </Fragment>
           ))}
         </div>
       )}
