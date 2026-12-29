@@ -282,8 +282,18 @@ export class HermesControlSocketClient {
     };
   }
 
+  async reloadPlugins(home: string) {
+    const result = await this.call("reload-plugins", { home });
+    if (
+      !result.reloaded ||
+      !Array.isArray(result.plugins) ||
+      !result.plugins.includes("koto-context")
+    )
+      throw Error("请检查 Hermes 是否已启用 Koto 扩展。");
+  }
+
   private call(
-    verb: "identify" | "resolve-profile" | "session-ticket",
+    verb: "reload-plugins" | "identify" | "resolve-profile" | "session-ticket",
     params?: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     const socketPath = this.resolveSocketPath();
