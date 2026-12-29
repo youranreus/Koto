@@ -6521,7 +6521,7 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   const nameButton = drawer.locator(".m7DrawerNameBtn");
   const nameHeight = await nameButton.evaluate((node) => node.getBoundingClientRect().height);
   await nameButton.click();
-  const nameField = drawer.getByRole("textbox", { name: "编辑助理显示名" });
+  const nameField = drawer.getByRole("textbox", { name: "编辑显示名" });
   await expect(nameField).toBeFocused();
   await expect(nameField).toHaveCSS("height", nameHeight + "px");
   await nameField.press("Escape");

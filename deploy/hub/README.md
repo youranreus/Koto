@@ -11,6 +11,8 @@ docker compose exec koto-hub koto-hub enroll issue --role client
 docker compose exec koto-hub koto-hub enroll issue --role machine
 ```
 
+官方 Hub 1.1.0 镜像 `youranreus/koto-hub:1.1.0` 适用于 `linux/amd64`。接入 Hermes 需要提供「接入智能体」入口的客户端，Mac 版 1.0.11 尚无此入口。
+
 每台客户端和设备分开签发一次性配对码。连接后先注册项目、创建开发会话。升级 Hub 前做完整备份，更新镜像后重建服务，保留原数据卷和 Compose 项目名。
 
 ## 反向代理与诊断
@@ -37,18 +39,23 @@ Hub 仅备份 `/data/hub`，包括配对和授权、会话记录、提问及审�
 
 ```bash
 umask 077
+backup_dir="$HOME/koto-backups"
+mkdir -p "$backup_dir"
+backup_file="$backup_dir/hub-$(date +%Y%m%d-%H%M%S).tar.zst"
 docker compose exec koto-hub koto-hub backup --include-attachments --output /data/snapshot.tar.zst
-docker compose cp koto-hub:/data/snapshot.tar.zst ./snapshot.tar.zst
-chmod 600 ./snapshot.tar.zst
+docker compose cp koto-hub:/data/snapshot.tar.zst "$backup_file"
+chmod 600 "$backup_file"
 ```
 
-将归档加密保存到异机。恢复会覆盖当前 Hub 数据并回到备份时的授权状态。先保留当前快照，确认归档来源和目标身份。使用同一 Compose 项目，让临时容器挂载相同数据卷。下例将宿主机上的归档通过标准输入复制到卷内，避免 UID 10001 无法读取宿主机文件。
+归档保存在仓库外的 `~/koto-backups`。将归档加密保存到异机。恢复会覆盖当前 Hub 数据并回到备份时的授权状态。先保留当前快照，确认归档来源和目标身份。使用同一 Compose 项目，让临时容器挂载相同数据卷。自备反向代理时，在下面的恢复命令前执行 `export COMPOSE_FILE=docker-compose.yml:docker-compose.bypass.yml`，让每一步都保留回环端口映射。下例将宿主机上的归档通过标准输入复制到卷内，避免 UID 10001 无法读取宿主机文件。
 
 ```bash
-docker compose stop koto-hub
-docker compose run --rm --no-deps -T koto-hub sh -ec 'cat > /data/restore.tar.zst' < ./snapshot.tar.zst
-docker compose run --rm --no-deps -T koto-hub restore /data/restore.tar.zst --json
-docker compose up -d koto-hub
+# 在同一终端使用刚生成的 backup_file，或指定已验证的归档绝对路径
+test -r "$backup_file" &&
+docker compose stop koto-hub &&
+docker compose run --rm --no-deps -T koto-hub sh -ec 'cat > /data/restore.tar.zst' < "$backup_file" &&
+docker compose run --rm --no-deps -T koto-hub restore /data/restore.tar.zst --json &&
+docker compose up -d koto-hub &&
 docker compose exec koto-hub koto-hub doctor --json
 ```
 

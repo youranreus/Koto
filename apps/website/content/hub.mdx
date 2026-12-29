@@ -1,4 +1,4 @@
-为跨设备工作准备一台常驻服务器。以下步骤使用仓库随附的 Docker Compose 和 Caddy，适用于没有其他服务占用 80、443 端口的服务器。
+为跨设备工作准备一台常驻服务器。本文使用的 Hub 1.1.0 镜像适用于 `linux/amd64`。以下步骤使用仓库随附的 Docker Compose 和 Caddy，适用于没有其他服务占用 80、443 端口的服务器。
 
 <figure className="hub-diagram">
   <span>Mac 工作设备</span>
@@ -65,11 +65,14 @@ Hub 独立运行即可完成设备中继、授权和审批。需要个人助理�
 
 ```bash
 umask 077
+backup_dir="$HOME/koto-backups"
+mkdir -p "$backup_dir"
+backup_file="$backup_dir/hub-$(date +%Y%m%d-%H%M%S).tar.zst"
 docker compose exec koto-hub koto-hub backup --include-attachments --output /data/snapshot.tar.zst
-docker compose cp koto-hub:/data/snapshot.tar.zst ./snapshot.tar.zst
-chmod 600 ./snapshot.tar.zst
+docker compose cp koto-hub:/data/snapshot.tar.zst "$backup_file"
+chmod 600 "$backup_file"
 ```
 
-将备份加密保存在另一台设备。更新部署文件和 .env 中的镜像版本后，使用原来的启动方式拉取镜像并重建容器，再检查健康状态和设备连接。恢复会覆盖 Hub 数据并还原备份时的授权，请按[恢复步骤](https://github.com/youranreus/Koto/tree/master/deploy/hub#备份与恢复)操作，完成后复核期间撤销的身份与权限。
+归档保存在仓库外的 `~/koto-backups`。将备份加密保存在另一台设备。更新部署文件和 .env 中的镜像版本后，使用原来的启动方式拉取镜像并重建容器，再检查健康状态和设备连接。恢复会覆盖 Hub 数据并还原备份时的授权，请按[恢复步骤](https://github.com/youranreus/Koto/tree/master/deploy/hub#备份与恢复)操作，完成后复核期间撤销的身份与权限。
 
 新版 Hub 备份只覆盖 `/data/hub`。从内置助理升级时，请先按旧版流程另存完整数据卷和配置。旧助理目录会保留，但不会自动迁移，也无法用新版恢复命令导入旧版混合归档。请单独准备和验证 Hermes 环境，再配对。以后还需分别备份 Hermes 配置、记忆、任务看板和连接器凭据。

@@ -763,8 +763,8 @@ export function AssistantInspectorDrawer({
         <button
           type="button"
           className="m7InspectorIconBtn"
-          aria-label="助理设置"
-          title="助理设置"
+          aria-label={`${profile.name}设置`}
+          title={`${profile.name}设置`}
           data-assistant-drawer-settings="true"
           onClick={() => onOpenSettings("助理")}
         >
@@ -792,7 +792,7 @@ export function AssistantInspectorDrawer({
                 <button
                   type="button"
                   className="m7AvatarTrigger"
-                  aria-label="更改助理头像颜色"
+                  aria-label="更改头像颜色"
                   title="更改头像颜色"
                   data-assistant-avatar-trigger="true"
                 >
@@ -829,7 +829,7 @@ export function AssistantInspectorDrawer({
           )}
 
           {profile.editing ? (
-            profile.input("m7DrawerNameInput", "编辑助理显示名")
+            profile.input("m7DrawerNameInput", "编辑显示名")
           ) : (
             <button
               type="button"
@@ -842,7 +842,7 @@ export function AssistantInspectorDrawer({
             </button>
           )}
 
-          <div className="m7DrawerTabs" role="tablist" aria-label="助理面板标签">
+          <div className="m7DrawerTabs" role="tablist" aria-label="面板标签">
             {(
               [
                 { id: "overview", label: "概览", badge: pending.length },
@@ -1803,7 +1803,7 @@ export function AssistantSettingsPanel({
         <div className="formGroup">
           <div className="row dailySettingsRow">
             <span className="dailySettingsRowText">
-              <strong>连接 Hub 以启用助理</strong>
+              <strong>连接 Hub 以启用{view.assistantName || "助理"}</strong>
               <small>请先在「服务连接」中完成 Hub 配对与连接</small>
             </span>
             {onOpenServiceSettings && (
@@ -1815,13 +1815,13 @@ export function AssistantSettingsPanel({
         </div>
       ) : data === undefined ? (
         <div className="formGroup">
-          <div className="settingsEmptyRow">正在读取助理设置…</div>
+          <div className="settingsEmptyRow">正在读取设置…</div>
         </div>
       ) : data === null ? (
         <div className="formGroup">
           <div className="row dailySettingsRow">
             <span className="dailySettingsRowText">
-              <strong>无法读取助理设置</strong>
+              <strong>无法读取设置</strong>
               <small>请检查 Hub 连接后重试</small>
             </span>
             <Button size="sm" variant="secondary" onClick={load}>

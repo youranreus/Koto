@@ -37,7 +37,7 @@ export function useAssistantName(
       const result = await bridge.settings?.(request);
       if (!result || !("assistant" in result) || result.assistant.displayName !== next)
         throw Error();
-      onToast?.({ message: "已更新助理名称" });
+      onToast?.({ message: "名称已更新" });
     } catch {
       setSubmitted(undefined);
       const message = "名称未保存，请检查 Hub 连接后重试";
