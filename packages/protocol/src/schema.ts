@@ -362,6 +362,12 @@ import {
   mindUnknownTurnSchema,
 } from "./mind.ts";
 import {
+  mindBindingDisconnectParamsSchema,
+  mindBindingPairResultSchema,
+  mindBindingStatusSchema,
+  mindBindingUpdateParamsSchema,
+} from "./mind-binding.ts";
+import {
   hubPtyAttachParamsSchema,
   hubPtySpawnParamsSchema,
   ptyAttachParamsSchema,
@@ -875,6 +881,10 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(mindProviderApiKeyStatusSchema, { id: "MindProviderApiKeyStatus" });
   registry.add(mindSettingsSchema, { id: "MindSettings" });
   registry.add(mindSidecarHealthSchema, { id: "MindSidecarHealth" });
+  registry.add(mindBindingStatusSchema, { id: "MindBindingStatus" });
+  registry.add(mindBindingPairResultSchema, { id: "MindBindingPairResult" });
+  registry.add(mindBindingUpdateParamsSchema, { id: "MindBindingUpdateParams" });
+  registry.add(mindBindingDisconnectParamsSchema, { id: "MindBindingDisconnectParams" });
   registry.add(mindSettingsGetParamsSchema, { id: "MindSettingsGetParams" });
   registry.add(mindSettingsGetResultSchema, { id: "MindSettingsGetResult" });
   registry.add(mindSettingsUpdateParamsSchema, { id: "MindSettingsUpdateParams" });

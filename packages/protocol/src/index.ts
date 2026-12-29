@@ -810,6 +810,7 @@ export {
   mindTurnUnknownPayloadSchema,
   mindUnknownTurnSchema,
 } from "./mind.ts";
+export * from "./mind-binding.ts";
 export {
   type HubPtyAttachParams,
   type HubPtySpawnParams,

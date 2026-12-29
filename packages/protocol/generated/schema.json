@@ -6643,6 +6643,117 @@
       ],
       "type": "string"
     },
+    "MindBindingDisconnectParams": {
+      "$id": "#/$defs/MindBindingDisconnectParams",
+      "additionalProperties": false,
+      "properties": {
+        "bindingId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "bindingId"
+      ],
+      "type": "object"
+    },
+    "MindBindingPairResult": {
+      "$id": "#/$defs/MindBindingPairResult",
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "expiresAt"
+      ],
+      "type": "object"
+    },
+    "MindBindingStatus": {
+      "$id": "#/$defs/MindBindingStatus",
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "bindingId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "capabilities": {
+          "items": {
+            "enum": [
+              "streaming",
+              "interrupt",
+              "questions",
+              "kanban",
+              "context",
+              "dispatch"
+            ],
+            "type": "string"
+          },
+          "maxItems": 6,
+          "type": "array"
+        },
+        "displayName": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "lastConnectedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "unpaired",
+            "online",
+            "offline"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "displayName",
+        "capabilities"
+      ],
+      "type": "object"
+    },
+    "MindBindingUpdateParams": {
+      "$id": "#/$defs/MindBindingUpdateParams",
+      "additionalProperties": false,
+      "properties": {
+        "displayName": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "displayName"
+      ],
+      "type": "object"
+    },
     "MindContextReferenceInput": {
       "$id": "#/$defs/MindContextReferenceInput",
       "additionalProperties": false,

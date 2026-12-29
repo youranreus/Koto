@@ -7994,6 +7994,67 @@ public struct KotoManagedWorktree: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoMindBindingDisconnectParams: Codable, Sendable, Equatable {
+    public let bindingId: String
+
+    public init(
+        bindingId: String
+    ) {
+        self.bindingId = bindingId
+    }
+}
+
+public struct KotoMindBindingPairResult: Codable, Sendable, Equatable {
+    public let code: String
+    public let expiresAt: String
+
+    public init(
+        code: String,
+        expiresAt: String
+    ) {
+        self.code = code
+        self.expiresAt = expiresAt
+    }
+}
+
+public struct KotoMindBindingStatus: Codable, Sendable, Equatable {
+    public let status: String
+    public let displayName: String
+    public let bindingId: String?
+    public let sessionId: String?
+    public let adapter: String?
+    public let capabilities: [String]
+    public let lastConnectedAt: String?
+
+    public init(
+        status: String,
+        displayName: String,
+        bindingId: String? = nil,
+        sessionId: String? = nil,
+        adapter: String? = nil,
+        capabilities: [String] = [],
+        lastConnectedAt: String? = nil
+    ) {
+        self.status = status
+        self.displayName = displayName
+        self.bindingId = bindingId
+        self.sessionId = sessionId
+        self.adapter = adapter
+        self.capabilities = capabilities
+        self.lastConnectedAt = lastConnectedAt
+    }
+}
+
+public struct KotoMindBindingUpdateParams: Codable, Sendable, Equatable {
+    public let displayName: String
+
+    public init(
+        displayName: String
+    ) {
+        self.displayName = displayName
+    }
+}
+
 public struct KotoMindContextReferenceInput: Codable, Sendable, Equatable {
     public let uri: String
     public let label: String?
