@@ -309,7 +309,6 @@ import {
   mindPinnedFocusItemSchema,
   mindPromptResolveUnknownParamsSchema,
   mindPromptResolveUnknownResultSchema,
-  mindProviderApiKeyStatusSchema,
   mindQuestionDecisionSchema,
   mindQuestionResponseSchema,
   mindReasoningDeltaPayloadSchema,
@@ -345,15 +344,6 @@ import {
   mindSessionSendResultSchema,
   mindSessionStatusSchema,
   mindSessionUpdatedPayloadSchema,
-  mindSettingSourceSchema,
-  mindSettingsGetParamsSchema,
-  mindSettingsGetResultSchema,
-  mindSettingsSchema,
-  mindSettingsUpdateParamsSchema,
-  mindSettingsUpdateResultSchema,
-  mindSidecarHealthSchema,
-  mindSidecarStatusResultSchema,
-  mindSidecarStatusSchema,
   mindTaskLinkSchema,
   mindToolProgressPayloadSchema,
   mindTurnCompletedPayloadSchema,
@@ -830,8 +820,6 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(mindMessageRoleSchema, { id: "MindMessageRole" });
   registry.add(mindTurnStatusSchema, { id: "MindTurnStatus" });
   registry.add(mindAdmissionStatusSchema, { id: "MindAdmissionStatus" });
-  registry.add(mindSettingSourceSchema, { id: "MindSettingSource" });
-  registry.add(mindSidecarStatusSchema, { id: "MindSidecarStatus" });
   registry.add(mindSessionEventTypeSchema, { id: "MindSessionEventType" });
   registry.add(mindContextReferenceKindSchema, { id: "MindContextReferenceKind" });
   registry.add(mindReferenceSourceSchema, { id: "MindReferenceSource" });
@@ -879,19 +867,11 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(mindSessionDeletedPayloadSchema, { id: "MindSessionDeletedPayload" });
   registry.add(mindTurnCompletedPayloadSchema, { id: "MindTurnCompletedPayload" });
   registry.add(mindTurnUnknownPayloadSchema, { id: "MindTurnUnknownPayload" });
-  registry.add(mindProviderApiKeyStatusSchema, { id: "MindProviderApiKeyStatus" });
-  registry.add(mindSettingsSchema, { id: "MindSettings" });
-  registry.add(mindSidecarHealthSchema, { id: "MindSidecarHealth" });
   registry.add(mindGrantSchema, { id: "MindGrant" });
   registry.add(mindBindingStatusSchema, { id: "MindBindingStatus" });
   registry.add(mindBindingPairResultSchema, { id: "MindBindingPairResult" });
   registry.add(mindBindingUpdateParamsSchema, { id: "MindBindingUpdateParams" });
   registry.add(mindBindingDisconnectParamsSchema, { id: "MindBindingDisconnectParams" });
-  registry.add(mindSettingsGetParamsSchema, { id: "MindSettingsGetParams" });
-  registry.add(mindSettingsGetResultSchema, { id: "MindSettingsGetResult" });
-  registry.add(mindSettingsUpdateParamsSchema, { id: "MindSettingsUpdateParams" });
-  registry.add(mindSettingsUpdateResultSchema, { id: "MindSettingsUpdateResult" });
-  registry.add(mindSidecarStatusResultSchema, { id: "MindSidecarStatusResult" });
   registry.add(kanbanTaskStatusSchema, { id: "KanbanTaskStatus" });
   registry.add(kanbanTaskPrioritySchema, { id: "KanbanTaskPriority" });
   registry.add(kanbanEventTypeSchema, { id: "KanbanEventType" });

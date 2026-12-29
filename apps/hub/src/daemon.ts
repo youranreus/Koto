@@ -69,14 +69,8 @@ import {
   type JsonValue,
   jsonObjectSchema,
   kanbanBoardGetParamsSchema,
-  kanbanTaskCommentAddParamsSchema,
-  kanbanTaskCreateParamsSchema,
-  kanbanTaskDeleteParamsSchema,
   kanbanTaskGetParamsSchema,
   kanbanTaskOpenMindSessionParamsSchema,
-  kanbanTaskScheduleParamsSchema,
-  kanbanTaskTransitionParamsSchema,
-  kanbanTaskUpdateParamsSchema,
   type MachineState,
   type MachineStatus,
   type MindEphemeralEventType,
@@ -86,20 +80,12 @@ import {
   mindPromptResolveUnknownParamsSchema,
   mindSendAccepted,
   mindSessionCreateParamsSchema,
-  mindSessionDeleteParamsSchema,
   mindSessionGetParamsSchema,
   mindSessionInterruptParamsSchema,
   mindSessionListParamsSchema,
-  mindSessionPinAddParamsSchema,
-  mindSessionPinListParamsSchema,
-  mindSessionPinRemoveParamsSchema,
-  mindSessionPinSetParamsSchema,
   mindSessionReceiptParamsSchema,
-  mindSessionRenameParamsSchema,
   mindSessionSendParamsSchema,
   mindSessionSendResultSchema,
-  mindSettingsGetParamsSchema,
-  mindSettingsUpdateParamsSchema,
   mindTurnCompletedPayloadSchema,
   PROTOCOL_VERSION,
   panicClearParamsSchema,
@@ -132,20 +118,15 @@ import { ApnsPushService, normalizeKnownProjectId } from "./apns/service.ts";
 import { HubAttachmentManager } from "./attachment-manager.ts";
 import { HubAppendOnlyAuditLogger } from "./audit-logger.ts";
 import { type HubConfigInput, type ResolvedHubConfig, resolveHubConfig } from "./config.ts";
-import {
-  type HubInternalLoopbackInfo,
-  HubInternalLoopbackServer,
-} from "./context/internal-loopback-server.ts";
 import { DispatchEngine } from "./dispatch/dispatch-engine.ts";
 import { CrossMachineHandoffOrchestrator } from "./handoff.ts";
-import { HermesSidecarService } from "./hermes/sidecar-service.ts";
 import {
   isForbiddenRemoteRpcMethod,
   isProxiableMachineRpcMethod,
   isPtyRpcMethod,
   MachineProxyRouter,
 } from "./machine-proxy.ts";
-import { MindRelay } from "./mind-binding.ts";
+import type { MindRelay } from "./mind-binding.ts";
 import { EnrollRateLimiter, resolveRequestOrigin } from "./network-security.ts";
 import { PtyRelay } from "./pty-relay.ts";
 import { SessionRelay } from "./session-relay.ts";
@@ -167,8 +148,7 @@ export const HUB_DAEMON_CAPABILITIES = [
   "cross-machine-handoff",
   "attachments",
   "mind-sessions",
-  "mind-settings",
-  "mind-context-focus",
+  "mind-binding",
   "hub-mcp-readonly",
   "hub-mcp-dispatch",
   "dispatch-proposals",
@@ -240,7 +220,6 @@ export interface HubDaemonOptions extends HubConfigInput {
   readonly attachmentMaxFileBytes?: number;
   readonly attachmentMaxRequestBodyBytes?: number;
   readonly attachmentCleanupIntervalMs?: number;
-  readonly internalLoopbackPort?: number;
   readonly dispatchProposalTtlMs?: number;
   readonly dispatchProposalSweepIntervalMs?: number;
   readonly resolveActiveMindTurnId?: (mindSessionId: string) => string | undefined;
@@ -372,9 +351,7 @@ export class HubDaemon {
   private handoffOrchestrator: CrossMachineHandoffOrchestrator | null = null;
   private dispatchEngine: DispatchEngine | null = null;
   private attachmentManager: HubAttachmentManager | null = null;
-  private internalLoopbackServer: HubInternalLoopbackServer | null = null;
   private mindRelay: MindRelay | null = null;
-  private hermesService: HermesSidecarService | null = null;
   private httpServer: HttpServer | null = null;
   private wssAdapter: WssServerAdapter | null = null;
   private listenResult: HubListenResult | null = null;
@@ -438,20 +415,8 @@ export class HubDaemon {
     return this.attachmentManager;
   }
 
-  getHermesService(): HermesSidecarService | null {
-    return this.hermesService;
-  }
-
-  /**
-   * Resolves the Hub-authoritative active Mind turn ID for `mindSessionId` from the managed
-   * Hermes sidecar (or optional injected resolver in tests).
-   */
   resolveActiveMindTurnId(mindSessionId: string): string | undefined {
     if (this.mindRelay?.getStatus().bindingId) return this.mindRelay.getActiveTurnId(mindSessionId);
-    const hermesTurnId = this.hermesService?.getActiveTurnId(mindSessionId);
-    if (hermesTurnId !== undefined && hermesTurnId.length > 0) {
-      return hermesTurnId;
-    }
     const fallbackTurnId = this.options.resolveActiveMindTurnId?.(mindSessionId);
     return fallbackTurnId !== undefined && fallbackTurnId.length > 0 ? fallbackTurnId : undefined;
   }
@@ -486,33 +451,9 @@ export class HubDaemon {
     await this.apnsService?.sweepIdleLiveActivities();
   }
 
-  /**
-   * Returns in-process loopback-only internal endpoint coordinates (situation snapshot +
-   * read-only MCP server). Strictly bound to `127.0.0.1` with a per-process random token;
-   * NEVER exposed over public HTTP, `/healthz`, or external WS RPCs.
-   */
-  getInternalLoopbackInfo(): HubInternalLoopbackInfo | null {
-    return this.internalLoopbackServer?.getInfo() ?? null;
-  }
-
-  private requireMindService() {
-    if (this.mindRelay && (!this.hermesService || this.mindRelay.getStatus().bindingId))
-      return this.mindRelay;
-    return this.requireHermesService();
-  }
-
-  private requireHermesService(): HermesSidecarService {
-    if (this.hermesService === null) {
-      throw new KotoTransportError(
-        createKotoError(
-          "internal_error",
-          "Managed Hermes Mind sidecar is not enabled on this Hub",
-          false,
-          { reason: "hermes_not_configured" },
-        ),
-      );
-    }
-    return this.hermesService;
+  private requireMindService(): MindRelay {
+    if (!this.mindRelay) throw Error("Hub unavailable");
+    return this.mindRelay;
   }
 
   getHubId(): string {
@@ -747,79 +688,6 @@ export class HubDaemon {
         now: this.now,
       });
       this.attachmentManager.startCleanupLoop();
-
-      this.internalLoopbackServer = new HubInternalLoopbackServer({
-        store: this.store,
-        proxyRouter: this.proxyRouter,
-        dispatchEngine: this.dispatchEngine,
-        audit: this.auditLogger,
-        version: this.config.version,
-        ...(this.options.internalLoopbackPort !== undefined
-          ? { port: this.options.internalLoopbackPort }
-          : {}),
-        now: this.now,
-        getTaskSummary: () =>
-          this.hermesService?.getSituationTaskSummary() ?? {
-            pendingReviewCount: 0,
-            inProgressCount: 0,
-            scheduledCount: 0,
-            openCount: 0,
-            available: false,
-          },
-      });
-      const internalLoopback = await this.internalLoopbackServer.start();
-
-      if (this.config.hermesEnabled) {
-        this.hermesService = new HermesSidecarService({
-          store: this.store,
-          hermesBin: this.config.hermesBin,
-          ...(this.config.hermesEnsureArgs !== undefined
-            ? { ensureArgs: this.config.hermesEnsureArgs }
-            : {}),
-          hermesHome: this.config.hermesHome,
-          hermesManagedDir: this.config.hermesManagedDir,
-          ...(this.config.hermesManagedPluginsDir !== undefined
-            ? { hermesManagedPluginsDir: this.config.hermesManagedPluginsDir }
-            : {}),
-          gatewaySocketPath: this.config.hermesGatewaySocketPath,
-          internalLoopback: {
-            contextUrl: internalLoopback.contextUrl,
-            mcpUrl: internalLoopback.mcpUrl,
-            authToken: internalLoopback.authToken,
-          },
-          ...(this.config.hermesEnsureTimeoutMs !== undefined
-            ? { ensureTimeoutMs: this.config.hermesEnsureTimeoutMs }
-            : {}),
-          ...(this.config.hermesStopGraceMs !== undefined
-            ? { stopGraceMs: this.config.hermesStopGraceMs }
-            : {}),
-          ...(this.config.hermesRestartInitialBackoffMs !== undefined
-            ? { restartInitialBackoffMs: this.config.hermesRestartInitialBackoffMs }
-            : {}),
-          ...(this.config.hermesRestartMaxBackoffMs !== undefined
-            ? { restartMaxBackoffMs: this.config.hermesRestartMaxBackoffMs }
-            : {}),
-          ...(this.config.hermesMaxRestartsInWindow !== undefined
-            ? { maxRestartsInWindow: this.config.hermesMaxRestartsInWindow }
-            : {}),
-          ...(this.config.hermesEnv !== undefined ? { env: this.config.hermesEnv } : {}),
-          now: this.now,
-          onHubEvent: (event, payload) => {
-            if (this.store === null || this.status === "offline") {
-              return;
-            }
-            try {
-              this.publishEvent(event, payload);
-            } catch {
-              // Non-fatal during shutdown
-            }
-          },
-          onMindEphemeral: (sessionId, event, payload) => {
-            this.broadcastMindEphemeral(sessionId, event, payload);
-          },
-        });
-        await this.hermesService.start();
-      }
 
       this.mindRelay = this.getStore().createMindRelay(this.now, (event, payload) =>
         this.publishEvent(event, payload),
@@ -1081,26 +949,6 @@ export class HubDaemon {
       this.dispatchEngine = null;
     }
 
-    if (this.hermesService !== null) {
-      const hermes = this.hermesService;
-      this.hermesService = null;
-      try {
-        await hermes.stop();
-      } catch {
-        // ignore
-      }
-    }
-
-    if (this.internalLoopbackServer !== null) {
-      const internalSrv = this.internalLoopbackServer;
-      this.internalLoopbackServer = null;
-      try {
-        await internalSrv.stop();
-      } catch {
-        // ignore
-      }
-    }
-
     for (const [conn, entry] of [...this.activeConnections]) {
       try {
         entry.mux.close();
@@ -1183,12 +1031,6 @@ export class HubDaemon {
     }
     if (this.manuallyDegraded || this.store === null || !this.store.isReadable()) {
       return "degraded";
-    }
-    if (this.hermesService !== null) {
-      const sidecarStatus = this.hermesService.supervisor.getHealth().status;
-      if (sidecarStatus === "degraded" || sidecarStatus === "stopped") {
-        return "degraded";
-      }
     }
     return "ok";
   }
@@ -2385,18 +2227,9 @@ export class HubDaemon {
       }
     }
 
-    let assistantDisplayName = this.cachedMindDisplayName;
-    if (assistantDisplayName === undefined && this.hermesService !== null) {
-      try {
-        const fromHermes = this.hermesService.getMindSettings({}).settings.displayName;
-        if (fromHermes !== undefined && fromHermes.trim().length > 0) {
-          assistantDisplayName = fromHermes.trim();
-        }
-      } catch {
-        // Non-fatal fallback to default "助理"
-      }
-    }
-
+    const assistantDisplayName = this.mindRelay?.getStatus().bindingId
+      ? this.mindRelay.getStatus().displayName
+      : this.cachedMindDisplayName;
     const sessionTitle = this.cachedMindSessionTitles.get(data.sessionId);
     const updatedAt = data.message?.createdAt ?? frameTimestamp;
 
@@ -3456,7 +3289,7 @@ export class HubDaemon {
         return this.getApnsActivitySnapshot() as unknown as JsonObject;
       }
 
-      // ---- Mind Sidecar, Sessions, prompt.resolve_unknown & Settings (client-only) ----
+      // ---- Mind binding and sessions (client-only) ----
       case "mind.binding.update":
       case "mind.binding.disconnect":
       case "mind.binding.get":
@@ -3475,51 +3308,26 @@ export class HubDaemon {
           ? (this.mindRelay.clientStatus() as unknown as JsonObject)
           : this.mindRelay.issue();
       }
-      case "mind.sidecar.status": {
-        assertDeviceRole(device, "client", req.method);
-        const hermes = this.requireHermesService();
-        return hermes.getSidecarStatus() as unknown as JsonObject;
-      }
-
-      case "mind.settings.get": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(mindSettingsGetParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return hermes.getMindSettings(params) as unknown as JsonObject;
-      }
-
-      case "mind.settings.update": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(mindSettingsUpdateParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return await this.executeWithClientActionIdempotency(device.deviceId, req, async () => {
-          // Persisted idempotency result is strictly redacted/masked MindSettings (never plaintext apiKey).
-          return (await hermes.updateMindSettings(params)) as unknown as JsonObject;
-        });
-      }
-
       case "mind.session.create": {
         assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(mindSessionCreateParamsSchema, req.params, req.method);
+        parseRpcParams(mindSessionCreateParamsSchema, req.params, req.method);
         const mind = this.requireMindService();
         return await this.executeWithClientActionIdempotency(
           device.deviceId,
           req,
-          async () => (await mind.createMindSession(params)) as unknown as JsonObject,
+          async () => (await mind.createMindSession()) as unknown as JsonObject,
         );
       }
 
       case "mind.session.list": {
         assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(mindSessionListParamsSchema, req.params, req.method);
+        parseRpcParams(mindSessionListParamsSchema, req.params, req.method);
         const mind = this.requireMindService();
-        if (mind instanceof MindRelay)
-          return jsonObjectSchema.parse({
-            sessions: mind.list(),
-            epochId: this.getStore().getEpochId(),
-            hubSeq: this.getStore().getLatestSeq(),
-          });
-        return (await mind.listMindSessions(params)) as unknown as JsonObject;
+        return jsonObjectSchema.parse({
+          sessions: mind.list(),
+          epochId: this.getStore().getEpochId(),
+          hubSeq: this.getStore().getLatestSeq(),
+        });
       }
 
       case "mind.session.get": {
@@ -3557,81 +3365,18 @@ export class HubDaemon {
         return await this.executeWithClientActionIdempotency(
           device.deviceId,
           req,
-          async () =>
-            (await mind.sendMindMessage(params, req.clientActionId)) as unknown as JsonObject,
+          async () => (await mind.sendMindMessage(params)) as unknown as JsonObject,
         );
       }
 
       case "mind.session.interrupt": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSessionInterruptParamsSchema, req.params, req.method);
-        const hermes = this.requireMindService();
+        const mind = this.requireMindService();
         return await this.executeWithClientActionIdempotency(
           device.deviceId,
           req,
-          async () => (await hermes.interruptMindSession(params)) as unknown as JsonObject,
-        );
-      }
-
-      case "mind.session.delete": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(mindSessionDeleteParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return await this.executeWithClientActionIdempotency(
-          device.deviceId,
-          req,
-          async () => (await hermes.deleteMindSession(params)) as unknown as JsonObject,
-        );
-      }
-
-      case "mind.session.rename": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(mindSessionRenameParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return await this.executeWithClientActionIdempotency(
-          device.deviceId,
-          req,
-          async () => (await hermes.renameMindSession(params)) as unknown as JsonObject,
-        );
-      }
-
-      case "mind.session.pin.list": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(mindSessionPinListParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return hermes.listMindSessionPins(params) as unknown as JsonObject;
-      }
-
-      case "mind.session.pin.add": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(mindSessionPinAddParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return await this.executeWithClientActionIdempotency(
-          device.deviceId,
-          req,
-          async () => hermes.addMindSessionPin(params) as unknown as JsonObject,
-        );
-      }
-
-      case "mind.session.pin.remove": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(mindSessionPinRemoveParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return await this.executeWithClientActionIdempotency(
-          device.deviceId,
-          req,
-          async () => hermes.removeMindSessionPin(params) as unknown as JsonObject,
-        );
-      }
-
-      case "mind.session.pin.set": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(mindSessionPinSetParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return await this.executeWithClientActionIdempotency(
-          device.deviceId,
-          req,
-          async () => hermes.setMindSessionPins(params) as unknown as JsonObject,
+          async () => (await mind.interruptMindSession(params)) as unknown as JsonObject,
         );
       }
 
@@ -3639,11 +3384,11 @@ export class HubDaemon {
       case "prompt.resolve_unknown": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindPromptResolveUnknownParamsSchema, req.params, req.method);
-        const hermes = this.requireMindService();
+        const mind = this.requireMindService();
         return await this.executeWithClientActionIdempotency(
           device.deviceId,
           req,
-          async () => (await hermes.resolveUnknownPrompt(params)) as unknown as JsonObject,
+          async () => (await mind.resolveUnknownPrompt(params)) as unknown as JsonObject,
           "mind.prompt.resolve_unknown",
         );
       }
@@ -3652,81 +3397,15 @@ export class HubDaemon {
       case "kanban.board.get": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(kanbanBoardGetParamsSchema, req.params, req.method);
-        const hermes = this.requireMindService();
-        return (await hermes.getKanbanBoard(params)) as unknown as JsonObject;
+        const mind = this.requireMindService();
+        return (await mind.getKanbanBoard(params)) as unknown as JsonObject;
       }
 
       case "kanban.task.get": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(kanbanTaskGetParamsSchema, req.params, req.method);
-        const hermes = this.requireMindService();
-        return (await hermes.getKanbanTask(params)) as unknown as JsonObject;
-      }
-
-      case "kanban.task.create": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(kanbanTaskCreateParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return await this.executeWithClientActionIdempotency(
-          device.deviceId,
-          req,
-          async () => (await hermes.createKanbanTask(params)) as unknown as JsonObject,
-        );
-      }
-
-      case "kanban.task.update": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(kanbanTaskUpdateParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return await this.executeWithClientActionIdempotency(
-          device.deviceId,
-          req,
-          async () => (await hermes.updateKanbanTask(params)) as unknown as JsonObject,
-        );
-      }
-
-      case "kanban.task.transition": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(kanbanTaskTransitionParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return await this.executeWithClientActionIdempotency(
-          device.deviceId,
-          req,
-          async () => (await hermes.transitionKanbanTask(params)) as unknown as JsonObject,
-        );
-      }
-
-      case "kanban.task.schedule": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(kanbanTaskScheduleParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return await this.executeWithClientActionIdempotency(
-          device.deviceId,
-          req,
-          async () => (await hermes.scheduleKanbanTask(params)) as unknown as JsonObject,
-        );
-      }
-
-      case "kanban.task.comment.add": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(kanbanTaskCommentAddParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return await this.executeWithClientActionIdempotency(
-          device.deviceId,
-          req,
-          async () => (await hermes.addKanbanTaskComment(params)) as unknown as JsonObject,
-        );
-      }
-
-      case "kanban.task.delete": {
-        assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(kanbanTaskDeleteParamsSchema, req.params, req.method);
-        const hermes = this.requireHermesService();
-        return await this.executeWithClientActionIdempotency(
-          device.deviceId,
-          req,
-          async () => (await hermes.deleteKanbanTask(params)) as unknown as JsonObject,
-        );
+        const mind = this.requireMindService();
+        return (await mind.getKanbanTask(params)) as unknown as JsonObject;
       }
 
       case "kanban.task.open_mind_session": {
@@ -3736,11 +3415,11 @@ export class HubDaemon {
           req.params,
           req.method,
         );
-        const hermes = this.requireMindService();
+        const mind = this.requireMindService();
         return await this.executeWithClientActionIdempotency(
           device.deviceId,
           req,
-          async () => (await hermes.openMindSessionForTask(params)) as unknown as JsonObject,
+          async () => (await mind.openMindSessionForTask(params)) as unknown as JsonObject,
         );
       }
 

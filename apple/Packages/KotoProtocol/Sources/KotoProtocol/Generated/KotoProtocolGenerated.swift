@@ -1589,7 +1589,6 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
     case mindTurnUnknown
     case mindTurnResolvedUnknown
     case mindSettingsUpdated
-    case mindSidecarStatusChanged
     case kanbanTaskCreated
     case kanbanTaskUpdated
     case kanbanTaskDeleted
@@ -1656,8 +1655,6 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             self = .mindTurnResolvedUnknown
         case "mind.settings.updated":
             self = .mindSettingsUpdated
-        case "mind.sidecar.status_changed":
-            self = .mindSidecarStatusChanged
         case "kanban.task.created":
             self = .kanbanTaskCreated
         case "kanban.task.updated":
@@ -1738,8 +1735,6 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             try container.encode("mind.turn.resolved_unknown")
         case .mindSettingsUpdated:
             try container.encode("mind.settings.updated")
-        case .mindSidecarStatusChanged:
-            try container.encode("mind.sidecar.status_changed")
         case .kanbanTaskCreated:
             try container.encode("kanban.task.created")
         case .kanbanTaskUpdated:
@@ -2823,7 +2818,6 @@ public enum KotoMindSessionEventType: Codable, Sendable, Equatable {
     case mindToolStarted
     case mindToolCompleted
     case mindSettingsUpdated
-    case mindSidecarStatusChanged
     case unknown(String)
 
     public init(from decoder: Decoder) throws {
@@ -2856,8 +2850,6 @@ public enum KotoMindSessionEventType: Codable, Sendable, Equatable {
             self = .mindToolCompleted
         case "mind.settings.updated":
             self = .mindSettingsUpdated
-        case "mind.sidecar.status_changed":
-            self = .mindSidecarStatusChanged
         default:
             self = .unknown(rawValue)
         }
@@ -2892,8 +2884,6 @@ public enum KotoMindSessionEventType: Codable, Sendable, Equatable {
             try container.encode("mind.tool.completed")
         case .mindSettingsUpdated:
             try container.encode("mind.settings.updated")
-        case .mindSidecarStatusChanged:
-            try container.encode("mind.sidecar.status_changed")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -2935,88 +2925,6 @@ public enum KotoMindSessionStatus: Codable, Sendable, Equatable {
             try container.encode("unknown_turn")
         case .error:
             try container.encode("error")
-        case .unknown(let rawValue):
-            try container.encode(rawValue)
-        }
-    }
-}
-
-public enum KotoMindSettingSource: Codable, Sendable, Equatable {
-    case user
-    case envSeed
-    case unset
-    case unknown(String)
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let rawValue = try container.decode(String.self)
-        switch rawValue {
-        case "user":
-            self = .user
-        case "env_seed":
-            self = .envSeed
-        case "unset":
-            self = .unset
-        default:
-            self = .unknown(rawValue)
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        switch self {
-        case .user:
-            try container.encode("user")
-        case .envSeed:
-            try container.encode("env_seed")
-        case .unset:
-            try container.encode("unset")
-        case .unknown(let rawValue):
-            try container.encode(rawValue)
-        }
-    }
-}
-
-public enum KotoMindSidecarStatus: Codable, Sendable, Equatable {
-    case stopped
-    case starting
-    case ready
-    case restarting
-    case degraded
-    case unknown(String)
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let rawValue = try container.decode(String.self)
-        switch rawValue {
-        case "stopped":
-            self = .stopped
-        case "starting":
-            self = .starting
-        case "ready":
-            self = .ready
-        case "restarting":
-            self = .restarting
-        case "degraded":
-            self = .degraded
-        default:
-            self = .unknown(rawValue)
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        switch self {
-        case .stopped:
-            try container.encode("stopped")
-        case .starting:
-            try container.encode("starting")
-        case .ready:
-            try container.encode("ready")
-        case .restarting:
-            try container.encode("restarting")
-        case .degraded:
-            try container.encode("degraded")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -8279,25 +8187,6 @@ public struct KotoMindPromptResolveUnknownResult: Codable, Sendable, Equatable {
     }
 }
 
-public struct KotoMindProviderApiKeyStatus: Codable, Sendable, Equatable {
-    public let provider: String
-    public let configured: Bool
-    public let maskedKey: String?
-    public let source: KotoMindSettingSource
-
-    public init(
-        provider: String,
-        configured: Bool,
-        maskedKey: String? = nil,
-        source: KotoMindSettingSource
-    ) {
-        self.provider = provider
-        self.configured = configured
-        self.maskedKey = maskedKey
-        self.source = source
-    }
-}
-
 public struct KotoMindQuestionResponse: Codable, Sendable, Equatable {
     public let requestId: String
     public let responsePayload: [String: KotoJSONValue]
@@ -8839,145 +8728,6 @@ public struct KotoMindSessionUpdatedPayload: Codable, Sendable, Equatable {
         session: KotoMindSession
     ) {
         self.session = session
-    }
-}
-
-public struct KotoMindSettings: Codable, Sendable, Equatable {
-    public let displayName: String?
-    public let model: String
-    public let provider: String
-    public let reasoningEffort: String?
-    public let apiKeyConfigured: Bool
-    public let apiKeyMasked: String?
-    public let apiKeySource: KotoMindSettingSource
-    public let providerKeys: [KotoMindProviderApiKeyStatus]
-    public let soulMarkdown: String
-    public let managedProfile: String
-    public let managedLockedKeys: [String]
-    public let updatedAt: String
-
-    public init(
-        displayName: String? = nil,
-        model: String,
-        provider: String,
-        reasoningEffort: String? = nil,
-        apiKeyConfigured: Bool,
-        apiKeyMasked: String? = nil,
-        apiKeySource: KotoMindSettingSource,
-        providerKeys: [KotoMindProviderApiKeyStatus],
-        soulMarkdown: String,
-        managedProfile: String,
-        managedLockedKeys: [String],
-        updatedAt: String
-    ) {
-        self.displayName = displayName
-        self.model = model
-        self.provider = provider
-        self.reasoningEffort = reasoningEffort
-        self.apiKeyConfigured = apiKeyConfigured
-        self.apiKeyMasked = apiKeyMasked
-        self.apiKeySource = apiKeySource
-        self.providerKeys = providerKeys
-        self.soulMarkdown = soulMarkdown
-        self.managedProfile = managedProfile
-        self.managedLockedKeys = managedLockedKeys
-        self.updatedAt = updatedAt
-    }
-}
-
-public struct KotoMindSettingsGetParams: Codable, Sendable, Equatable {
-    public let includeProviderKeys: Bool?
-
-    public init(
-        includeProviderKeys: Bool? = nil
-    ) {
-        self.includeProviderKeys = includeProviderKeys
-    }
-}
-
-public struct KotoMindSettingsGetResult: Codable, Sendable, Equatable {
-    public let settings: KotoMindSettings
-    public let sidecar: KotoMindSidecarHealth
-
-    public init(
-        settings: KotoMindSettings,
-        sidecar: KotoMindSidecarHealth
-    ) {
-        self.settings = settings
-        self.sidecar = sidecar
-    }
-}
-
-public struct KotoMindSettingsUpdateParams: Codable, Sendable, Equatable {
-    public let displayName: String?
-    public let model: String?
-    public let provider: String?
-    public let reasoningEffort: String?
-    public let apiKey: String?
-    public let apiKeyProvider: String?
-    public let soulMarkdown: String?
-
-    public init(
-        displayName: String? = nil,
-        model: String? = nil,
-        provider: String? = nil,
-        reasoningEffort: String? = nil,
-        apiKey: String? = nil,
-        apiKeyProvider: String? = nil,
-        soulMarkdown: String? = nil
-    ) {
-        self.displayName = displayName
-        self.model = model
-        self.provider = provider
-        self.reasoningEffort = reasoningEffort
-        self.apiKey = apiKey
-        self.apiKeyProvider = apiKeyProvider
-        self.soulMarkdown = soulMarkdown
-    }
-}
-
-public struct KotoMindSettingsUpdateResult: Codable, Sendable, Equatable {
-    public let settings: KotoMindSettings
-
-    public init(
-        settings: KotoMindSettings
-    ) {
-        self.settings = settings
-    }
-}
-
-public struct KotoMindSidecarHealth: Codable, Sendable, Equatable {
-    public let status: KotoMindSidecarStatus
-    public let pid: Int?
-    public let instanceId: String?
-    public let profileId: String?
-    public let restartCount: Int
-    public let lastError: String?
-
-    public init(
-        status: KotoMindSidecarStatus,
-        pid: Int? = nil,
-        instanceId: String? = nil,
-        profileId: String? = nil,
-        restartCount: Int,
-        lastError: String? = nil
-    ) {
-        self.status = status
-        self.pid = pid
-        self.instanceId = instanceId
-        self.profileId = profileId
-        self.restartCount = restartCount
-        self.lastError = lastError
-    }
-}
-
-public struct KotoMindSidecarStatusResult: Codable, Sendable, Equatable {
-    public let sidecar: KotoMindSidecarHealth
-
-    public init(
-        sidecar: KotoMindSidecarHealth
-    ) {
-        self.sidecar = sidecar
     }
 }
 

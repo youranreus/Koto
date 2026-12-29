@@ -58,10 +58,6 @@ export { type HubCliIo, runHubCli } from "./cli.ts";
 export {
   DEFAULT_APNS_ENVIRONMENT,
   DEFAULT_APNS_KEY_PATH,
-  DEFAULT_HERMES_BIN,
-  DEFAULT_HERMES_GATEWAY_SOCKET_PATH,
-  DEFAULT_HERMES_HOME,
-  DEFAULT_HERMES_MANAGED_DIR,
   DEFAULT_HUB_DATA_DIR,
   DEFAULT_HUB_HOST,
   DEFAULT_HUB_PORT,
@@ -73,13 +69,6 @@ export {
   resolveApnsConfig,
   resolveHubConfig,
 } from "./config.ts";
-export {
-  type HubInternalLoopbackInfo,
-  HubInternalLoopbackServer,
-  type HubInternalLoopbackServerOptions,
-  INTERNAL_CONTEXT_SITUATION_PATH,
-  INTERNAL_MCP_PATH,
-} from "./context/internal-loopback-server.ts";
 export {
   HUB_MCP_READ_ONLY_TOOL_NAMES,
   HUB_MCP_TOOL_DESCRIPTORS,
@@ -119,52 +108,6 @@ export {
   type HubDoctorReport,
   runHubDoctor,
 } from "./doctor.ts";
-export {
-  assertUserConfigurableKey,
-  envKeyForProvider,
-  HERMES_MANAGED_LOCKED_KEYS,
-  HermesConfigStore,
-  type HermesConfigStoreOptions,
-  maskApiKey,
-  type SeedFromEnvResult,
-} from "./hermes/config-store.ts";
-export {
-  HERMES_CONTROL_PROTOCOL,
-  HERMES_TICKET_PROTOCOL_PREFIX,
-  HERMES_WS_PROTOCOL,
-  HermesControlSocketClient,
-  type HermesControlSocketOptions,
-  type HermesIdentifyResult,
-  type HermesResolvedEndpoint,
-  type HermesSessionTicket,
-  type HermesTicketPurpose,
-  resolveHermesControlSocketPath,
-} from "./hermes/control-socket.ts";
-export {
-  HermesGatewayClient,
-  type HermesGatewayClientOptions,
-  type HermesGatewayNotification,
-} from "./hermes/gateway-client.ts";
-export {
-  formatScheduledReasonWithUntil,
-  HermesKanbanBridge,
-  type HermesKanbanBridgeOptions,
-  type HermesRawBoardResponse,
-  type HermesRawKanbanEvent,
-  normalizeHermesKanbanTask,
-} from "./hermes/kanban-bridge.ts";
-export {
-  formatKanbanTaskReference,
-  HermesSidecarService,
-  type HermesSidecarServiceOptions,
-} from "./hermes/sidecar-service.ts";
-export {
-  buildHermesChildEnv,
-  type HermesInternalLoopbackConfig,
-  HermesSidecarSupervisor,
-  type HermesSupervisorOptions,
-  syncManagedPlugins,
-} from "./hermes/supervisor.ts";
 export {
   type ConnectedMachineHandle,
   FORBIDDEN_REMOTE_RPC_METHODS,

@@ -16,10 +16,10 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MachineProxyRouter } from "../machine-proxy.ts";
 import { HubStore } from "../store.ts";
-import { HubInternalLoopbackServer } from "./internal-loopback-server.ts";
 import { HUB_MCP_READ_ONLY_TOOL_NAMES } from "./mcp-server.ts";
 import { canonicalizeMindPinInput, resolveMindContextReferences } from "./reference-resolver.ts";
 import { buildHubSituationSnapshot } from "./situation.ts";
+import { HubInternalLoopbackServer } from "./test-helpers/mcp-http.ts";
 
 const defaultCaps = {
   resumeSession: true,

@@ -76,7 +76,6 @@ export const HUB_EVENT_TYPES = [
   "mind.turn.unknown",
   "mind.turn.resolved_unknown",
   "mind.settings.updated",
-  "mind.sidecar.status_changed",
   "kanban.task.created",
   "kanban.task.updated",
   "kanban.task.deleted",

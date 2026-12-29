@@ -19,9 +19,7 @@ apple/**/*.xcscmblueprint
 apple/**/*.xccheckout
 /apple/Koto.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
-# Hermes local runtime state
-hermes/.venv/
-hermes/**/__pycache__/
+# Python
 *.pyc
 
 # OS & editor junk

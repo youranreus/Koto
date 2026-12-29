@@ -145,13 +145,6 @@ public final class KotoCacheDatabase: Sendable {
                 t.column("updatedAt", .text).notNull()
             }
 
-            try db.create(table: "cached_mind_settings") { t in
-                t.primaryKey("id", .text)
-                t.column("settingsJson", .blob)
-                t.column("sidecarJson", .blob)
-                t.column("updatedAt", .text).notNull()
-            }
-
             try db.create(table: "cached_kanban_board") { t in
                 t.primaryKey("id", .text)
                 t.column("boardJson", .blob).notNull()
@@ -309,17 +302,6 @@ public final class KotoCacheDatabase: Sendable {
                 mindSessionDetails[sessionId] = detail
             }
 
-            var mindSettings: KotoMindSettings?
-            var mindSidecar: KotoMindSidecarHealth?
-            if let settingsRow = try Row.fetchOne(db, sql: "SELECT settingsJson, sidecarJson FROM cached_mind_settings WHERE id = 'mind'") {
-                if let settingsData: Data = settingsRow["settingsJson"] {
-                    mindSettings = try? decoder.decode(KotoMindSettings.self, from: settingsData)
-                }
-                if let sidecarData: Data = settingsRow["sidecarJson"] {
-                    mindSidecar = try? decoder.decode(KotoMindSidecarHealth.self, from: sidecarData)
-                }
-            }
-
             // Kanban board snapshot
             var kanbanBoard: KotoKanbanBoardSnapshot?
             if let boardRow = try Row.fetchOne(db, sql: "SELECT boardJson FROM cached_kanban_board WHERE id = 'primary'"),
@@ -351,8 +333,6 @@ public final class KotoCacheDatabase: Sendable {
                 harnessCatalogsByMachineId: harnessCatalogsByMachineId,
                 mindSessions: mindSessions,
                 mindSessionDetails: mindSessionDetails,
-                mindSettings: mindSettings,
-                mindSidecar: mindSidecar,
                 kanbanBoard: kanbanBoard,
                 dispatchProposals: dispatchProposals
             )
@@ -847,30 +827,6 @@ public final class KotoCacheDatabase: Sendable {
         }
     }
 
-    public func saveMindSettings(
-        _ settings: KotoMindSettings?,
-        sidecar: KotoMindSidecarHealth?
-    ) throws {
-        let encoder = JSONEncoder()
-        let now = ISO8601DateFormatter().string(from: Date())
-        let settingsData = try settings.map { try encoder.encode($0) }
-        let sidecarData = try sidecar.map { try encoder.encode($0) }
-
-        try dbQueue.write { db in
-            try db.execute(
-                sql: """
-                INSERT INTO cached_mind_settings (id, settingsJson, sidecarJson, updatedAt)
-                VALUES ('mind', ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    settingsJson = COALESCE(excluded.settingsJson, cached_mind_settings.settingsJson),
-                    sidecarJson = COALESCE(excluded.sidecarJson, cached_mind_settings.sidecarJson),
-                    updatedAt = excluded.updatedAt
-                """,
-                arguments: [settingsData, sidecarData, now]
-            )
-        }
-    }
-
     public func saveKanbanBoard(_ board: KotoKanbanBoardSnapshot) throws {
         let data = try JSONEncoder().encode(board)
         try dbQueue.write { db in
@@ -943,7 +899,6 @@ public final class KotoCacheDatabase: Sendable {
             try db.execute(sql: "DELETE FROM hub_sync_metadata")
             try db.execute(sql: "DELETE FROM cached_mind_sessions")
             try db.execute(sql: "DELETE FROM cached_mind_session_details")
-            try db.execute(sql: "DELETE FROM cached_mind_settings")
             try db.execute(sql: "DELETE FROM cached_kanban_board")
             try db.execute(sql: "DELETE FROM cached_dispatch_proposals")
 

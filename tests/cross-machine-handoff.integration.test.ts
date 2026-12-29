@@ -237,7 +237,6 @@ describe("Cross-Machine Handoff E2E Integration (Hub + Machine A + Machine B)", 
       host: "127.0.0.1",
       port: 0,
       dataDir: hubDataDir,
-      hermesEnabled: false,
     });
     cleanups.push(async () => {
       await hub.shutdown({ drainTimeoutMs: 1_000 });
@@ -614,7 +613,6 @@ describe("Cross-Machine Handoff E2E Integration (Hub + Machine A + Machine B)", 
       host: "127.0.0.1",
       port: 0,
       dataDir: hubDataDir,
-      hermesEnabled: false,
     });
     cleanups.push(async () => {
       await hub.shutdown({ drainTimeoutMs: 1_000 });

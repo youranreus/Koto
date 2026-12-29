@@ -3607,7 +3607,6 @@
         "mind.turn.unknown",
         "mind.turn.resolved_unknown",
         "mind.settings.updated",
-        "mind.sidecar.status_changed",
         "kanban.task.created",
         "kanban.task.updated",
         "kanban.task.deleted",
@@ -7108,32 +7107,6 @@
       ],
       "type": "object"
     },
-    "MindProviderApiKeyStatus": {
-      "$id": "#/$defs/MindProviderApiKeyStatus",
-      "additionalProperties": false,
-      "properties": {
-        "configured": {
-          "type": "boolean"
-        },
-        "maskedKey": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "provider": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "source": {
-          "$ref": "#/$defs/MindSettingSource"
-        }
-      },
-      "required": [
-        "provider",
-        "configured",
-        "source"
-      ],
-      "type": "object"
-    },
     "MindQuestionDecision": {
       "$id": "#/$defs/MindQuestionDecision",
       "enum": [
@@ -7438,8 +7411,7 @@
         "mind.turn.resolved_unknown",
         "mind.tool.started",
         "mind.tool.completed",
-        "mind.settings.updated",
-        "mind.sidecar.status_changed"
+        "mind.settings.updated"
       ],
       "type": "string"
     },
@@ -8000,212 +7972,6 @@
       },
       "required": [
         "session"
-      ],
-      "type": "object"
-    },
-    "MindSettingSource": {
-      "$id": "#/$defs/MindSettingSource",
-      "enum": [
-        "user",
-        "env_seed",
-        "unset"
-      ],
-      "type": "string"
-    },
-    "MindSettings": {
-      "$id": "#/$defs/MindSettings",
-      "additionalProperties": false,
-      "properties": {
-        "apiKeyConfigured": {
-          "type": "boolean"
-        },
-        "apiKeyMasked": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "apiKeySource": {
-          "$ref": "#/$defs/MindSettingSource"
-        },
-        "displayName": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "managedLockedKeys": {
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "managedProfile": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "model": {
-          "type": "string"
-        },
-        "provider": {
-          "type": "string"
-        },
-        "providerKeys": {
-          "items": {
-            "$ref": "#/$defs/MindProviderApiKeyStatus"
-          },
-          "type": "array"
-        },
-        "reasoningEffort": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "soulMarkdown": {
-          "type": "string"
-        },
-        "updatedAt": {
-          "format": "date-time",
-          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
-          "type": "string"
-        }
-      },
-      "required": [
-        "model",
-        "provider",
-        "apiKeyConfigured",
-        "apiKeySource",
-        "providerKeys",
-        "soulMarkdown",
-        "managedProfile",
-        "managedLockedKeys",
-        "updatedAt"
-      ],
-      "type": "object"
-    },
-    "MindSettingsGetParams": {
-      "$id": "#/$defs/MindSettingsGetParams",
-      "additionalProperties": false,
-      "properties": {
-        "includeProviderKeys": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    "MindSettingsGetResult": {
-      "$id": "#/$defs/MindSettingsGetResult",
-      "additionalProperties": false,
-      "properties": {
-        "settings": {
-          "$ref": "#/$defs/MindSettings"
-        },
-        "sidecar": {
-          "$ref": "#/$defs/MindSidecarHealth"
-        }
-      },
-      "required": [
-        "settings",
-        "sidecar"
-      ],
-      "type": "object"
-    },
-    "MindSettingsUpdateParams": {
-      "$id": "#/$defs/MindSettingsUpdateParams",
-      "additionalProperties": false,
-      "properties": {
-        "apiKey": {
-          "type": "string"
-        },
-        "apiKeyProvider": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "displayName": {
-          "type": "string"
-        },
-        "model": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "provider": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "reasoningEffort": {
-          "type": "string"
-        },
-        "soulMarkdown": {
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "MindSettingsUpdateResult": {
-      "$id": "#/$defs/MindSettingsUpdateResult",
-      "additionalProperties": false,
-      "properties": {
-        "settings": {
-          "$ref": "#/$defs/MindSettings"
-        }
-      },
-      "required": [
-        "settings"
-      ],
-      "type": "object"
-    },
-    "MindSidecarHealth": {
-      "$id": "#/$defs/MindSidecarHealth",
-      "additionalProperties": false,
-      "properties": {
-        "instanceId": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "lastError": {
-          "type": "string"
-        },
-        "pid": {
-          "exclusiveMinimum": 0,
-          "maximum": 9007199254740991,
-          "type": "integer"
-        },
-        "profileId": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "restartCount": {
-          "maximum": 9007199254740991,
-          "minimum": 0,
-          "type": "integer"
-        },
-        "status": {
-          "$ref": "#/$defs/MindSidecarStatus"
-        }
-      },
-      "required": [
-        "status",
-        "restartCount"
-      ],
-      "type": "object"
-    },
-    "MindSidecarStatus": {
-      "$id": "#/$defs/MindSidecarStatus",
-      "enum": [
-        "stopped",
-        "starting",
-        "ready",
-        "restarting",
-        "degraded"
-      ],
-      "type": "string"
-    },
-    "MindSidecarStatusResult": {
-      "$id": "#/$defs/MindSidecarStatusResult",
-      "additionalProperties": false,
-      "properties": {
-        "sidecar": {
-          "$ref": "#/$defs/MindSidecarHealth"
-        }
-      },
-      "required": [
-        "sidecar"
       ],
       "type": "object"
     },

@@ -31,6 +31,7 @@ import type {
 } from "../../../machine/src/harness/adapter.ts";
 import { verifyAuditLogFile } from "../audit-logger.ts";
 import { HUB_MCP_ALL_TOOL_NAMES, HUB_MCP_WRITE_TOOL_NAMES } from "../context/mcp-server.ts";
+import { startTestMcp } from "../context/test-helpers/mcp-http.ts";
 import { HubDaemon } from "../daemon.ts";
 
 function initGitRepo(repoDir: string): void {
@@ -422,7 +423,7 @@ describe("End-to-end Mind cross-machine dispatch authorization, Dispatch Proposa
       return { deviceId: enrolled.deviceId, mux: await reconnect(), reconnect };
     };
 
-    const internalInfo = hub.getInternalLoopbackInfo();
+    const internalInfo = await startTestMcp(hub, () => fakeNowMs);
     if (internalInfo === null) {
       throw new Error("Missing internal loopback info");
     }

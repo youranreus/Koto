@@ -331,7 +331,7 @@ struct MultiMachineMindKanbanStoreTests {
                     c.pushServerFrame(.helloAck(KotoHelloAckFrame(
                         protocolVersion: KotoProtocolMetadata.protocolVersion,
                         role: .hub,
-                        capabilities: ["stream-mux", "hub-events", "mind-sessions", "mind-settings", "kanban-board", "hub-enroll"],
+                        capabilities: ["stream-mux", "hub-events", "mind-sessions", "mind-binding", "kanban-board", "hub-enroll"],
                         epochId: "hub-ep-1"
                     )))
 
@@ -433,7 +433,7 @@ struct MultiMachineMindKanbanStoreTests {
                             c.pushServerFrame(.res(KotoResFrame(
                                 id: req.id,
                                 ok: false,
-                                error: KotoError(code: .rateLimited, message: "Sidecar busy", retryable: true)
+                                error: KotoError(code: .rateLimited, message: "Assistant busy", retryable: true)
                             )))
                         } else {
                             let res = KotoMindSessionSendResult(
@@ -651,7 +651,7 @@ struct MultiMachineMindKanbanStoreTests {
             sessionId: "mind-s1",
             admissionId: "adm-crash-9",
             executionGeneration: 3,
-            reason: "sidecar_restarted"
+            reason: "connection_lost"
         )
         box.push(.event(KotoEventFrame(
             channel: "events",
@@ -2071,7 +2071,7 @@ extension MultiMachineMindKanbanStoreTests {
 
         // 3. Explicit failure -> removeFailedMindUserMessage pops it cleanly without modifying composer draft
         store.setComposerDraft("保留新输入", for: "mind:\(sid)")
-        box.setSendMode(.wireError(KotoError(code: .rateLimited, message: "Sidecar busy", retryable: true)))
+        box.setSendMode(.wireError(KotoError(code: .rateLimited, message: "Assistant busy", retryable: true)))
         await #expect(throws: KotoCoreError.self) {
             _ = try await store.sendMindMessage(sessionId: sid, text: "失败消息", clientActionId: "act-fail-pop", clearDraft: false)
         }
@@ -2100,7 +2100,7 @@ extension MultiMachineMindKanbanStoreTests {
         )
         #expect(box.readSentActionIds().suffix(2) == ["act-mind-idemp", "act-mind-idemp"])
 
-        box.setSendMode(.wireError(KotoError(code: .rateLimited, message: "Sidecar busy", retryable: true)))
+        box.setSendMode(.wireError(KotoError(code: .rateLimited, message: "Assistant busy", retryable: true)))
         await #expect(throws: KotoCoreError.self) {
             _ = try await store.sendMindMessage(sessionId: sid, text: "显式失败后重试", clientActionId: "act-mind-explicit", clearDraft: false)
         }

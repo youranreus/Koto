@@ -1,17 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   buildProtocolJsonSchema,
-  MIND_ADMISSION_STATUSES,
   MIND_CONTEXT_REFERENCE_KINDS,
-  MIND_SESSION_STATUSES,
-  MIND_SIDECAR_STATUSES,
   mindContextReferenceInputSchema,
   mindMessageDeltaPayloadSchema,
   mindPinnedFocusItemSchema,
   mindPromptResolveUnknownParamsSchema,
   mindPromptResolveUnknownResultSchema,
   mindResolvedReferenceSchema,
-  mindSessionCreateParamsSchema,
   mindSessionGetResultSchema,
   mindSessionPinAddParamsSchema,
   mindSessionPinAddResultSchema,
@@ -25,8 +21,6 @@ import {
   mindSessionSchema,
   mindSessionSendParamsSchema,
   mindSessionSendResultSchema,
-  mindSettingsGetResultSchema,
-  mindSettingsUpdateParamsSchema,
   mindTurnCompletedPayloadSchema,
   mindTurnUnknownPayloadSchema,
 } from "./index.ts";
@@ -145,53 +139,6 @@ describe("mind protocol schemas", () => {
       },
     });
     expect(unknownEv.unknownTurn.admissionId).toBe("adm-9");
-  });
-
-  it("validates redacted MindSettings and MindSettingsUpdate contracts", () => {
-    const getResult = mindSettingsGetResultSchema.parse({
-      settings: {
-        model: "claude-sonnet-4-6",
-        provider: "anthropic",
-        reasoningEffort: "medium",
-        apiKeyConfigured: true,
-        apiKeyMasked: "sk-a****9876",
-        apiKeySource: "user",
-        providerKeys: [
-          {
-            provider: "anthropic",
-            configured: true,
-            maskedKey: "sk-a****9876",
-            source: "user",
-          },
-        ],
-        soulMarkdown: "# Mind Soul\nBe concise.",
-        managedProfile: "default",
-        managedLockedKeys: ["platforms.*", "webapp", "dashboard", "kanban.auto_decompose"],
-        updatedAt: "2026-04-01T12:00:00.000Z",
-      },
-      sidecar: {
-        status: "ready",
-        pid: 4242,
-        instanceId: "inst-abc",
-        profileId: "/data/hermes",
-        restartCount: 0,
-      },
-    });
-    expect(getResult.settings.apiKeyMasked).toBe("sk-a****9876");
-    expect(getResult.sidecar.status).toBe("ready");
-
-    const updateParams = mindSettingsUpdateParamsSchema.parse({
-      model: "gpt-5.4",
-      provider: "openai",
-      apiKey: "sk-live-secret-key",
-      soulMarkdown: "# Updated Soul",
-    });
-    expect(updateParams.provider).toBe("openai");
-
-    expect(mindSessionCreateParamsSchema.parse({}).title).toBeUndefined();
-    expect(MIND_SESSION_STATUSES).toContain("unknown_turn");
-    expect(MIND_ADMISSION_STATUSES).toContain("unknown_outcome");
-    expect(MIND_SIDECAR_STATUSES).toContain("restarting");
   });
 
   it("validates @koto:// message references and session-level pin focus RPCs", () => {
@@ -313,8 +260,8 @@ describe("mind protocol schemas", () => {
     const defs = schema.$defs as Record<string, unknown>;
     expect(defs.MindSession).toBeDefined();
     expect(defs.MindPromptResolveUnknownParams).toBeDefined();
-    expect(defs.MindSettings).toBeDefined();
-    expect(defs.MindSidecarHealth).toBeDefined();
+    expect(defs.MindSettings).toBeUndefined();
+    expect(defs.MindSidecarHealth).toBeUndefined();
     expect(defs.MindPinnedFocusItem).toBeDefined();
     expect(defs.MindSessionPinAddParams).toBeDefined();
     expect(defs.MindSessionPinSetParams).toBeDefined();

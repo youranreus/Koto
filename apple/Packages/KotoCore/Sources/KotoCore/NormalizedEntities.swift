@@ -559,8 +559,6 @@ public struct CachedHydrationState: Sendable, Equatable {
     public let harnessCatalogsByMachineId: [String: KotoHarnessCatalogSnapshot]
     public let mindSessions: [KotoMindSession]
     public let mindSessionDetails: [String: MindSessionDetailState]
-    public let mindSettings: KotoMindSettings?
-    public let mindSidecar: KotoMindSidecarHealth?
     public let kanbanBoard: KotoKanbanBoardSnapshot?
     public let dispatchProposals: [KotoDispatchProposal]
 
@@ -581,8 +579,6 @@ public struct CachedHydrationState: Sendable, Equatable {
         harnessCatalogsByMachineId: [String: KotoHarnessCatalogSnapshot] = [:],
         mindSessions: [KotoMindSession] = [],
         mindSessionDetails: [String: MindSessionDetailState] = [:],
-        mindSettings: KotoMindSettings? = nil,
-        mindSidecar: KotoMindSidecarHealth? = nil,
         kanbanBoard: KotoKanbanBoardSnapshot? = nil,
         dispatchProposals: [KotoDispatchProposal] = []
     ) {
@@ -602,8 +598,6 @@ public struct CachedHydrationState: Sendable, Equatable {
         self.harnessCatalogsByMachineId = harnessCatalogsByMachineId
         self.mindSessions = mindSessions
         self.mindSessionDetails = mindSessionDetails
-        self.mindSettings = mindSettings
-        self.mindSidecar = mindSidecar
         self.kanbanBoard = kanbanBoard
         self.dispatchProposals = dispatchProposals
     }

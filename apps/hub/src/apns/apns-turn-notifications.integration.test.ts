@@ -300,7 +300,6 @@ describe("APNs preferences, Live Activity tokens, activity snapshot, and turn no
       dataDir: join(tempDir, "hub-data"),
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => clockMs,
       apns: {
         enabled: true,
@@ -492,7 +491,6 @@ describe("APNs preferences, Live Activity tokens, activity snapshot, and turn no
       dataDir: join(tempDir, "hub-data"),
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => clockMs,
       apns: {
         enabled: true,
@@ -882,7 +880,6 @@ describe("APNs preferences, Live Activity tokens, activity snapshot, and turn no
       dataDir: join(tempDir, "hub-data"),
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => clockMs,
       apns: {
         enabled: true,
@@ -1027,15 +1024,6 @@ describe("APNs preferences, Live Activity tokens, activity snapshot, and turn no
     daemon.publishEvent("mind.settings.updated", {
       settings: {
         displayName: "小K",
-        model: "gpt-5",
-        provider: "openai",
-        apiKeyConfigured: true,
-        apiKeySource: "user",
-        providerKeys: [],
-        soulMarkdown: "",
-        managedProfile: "default",
-        managedLockedKeys: [],
-        updatedAt: new Date(clockMs).toISOString(),
       },
     });
     clockMs += 5_000;
@@ -1110,7 +1098,6 @@ describe("APNs preferences, Live Activity tokens, activity snapshot, and turn no
       dataDir: join(tempDir, "hub-data"),
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => clockMs,
       apns: {
         enabled: true,

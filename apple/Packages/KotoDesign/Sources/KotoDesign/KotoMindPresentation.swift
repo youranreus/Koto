@@ -17,8 +17,6 @@ public struct KotoMindAnchorPresentation: Sendable, Equatable {
     public let totalMachineCount: Int
     public let reviewPendingTaskCount: Int
     public let pendingDispatchProposalCount: Int
-    public let sidecarStatusLabel: String?
-    public let sidecarNeedsAttention: Bool
     public let subtitleText: String
 
     public var reviewHintText: String? {
@@ -39,8 +37,6 @@ public struct KotoMindAnchorPresentation: Sendable, Equatable {
         totalMachineCount: Int,
         reviewPendingTaskCount: Int,
         pendingDispatchProposalCount: Int,
-        sidecarStatusLabel: String?,
-        sidecarNeedsAttention: Bool,
         subtitleText: String
     ) {
         self.hubStatusLabel = hubStatusLabel
@@ -51,15 +47,12 @@ public struct KotoMindAnchorPresentation: Sendable, Equatable {
         self.totalMachineCount = totalMachineCount
         self.reviewPendingTaskCount = reviewPendingTaskCount
         self.pendingDispatchProposalCount = pendingDispatchProposalCount
-        self.sidecarStatusLabel = sidecarStatusLabel
-        self.sidecarNeedsAttention = sidecarNeedsAttention
         self.subtitleText = subtitleText
     }
 
     public static func build(
         hubConnectionState: HubConnectionState,
         isHubConfigured: Bool,
-        sidecar: KotoMindSidecarHealth?,
         machines: [KotoMachineState],
         onlineMachineCount: Int,
         tasks: [KotoKanbanTask],
@@ -69,14 +62,6 @@ public struct KotoMindAnchorPresentation: Sendable, Equatable {
         let hubSummary = KotoHubConnectionPresentation.summary(for: hubConnectionState)
         let reviewCount = tasks.filter { $0.status == .review }.count
         let clampedProposalCount = max(0, pendingDispatchProposalCount)
-
-        let sidecarInfo = sidecar.map { KotoMindSettingsPresentation.sidecarBadge(for: $0.status) }
-        let sidecarNeedsAttention: Bool
-        if let status = sidecar?.status {
-            sidecarNeedsAttention = (status == .degraded || status == .stopped || status == .restarting)
-        } else {
-            sidecarNeedsAttention = false
-        }
 
         let subtitle: String
         if hubSummary.isConnected {
@@ -113,8 +98,6 @@ public struct KotoMindAnchorPresentation: Sendable, Equatable {
             totalMachineCount: machines.count,
             reviewPendingTaskCount: reviewCount,
             pendingDispatchProposalCount: clampedProposalCount,
-            sidecarStatusLabel: sidecarInfo?.label,
-            sidecarNeedsAttention: sidecarNeedsAttention,
             subtitleText: subtitle
         )
     }
@@ -1468,190 +1451,6 @@ public enum KotoMindMachinePosturePresentation: Sendable {
     }
 }
 
-public struct KotoMindProviderApiKeyDisplayStatus: Sendable, Equatable {
-    public let provider: String
-    public let configured: Bool
-    public let maskedKey: String?
-    public let source: KotoMindSettingSource
-
-    public var summaryText: String {
-        configured
-            ? "\(maskedKey ?? "已配置") · \(KotoMindSettingsPresentation.apiKeySourceLabel(for: source))"
-            : "未配置"
-    }
-
-    public init(
-        provider: String,
-        configured: Bool,
-        maskedKey: String?,
-        source: KotoMindSettingSource
-    ) {
-        self.provider = provider
-        self.configured = configured
-        self.maskedKey = maskedKey
-        self.source = source
-    }
-}
-
-public enum KotoMindSettingsPresentation: Sendable {
-    public static let commonProviders: [String] = [
-        "anthropic",
-        "openai",
-        "openrouter",
-        "google",
-        "deepseek",
-        "xai",
-    ]
-
-    public static let reasoningEffortOptions: [(value: String, label: String)] = [
-        ("", "默认"),
-        ("low", "低"),
-        ("medium", "中"),
-        ("high", "高"),
-    ]
-
-    public static func sidecarBadge(for status: KotoMindSidecarStatus) -> (label: String, tint: Color) {
-        switch status {
-        case .ready:
-            return ("就绪", KotoDesignTokens.Colors.statusOnline)
-        case .starting, .restarting:
-            return ("启动中", KotoDesignTokens.Colors.statusRunning)
-        case .degraded:
-            return ("降级", KotoDesignTokens.Colors.statusAttention)
-        case .stopped:
-            return ("已停止", KotoDesignTokens.Colors.statusOffline)
-        case .unknown(let raw):
-            return (raw, KotoDesignTokens.Colors.statusOffline)
-        }
-    }
-
-    public static func apiKeySourceLabel(for source: KotoMindSettingSource) -> String {
-        switch source {
-        case .user: return "用户配置"
-        case .envSeed: return "初始环境种子"
-        case .unset: return "未配置"
-        case .unknown(let raw): return raw
-        }
-    }
-
-    public static func lockedKeyDescription(for key: String) -> String {
-        let lower = key.lowercased()
-        if lower.contains("channel") || lower.contains("telegram") || lower.contains("discord") || lower.contains("slack") {
-            return "\(key)（外部 IM 通道已由 Hub 托管层强制禁用）"
-        }
-        if lower.contains("listen") || lower.contains("port") || lower.contains("host") {
-            return "\(key)（仅限 Hub 内部回环，禁止对外监听）"
-        }
-        if lower.contains("auto_decompose") || lower.contains("review_dispatch") {
-            return "\(key)（托管安全基线锁定关闭）"
-        }
-        return key
-    }
-
-    /// Resolves the masked API key status for the provider currently edited in the settings form.
-    /// Searches `settings.providerKeys` case-insensitively first, and falls back to the saved
-    /// primary provider status only when the edited provider matches `settings.provider` (or is empty).
-    public static func apiKeyStatus(
-        forProviderDraft providerDraft: String,
-        in settings: KotoMindSettings
-    ) -> KotoMindProviderApiKeyDisplayStatus {
-        let trimmedDraft = providerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let targetProvider = trimmedDraft.isEmpty ? settings.provider : trimmedDraft
-        let normalizedTarget = targetProvider.lowercased()
-
-        if let matched = settings.providerKeys.first(where: {
-            $0.provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normalizedTarget
-        }) {
-            return KotoMindProviderApiKeyDisplayStatus(
-                provider: matched.provider,
-                configured: matched.configured,
-                maskedKey: matched.maskedKey,
-                source: matched.source
-            )
-        }
-
-        if normalizedTarget == settings.provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-            return KotoMindProviderApiKeyDisplayStatus(
-                provider: settings.provider,
-                configured: settings.apiKeyConfigured,
-                maskedKey: settings.apiKeyMasked,
-                source: settings.apiKeySource
-            )
-        }
-
-        return KotoMindProviderApiKeyDisplayStatus(
-            provider: targetProvider,
-            configured: false,
-            maskedKey: nil,
-            source: .unset
-        )
-    }
-
-    /// Computes a minimal `KotoMindSettingsUpdateParams` diff.
-    /// Guarantees masked keys from read responses are NEVER echoed back as plaintext updates,
-    /// supports explicit API key clearing (`apiKey: ""`), and supports resetting `reasoningEffort`
-    /// back to default (`reasoningEffort: ""`).
-    public static func buildUpdateParams(
-        current: KotoMindSettings?,
-        displayName: String? = nil,
-        model: String,
-        provider: String,
-        reasoningEffort: String,
-        newApiKeyDraft: String,
-        shouldClearApiKey: Bool,
-        soulMarkdown: String
-    ) -> KotoMindSettingsUpdateParams? {
-        let nextDisplayName: String?
-        if let displayName {
-            let trimmedDisplayName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let currentDisplayName = current?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            nextDisplayName = (trimmedDisplayName != currentDisplayName) ? trimmedDisplayName : nil
-        } else {
-            nextDisplayName = nil
-        }
-
-        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedProvider = provider.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedEffort = reasoningEffort.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedKey = newApiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let nextModel: String? = (!trimmedModel.isEmpty && trimmedModel != current?.model) ? trimmedModel : nil
-        let nextProvider: String? = (!trimmedProvider.isEmpty && trimmedProvider != current?.provider) ? trimmedProvider : nil
-
-        let currentEffort = current?.reasoningEffort?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let nextEffort: String? = (trimmedEffort != currentEffort) ? trimmedEffort : nil
-
-        let nextApiKey: String?
-        let nextApiKeyProvider: String?
-        if shouldClearApiKey {
-            nextApiKey = ""
-            nextApiKeyProvider = trimmedProvider.isEmpty ? current?.provider : trimmedProvider
-        } else if !trimmedKey.isEmpty {
-            nextApiKey = trimmedKey
-            nextApiKeyProvider = trimmedProvider.isEmpty ? current?.provider : trimmedProvider
-        } else {
-            nextApiKey = nil
-            nextApiKeyProvider = nil
-        }
-
-        let nextSoul: String? = (soulMarkdown != current?.soulMarkdown) ? soulMarkdown : nil
-
-        if nextDisplayName == nil && nextModel == nil && nextProvider == nil && nextEffort == nil && nextApiKey == nil && nextSoul == nil {
-            return nil
-        }
-
-        return KotoMindSettingsUpdateParams(
-            displayName: nextDisplayName,
-            model: nextModel,
-            provider: nextProvider,
-            reasoningEffort: nextEffort,
-            apiKey: nextApiKey,
-            apiKeyProvider: nextApiKeyProvider,
-            soulMarkdown: nextSoul
-        )
-    }
-}
-
 // MARK: - Mind Turn Grouping (Thinking & Tool Collapse for Historical & Live Turns)
 
 /// Individual non-final work item inside a Mind assistant turn (thinking step, intermediate note, or tool call).
@@ -1987,7 +1786,7 @@ public struct KotoMindDeliveryFailurePresentation: Sendable, Equatable {
             return "会话正在同步，请稍后重试"
         case .internalError, .protocolError, .alreadyResolved, .unknown:
             let lower = error.message.lowercased()
-            if lower.contains("sidecar") || lower.contains("hermes") || lower.contains("unavailable") {
+            if lower.contains("unavailable") {
                 return "\(assistantDisplayName)服务暂时不可用，请稍后重试"
             }
             if lower.contains("disconnect") || lower.contains("offline") {

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { startTestMcp } from "../apps/hub/src/context/test-helpers/mcp-http.ts";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
 import { MachineDaemon } from "../apps/machine/src/daemon.ts";
 import type { HarnessAdapter } from "../apps/machine/src/harness/adapter.ts";
@@ -122,7 +123,7 @@ async function setup() {
     return { client, services: hub.services };
   }
   async function propose(projectId: string) {
-    const info = server.getInternalLoopbackInfo();
+    const info = await startTestMcp(server);
     if (!info) throw Error("no test server");
     const reply = await fetch(info.mcpUrl, {
       method: "POST",

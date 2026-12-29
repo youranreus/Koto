@@ -319,7 +319,6 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
       dataDir: join(tempDir, "hub-data"),
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => clockMs,
       apns: {
         enabled: true,
@@ -563,7 +562,6 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
       dataDir: join(tempDir, "hub-data"),
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => clockMs,
       dispatchProposalTtlMs: 30 * 60 * 1000, // 30m so we can assert non-running stale-date > 10m
       apns: {
@@ -980,7 +978,6 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
       dataDir: join(tempDir, "hub-data"),
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => clockMs,
       apns: {
         enabled: true,
@@ -1121,7 +1118,6 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
       dataDir: join(tempDir, "hub-data"),
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => clockMs,
       apns: {
         enabled: true,
@@ -1323,7 +1319,6 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
       dataDir: join(tempDir, "hub-data"),
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => clockMs,
       apns: {
         enabled: true,
@@ -1859,7 +1854,6 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
       dataDir: join(endTempDir, "hub-data"),
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => endClockMs,
       activityTerminalTtlMs: 0, // immediate transition to `end` when last session completes
       apns: {
@@ -2047,7 +2041,6 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
       dataDir: join(tempDir, "hub-data"),
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => clockMs,
       apns: {
         enabled: true,
@@ -2428,7 +2421,6 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
       dataDir: join(tempDir, "hub-data"),
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => clockMs,
       apns: {
         enabled: true,
@@ -2621,7 +2613,6 @@ describe("Hub Live Activity APNs Push Engine (#181)", () => {
       dataDir: join(tempDir, "hub-data"),
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => clockMs,
       apns: {
         enabled: true,

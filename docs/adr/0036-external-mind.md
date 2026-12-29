@@ -50,6 +50,6 @@ Hermes 适配器可选择一个 Profile，默认使用 `default`。Koto 展示�
 
 本决策取代上述两份 ADR 中有关 Hermes 托管、渠道独占和打包的设计。项目尚处开发阶段，没有线上用户，不提供旧版内置 Hermes 的兼容运行、数据导出或迁移流程。
 
-现有代码仍采用内置方案。[网关预检](../../hermes/contracts/poc-report.md)仅验证了 Hermes 同机对话和看板接口。通用接入协议与渠道隔离仍需实现和验证。
+本决策提出时，Hub 仍采用内置方案。[网关预检](https://github.com/youranreus/Koto/blob/6ce96e5170ce4c02aeb3ab0ef4f6ae15c79c782d/hermes/contracts/poc-report.md)仅验证了 Hermes 同机对话和看板接口。外置接入和渠道隔离需单独验证。
 
 详见[外部个人智能体接入规格与实施拆分](../spec/external-mind.md)。

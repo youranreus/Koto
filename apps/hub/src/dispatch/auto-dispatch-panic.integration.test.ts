@@ -36,6 +36,7 @@ import type {
 } from "../../../machine/src/harness/adapter.ts";
 import { enrollMachineWithHub } from "../../../machine/src/hub-credentials.ts";
 import { verifyAuditLogFile } from "../audit-logger.ts";
+import { startTestMcp } from "../context/test-helpers/mcp-http.ts";
 import { HubDaemon } from "../daemon.ts";
 
 function initTempGitRepo(dir: string): void {
@@ -360,8 +361,6 @@ describe("End-to-end auto-dispatch 4 forced guardrails, non-recursive completion
       dataDir: hubDataDir,
       host: "127.0.0.1",
       port,
-      hermesEnabled: false,
-      internalLoopbackPort: 0,
       dispatchProposalTtlMs: 900_000,
       ...(extraOptions?.resolveActiveMindTurnId !== undefined
         ? { resolveActiveMindTurnId: extraOptions.resolveActiveMindTurnId }
@@ -376,7 +375,7 @@ describe("End-to-end auto-dispatch 4 forced guardrails, non-recursive completion
       }
     });
 
-    const loopback = hub.getInternalLoopbackInfo();
+    const loopback = await startTestMcp(hub);
     expect(loopback).not.toBeNull();
     if (loopback === null) {
       throw new Error("Missing Hub internal loopback info");

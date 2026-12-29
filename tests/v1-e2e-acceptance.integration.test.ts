@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildApnsCollapseId } from "../apps/hub/src/apns/collapse-id.ts";
 import { runHubBackup, runHubRestore } from "../apps/hub/src/backup-restore.ts";
+import { startTestMcp } from "../apps/hub/src/context/test-helpers/mcp-http.ts";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
 import { MachineDaemon } from "../apps/machine/src/daemon.ts";
 import type {
@@ -675,7 +676,7 @@ describe("Koto v1.0 Release Gate & Full-Chain Acceptance (#59)", () => {
     expect(apnsReg.status).toBe(200);
 
     // Helper for internal Hub MCP calls (Mind write primitives)
-    const internalInfo = hub.getInternalLoopbackInfo();
+    const internalInfo = await startTestMcp(hub);
     if (internalInfo === null) {
       throw new Error("Missing Hub internal loopback info");
     }

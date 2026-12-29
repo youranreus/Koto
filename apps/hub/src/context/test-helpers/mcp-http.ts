@@ -7,12 +7,12 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { isLoopbackHostname } from "@koto/transport";
-import type { HubAppendOnlyAuditLogger } from "../audit-logger.ts";
-import type { DispatchEngine } from "../dispatch/dispatch-engine.ts";
-import type { MachineProxyRouter } from "../machine-proxy.ts";
-import type { HubStore } from "../store.ts";
-import { HubMcpServer } from "./mcp-server.ts";
-import { buildHubSituationSnapshot, type SituationTaskSummary } from "./situation.ts";
+import type { HubAppendOnlyAuditLogger } from "../../audit-logger.ts";
+import type { DispatchEngine } from "../../dispatch/dispatch-engine.ts";
+import type { MachineProxyRouter } from "../../machine-proxy.ts";
+import type { HubStore } from "../../store.ts";
+import { HubMcpServer } from "../mcp-server.ts";
+import { buildHubSituationSnapshot, type SituationTaskSummary } from "../situation.ts";
 
 export const INTERNAL_CONTEXT_SITUATION_PATH = "/internal/v1/context/situation";
 export const INTERNAL_MCP_PATH = "/mcp";
@@ -75,20 +75,6 @@ async function readBoundedJsonBody(req: IncomingMessage, maxBytes: number): Prom
   return JSON.parse(raw) as unknown;
 }
 
-/**
- * Dedicated `127.0.0.1`-only internal HTTP server for Koto Hub <-> Hermes Sidecar
- * communication (ADR-0002, ADR-0003).
- *
- * Hosts:
- * - `GET /internal/v1/context/situation` (consumed by `koto-context` `pre_llm_call` hook)
- * - `POST|DELETE /mcp` (consumed by Hermes MCP client via `HERMES_MANAGED_DIR/config.yaml`)
- *
- * Security boundary:
- * - Always bound strictly to `127.0.0.1` (never `0.0.0.0`, never exposed behind public proxy).
- * - Defense-in-depth remoteAddress loopback check.
- * - Rejects any request carrying a browser `Origin` header (`403`).
- * - Requires per-process random 256-bit Bearer token verified via `timingSafeEqual` (`401`).
- */
 export class HubInternalLoopbackServer {
   readonly mcpServer: HubMcpServer;
 
@@ -323,4 +309,21 @@ export class HubInternalLoopbackServer {
     });
     res.end(body);
   }
+}
+
+import { onTestFinished } from "vitest";
+import type { HubDaemon } from "../../daemon.ts";
+
+// Exercise MCP's HTTP transport in isolation. Production Hub only accepts tools over /mind.
+export async function startTestMcp(hub: HubDaemon, now = Date.now) {
+  const server = new HubInternalLoopbackServer({
+    store: hub.getStore(),
+    proxyRouter: hub.getProxyRouter(),
+    dispatchEngine: hub.getDispatchEngine(),
+    audit: hub.getAuditLogger(),
+    version: "test",
+    now,
+  });
+  onTestFinished(() => server.stop());
+  return server.start();
 }

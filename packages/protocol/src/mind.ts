@@ -35,20 +35,6 @@ export const MIND_ADMISSION_STATUSES = [
 export const mindAdmissionStatusSchema = z.enum(MIND_ADMISSION_STATUSES);
 export type MindAdmissionStatus = z.infer<typeof mindAdmissionStatusSchema>;
 
-export const MIND_SETTING_SOURCES = ["user", "env_seed", "unset"] as const;
-export const mindSettingSourceSchema = z.enum(MIND_SETTING_SOURCES);
-export type MindSettingSource = z.infer<typeof mindSettingSourceSchema>;
-
-export const MIND_SIDECAR_STATUSES = [
-  "stopped",
-  "starting",
-  "ready",
-  "restarting",
-  "degraded",
-] as const;
-export const mindSidecarStatusSchema = z.enum(MIND_SIDECAR_STATUSES);
-export type MindSidecarStatus = z.infer<typeof mindSidecarStatusSchema>;
-
 export const MIND_SESSION_EVENT_TYPES = [
   "mind.session.created",
   "mind.session.updated",
@@ -63,7 +49,6 @@ export const MIND_SESSION_EVENT_TYPES = [
   "mind.tool.started",
   "mind.tool.completed",
   "mind.settings.updated",
-  "mind.sidecar.status_changed",
 ] as const;
 export const mindSessionEventTypeSchema = z.enum(MIND_SESSION_EVENT_TYPES);
 export type MindSessionEventType = z.infer<typeof mindSessionEventTypeSchema>;
@@ -441,94 +426,7 @@ export const mindTurnUnknownPayloadSchema = z.object({
 });
 export type MindTurnUnknownPayload = z.infer<typeof mindTurnUnknownPayloadSchema>;
 
-export const mindProviderApiKeyStatusSchema = z.object({
-  provider: nonEmptyString,
-  configured: z.boolean(),
-  maskedKey: nonEmptyString.optional(),
-  source: mindSettingSourceSchema,
-});
-export type MindProviderApiKeyStatus = z.infer<typeof mindProviderApiKeyStatusSchema>;
-
-export const mindSettingsSchema = z.object({
-  displayName: nonEmptyString.optional(),
-  model: z.string(),
-  provider: z.string(),
-  reasoningEffort: nonEmptyString.optional(),
-  apiKeyConfigured: z.boolean(),
-  apiKeyMasked: nonEmptyString.optional(),
-  apiKeySource: mindSettingSourceSchema,
-  providerKeys: z.array(mindProviderApiKeyStatusSchema),
-  soulMarkdown: z.string(),
-  managedProfile: nonEmptyString,
-  managedLockedKeys: z.array(nonEmptyString),
-  updatedAt: isoTimestamp,
-});
-export type MindSettings = z.infer<typeof mindSettingsSchema>;
-
-export const mindSidecarHealthSchema = z.object({
-  status: mindSidecarStatusSchema,
-  pid: z.number().int().positive().optional(),
-  instanceId: nonEmptyString.optional(),
-  profileId: nonEmptyString.optional(),
-  restartCount: nonNegativeInt,
-  lastError: z.string().optional(),
-});
-export type MindSidecarHealth = z.infer<typeof mindSidecarHealthSchema>;
-
-export const mindSettingsGetParamsSchema = z.object({
-  includeProviderKeys: z.boolean().optional(),
-});
-export type MindSettingsGetParams = z.infer<typeof mindSettingsGetParamsSchema>;
-
-export const mindSettingsGetResultSchema = z.object({
-  settings: mindSettingsSchema,
-  sidecar: mindSidecarHealthSchema,
-});
-export type MindSettingsGetResult = z.infer<typeof mindSettingsGetResultSchema>;
-
-// Only these services have an unambiguous key slot on both current and legacy Hubs.
-export const mindKeyProviders = [
-  "anthropic",
-  "openai",
-  "openrouter",
-  "google",
-  "gemini",
-  "nous",
-  "xai",
-  "mistral",
-  "groq",
-  "deepseek",
-] as const;
-
-export function mindKeyProvider(provider: string) {
-  const name = provider.trim();
-  if (!/^[a-zA-Z]+$/.test(name)) return undefined;
-  const id = mindKeyProviders.find((item) => item === name.toLowerCase());
-  return id === "gemini" ? "google" : id;
-}
-
-export const mindSettingsUpdateParamsSchema = z.object({
-  displayName: z.string().optional(),
-  model: nonEmptyString.optional(),
-  provider: nonEmptyString.optional(),
-  reasoningEffort: z.string().optional(),
-  apiKey: z.string().optional(),
-  apiKeyProvider: nonEmptyString.optional(),
-  soulMarkdown: z.string().optional(),
-});
-export type MindSettingsUpdateParams = z.infer<typeof mindSettingsUpdateParamsSchema>;
-
-export const mindSettingsUpdateResultSchema = z.object({
-  settings: mindSettingsSchema,
-});
-export type MindSettingsUpdateResult = z.infer<typeof mindSettingsUpdateResultSchema>;
-
-export const mindSidecarStatusResultSchema = z.object({
-  sidecar: mindSidecarHealthSchema,
-});
-export type MindSidecarStatusResult = z.infer<typeof mindSidecarStatusResultSchema>;
-
-// Explicit Hermes final-reply envelope. Never derive questions from prose.
+// Explicit final-reply envelope. Never derive questions from prose.
 const questionField = z.string().trim().min(1);
 const mindQuestionSchema = z
   .object({

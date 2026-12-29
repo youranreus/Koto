@@ -150,35 +150,6 @@ private func makeTask(
     )
 }
 
-private func makeMindSettings(
-    model: String = "claude-sonnet-4-6",
-    provider: String = "anthropic",
-    reasoningEffort: String? = "medium",
-    apiKeyConfigured: Bool = true,
-    apiKeyMasked: String? = "sk-a****1111",
-    apiKeySource: KotoMindSettingSource = .user,
-    providerKeys: [KotoMindProviderApiKeyStatus] = [],
-    soulMarkdown: String = "# Mind Soul"
-) -> KotoMindSettings {
-    KotoMindSettings(
-        model: model,
-        provider: provider,
-        reasoningEffort: reasoningEffort,
-        apiKeyConfigured: apiKeyConfigured,
-        apiKeyMasked: apiKeyMasked,
-        apiKeySource: apiKeySource,
-        providerKeys: providerKeys,
-        soulMarkdown: soulMarkdown,
-        managedProfile: "koto-primary",
-        managedLockedKeys: [
-            "channels.telegram.enabled",
-            "gateway.listen_host",
-            "kanban.auto_decompose",
-        ],
-        updatedAt: "2026-04-10T10:00:00Z"
-    )
-}
-
 // MARK: - Mind Anchor Badge Presentation
 
 @Test func mindAnchorPresentationReflectsHubStateReviewCountAndReservedM4Slot() {
@@ -197,7 +168,6 @@ private func makeMindSettings(
     let connected = KotoMindAnchorPresentation.build(
         hubConnectionState: makeConnectedHubState(),
         isHubConfigured: true,
-        sidecar: KotoMindSidecarHealth(status: .ready, restartCount: 0),
         machines: machines,
         onlineMachineCount: 2,
         tasks: tasks,
@@ -215,7 +185,6 @@ private func makeMindSettings(
     let withM4Proposals = KotoMindAnchorPresentation.build(
         hubConnectionState: makeConnectedHubState(),
         isHubConfigured: true,
-        sidecar: KotoMindSidecarHealth(status: .ready, restartCount: 0),
         machines: machines,
         onlineMachineCount: 2,
         tasks: tasks,
@@ -227,7 +196,6 @@ private func makeMindSettings(
     let unpaired = KotoMindAnchorPresentation.build(
         hubConnectionState: .unconfigured,
         isHubConfigured: false,
-        sidecar: nil,
         machines: [],
         onlineMachineCount: 0,
         tasks: [],
@@ -243,7 +211,6 @@ private func makeMindSettings(
             KotoError(code: .unauthorized, message: "revoked", retryable: false)
         ),
         isHubConfigured: true,
-        sidecar: nil,
         machines: [],
         onlineMachineCount: 0,
         tasks: [],
@@ -401,7 +368,7 @@ private func makeMindSettings(
     let machine = makeMachine(id: "m-1", name: "MacBook Pro")
     let project = makeProject(id: "p-1", machineId: "m-1", name: "Koto")
     let session = makeCodingSession(id: "s-1", machineId: "m-1", projectId: "p-1", title: "Fix Mind Drawer")
-    let task = makeTask(id: "task-7", title: "Audit Hermes Sidecar", status: .review)
+    let task = makeTask(id: "task-7", title: "Review build", status: .review)
 
     let sessionChip = KotoMindReferenceParser.resolveChipPresentation(
         uri: "koto://machine/m-1/project/p-1/session/s-1",
@@ -423,7 +390,7 @@ private func makeMindSettings(
         tasksById: ["task-7": task]
     )
     #expect(taskChip.kind == .kanban)
-    #expect(taskChip.title == "Audit Hermes Sidecar")
+    #expect(taskChip.title == "Review build")
     #expect(taskChip.isUnavailable == false)
 
     let missingChip = KotoMindReferenceParser.resolveChipPresentation(
@@ -447,7 +414,7 @@ private func makeMindSettings(
         executionGeneration: 4,
         sequence: 12,
         authorityEpoch: 2,
-        reason: "sidecar restarted while turn was streaming",
+        reason: "connection lost while turn was streaming",
         detectedAt: "2026-04-10T10:05:00Z"
     )
 
@@ -459,7 +426,7 @@ private func makeMindSettings(
     #expect(banner.admissionId == "adm-77")
     #expect(banner.executionGeneration == 4)
     #expect(banner.canConfirm == true)
-    #expect(banner.detailText.contains("sidecar restarted"))
+    #expect(banner.detailText.contains("connection lost"))
 
     let blockedGate = KotoMindComposerGateState.evaluate(
         hubConnectionState: makeConnectedHubState(epochId: "hub-1"),
@@ -572,7 +539,7 @@ private func makeMindSettings(
     #expect(KotoKanbanTaskStatusPresentation.coreTransitionStatuses == [.todo, .inProgress, .review, .done])
 }
 
-// MARK: - Machine Posture & Mind Settings Diff
+// MARK: - Machine Posture
 
 @Test func machinePostureAggregatesSafetyCeilingAndActiveSessionCounts() {
     let local = makeMachine(
@@ -623,145 +590,6 @@ private func makeMindSettings(
     #expect(items[1].activeCodingSessionCount == 1)
     #expect(items[1].pendingApprovalCount == 1)
     #expect(items[1].machineURI == "koto://machine/m-vps")
-}
-
-@Test func mindSettingsUpdateDiffNeverResendsMaskedKeyAndSupportsExplicitClear() {
-    let current = makeMindSettings(
-        model: "claude-sonnet-4-6",
-        provider: "anthropic",
-        reasoningEffort: "medium",
-        apiKeyConfigured: true,
-        apiKeyMasked: "sk-a****1111",
-        soulMarkdown: "# Mind Soul"
-    )
-
-    let noOp = KotoMindSettingsPresentation.buildUpdateParams(
-        current: current,
-        model: "claude-sonnet-4-6",
-        provider: "anthropic",
-        reasoningEffort: "medium",
-        newApiKeyDraft: "",
-        shouldClearApiKey: false,
-        soulMarkdown: "# Mind Soul"
-    )
-    #expect(noOp == nil)
-
-    let soulOnly = KotoMindSettingsPresentation.buildUpdateParams(
-        current: current,
-        model: "claude-sonnet-4-6",
-        provider: "anthropic",
-        reasoningEffort: "medium",
-        newApiKeyDraft: "",
-        shouldClearApiKey: false,
-        soulMarkdown: "# Updated Soul"
-    )
-    #expect(soulOnly?.soulMarkdown == "# Updated Soul")
-    #expect(soulOnly?.apiKey == nil)
-    #expect(soulOnly?.model == nil)
-
-    let clearKey = KotoMindSettingsPresentation.buildUpdateParams(
-        current: current,
-        model: "claude-sonnet-4-6",
-        provider: "anthropic",
-        reasoningEffort: "medium",
-        newApiKeyDraft: "",
-        shouldClearApiKey: true,
-        soulMarkdown: "# Mind Soul"
-    )
-    #expect(clearKey?.apiKey == "")
-    #expect(clearKey?.apiKeyProvider == "anthropic")
-}
-
-@Test func mindSettingsAllowsResettingReasoningEffortToDefaultEmptyString() {
-    let currentHigh = makeMindSettings(
-        model: "claude-sonnet-4-6",
-        provider: "anthropic",
-        reasoningEffort: "high",
-        soulMarkdown: "# Mind Soul"
-    )
-
-    let resetParams = KotoMindSettingsPresentation.buildUpdateParams(
-        current: currentHigh,
-        model: "claude-sonnet-4-6",
-        provider: "anthropic",
-        reasoningEffort: "",
-        newApiKeyDraft: "",
-        shouldClearApiKey: false,
-        soulMarkdown: "# Mind Soul"
-    )
-    #expect(resetParams != nil)
-    #expect(resetParams?.reasoningEffort == "")
-    #expect(resetParams?.model == nil)
-    #expect(resetParams?.provider == nil)
-    #expect(resetParams?.apiKey == nil)
-    #expect(resetParams?.soulMarkdown == nil)
-
-    // When reasoningEffort is already unset (nil), selecting "" is a no-op
-    let currentDefault = makeMindSettings(
-        model: "claude-sonnet-4-6",
-        provider: "anthropic",
-        reasoningEffort: nil,
-        soulMarkdown: "# Mind Soul"
-    )
-    let noOpDefault = KotoMindSettingsPresentation.buildUpdateParams(
-        current: currentDefault,
-        model: "claude-sonnet-4-6",
-        provider: "anthropic",
-        reasoningEffort: "",
-        newApiKeyDraft: "",
-        shouldClearApiKey: false,
-        soulMarkdown: "# Mind Soul"
-    )
-    #expect(noOpDefault == nil)
-}
-
-@Test func mindSettingsApiKeyStatusMatchesEditedProviderDraft() {
-    let settings = makeMindSettings(
-        provider: "anthropic",
-        apiKeyConfigured: true,
-        apiKeyMasked: "sk-a****1111",
-        apiKeySource: .user,
-        providerKeys: [
-            KotoMindProviderApiKeyStatus(
-                provider: "anthropic",
-                configured: true,
-                maskedKey: "sk-a****1111",
-                source: .user
-            ),
-            KotoMindProviderApiKeyStatus(
-                provider: "openai",
-                configured: true,
-                maskedKey: "sk-o****2222",
-                source: .envSeed
-            ),
-        ]
-    )
-
-    let anthropicStatus = KotoMindSettingsPresentation.apiKeyStatus(
-        forProviderDraft: "anthropic",
-        in: settings
-    )
-    #expect(anthropicStatus.configured == true)
-    #expect(anthropicStatus.maskedKey == "sk-a****1111")
-    #expect(anthropicStatus.source == .user)
-
-    let openaiStatus = KotoMindSettingsPresentation.apiKeyStatus(
-        forProviderDraft: "OpenAI",
-        in: settings
-    )
-    #expect(openaiStatus.configured == true)
-    #expect(openaiStatus.maskedKey == "sk-o****2222")
-    #expect(openaiStatus.source == .envSeed)
-    #expect(openaiStatus.summaryText.contains("sk-o****2222"))
-
-    let unconfiguredStatus = KotoMindSettingsPresentation.apiKeyStatus(
-        forProviderDraft: "deepseek",
-        in: settings
-    )
-    #expect(unconfiguredStatus.configured == false)
-    #expect(unconfiguredStatus.maskedKey == nil)
-    #expect(unconfiguredStatus.source == .unset)
-    #expect(unconfiguredStatus.summaryText == "未配置")
 }
 
 @Test func kanbanScheduleISO8601FormattingAndParsingRoundTrips() {
@@ -1021,18 +849,18 @@ private func makeMindSettings(
     #expect(explicit.editBackButtonTitle == "退回编辑")
     #expect(explicit.canEditBack)
 
-    // Explicit failure: sidecar internal error uses dynamic assistant display name without leaking English
-    let sidecarErr = KotoMindDeliveryFailurePresentation.build(
-        error: KotoError(code: .internalError, message: "Hermes sidecar crashed: ECONNREFUSED", retryable: true),
+    // Explicit failure: assistant internal error uses dynamic assistant display name without leaking English
+    let assistantErr = KotoMindDeliveryFailurePresentation.build(
+        error: KotoError(code: .internalError, message: "Assistant unavailable: ECONNREFUSED", retryable: true),
         isReconciling: false,
         hasReconciled: false,
         isHubConnected: true,
         assistantDisplayName: "小K"
     )
-    #expect(!sidecarErr.isUnknownOutcome)
-    #expect(sidecarErr.message.contains("小K"))
-    #expect(!sidecarErr.message.contains("Hermes"))
-    #expect(!sidecarErr.message.contains("ECONNREFUSED"))
+    #expect(!assistantErr.isUnknownOutcome)
+    #expect(assistantErr.message.contains("小K"))
+    #expect(!assistantErr.message.contains("unavailable"))
+    #expect(!assistantErr.message.contains("ECONNREFUSED"))
 
     // Unknown outcome (timeout): before reconcile -> only 核对发送结果 / 退回编辑 (no direct retry)
     let timeoutUnchecked = KotoMindDeliveryFailurePresentation.build(

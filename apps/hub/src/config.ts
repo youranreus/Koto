@@ -20,10 +20,6 @@ export const DEFAULT_HUB_PORT = 8787;
 export const DEFAULT_HUB_VERSION: string = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ).version;
-export const DEFAULT_HERMES_BIN = "hermes";
-export const DEFAULT_HERMES_HOME = "/data/hermes";
-export const DEFAULT_HERMES_MANAGED_DIR = "/opt/koto/hermes-managed";
-export const DEFAULT_HERMES_GATEWAY_SOCKET_PATH = "/run/koto/gateway.sock";
 export const DEFAULT_APNS_KEY_PATH = "/run/secrets/apns.p8";
 export const DEFAULT_APNS_ENVIRONMENT: ApnsEnvironment = "production";
 
@@ -80,19 +76,6 @@ export interface HubConfigInput {
   readonly drainTimeoutMs?: number;
   readonly version?: string;
   readonly rateLimit?: EnrollRateLimiterOptions;
-  readonly hermesEnabled?: boolean;
-  readonly hermesBin?: string;
-  readonly hermesEnsureArgs?: readonly string[];
-  readonly hermesHome?: string;
-  readonly hermesManagedDir?: string;
-  readonly hermesManagedPluginsDir?: string;
-  readonly hermesGatewaySocketPath?: string;
-  readonly hermesEnsureTimeoutMs?: number;
-  readonly hermesStopGraceMs?: number;
-  readonly hermesRestartInitialBackoffMs?: number;
-  readonly hermesRestartMaxBackoffMs?: number;
-  readonly hermesMaxRestartsInWindow?: number;
-  readonly hermesEnv?: Readonly<Record<string, string | undefined>>;
   readonly apns?: HubApnsConfigInput;
 }
 
@@ -110,19 +93,6 @@ export interface ResolvedHubConfig {
   readonly drainTimeoutMs: number;
   readonly version: string;
   readonly rateLimit?: EnrollRateLimiterOptions;
-  readonly hermesEnabled: boolean;
-  readonly hermesBin: string;
-  readonly hermesEnsureArgs?: readonly string[];
-  readonly hermesHome: string;
-  readonly hermesManagedDir: string;
-  readonly hermesManagedPluginsDir?: string;
-  readonly hermesGatewaySocketPath: string;
-  readonly hermesEnsureTimeoutMs?: number;
-  readonly hermesStopGraceMs?: number;
-  readonly hermesRestartInitialBackoffMs?: number;
-  readonly hermesRestartMaxBackoffMs?: number;
-  readonly hermesMaxRestartsInWindow?: number;
-  readonly hermesEnv?: Readonly<Record<string, string | undefined>>;
   readonly apns: ResolvedHubApnsConfig;
 }
 
@@ -341,29 +311,6 @@ export function resolveHubConfig(
 
   const version = input?.version ?? env.KOTO_HUB_VERSION ?? DEFAULT_HUB_VERSION;
 
-  const envHermesEnabledRaw = env.KOTO_HERMES_ENABLED?.trim().toLowerCase();
-  const hermesEnabled =
-    input?.hermesEnabled ?? (envHermesEnabledRaw === "1" || envHermesEnabledRaw === "true");
-  const hermesBin = input?.hermesBin ?? env.KOTO_HERMES_BIN ?? DEFAULT_HERMES_BIN;
-  const hermesHome =
-    input?.hermesHome ?? env.HERMES_HOME ?? env.KOTO_HERMES_HOME ?? DEFAULT_HERMES_HOME;
-  const hermesManagedDir =
-    input?.hermesManagedDir ??
-    env.HERMES_MANAGED_DIR ??
-    env.KOTO_HERMES_MANAGED_DIR ??
-    DEFAULT_HERMES_MANAGED_DIR;
-  const rawManagedPluginsDir =
-    input?.hermesManagedPluginsDir ?? env.KOTO_HERMES_PLUGINS_DIR ?? env.HERMES_MANAGED_PLUGINS_DIR;
-  const hermesManagedPluginsDir =
-    rawManagedPluginsDir !== undefined && rawManagedPluginsDir.trim().length > 0
-      ? rawManagedPluginsDir.trim()
-      : undefined;
-  const hermesGatewaySocketPath =
-    input?.hermesGatewaySocketPath ??
-    env.KOTO_HERMES_GATEWAY_SOCK ??
-    env.HERMES_GATEWAY_SOCK ??
-    DEFAULT_HERMES_GATEWAY_SOCKET_PATH;
-
   return {
     dataDir,
     dbPath,
@@ -378,29 +325,6 @@ export function resolveHubConfig(
     drainTimeoutMs,
     version,
     ...(input?.rateLimit !== undefined ? { rateLimit: input.rateLimit } : {}),
-    hermesEnabled,
-    hermesBin,
-    ...(input?.hermesEnsureArgs !== undefined ? { hermesEnsureArgs: input.hermesEnsureArgs } : {}),
-    hermesHome,
-    hermesManagedDir,
-    ...(hermesManagedPluginsDir !== undefined ? { hermesManagedPluginsDir } : {}),
-    hermesGatewaySocketPath,
-    ...(input?.hermesEnsureTimeoutMs !== undefined
-      ? { hermesEnsureTimeoutMs: input.hermesEnsureTimeoutMs }
-      : {}),
-    ...(input?.hermesStopGraceMs !== undefined
-      ? { hermesStopGraceMs: input.hermesStopGraceMs }
-      : {}),
-    ...(input?.hermesRestartInitialBackoffMs !== undefined
-      ? { hermesRestartInitialBackoffMs: input.hermesRestartInitialBackoffMs }
-      : {}),
-    ...(input?.hermesRestartMaxBackoffMs !== undefined
-      ? { hermesRestartMaxBackoffMs: input.hermesRestartMaxBackoffMs }
-      : {}),
-    ...(input?.hermesMaxRestartsInWindow !== undefined
-      ? { hermesMaxRestartsInWindow: input.hermesMaxRestartsInWindow }
-      : {}),
-    ...(input?.hermesEnv !== undefined ? { hermesEnv: input.hermesEnv } : {}),
     apns: resolveApnsConfig(input?.apns, env),
   };
 }

@@ -1,9 +1,10 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { HubDaemon } from "../apps/hub/src/daemon.ts";
 import { connectHub, enrollHub, MindClient } from "../packages/client-core/src/index.ts";
+import { pairAssistant } from "./test-mind.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -16,19 +17,8 @@ async function setup() {
     dataDir: join(dir, "data"),
     host: "127.0.0.1",
     port: 0,
-    hermesEnabled: true,
-    hermesBin: process.execPath,
-    hermesEnsureArgs: [
-      resolve("apps/hub/src/hermes/test-helpers/fake-hermes-bin.mjs"),
-      "gateway",
-      "ensure",
-      "--json",
-    ],
-    hermesHome: join(dir, "home"),
-    hermesManagedDir: resolve("hermes/managed"),
-    hermesGatewaySocketPath: join(dir, "gw.sock"),
   });
-  await hub.start();
+  const { httpUrl } = await hub.start();
   cleanup.push(() => hub.shutdown({ drainTimeoutMs: 1000 }));
   const options = { allowInsecureLoopback: true };
   const auth = await enrollHub(
@@ -45,6 +35,7 @@ async function setup() {
   function create() {
     return new MindClient(join(dir, "profile"), auth.hubId, auth.deviceId);
   }
+  await pairAssistant(httpUrl, await open());
   return { open, create, dir, hub };
 }
 it("follows the primary session and replaces transient deltas with authoritative replies", async () => {
@@ -140,27 +131,18 @@ it("checks a lost acknowledgement under its device only and never resubmits on c
   expect(calls).toHaveLength(1);
   expect(reopened.snapshot().messages.filter((m) => m.role === "user")).toHaveLength(1);
 });
-it("adopts a primary created by another client before first send, stages only unpinned sources, and interrupts without rewriting", async () => {
+it("shares a primary across clients and interrupts without rewriting", async () => {
   const { create, open } = await setup();
   const mind = create();
   const hub = await open();
   await mind.connect(hub);
   const peer = await open();
-  const reference = { uri: "koto://kanban/item", label: "任务" };
-  const first = (await peer.request(
-    "mind.session.create",
-    { pinnedFocus: [reference] },
-    crypto.randomUUID(),
-  )) as { session: { sessionId: string } };
+
+  const first = (await peer.request("mind.session.create", {}, crypto.randomUUID())) as {
+    session: { sessionId: string };
+  };
   await vi.waitFor(() => expect(mind.snapshot().session?.sessionId).toBe(first.session.sessionId));
-  mind.addReference(reference);
-  expect(mind.snapshot().draft.references).toHaveLength(0);
-  await mind.unpin(reference.uri);
-  mind.addReference(reference);
-  expect(mind.snapshot().draft.references).toHaveLength(1);
-  await mind.pin(reference);
-  expect(mind.snapshot().pinnedFocus).toHaveLength(1);
-  expect(mind.snapshot().draft.references).toHaveLength(0);
+
   const calls = vi.spyOn(hub, "request");
   mind.saveDraft("[SLOW_TURN]");
   await mind.send();
@@ -170,7 +152,7 @@ it("adopts a primary created by another client before first send, stages only un
   expect(mind.snapshot().draft.text).toBe("never send this");
   expect(calls.mock.calls.filter((c) => c[0] === "mind.session.send")).toHaveLength(1);
   expect(calls.mock.calls.filter((c) => c[0] === "mind.session.interrupt")).toHaveLength(1);
-  expect(mind.snapshot().session?.status).toBe("idle");
+  await vi.waitFor(() => expect(mind.snapshot().session?.status).toBe("idle"));
 });
 it("does not post a late upload after invalidation or reuse another pairing", async () => {
   const { open, create } = await setup();
@@ -281,12 +263,11 @@ it.each([
     const request = service.request.bind(service);
     let attempts = 0;
     vi.spyOn(service, "request").mockImplementation(async (method, params, id) => {
+      const outcome = status === "unknown" ? "unknown_outcome" : "error";
+      if (method === "mind.session.receipt" && attempts === 1)
+        return { ...params, status: outcome, confirmed: false };
       if (method !== "mind.session.send" || ++attempts > 1) return request(method, params, id);
-      const response = await request(
-        method,
-        { ...params, text: `[SUBMIT_${status.toUpperCase()}]` },
-        id,
-      );
+      const response = { sessionId: String(params?.sessionId), status: outcome };
       if (lost) throw Error("lost");
       return response;
     });
@@ -334,22 +315,19 @@ it("reopens ordered Mind rows and preserves an interrupted partial reply", async
   mind.saveDraft("[ORDERED_MIND]");
   await mind.send();
   const rows = (c: MindClient) => c.snapshot().groups.flatMap((g) => g.messages.map((m) => m.text));
-  await vi.waitFor(() => expect(rows(mind)).toEqual(["[ORDERED_MIND]", "适配", "B"]));
-  await vi.waitFor(() => expect(rows(mind)).toEqual(["[ORDERED_MIND]", "适配器", "B", "总结"]), {
-    timeout: 3000,
-  });
+  await vi.waitFor(() => expect(rows(mind)).toEqual(["[ORDERED_MIND]", "总结"]));
   await vi.waitFor(() => expect(mind.snapshot().session?.status).toBe("idle"));
   mind.saveDraft("[SLOW_TURN] partial");
   await mind.send();
   await vi.waitFor(() => expect(mind.snapshot().stream?.text).toBe("部分"));
   await mind.interrupt();
+  await vi.waitFor(() => expect(mind.snapshot().session?.status).toBe("idle"));
   mind.disconnect();
   const reopened = create();
   await reopened.connect(await open());
   expect(rows(reopened)).toEqual([
     "[ORDERED_MIND]",
-    "适配器",
-    "B",
+
     "总结",
     "[SLOW_TURN] partial",
     "部分",

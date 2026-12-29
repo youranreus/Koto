@@ -87,7 +87,7 @@ export class MindRelay {
 
   allows(sessionId: string, machineId: string) {
     const current = this.getStatus().sessionId;
-    // Standalone Hub MCP is also used by the authenticated internal loopback before pairing.
+    // Direct dispatch tests run without a binding. The network entry point authenticates first.
     return current === undefined
       ? this.enabled("")
       : current === sessionId && this.enabled(machineId);

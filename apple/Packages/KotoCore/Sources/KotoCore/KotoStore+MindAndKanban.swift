@@ -1032,19 +1032,7 @@ extension KotoStore {
             }
 
         case .mindSettingsUpdated:
-            if let rawSettings = frame.payload["settings"],
-               let settings = try? KotoJSONCodec.decode(KotoMindSettings.self, from: rawSettings) {
-                mindSettings = settings
-                try? cache?.saveMindSettings(settings, sidecar: mindSidecar)
-            }
-
-        case .mindSidecarStatusChanged:
-            if let rawSidecar = frame.payload["sidecar"],
-               let sidecar = try? KotoJSONCodec.decode(KotoMindSidecarHealth.self, from: rawSidecar) {
-                mindSidecar = sidecar
-                try? cache?.saveMindSettings(mindSettings, sidecar: sidecar)
-            }
-
+            Task { try? await self.refreshMindBinding() }
         default:
             break
         }

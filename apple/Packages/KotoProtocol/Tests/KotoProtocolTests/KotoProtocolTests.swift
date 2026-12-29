@@ -885,37 +885,6 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     )
     #expect(try decoder.decode(KotoMindPromptResolveUnknownResult.self, from: try encoder.encode(resolveResult)) == resolveResult)
 
-    let settingsResult = KotoMindSettingsGetResult(
-        settings: KotoMindSettings(
-            displayName: "小K",
-            model: "claude-sonnet-4-6",
-            provider: "anthropic",
-            reasoningEffort: "medium",
-            apiKeyConfigured: true,
-            apiKeyMasked: "sk-a****9876",
-            apiKeySource: .user,
-            providerKeys: [
-                KotoMindProviderApiKeyStatus(
-                    provider: "anthropic",
-                    configured: true,
-                    maskedKey: "sk-a****9876",
-                    source: .user
-                )
-            ],
-            soulMarkdown: "# Mind Soul",
-            managedProfile: "default",
-            managedLockedKeys: ["platforms.*", "webapp", "dashboard"],
-            updatedAt: "2026-12-11T18:00:00.000Z"
-        ),
-        sidecar: KotoMindSidecarHealth(
-            status: .ready,
-            pid: 9001,
-            instanceId: "inst-1",
-            profileId: "/data/hermes",
-            restartCount: 0
-        )
-    )
-    #expect(try decoder.decode(KotoMindSettingsGetResult.self, from: try encoder.encode(settingsResult)) == settingsResult)
 
     let task = KotoKanbanTask(
         taskId: "task-100",
@@ -958,7 +927,6 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(try decoder.decode(KotoKanbanTaskOpenMindSessionResult.self, from: try encoder.encode(openResult)) == openResult)
 
     #expect(try decoder.decode(KotoMindSessionStatus.self, from: Data("\"paused\"".utf8)) == .unknown("paused"))
-    #expect(try decoder.decode(KotoMindSidecarStatus.self, from: Data("\"upgrading\"".utf8)) == .unknown("upgrading"))
     #expect(try decoder.decode(KotoKanbanTaskStatus.self, from: Data("\"archived_v2\"".utf8)) == .unknown("archived_v2"))
     #expect(try decoder.decode(KotoKanbanTaskPriority.self, from: Data("\"critical\"".utf8)) == .unknown("critical"))
 }

@@ -68,7 +68,6 @@ public final class KotoStore {
     public internal(set) var mindSessionDetailsById: [String: MindSessionDetailState] = [:]
     public internal(set) var mindBinding: KotoMindBindingStatus?
     public var isMindOnline: Bool { isHubConnected && mindBinding?.status == "online" }
-    public internal(set) var mindSettings: KotoMindSettings?
     nonisolated public static let defaultAssistantDisplayName = "助理"
 
     /// Resolved user-facing display name for Mind (customizable by the user; falls back to `"助理"`).
@@ -76,7 +75,6 @@ public final class KotoStore {
         let trimmed = mindBinding?.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? Self.defaultAssistantDisplayName : trimmed
     }
-    public internal(set) var mindSidecar: KotoMindSidecarHealth?
 
     public internal(set) var kanbanBoard: KotoKanbanBoardSnapshot?
     public internal(set) var kanbanTasksById: [String: KotoKanbanTask] = [:]
@@ -658,8 +656,6 @@ public final class KotoStore {
                 self.mindSessionsById[mindSession.sessionId] = mindSession
             }
             self.mindSessionDetailsById = hydrated.mindSessionDetails
-            self.mindSettings = hydrated.mindSettings
-            self.mindSidecar = hydrated.mindSidecar
             if let board = hydrated.kanbanBoard {
                 self.kanbanBoard = board
                 self.kanbanUnreadCount = board.unreadCount

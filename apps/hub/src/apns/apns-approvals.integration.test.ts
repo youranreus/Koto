@@ -319,7 +319,6 @@ describe("Hub APNs Push, Collapse-ID Withdrawal & 1-RTT Approval APIs (#55)", ()
       dataDir: dir,
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       apns: { enabled: false },
     });
     const listen = await daemon.start();
@@ -362,7 +361,6 @@ describe("Hub APNs Push, Collapse-ID Withdrawal & 1-RTT Approval APIs (#55)", ()
       dataDir: dir,
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => nowMs,
       apns: {
         teamId: "TEAM123456",
@@ -523,7 +521,6 @@ describe("Hub APNs Push, Collapse-ID Withdrawal & 1-RTT Approval APIs (#55)", ()
       dataDir: dir,
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => nowMs,
       dispatchProposalTtlMs: 15 * 60 * 1000,
       dispatchProposalSweepIntervalMs: 60_000,
@@ -710,7 +707,6 @@ describe("Hub APNs Push, Collapse-ID Withdrawal & 1-RTT Approval APIs (#55)", ()
       dataDir: dir,
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => nowMs,
       apns: {
         teamId: "TEAM123456",
@@ -1182,7 +1178,6 @@ describe("Hub APNs Push, Collapse-ID Withdrawal & 1-RTT Approval APIs (#55)", ()
       dataDir: dir,
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => nowMs,
       apns: {
         teamId: "TEAM123456",
@@ -1383,7 +1378,6 @@ describe("Hub APNs Push, Collapse-ID Withdrawal & 1-RTT Approval APIs (#55)", ()
       dataDir: dir,
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => nowMs,
     });
     const listen = await daemon.start();
@@ -1464,7 +1458,6 @@ describe("Hub APNs Push, Collapse-ID Withdrawal & 1-RTT Approval APIs (#55)", ()
       dataDir: dir,
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => nowMs,
       apns: {
         teamId: "TEAM123456",
@@ -1659,7 +1652,6 @@ describe("Hub APNs Push, Collapse-ID Withdrawal & 1-RTT Approval APIs (#55)", ()
       dataDir: dir,
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => nowMs,
       apns: {
         teamId: "TEAM123456",
@@ -1757,7 +1749,6 @@ describe("Hub APNs Push, Collapse-ID Withdrawal & 1-RTT Approval APIs (#55)", ()
       dataDir: dir,
       host: "127.0.0.1",
       port: 0,
-      hermesEnabled: false,
       now: () => nowMs,
       apns: {
         teamId: "TEAM123456",

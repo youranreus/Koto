@@ -917,8 +917,7 @@ extension KotoStore {
              .mindTurnCompleted,
              .mindTurnUnknown,
              .mindTurnResolvedUnknown,
-             .mindSettingsUpdated,
-             .mindSidecarStatusChanged:
+             .mindSettingsUpdated:
             reduceMindHubEvent(eventType, frame: frame)
 
         case .kanbanTaskCreated,
@@ -1711,8 +1710,6 @@ extension KotoStore {
         mindSessionsById.removeAll()
         mindSessionDetailsById.removeAll()
         mindBinding = nil
-        mindSettings = nil
-        mindSidecar = nil
 
         kanbanBoard = nil
         kanbanTasksById.removeAll()
