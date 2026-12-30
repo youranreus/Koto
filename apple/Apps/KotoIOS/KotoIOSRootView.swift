@@ -972,7 +972,14 @@ struct PendingTexts: View {
     let mind: Bool
 
     var body: some View {
-        let messages = model.store.outbox.filter { $0.sessionId == session && $0.mind == mind }
+        let messages = model.store.outbox.filter { item in
+            guard item.sessionId == session, item.mind == mind else { return false }
+            let id = KotoStore.actionEntryId(item.id)
+            if mind {
+                return model.store.mindSessionDetailsById[item.sessionId]?.transcript.contains { $0.id == id } != true
+            }
+            return model.store.sessionDetailsById[item.sessionId]?.transcript.contains { $0.id == id } != true
+        }
         if !messages.isEmpty {
             TimelineView(.periodic(from: .now, by: 1)) { tick in
                 ScrollView {

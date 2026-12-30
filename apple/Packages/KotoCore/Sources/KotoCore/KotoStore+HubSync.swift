@@ -687,7 +687,7 @@ extension KotoStore {
         phase1MachineOnlineByMachineId.removeAll()
 
         // Offline machines remain in an authoritative snapshot. Only absence removes access.
-        if router == nil {
+        if router == nil, localId == nil {
             let allowed = Set(snapshot.machines.map(\.machineId))
             let removed = Set(machinesById.keys).subtracting(allowed)
             if !removed.isEmpty {

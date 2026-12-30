@@ -66,6 +66,30 @@ extension KotoStore {
 }
 
 extension KotoStore {
+    // Record the original action ID before handing the request to the transport.
+    // An interrupted process can then only query its receipt, never send it again.
+    func trackDelivery(id: String, session: String, text: String, mind: Bool) -> WaitingText? {
+        guard router == nil, hubCredential != nil, let cache,
+              let target = mind ? mindBinding?.bindingId : sessionsById[session]?.machineId,
+              !outbox.contains(where: { $0.id == id }) else { return nil }
+        let item = WaitingText(id: id, sessionId: session, mind: mind, text: text,
+                               target: target, created: .now, turnId: nil, checking: true)
+        guard (try? cache.saveOutbox(outbox + [item])) != nil else { return nil }
+        submittingActions.insert(id)
+        outbox.append(item)
+        return item
+    }
+
+    func finishDelivery(_ item: WaitingText?, error: Error? = nil) {
+        guard let item else { return }
+        submittingActions.remove(item.id)
+        if let error {
+            if case KotoCoreError.decodingFailed = error { return }
+            if error is CancellationError || Self.localizedCodingSendError(from: error).isUnknownSendOutcome { return }
+        }
+        try? replace(item, with: nil)
+    }
+
     public func resumeOutbox() async {
         guard !checkingOutbox, !isSyncingDirectory, isHubConnected, let hubRouter else { return }
         checkingOutbox = true
@@ -73,11 +97,15 @@ extension KotoStore {
         var visited = Set<String>()
         for item in outbox {
             guard !Task.isCancelled, isHubConnected else { return }
-            guard visited.insert(item.sessionId).inserted, !item.retainForEditing else { continue }
+            guard visited.insert(item.sessionId).inserted, !item.retainForEditing,
+                  !submittingActions.contains(item.id) else { continue }
             do {
                 if item.checking {
                     if try await accepted(item, via: hubRouter) {
                         try replace(item, with: nil)
+                        let entry = Self.actionEntryId(item.id)
+                        if item.mind { _ = removeFailedMindUserMessage(sessionId: item.sessionId, entryId: entry) }
+                        else { _ = takeFailedUserMessage(sessionId: item.sessionId, entryId: entry) }
                         await updateHistory(item, via: hubRouter)
                     }
                 } else if !item.requiresConfirmation(at: .now) {

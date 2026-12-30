@@ -854,3 +854,29 @@ extension MobileConnectionLifecycleTests {
         #expect(dialer.attempts.count == 1)
     }
 }
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func onlineSendLostResultPersistsOnlyForReceiptLookup() async throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        let session = TestFixtures.makeSession(sessionId: "s", machineId: "remote")
+        server.setSubscribeBehavior(.resyncRequired(reason: .epochMismatch, snapshot: server.makeDirectorySnapshot(
+            machines: [TestFixtures.makeMachineState(machineId: "remote", status: .online)], sessions: [session])))
+        let (first, controller, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        controller.start()
+        let ready = await waitForInitialHubSyncIdle(store: first, server: server)
+        #expect(ready)
+        _ = try? await first.sendPrompt(sessionId: "s", prompt: "已发", clientActionId: "same")
+        await controller.stop()
+        let (next, second, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        #expect(next.outbox.first?.checking == true)
+        #expect(next.outbox.first?.id == "same")
+        second.start()
+        let connected = await waitUntilMain { next.isHubConnected && !second.isRecovering }
+        #expect(connected)
+        await next.resumeOutbox()
+        #expect(next.outbox.isEmpty)
+        #expect(server.deliveries == 1)
+        await second.stop()
+    }
+}
