@@ -275,7 +275,6 @@ export class DualClient {
     this.hubLocal = undefined;
     this.assistantName = undefined;
     this.opening.clear();
-    this.presence.clear();
     this.online.clear();
     for (const client of this.clients.values()) client.disconnect();
     previous?.close();

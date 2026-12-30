@@ -124,18 +124,18 @@ describe("computeDeviceFooter", () => {
   const local = { machineId: "local", name: "MBP", local: true, connected: true };
   const remote = { machineId: "remote", name: "Mac Studio", local: false, connected: true };
 
-  it("keeps the local summary when selecting an offline remote session", () => {
+  it("counts online devices when selecting an offline remote session", () => {
     const machines = [local, { ...remote, connected: false, presence: "online" as const }];
     const selected = makeView({ machines, remote: true, connected: false, machineId: "remote" });
     expect(computeDeviceFooter(selected)).toEqual(computeDeviceFooter({ machines }));
-    expect(computeDeviceFooter(selected)).toEqual({ status: "connected", label: "本机" });
+    expect(computeDeviceFooter(selected)).toEqual({ status: "connected", label: "2 台设备在线" });
   });
 
   it("counts actual connections even while the local service is starting", () => {
-    expect(computeDeviceFooter(makeView()).label).toBe("2 台设备已连接");
+    expect(computeDeviceFooter(makeView()).label).toBe("2 台设备在线");
     expect(computeDeviceFooter({ machines: [remote], connectingLocal: true })).toEqual({
       status: "connected",
-      label: "Mac Studio",
+      label: "1 台设备在线",
     });
   });
 

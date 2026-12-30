@@ -27,6 +27,7 @@ import { runtimeNames } from "../session-actions.ts";
 import { type Editor, editors, settingsGesture } from "../settings-access.ts";
 import type { SystemResult } from "../system-types.ts";
 import { useCopyFeedback } from "../use-copy-feedback.ts";
+import { LinkDetails, latency, useDiagnostics } from "./connection-details.tsx";
 import { DeviceTabs, deviceLabel } from "./device-tabs.tsx";
 import type { DevRuntimeMeta } from "./runtime.ts";
 
@@ -1195,20 +1196,35 @@ export function MachinePermissionsSection({
   );
 }
 
-function HubConnections({ view }: { view: View }) {
+function HubConnections({ view, bridge }: { view: View; bridge: DesktopBridge }) {
+  const diagnostics = useDiagnostics(bridge, view);
+  const [selected, select] = useState<string>();
   const beamId = useId();
   const paired = view.machines?.filter(
     (m) => !m.local || view.localEnrolled || (m.hubPresence && m.hubPresence !== "unknown"),
   );
-  if (!paired?.length || view.hubStatus !== "connected") return null;
+  if (!paired || view.hubStatus === "unpaired") return null;
   const presence = (item: Device) => item.hubPresence ?? (!item.local ? item.presence : undefined);
   return (
     <fieldset aria-label="Hub 连接图" className="hubConnections">
       <div className="hubTree" style={{ minWidth: paired.length * 112 }}>
-        <strong className="hubRoot">
+        <button
+          type="button"
+          onClick={() => select(selected === "client" ? undefined : "client")}
+          className="hubRoot"
+        >
           <Icon name="server-rack" size="lg" />
-          Hub
-        </strong>
+          Hub · 本机客户端 {latency(diagnostics?.client)}
+        </button>
+        {view.assistant?.binding?.bindingId && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => select(selected === "mind" ? undefined : "mind")}
+          >
+            助理 · {latency(diagnostics?.mind)}
+          </Button>
+        )}
         <svg
           className="hubLinks"
           aria-hidden="true"
@@ -1225,7 +1241,7 @@ function HubConnections({ view }: { view: View }) {
           {paired.map((item, index) => {
             const x = (100 * (index + 0.5)) / paired.length;
             const d = `M50 0 C50 36 ${x} 28 ${x} 64`;
-            const online = presence(item) === "online";
+            const online = view.hubStatus === "connected" && presence(item) === "online";
             return (
               <g key={item.machineId} data-online={online}>
                 <path d={d} vectorEffect="non-scaling-stroke" />
@@ -1244,7 +1260,7 @@ function HubConnections({ view }: { view: View }) {
         </svg>
         <div className="hubBranches">
           {paired.map((item) => {
-            const status = presence(item);
+            const status = view.hubStatus === "connected" ? presence(item) : undefined;
             const label =
               status === "online"
                 ? "在线"
@@ -1256,17 +1272,26 @@ function HubConnections({ view }: { view: View }) {
                       ? "正在断开"
                       : "状态未知";
             return (
-              <div key={item.machineId} className="hubBranch" data-online={status === "online"}>
+              <button
+                type="button"
+                onClick={() => select(selected === item.machineId ? undefined : item.machineId)}
+                key={item.machineId}
+                className="hubBranch"
+                data-online={status === "online"}
+              >
                 <div className="hubNode">
                   <Icon name={machineIcon(item.formFactor)} size="lg" />
                 </div>
                 <span>{deviceLabel(item)}</span>
-                <small>{label}</small>
-              </div>
+                <small>
+                  {label} · {latency(diagnostics?.machines[item.machineId])}
+                </small>
+              </button>
             );
           })}
         </div>
       </div>
+      {selected && <LinkDetails key={selected} view={view} id={selected} data={diagnostics} />}
     </fieldset>
   );
 }
@@ -1403,7 +1428,7 @@ export function HubAndDevicesSettingsPanel({
 
       <h4>Hub 与多机</h4>
       <div className="formGroup" data-setting-id="service-address">
-        <HubConnections view={view} />
+        <HubConnections view={view} bridge={bridge} />
         <div className="row dailySettingsStack">
           <span className="dailySettingsRowText">
             <strong>{HUB_STATUS_LABELS[status]}</strong>
@@ -1671,7 +1696,15 @@ export function HubAndDevicesSettingsPanel({
                         </button>
                       ))}
                   </strong>
-                  <small>{item.connected ? "已连接" : "未连接"}</small>
+                  <small>
+                    {item.connected
+                      ? "已连接"
+                      : item.presence === "online"
+                        ? "在线，暂时无法访问"
+                        : item.presence === "offline"
+                          ? "离线"
+                          : "暂时无法访问"}
+                  </small>
                 </span>
               </div>
             );

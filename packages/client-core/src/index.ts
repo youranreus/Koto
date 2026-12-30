@@ -2926,6 +2926,7 @@ export {
   parseKotoUri,
   projectFilesSearchResultSchema,
 } from "@koto/protocol";
+export * from "./connection-monitor.ts";
 export * from "./dispatch-client.ts";
 export { DualClient } from "./dual.ts";
 export * from "./history-auto-load.ts";

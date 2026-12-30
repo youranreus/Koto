@@ -3,10 +3,15 @@ import {
   DispatchClient,
   type HubServices,
   MindClient,
+  PrivateJsonFile,
   TaskClient,
   watchMindBinding,
 } from "@koto/client-core";
-import { extractInlineKotoReferenceUris, type MindBindingStatus } from "@koto/protocol";
+import {
+  extractInlineKotoReferenceUris,
+  type MindBindingStatus,
+  mindBindingStatusSchema,
+} from "@koto/protocol";
 import type { CollaborationIntent } from "./assistant-actions.ts";
 import { attachmentError } from "./attachment-error.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
@@ -68,6 +73,7 @@ function describeMindConnectionError(error: unknown): string {
 }
 
 export class AssistantDesktop {
+  private readonly profile: PrivateJsonFile<MindBindingStatus>;
   private binding: MindBindingStatus | undefined;
   private readonly mind: MindClient;
   private readonly tasks: TaskClient;
@@ -82,6 +88,15 @@ export class AssistantDesktop {
   private connecting: Promise<unknown> | undefined;
   private connectionError: string | undefined;
   constructor(root: string, hubId: string, deviceId: string, changed: () => void) {
+    this.profile = new PrivateJsonFile(root, "binding.json", (value) =>
+      mindBindingStatusSchema.parse(value),
+    );
+    try {
+      const cached = this.profile.load();
+      if (cached?.bindingId) this.binding = { ...cached, status: "offline" };
+    } catch {
+      /* A bad profile must not block loading saved conversations. */
+    }
     this.mind = new MindClient(root, hubId, deviceId);
     this.tasks = new TaskClient(this.mind);
     this.dispatch = new DispatchClient(root);
@@ -179,7 +194,7 @@ export class AssistantDesktop {
     this.connecting = undefined;
     this.connectionError = undefined;
     this.services = services;
-    this.binding = undefined;
+
     const off = services.onClose(() => {
       if (this.services !== services) return;
       this.stopBinding?.();
@@ -208,6 +223,13 @@ export class AssistantDesktop {
   private applyBinding(binding: MindBindingStatus | undefined) {
     const switched = binding?.bindingId !== this.binding?.bindingId;
     this.binding = binding;
+    if (binding) {
+      try {
+        this.profile.save(binding);
+      } catch {
+        /* Still show the live binding. */
+      }
+    }
     if (switched || !binding?.capabilities.includes("kanban")) this.tasks.disconnect();
     if (
       binding &&

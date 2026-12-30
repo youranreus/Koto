@@ -48,7 +48,7 @@ export function watchMindBinding(
     }
     if (stopped || !hub.connected) return;
     const key = JSON.stringify(next);
-    if (key !== last) {
+    if (next && key !== last) {
       last = key;
       changed(next);
     }

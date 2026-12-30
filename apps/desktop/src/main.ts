@@ -10,6 +10,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  powerMonitor,
   protocol,
   safeStorage,
   screen,
@@ -394,6 +395,8 @@ function localWorkspace() {
     publish,
   );
   if (!sandboxCheck) workspace.start(pendingServiceRestart(directory));
+  powerMonitor.on("suspend", () => workspace.connectionEvent("suspended"));
+  powerMonitor.on("resume", () => workspace.connectionEvent("network"));
   app.once("will-quit", () => workspace.close());
   return workspace;
 }

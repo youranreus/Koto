@@ -41,6 +41,7 @@ export interface HubOptions extends PairOptions {
   refreshMs?: number;
 }
 export interface HubClient {
+  monitor?(monitor: import("./connection-monitor.ts").ConnectionMonitor): void;
   readonly services?: HubServices;
   onAssistantName?(listener: (name: string | undefined) => void): void;
   directory(): HubDirectorySnapshot;
@@ -261,6 +262,7 @@ export async function connectHub(
     };
     if (latest > snapshot.hubSeq) void refresh(true);
     return {
+      monitor: (monitor) => monitor.attach(mux),
       services: hubServices(
         mux,
         auth,

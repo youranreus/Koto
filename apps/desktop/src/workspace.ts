@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
+  ConnectionMonitor,
   DualClient,
   FileLocalStorage,
   fetchHubTranscriptPage,
@@ -129,6 +130,11 @@ export class DesktopWorkspace {
   private get remote() {
     return this.mode === "remote" || !!this.machine;
   }
+  private monitor: ConnectionMonitor | undefined;
+  connectionEvent(kind: "network" | "suspended") {
+    this.monitor?.record(kind);
+    if (kind === "network" && this.hubStatus() === "offline") void this.link();
+  }
   private reset() {
     this.close();
     this.closed = false;
@@ -187,6 +193,10 @@ export class DesktopWorkspace {
         : undefined,
     );
     const auth = this.profile.credentials;
+    this.monitor =
+      auth && pairing
+        ? new ConnectionMonitor(join(this.root, `assistant-${pairing.scope}`))
+        : undefined;
     if (auth && pairing) {
       try {
         this.assistant = new AssistantDesktop(
@@ -246,6 +256,7 @@ export class DesktopWorkspace {
     this.stopTerminal?.();
     this.readProgress.close();
     this.closed = true;
+    this.clearRecovery();
     this.review.close();
     this.stopReading();
     this.searchController?.abort();
@@ -381,6 +392,7 @@ export class DesktopWorkspace {
       targetKey: this.key,
       remote: this.remote,
       hubStatus: this.hubStatus(),
+      recovery: this.recovery,
       localEnrolled: this.localEnrolled,
       assistantName: assistant?.binding?.displayName ?? assistantName,
       assistant,
@@ -415,6 +427,8 @@ export class DesktopWorkspace {
       return;
     }
     this.lastTopology = stamp;
+    if (next.hubConnected && !changedMachine && !this.linking) this.prepareRemotes();
+    if (next.hubConnected) this.clearRecovery();
     if (this.machine === next.localId && this.machine) this.bind();
     const machines = next.machines
       .filter((m) => !m.local)
@@ -435,6 +449,13 @@ export class DesktopWorkspace {
     this.publish(this.view());
     this.retry();
   }
+  private recovery: View["recovery"];
+  private recoveryTimers: ReturnType<typeof setTimeout>[] = [];
+  private clearRecovery() {
+    for (const timer of this.recoveryTimers) clearTimeout(timer);
+    this.recoveryTimers = [];
+    this.recovery = undefined;
+  }
   private retry() {
     if (this.closed) return;
     if (
@@ -452,15 +473,30 @@ export class DesktopWorkspace {
       this.localDelay = Math.min(30000, this.localDelay * 2);
     }
     const network = this.hubStatus();
+    if (network !== "offline") this.clearRecovery();
+    else if (!this.recoveryTimers.length) {
+      const notify = (stage: View["recovery"]) => {
+        this.recovery = stage;
+        this.publish(this.view());
+      };
+      this.recoveryTimers = [
+        setTimeout(() => notify("retrying"), 5000),
+        setTimeout(() => notify("unreachable"), 30001),
+      ];
+    }
     if (
       (network === "offline" ||
-        (network === "connected" && this.machine && !this.dual.select(this.machine).connected)) &&
+        (network === "connected" &&
+          this.dual
+            .snapshot()
+            .machines.some((m) => !m.local && m.presence === "online" && !m.connected))) &&
       !this.incompatibleHub &&
       !this.hubTimer &&
       !this.linking
     ) {
       this.hubTimer = setTimeout(() => {
         this.hubTimer = undefined;
+        if (this.hubStatus() === "offline") this.monitor?.record("retry");
         void this.link();
       }, this.hubDelay);
       this.hubDelay = Math.min(30000, this.hubDelay * 2);
@@ -547,6 +583,13 @@ export class DesktopWorkspace {
       if (!dual.snapshot().hubConnected)
         await dual.connectHub(auth.hubId, async (exclude) => {
           const hub = await this.io.open(auth, exclude);
+          if (
+            this.monitor &&
+            dual === this.dual &&
+            !this.closed &&
+            hub.directory().hub.hubId === auth.hubId
+          )
+            hub.monitor?.(this.monitor);
           return {
             ...hub,
             openMachine: async (machineId) => {
@@ -569,7 +612,8 @@ export class DesktopWorkspace {
         const first = dual.snapshot().machines[0];
         if (first) this.select(first.machineId);
       }
-      if (this.machine) {
+      this.prepareRemotes();
+      if (this.machine && !dual.select(this.machine).connected) {
         try {
           await this.openRemote(this.machine);
         } catch {
@@ -598,6 +642,24 @@ export class DesktopWorkspace {
         this.retry();
       });
     return this.linking;
+  }
+  private prepareRemotes() {
+    const dual = this.dual;
+    for (const machine of dual.snapshot().machines) {
+      if (
+        machine.local ||
+        machine.connected ||
+        machine.presence !== "online" ||
+        machine.machineId === this.machine
+      )
+        continue;
+      void dual
+        .open(machine.machineId)
+        .then((client) => {
+          if (!this.closed && dual === this.dual) return client.requestSessions();
+        })
+        .catch(() => this.retry());
+    }
   }
   private async openRemote(id: string) {
     const key = this.key;
@@ -1399,6 +1461,25 @@ export class DesktopWorkspace {
         return this.view();
       case "pair":
         return this.pair();
+      case "connectionDetails": {
+        const monitor = this.monitor;
+        if (!monitor) return this.view();
+        const services = this.dual.services();
+        const view = this.view();
+        const diagnostics = await monitor.read(
+          services,
+          view.machines?.map((m) => m.machineId) ?? [],
+          !!view.assistant?.binding?.bindingId,
+        );
+        if (
+          monitor !== this.monitor ||
+          this.closed ||
+          targetKey !== this.key ||
+          services !== this.dual.services()
+        )
+          throw new StatusDenied();
+        return { ...this.view(), diagnostics };
+      }
       case "reconnectHub": {
         await this.link();
         const view = this.view();

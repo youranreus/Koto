@@ -4075,3 +4075,15 @@
   padding: 4px;
   border-radius: var(--koto-radius-base);
 }
+.connectionReport {
+  text-align: left;
+  padding: 12px 16px;
+  color: var(--koto-text-secondary);
+}
+.connectionReport section {
+  border-top: 1px solid var(--koto-border-secondary);
+  padding: 10px 0;
+}
+.connectionReport p {
+  margin: 5px 0;
+}
