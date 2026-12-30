@@ -1,7 +1,8 @@
 import { FileIcon, Icon, ToastStack, useToastQueue } from "@koto/design";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FileBridge, FileTarget } from "../file-access.ts";
+import { ReplyImage } from "./reply-image.tsx";
 
 export interface BubbleAttachment {
   offsets?: number[] | undefined;
@@ -13,8 +14,10 @@ export interface BubbleAttachment {
   download?: { files: FileBridge; target: FileTarget };
   image?: {
     online?: boolean;
+    waiting?: boolean;
     thumbnail?: boolean;
     expired?: boolean;
+    width?: number | undefined;
     ratio: number;
     version: string;
     target: FileTarget;
@@ -34,9 +37,18 @@ export function AttachmentImage({
   const { image, id, name } = attachment;
   if (!image) return null;
   const { targetKey, sessionId, scope } = image.target;
+  const cacheKey = JSON.stringify([
+    targetKey,
+    sessionId,
+    scope,
+    id,
+    image.version,
+    window.devicePixelRatio,
+  ]);
   return (
     <ScopedImage
-      key={JSON.stringify([targetKey, sessionId, scope, id, image.version])}
+      key={cacheKey}
+      cacheKey={cacheKey}
       gallery={gallery}
       alt={alt}
       id={id}
@@ -48,7 +60,7 @@ export function AttachmentImage({
 
 type ImageSource = NonNullable<BubbleAttachment["image"]>;
 
-function useRendition(image: ImageSource, id: string, thumbnail: boolean) {
+function useRendition(image: ImageSource, id: string, thumbnail: boolean, enabled = true) {
   const [uri, setUri] = useState<string>();
   const [failure, setFailure] = useState<"expired" | "failed">();
   const {
@@ -58,7 +70,15 @@ function useRendition(image: ImageSource, id: string, thumbnail: boolean) {
     expired,
   } = image;
   useEffect(() => {
-    if (!online || expired || uri || failure || (thumbnail && image.thumbnail === false)) return;
+    if (
+      !enabled ||
+      !online ||
+      expired ||
+      uri ||
+      failure ||
+      (thumbnail && image.thumbnail === false)
+    )
+      return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let delay = 500;
@@ -95,6 +115,7 @@ function useRendition(image: ImageSource, id: string, thumbnail: boolean) {
       clearTimeout(timer);
     };
   }, [
+    enabled,
     online,
     expired,
     uri,
@@ -123,12 +144,14 @@ function useRendition(image: ImageSource, id: string, thumbnail: boolean) {
 }
 
 function ScopedImage({
+  cacheKey,
   alt,
   id,
   name,
   image,
   gallery,
 }: {
+  cacheKey: string;
   id: string;
   name: string;
   image: ImageSource;
@@ -136,34 +159,47 @@ function ScopedImage({
   alt?: string | undefined;
 }) {
   const [selected, select] = useState<string>();
-  // A remote machine may have the original but no thumbnail generator.
-  const [originalPreview, setOriginalPreview] = useState(false);
-  const preview = useRendition(
-    image,
-    id,
-    alt === undefined || (!originalPreview && image.thumbnail !== false),
+  const preview = useRendition(image, id, true, alt === undefined);
+  const openingPreview = useRef<string | undefined>(undefined);
+  const {
+    target: { targetKey, sessionId, scope },
+    files,
+    width,
+    ratio,
+    thumbnail,
+  } = image;
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      // A 480px long-edge thumbnail loses nearly all horizontal detail on tall screenshots.
+      const displayWidth = Math.min(width ?? 420, 420) * window.devicePixelRatio;
+      const needsDetail = !width || Math.min(width, displayWidth) > 480 * Math.min(1, ratio);
+      const read = async (small: boolean) => {
+        for (const delay of [0, 500, 1000, 2000]) {
+          if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+          signal.throwIfAborted();
+          const result = await files({
+            kind: "attachmentImage",
+            id,
+            targetKey,
+            sessionId,
+            scope,
+            thumbnail: small,
+            ...(!small && width && (width * width) / ratio > 4_000_000
+              ? { previewMaxPixel: Math.min(4096, Math.ceil(displayWidth / Math.min(1, ratio))) }
+              : {}),
+          });
+          if (result.kind === "error" && result.expired) return "expired";
+          if (result.kind !== "attachmentImage") break;
+          if (result.uri) return result.uri;
+        }
+        return null;
+      };
+      const small = thumbnail !== false && !needsDetail;
+      const result = await read(small);
+      return result ?? (thumbnail !== false ? read(!small) : null);
+    },
+    [files, targetKey, sessionId, scope, id, width, ratio, thumbnail],
   );
-  useEffect(() => {
-    if (
-      alt !== undefined &&
-      !originalPreview &&
-      image.online !== false &&
-      image.thumbnail !== false &&
-      preview.failed &&
-      !preview.expired
-    ) {
-      setOriginalPreview(true);
-      preview.retry();
-    }
-  }, [
-    alt,
-    originalPreview,
-    image.online,
-    image.thumbnail,
-    preview.failed,
-    preview.expired,
-    preview.retry,
-  ]);
   const dialog = useRef<HTMLDialogElement>(null);
   const index = gallery.findIndex((item) => item.id === selected);
   const active = gallery[index];
@@ -175,25 +211,23 @@ function ScopedImage({
   return (
     <>
       {alt !== undefined ? (
-        <span className="richFigure">
-          <button
-            type="button"
-            className="imageTrigger"
-            aria-label={`放大图片：${alt}`}
-            onClick={() => select(id)}
-          >
-            {preview.uri ? (
-              <img src={preview.uri} alt={alt} onError={preview.broken} />
-            ) : (
-              <span className="imageFallback">
-                {preview.expired ? "图片已过期" : preview.failed ? "图片暂不可用" : "正在加载图片…"}
-              </span>
-            )}
-            <span className="imageZoomHint">
-              <Icon name="maximize" size="xs" />
-            </span>
-          </button>
-        </span>
+        <ReplyImage
+          cacheKey={cacheKey}
+          alt={alt}
+          width={width}
+          ratio={ratio}
+          expired={image.expired}
+          offline={image.online === false && !image.waiting}
+          load={image.online === false ? undefined : load}
+          onOpen={(uri) => {
+            openingPreview.current = uri;
+            select(id);
+          }}
+        >
+          <span className="imageZoomHint">
+            <Icon name="maximize" size="xs" />
+          </span>
+        </ReplyImage>
       ) : (
         <button
           type="button"
@@ -236,7 +270,7 @@ function ScopedImage({
               image={active.image}
               id={active.id}
               name={active.name}
-              placeholder={active.id === id ? preview.uri : undefined}
+              placeholder={active.id === id ? (openingPreview.current ?? preview.uri) : undefined}
             />
             <button
               className="imageClose"

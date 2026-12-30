@@ -130,6 +130,7 @@ import {
   workspaceChoiceToPatch,
 } from "./dev-env-controls.tsx";
 import { LiveWorkbenchPanel } from "./live-workbench-panel.tsx";
+import { TerminalPreview } from "./live-workbench-terminal.tsx";
 import { OnboardingModal } from "./onboarding-modal.tsx";
 import { AboutSettingsPanel, ProjectsSettingsPanel } from "./projects-settings-panel.tsx";
 import { useQuestionDrafts } from "./question-card.tsx";
@@ -318,16 +319,26 @@ export default function Desktop({
   // publish their own cached or loading view and never take the action lock.
   const navigation = useRef<{ latest?: View } | null>(null);
   const opening = useRef<Extract<Intent, { kind: "openProject" }> | null>(null);
+  const [openingId, setOpeningId] = useState<string>();
   const receive = useCallback((next: View) => {
     const route = opening.current;
-    if (route && !next.sessionId && next.detail === "idle") return;
+    // Pushes and invoke results can interleave, including when the user returns
+    // to the currently painted session before the next one has produced a frame.
+    if (
+      route &&
+      (route.sessionId !== next.sessionId ||
+        route.projectId !== next.projectId ||
+        (next.machineId && route.machineId !== next.machineId))
+    )
+      return false;
     const pending = navigation.current;
     if (pending) {
-      if (pending.latest && pending.latest.revision > next.revision) return;
+      if (pending.latest && pending.latest.revision > next.revision) return false;
       pending.latest = next;
-      return;
+      return true;
     }
     setView((last) => (last && last.revision > next.revision ? last : next));
+    return true;
   }, []);
   const targetKey = view?.targetKey;
   const executeIntents = useCallback(
@@ -345,11 +356,13 @@ export default function Desktop({
       }
       if (actions.length === 1 && route?.kind === "openProject" && route.sessionId) {
         opening.current = route;
+        setOpeningId(route.sessionId);
         setError("");
         try {
           const next = await bridge.local({ ...route, ...(targetKey ? { targetKey } : {}) });
           if (opening.current !== route) return { ok: false };
           opening.current = null;
+          setOpeningId(undefined);
           receive(next);
           if (reportErrors && next.error) pushToast({ message: next.error, tone: "danger" });
           return { ok: !next.error, last: next };
@@ -358,7 +371,10 @@ export default function Desktop({
             pushToast({ message: "无法打开会话，请稍后重试。", tone: "danger" });
           return { ok: false };
         } finally {
-          if (opening.current === route) opening.current = null;
+          if (opening.current === route) {
+            opening.current = null;
+            setOpeningId(undefined);
+          }
         }
       }
       if (
@@ -398,6 +414,7 @@ export default function Desktop({
         )
       ) {
         opening.current = null;
+        setOpeningId(undefined);
         navigation.current = {};
       }
       setBusy(true);
@@ -483,8 +500,8 @@ export default function Desktop({
         .then((next) => {
           if (!next.workspaceOptions && next.workspaceOptionsStatus !== "error") return;
           setView((last) => {
-            if (!last) return next;
-            if (next.revision > last.revision) return next;
+            // A workspace-options response is never a navigation intent.
+            if (!last || last.targetKey !== targetKey || next.targetKey !== targetKey) return last;
             const responseProjectId = next.workspaceOptions?.projectId ?? targetProjectId;
             if (responseProjectId !== last.projectId) return last;
             return {
@@ -561,8 +578,7 @@ export default function Desktop({
 
   useEffect(() => {
     const off = bridge.listen((next) => {
-      receive(next);
-      if (next.notice) pushToast({ message: next.notice });
+      if (receive(next) && next.notice) pushToast({ message: next.notice });
     });
     void bridge.local({ kind: "read" }).then(receive, () => setError("无法读取会话，请重试。"));
     void control?.getInfo().then(
@@ -801,6 +817,8 @@ export default function Desktop({
         <ConnectedWindow
           {...{
             view,
+            openingId,
+            opening,
             receive,
             run,
             runResult,
@@ -872,6 +890,8 @@ function ConversationDesktop({
 
 export interface ConnectedDesktop {
   readingScope: string;
+  restoringLayout?: boolean;
+  openingId?: string | undefined;
   targetKey?: string | undefined;
   activeSurface?: "coding" | "assistant" | "kanban" | undefined;
   assistantName?: string | undefined;
@@ -1122,15 +1142,12 @@ export function turns(
                 },
               }
             : {}),
-          ...(att.imageRatio &&
-          att.imageVersion &&
-          opts.files &&
-          view.targetKey &&
-          view.sessionId &&
-          view.workbench?.scope
+          ...(att.imageRatio && att.imageVersion && opts.files && view.targetKey && view.sessionId
             ? {
                 image: {
-                  online: view.connected && view.detail === "ready",
+                  online: view.connected && view.detail === "ready" && !!view.workbench,
+                  waiting: view.connected && (view.detail === "idle" || view.detail === "loading"),
+                  width: att.imageWidth,
                   thumbnail: att.thumbnail ?? true,
                   expired: !!att.expired,
                   ratio: att.imageRatio,
@@ -1139,7 +1156,7 @@ export function turns(
                   target: {
                     targetKey: view.targetKey,
                     sessionId: view.sessionId,
-                    scope: view.workbench.scope,
+                    scope: view.workbench?.scope ?? view.layoutPreview?.scope ?? "",
                   },
                 },
               }
@@ -1533,6 +1550,8 @@ function extractInlineQuoteSeqs(prompt: string): number[] {
 function ConnectedWindow({
   complete,
   view,
+  openingId,
+  opening,
   receive,
   run,
   runResult,
@@ -1565,6 +1584,8 @@ function ConnectedWindow({
   canAdd,
 }: {
   view: View;
+  openingId: string | undefined;
+  opening: React.RefObject<Extract<Intent, { kind: "openProject" }> | null>;
   receive: (next: View) => void;
   run: Run;
   runResult: (
@@ -2708,6 +2729,30 @@ function ConnectedWindow({
     submitting && !view.pending && !view.failed && latestUserRowId === submission.lastUserId
       ? submission.row
       : undefined;
+  const optimisticSteerRowId = preview && submission?.steered ? preview.id : undefined;
+  const codingTurns = useMemo(
+    () =>
+      turns(preview ? { ...view, rows: [...view.rows, preview] } : view, skillLabels, {
+        files: bridge.files,
+        watchedTurnIds: watchedTurnIdsRef.current,
+        isStopping,
+        startingLabel,
+        isSendingPending,
+        optimisticSteerRowId,
+        busy,
+      }),
+    [
+      view,
+      preview,
+      skillLabels,
+      bridge.files,
+      isStopping,
+      startingLabel,
+      isSendingPending,
+      optimisticSteerRowId,
+      busy,
+    ],
+  );
   const workspace: Workspace = {
     ...selection,
     draft: prompt,
@@ -2727,15 +2772,7 @@ function ConnectedWindow({
     pending: !!view.turnActive,
     model: model?.id ?? "",
     effort: draft.thinkingLevel ?? "",
-    codingTurns: turns(preview ? { ...view, rows: [...view.rows, preview] } : view, skillLabels, {
-      files: bridge.files,
-      watchedTurnIds: watchedTurnIdsRef.current,
-      isStopping,
-      startingLabel,
-      isSendingPending,
-      optimisticSteerRowId: preview && submission?.steered ? preview.id : undefined,
-      busy,
-    }),
+    codingTurns,
     assistantMessages: assistantTranscript.messages,
     assistantWaiting: assistantTranscript.waitingVariant,
     usage: composerUsage(view.tokenUsage, view.strategy?.harnessId),
@@ -2941,6 +2978,10 @@ function ConnectedWindow({
     setLayoutOverride((prev) => (prev && prev.scope === workbenchScope ? prev : null));
   }, [workbenchScope, flushPendingLayout]);
 
+  const readMetrics = useCallback(async () => {
+    const res = await bridge.system?.({ kind: "metrics" });
+    return res?.metrics;
+  }, [bridge.system]);
   const rawLayout: WorkspaceLayout =
     workbenchScope && layoutOverride?.scope === workbenchScope
       ? layoutOverride.layout
@@ -2953,6 +2994,7 @@ function ConnectedWindow({
     ? (transientByScope[workbenchScope] ?? createEmptyTransient())
     : createEmptyTransient();
 
+  const displayedLayout = view.layoutPreview ?? effectiveLayout;
   const sides = useMemo(() => sideHistory(view), [view]);
   const resolvedTabs = useMemo(
     () => resolveLiveWorkbenchTabs(effectiveLayout, view.terminals, currentTransient, sides),
@@ -4188,9 +4230,9 @@ function ConnectedWindow({
           },
           workbench: {
             available: Boolean(workbenchTarget),
-            open: effectiveLayout.right.mode !== "collapsed",
-            maximized: effectiveLayout.right.mode === "maximized",
-            width: effectiveLayout.right.size,
+            open: displayedLayout.right.mode !== "collapsed",
+            maximized: displayedLayout.right.mode === "maximized",
+            width: displayedLayout.right.size,
             toggleOpen: () => {
               if (!workbenchTarget) return;
               const isOpen = effectiveLayout.right.mode !== "collapsed";
@@ -4345,6 +4387,9 @@ function ConnectedWindow({
                   onNotify={onNotify}
                   onError={(message) => pushToast({ message, tone: "danger" })}
                 />
+              ) : view.layoutPreview?.terminalId &&
+                !transientByScope[view.layoutPreview.scope]?.ephemeralSelectedId ? (
+                <TerminalPreview view={view} />
               ) : null,
           },
           onOpenSearch: () => {
@@ -4360,6 +4405,8 @@ function ConnectedWindow({
           onToast: pushToast,
           revision: view.revision,
           readingScope: JSON.stringify([location.machineId, projectId, sessionId]),
+          restoringLayout: Boolean(view.layoutPreview),
+          openingId,
           requestPending: busy,
           sessionId,
           // Navigation must remain usable while a send receipt is pending so users can inspect other
@@ -4411,9 +4458,9 @@ function ConnectedWindow({
           blockedPermission: !notice && view.connected ? draftPermissionBlockedReason : undefined,
           handoffBanner,
           sessionInfo: {
-            ...(workbenchTarget
+            ...(workbenchTarget || view.layoutPreview
               ? {
-                  open: Boolean(effectiveLayout.sessionInfoOpen),
+                  open: Boolean(displayedLayout.sessionInfoOpen),
                   onOpenChange: (nextOpen: boolean) => {
                     persistLayout(setSessionInfoOpen(effectiveLayout, nextOpen), false);
                   },
@@ -4458,12 +4505,7 @@ function ConnectedWindow({
                   })
               : undefined,
             usage: subscription,
-            readMetrics: bridge.system
-              ? async () => {
-                  const res = await bridge.system?.({ kind: "metrics" });
-                  return res?.metrics;
-                }
-              : undefined,
+            readMetrics: bridge.system && workbenchTarget ? readMetrics : undefined,
           },
           sessionInfoExtra,
           historyNotice,
@@ -4820,6 +4862,7 @@ function ConnectedWindow({
             if (!row) return;
             setActiveSurface("coding");
             if (
+              !opening.current &&
               id === sessionId &&
               row.projectId === projectId &&
               row.machineId === location.machineId &&

@@ -25,6 +25,35 @@ function mapStatus(status: TerminalItem["status"]): "connected" | "disconnected"
   return "disconnected";
 }
 
+export function TerminalPreview({ view }: { view: View }) {
+  const previewScreen = useTerminalRuntime()?.previewScreen;
+  const slot = useRef<HTMLDivElement>(null);
+  const { scope, terminalId } = view.layoutPreview ?? {};
+  const { sessionId } = view;
+  const retained = view.backgroundTerminals?.some(
+    (group) =>
+      group.sessionId === sessionId &&
+      group.scope === scope &&
+      group.items.some((item) => item.id === terminalId && item.status === "live"),
+  );
+  useLayoutEffect(() => {
+    if (retained && scope && sessionId && terminalId && slot.current)
+      return previewScreen?.(scope, sessionId, terminalId, slot.current);
+  }, [retained, scope, sessionId, terminalId, previewScreen]);
+  if (!retained) return null;
+  return (
+    <div className="wbShell" inert aria-hidden="true" data-terminal-preview="">
+      <div className="wbTabBar" />
+      <div className="wbContent">
+        <div className="wbTerminalRoot">
+          <div className="wbToolbar wbTerminalToolbar" />
+          <div ref={slot} className="wbLiveXtermViewport" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function LiveWorkbenchTerminal({
   bridge,
   view,

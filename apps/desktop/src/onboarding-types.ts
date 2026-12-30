@@ -237,6 +237,7 @@ export interface LocalView {
           filename: string;
           offsets?: number[];
           imageRatio?: number;
+          imageWidth?: number | undefined;
           thumbnail?: boolean;
           imageVersion?: string;
           expired?: boolean;

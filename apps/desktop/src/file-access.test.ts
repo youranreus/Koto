@@ -3,6 +3,15 @@ import { decodeSource, fileLocation, parseFileRequest } from "./file-access.ts";
 import { PreviewStore } from "./preview-store.ts";
 
 const target = { sessionId: "session", scope: "a".repeat(64), targetKey: "device" };
+it("accepts bounded display sizes only for full image reads", () => {
+  const request = { ...target, kind: "attachmentImage", id: "shot", thumbnail: false };
+  expect(parseFileRequest([{ ...request, previewMaxPixel: 4096 }])).toMatchObject(request);
+  for (const previewMaxPixel of [-1, 0, 0.5, 4097, "200"]) {
+    expect(() => parseFileRequest([{ ...request, previewMaxPixel }])).toThrow();
+  }
+  expect(() => parseFileRequest([{ ...request, thumbnail: true, previewMaxPixel: 100 }])).toThrow();
+});
+
 it("resolves workspace and outside-workspace document links while refusing forged requests", () => {
   expect(fileLocation("/work/a/a%20b.ts#L412-L415", "/work/a")).toEqual({
     path: "a b.ts",

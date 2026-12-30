@@ -297,17 +297,18 @@ function displayMessageFiles(files: unknown, seq: number) {
           typeof file.attachmentId === "string" && file.attachmentId
             ? file.attachmentId
             : `${seq}:att:${index}`;
+        const rotated = typeof file.imageOrientation === "number" && file.imageOrientation >= 5;
+        const width = rotated ? file.pixelHeight : file.pixelWidth;
+        const height = rotated ? file.pixelWidth : file.pixelHeight;
+        const sized =
+          typeof width === "number" && width > 0 && typeof height === "number" && height > 0;
         return {
           id,
           ...(file.kind === "image" || file.thumbnailId === id
             ? {
                 thumbnail: file.thumbnailId === id,
-                imageRatio:
-                  typeof file.pixelWidth === "number" && typeof file.pixelHeight === "number"
-                    ? typeof file.imageOrientation === "number" && file.imageOrientation >= 5
-                      ? file.pixelHeight / file.pixelWidth
-                      : file.pixelWidth / file.pixelHeight
-                    : 1,
+                imageWidth: sized ? width : undefined,
+                imageRatio: sized ? width / height : 1,
                 imageVersion: String(file.sha256 ?? id),
               }
             : {}),

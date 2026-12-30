@@ -143,12 +143,31 @@ export function emulator(
   let shown = false;
   let timer: number | undefined;
   let restored = false;
+  let restoreFrame = 0;
+  let hasOutput = false;
+  let fade: Animation | undefined;
   let disposed = false;
   let requested = "";
   const motion = terminalMotion(term, node, () => shown && !replaying && !disposed);
   function schedule() {
     clearTimeout(timer);
     if (shown && !disposed) timer = window.setTimeout(measure, 65);
+  }
+  // History is recorded at its own dimensions. Request it on the first
+  // visible frame, independently of the debounce for resizing the live PTY.
+  function requestRestore() {
+    if (restoreFrame || restored || disposed || !shown || replaying) return;
+    if (
+      !current.recoverable &&
+      !(current.history && (current.status === "live" || current.status === "expired"))
+    )
+      return;
+    restoreFrame = requestAnimationFrame(() => {
+      restoreFrame = 0;
+      if (!node.clientHeight || !node.clientWidth || node.closest('[aria-hidden="true"]')) return;
+      restored = true;
+      send({ kind: "restore", id });
+    });
   }
   function measure() {
     if (disposed || !shown || replaying || !node.clientHeight || !node.clientWidth) return;
@@ -164,14 +183,6 @@ export function emulator(
     ) {
       schedule();
       return;
-    }
-    if (
-      !restored &&
-      (current.recoverable ||
-        (current.history && (current.status === "live" || current.status === "expired")))
-    ) {
-      restored = true;
-      send({ kind: "restore", id });
     }
     if (current.status !== "live") return;
     const size = fit.proposeDimensions();
@@ -190,7 +201,10 @@ export function emulator(
       send({ kind: "resize", id, cols, rows });
     }
   }
-  const resize = new ResizeObserver(schedule);
+  const resize = new ResizeObserver(() => {
+    requestRestore();
+    schedule();
+  });
   resize.observe(node);
   const appearance = new MutationObserver(() => {
     term.options.theme = theme(node);
@@ -202,7 +216,10 @@ export function emulator(
   const pending = new Set<() => void>();
   return {
     write(data: Uint8Array, replay?: { cols: number; rows: number }) {
+      const firstReplay = replay && !hasOutput;
+      if (data.length) hasOutput = true;
       if (replay) {
+        if (firstReplay) node.style.opacity = "0";
         motion.reset();
         replaying = true;
         term.options.disableStdin = true;
@@ -215,7 +232,15 @@ export function emulator(
           if (replay && !disposed) {
             replaying = false;
             term.options.disableStdin = !shown || current.status !== "live";
-            schedule();
+            measure();
+            if (firstReplay) {
+              node.style.opacity = "";
+              if (shown && node.closest("aside[data-terminal-fade]"))
+                fade = node.animate([{ opacity: 0 }, { opacity: 1 }], {
+                  duration: 100,
+                  easing: "ease-out",
+                });
+            }
           }
           pending.delete(done);
           done();
@@ -224,11 +249,15 @@ export function emulator(
     },
     update(next: TerminalItem, visible: boolean) {
       const focus = visible && next.status === "live" && (!shown || current.status !== "live");
-      const entering = visible && !shown;
       const changed =
         next.status !== current.status ||
         next.pid !== current.pid ||
         next.recoverable !== current.recoverable;
+      if (changed || !visible) {
+        cancelAnimationFrame(restoreFrame);
+        restoreFrame = 0;
+        fade?.cancel();
+      }
       if (changed) restored = false;
       if (
         next.cols !== current.cols ||
@@ -242,7 +271,7 @@ export function emulator(
       // interactive input while Main considers this instance inactive.
       term.options.disableStdin = replaying || !visible || next.status !== "live";
       if (visible) {
-        if ((entering || changed) && !restored && (next.history || next.recoverable)) schedule();
+        requestRestore();
         if (focus) {
           schedule();
           term.focus();
@@ -267,6 +296,8 @@ export function emulator(
       return term.getSelection();
     },
     dispose() {
+      cancelAnimationFrame(restoreFrame);
+      fade?.cancel();
       clearTimeout(timer);
       disposed = true;
       motion.dispose();

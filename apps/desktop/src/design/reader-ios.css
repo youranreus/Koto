@@ -30,6 +30,11 @@ body {
   max-width: 100%;
   overflow: auto;
 }
+.readerRow .stepAccordionScroll pre:not(.codePre) {
+  overflow-x: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .readerRow .userBubbleBody,
 .readerRow .thinkingBody {
   white-space: normal;

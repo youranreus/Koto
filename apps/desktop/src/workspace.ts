@@ -81,6 +81,7 @@ export class DesktopWorkspace {
   private pendingName?: { bindingId: string; displayName: string } | undefined;
   private localEnrolled = false;
   private revision = 0;
+  private directoryRefresh: ReturnType<typeof setTimeout> | undefined;
   private sessionNavigationOrigin: string | undefined;
   private key = randomUUID();
   private local!: LocalClient;
@@ -246,6 +247,7 @@ export class DesktopWorkspace {
     this.stopTerminal?.();
     this.readProgress.close();
     this.closed = true;
+    clearTimeout(this.directoryRefresh);
     this.review.close();
     this.stopReading();
     this.searchController?.abort();
@@ -343,8 +345,11 @@ export class DesktopWorkspace {
   private wrap(view: View): View {
     if (this.sideView && this.sideView.parent !== view.sessionId) this.dropSide();
     let workbench: View["workbench"];
+    let layoutPreview: View["layoutPreview"];
     try {
-      workbench = this.layouts.open({ ...view, remote: this.remote }, this.layoutPairing);
+      const target = { ...view, remote: this.remote };
+      workbench = this.layouts.open(target, this.layoutPairing);
+      if (!workbench) layoutPreview = this.layouts.preview(target, this.layoutPairing);
     } catch {
       view = { ...view, error: view.error ?? "无法恢复工作台布局，请检查本机文件权限。" };
     }
@@ -359,6 +364,7 @@ export class DesktopWorkspace {
       view.sessionId,
       this.terminalTarget?.scope,
       (sid) => this.active.terminals.list(sid),
+      view.strategy?.settled ? undefined : layoutPreview?.scope,
     );
     const { machines, assistantName } = this.dual.snapshot();
     const assistant = this.assistant?.view();
@@ -378,6 +384,7 @@ export class DesktopWorkspace {
     return {
       ...view,
       workbench,
+      layoutPreview,
       terminals,
       backgroundTerminals,
       revision: ++this.revision,
@@ -893,7 +900,7 @@ export class DesktopWorkspace {
         const saved = await this.io.saveAttachment(filename, data, current);
         return { kind: saved ? "saved" : "cancelled" };
       }
-      const display = uri && (await displayAttachment(uri));
+      const display = uri && (await displayAttachment(uri, input.previewMaxPixel));
       if (!current()) throw new StatusDenied();
       return { kind: "attachmentImage", uri: display };
     } catch (error) {
@@ -1565,7 +1572,14 @@ export class DesktopWorkspace {
             this.pendingStartProject = undefined;
             if (client.connected) {
               void client.refreshSession().catch(() => {});
-              void client.requestSessions().catch(() => {});
+              // Keep the foreground subscription immediate. Only the final
+              // selection in a burst needs a background directory refresh.
+              clearTimeout(this.directoryRefresh);
+              const key = this.key;
+              this.directoryRefresh = setTimeout(() => {
+                if (!this.closed && this.key === key && client.connected)
+                  void client.requestSessions().catch(() => {});
+              }, 120);
               if (switched || !this.active.view().harnesses.length)
                 void this.active.loadCatalog().catch(() => {});
             } else if (!device.local && device.presence === "online") {

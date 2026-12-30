@@ -1474,7 +1474,7 @@
   min-width: 0;
   min-height: 0;
   width: 100%;
-  padding: 8px 10px;
+  padding: calc(8px + var(--koto-spacing-xs)) calc(10px + var(--koto-spacing-sm));
   overflow: hidden;
   background: var(--koto-bg-workbench);
   box-sizing: border-box;

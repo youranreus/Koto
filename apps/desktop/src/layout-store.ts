@@ -30,12 +30,33 @@ function workspaceScope(view: View, pairing: string | undefined) {
 
 export class LayoutStore {
   private current?: { scope: string; layout: WorkspaceLayout };
+  private staged: { scope: string; layout: WorkspaceLayout } | undefined;
   private readonly directory: string;
   constructor(root: string) {
     this.directory = join(root, "layouts");
   }
   private file(scope: string) {
     return new PrivateJsonFile(this.directory, `${scope}.json`, parseLayout);
+  }
+  // Geometry can be restored before a workspace can service file and terminal requests.
+  preview(view: View, pairing?: string): View["layoutPreview"] {
+    const scope = workspaceScope(view, pairing);
+    if (!scope || !view.connected || (view.detail !== "idle" && view.detail !== "loading")) return;
+    if (this.staged?.scope !== scope) {
+      this.staged =
+        this.current?.scope === scope
+          ? this.current
+          : { scope, layout: this.file(scope).load() ?? defaultLayout() };
+    }
+    const { right, sessionInfoOpen, selected } = this.staged.layout;
+    return {
+      scope,
+      right,
+      sessionInfoOpen: Boolean(sessionInfoOpen),
+      ...(right.mode !== "collapsed" && selected?.startsWith("terminal:")
+        ? { terminalId: selected.slice("terminal:".length) }
+        : {}),
+    };
   }
   open(view: View, pairing?: string) {
     const scope = workspaceScope(view, pairing);
@@ -46,7 +67,11 @@ export class LayoutStore {
       return this.current?.scope === scope ? this.current : undefined;
     if (view.detail !== "ready") return;
     if (this.current?.scope !== scope)
-      this.current = { scope, layout: this.file(scope).load() ?? defaultLayout() };
+      this.current =
+        this.staged?.scope === scope
+          ? this.staged
+          : { scope, layout: this.file(scope).load() ?? defaultLayout() };
+    this.staged = undefined;
     return this.current;
   }
   save(view: View, pairing: string | undefined, scope: string, layout: WorkspaceLayout) {
@@ -58,6 +83,7 @@ export class LayoutStore {
     )
       throw Error("wrong_layout_target");
     this.file(scope).save(layout);
+    this.staged = undefined;
     this.current = { scope, layout };
   }
 }

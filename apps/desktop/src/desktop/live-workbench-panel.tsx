@@ -156,7 +156,10 @@ export function LiveWorkbenchPanel({
     return () => observer.disconnect();
   }, [activeTab?.id, tabs.length]);
   const [workspaceTick, setWorkspaceTick] = useState(0);
-  const observing = view.connected && ["files", "file", "diff"].includes(activeTab?.kind ?? "");
+  const observing =
+    layout.right.mode !== "collapsed" &&
+    view.connected &&
+    ["files", "file", "diff"].includes(activeTab?.kind ?? "");
   const { targetKey, scope, sessionId } = target;
   const files = bridge.files;
   useEffect(() => {

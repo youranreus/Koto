@@ -77,6 +77,14 @@ export type View = LocalView & {
   installationPath?: string;
   backgroundTerminals?: import("./terminal-screens.ts").ScreenGroup[];
   terminals?: import("@koto/client-core").TerminalLayout | undefined;
+  layoutPreview?:
+    | {
+        scope: string;
+        right: WorkspaceLayout["right"];
+        sessionInfoOpen: boolean;
+        terminalId?: string;
+      }
+    | undefined;
   workbench?: { scope: string; layout: WorkspaceLayout } | undefined;
   changedFilesCount?: number | undefined;
   revision: number;

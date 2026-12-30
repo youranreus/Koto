@@ -189,15 +189,15 @@
   min-height: 0;
   min-width: 0;
   position: relative;
+  padding: var(--koto-spacing-xs) var(--koto-spacing-sm);
   overflow: hidden;
   background: var(--koto-bg-workbench);
 }
 
+/* FitAddon reads the entire parent box. Keep all insets outside that box. */
 .screen {
   width: 100%;
   height: 100%;
-  padding: var(--koto-spacing-xs) var(--koto-spacing-sm);
-  box-sizing: border-box;
   overflow: hidden;
   background: var(--koto-bg-workbench);
 }

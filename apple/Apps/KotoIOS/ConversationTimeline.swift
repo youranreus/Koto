@@ -421,6 +421,9 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                 self.source?.controls.showsBottomButton = show
             }
         }
+        if source.pagedHistory {
+            reader.updateImageWindow(top: contentOffset.y + inset.top, height: viewport)
+        }
         // A loaded history page stays mounted. Scrolling alone must not start
         // another WebKit layout or a fresh round of estimated heights.
         if !source.pagedHistory || changed || reader.view.bounds.height < viewport ||
@@ -526,6 +529,10 @@ struct ReaderRow: Encodable, Equatable {
             let id: String
             let name: String
             let offsets: [Int]
+            let width: Int?
+            let ratio: Double?
+            let version: String
+            let expired: Bool
         }
         var images: [ImageRef]?
         var beforeTokens: Int?
@@ -642,8 +649,14 @@ struct ReaderRow: Encodable, Equatable {
         }
         for i in row.items.indices where row.items[i].kind == .markdown {
             guard let images = turn.replyImages[row.items[i].id] else { continue }
-            row.items[i].images = images.map {
-                .init(id: $0.file.attachmentId, name: $0.file.filename, offsets: $0.offsets)
+            row.items[i].images = images.map { ref in
+                let file = ref.file
+                let rotated = (file.imageOrientation ?? 1) >= 5
+                let width = rotated ? file.pixelHeight : file.pixelWidth
+                let height = rotated ? file.pixelWidth : file.pixelHeight
+                let ratio = width.flatMap { w in height.map { h in Double(w) / Double(max(1, h)) } }
+                return .init(id: file.attachmentId, name: file.filename, offsets: ref.offsets,
+                             width: width, ratio: ratio, version: file.sha256, expired: file.status == .expired)
             }
             row.attachments += images.map { .init(id: $0.file.attachmentId, name: $0.file.filename, kind: "image") }
         }
@@ -682,6 +695,22 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
     private var loaded = false
     private var placements: [Placement] = []
     private var displayed: [String: ReaderRow] = [:]
+    private var hasReplyImages = false
+    private var imageWindow = CGRect.null
+
+    func updateImageWindow(top: CGFloat, height: CGFloat) {
+        let visible = CGRect(x: 0, y: top, width: 1, height: height)
+        guard !imageWindow.contains(visible) else { return }
+        imageWindow = visible.insetBy(dx: 0, dy: -256)
+        sendImageWindow()
+    }
+
+    private func sendImageWindow() {
+        guard loaded, hasReplyImages, !imageWindow.isNull else { return }
+        view.callAsyncJavaScript("window.setImageWindow(top, bottom)",
+                                 arguments: ["top": imageWindow.minY - 256, "bottom": imageWindow.maxY + 256],
+                                 in: nil, in: .page, completionHandler: nil)
+    }
     private var theme = ""
     private var scale: CGFloat = 1
     var event: ((String, Any) -> Void)?
@@ -730,6 +759,9 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
     func update(_ next: [Placement], dark: Bool, scale: CGFloat) {
         let appearance = dark ? "dark" : "light"
         guard next != placements || appearance != theme || scale != self.scale else { return }
+        hasReplyImages = next.contains { placement in
+            placement.row.items.contains { $0.images?.isEmpty == false }
+        }
         placements = next
         theme = appearance
         self.scale = scale
@@ -760,6 +792,7 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
         view.callAsyncJavaScript("window.renderRows(rows, theme, scale)",
                                  arguments: ["rows": rows, "theme": theme, "scale": scale],
                                  in: nil, in: .page, completionHandler: nil)
+        sendImageWindow()
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,

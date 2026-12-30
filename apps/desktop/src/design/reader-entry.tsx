@@ -2,6 +2,7 @@ import { memo, useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { formatAbsoluteTime } from "./assistant-bubble.ts";
 import { MobileRow, post, type ReaderRow } from "./mobile-reading.tsx";
+import { setImageWindow } from "./reply-image.tsx";
 import "./style.css";
 import "./reader-ios.css";
 
@@ -87,6 +88,7 @@ document.addEventListener("touchcancel", cancelPress);
 
 const root = createRoot(document.querySelector("main") as HTMLElement);
 Object.assign(window, {
+  setImageWindow,
   renderRows(placements: Placement[], theme: string, scale: number) {
     if (document.documentElement.dataset.theme !== theme) {
       document.documentElement.dataset.theme = theme;

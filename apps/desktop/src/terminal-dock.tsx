@@ -121,6 +121,12 @@ type TerminalRuntimeValue = {
   updateStagedCommand: (id: string, value: string) => void;
   clearStagedCommand: (id: string) => void;
   confirmStagedCommand: (id: string) => void;
+  previewScreen: (
+    scope: string,
+    sessionId: string,
+    id: string,
+    slot: HTMLDivElement,
+  ) => (() => void) | undefined;
   attachScreen: (
     target: { scope: string; sessionId: string },
     item: TerminalItem,
@@ -233,14 +239,19 @@ export function TerminalProvider({
         const container = mountInto ?? parkRef.current;
         if (container) container.appendChild(host);
         const itemId = item.id;
+        const { sessionId, scope } = group;
+        const activeApi = () => {
+          const api = apiRef.current;
+          if (api?.target.scope === scope && api.target.sessionId === sessionId) return api;
+        };
         const term = emulator(
           host,
           item,
           (action) => {
-            void apiRef.current?.send(action);
+            void activeApi()?.send(action);
           },
           (href) => {
-            apiRef.current?.link(itemId, href);
+            activeApi()?.link(itemId, href);
           },
         );
         record = { host, term, item };
@@ -468,6 +479,26 @@ export function TerminalProvider({
     [clearStagedCommand, staged],
   );
 
+  // Borrow only a parked screen. Never create, focus, resize or enable it
+  // until the interactive workbench has its own verified terminal target.
+  const previewScreen = useCallback(
+    (scope: string, sessionId: string, id: string, slot: HTMLDivElement) => {
+      const record = screensRef.current.get(screenKey({ scope, sessionId }, id));
+      const park = parkRef.current;
+      if (!park || !record || record.host.parentElement !== park) return;
+      const { host } = record;
+      delete host.dataset.terminalInput;
+      slot.appendChild(host);
+      host.hidden = false;
+      return () => {
+        if (host.parentElement !== slot) return;
+        host.hidden = true;
+        park.appendChild(host);
+      };
+    },
+    [],
+  );
+
   const attachScreen = useCallback(
     (
       target: { scope: string; sessionId: string },
@@ -517,6 +548,7 @@ export function TerminalProvider({
       updateStagedCommand,
       clearStagedCommand,
       confirmStagedCommand,
+      previewScreen,
       attachScreen,
       syncScreen,
       unmaximizeWorkbench,
@@ -539,6 +571,7 @@ export function TerminalProvider({
       updateStagedCommand,
       clearStagedCommand,
       confirmStagedCommand,
+      previewScreen,
       attachScreen,
       syncScreen,
       unmaximizeWorkbench,

@@ -513,8 +513,13 @@ struct KotoIOSCodingSessionDetailView: View {
                     let target = model.store.attachmentTarget(forSessionId: sessionID)
                     let result = try? await model.store.fetchAttachmentData(for: file, target: target)
                     if result?.isExpired == true { return "expired" }
+                    let rotated = (file.imageOrientation ?? 1) >= 5
+                    let width = Double((rotated ? file.pixelHeight : file.pixelWidth) ?? 1)
+                    let height = Double((rotated ? file.pixelWidth : file.pixelHeight) ?? 1)
+                    // Keep text in tall screenshots legible without decoding an unbounded bitmap.
+                    let longEdge = Int(min(4096, 1280 * max(1, height / max(1, width))))
                     guard case .available(let data, _) = result,
-                          let image = await scaledImage(data, maxPixel: 1280),
+                          let image = await scaledImage(data, maxPixel: longEdge),
                           sessionID == model.activeCodingSessionId else { return nil }
                     return await Task.detached(priority: .utility) {
                         UIImage(cgImage: image).pngData().map { "data:image/png;base64," + $0.base64EncodedString() }

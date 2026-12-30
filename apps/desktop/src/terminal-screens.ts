@@ -21,12 +21,25 @@ export class TerminalScreens {
     sessionId: string | undefined,
     scope: string | undefined,
     list: (sessionId: string) => TerminalLayout,
+    previewScope?: string,
   ) {
     const background: ScreenGroup[] = [];
     let remaining = maxBackgroundScreens;
-    for (const group of this.groups) {
+    // Reserve the first slots for the returning session even if the one
+    // being parked has enough terminals to fill the entire background budget.
+    const returning =
+      !scope &&
+      previewScope &&
+      this.groups.find((group) => group.sessionId === sessionId && group.scope === previewScope);
+    const candidates =
+      returning && this.groups[0] !== returning
+        ? [returning, ...this.groups.filter((group) => group !== returning)]
+        : this.groups;
+    for (const group of candidates) {
       if (!remaining) break;
-      if (group.sessionId === sessionId) continue;
+      // A loading selection has no interactive target yet. Keep its existing
+      // live screens in the background until the same workspace takes over.
+      if (group.sessionId === sessionId && group !== returning) continue;
       const live = new Map(
         list(group.sessionId)
           .items.filter((item) => item.status === "live")
