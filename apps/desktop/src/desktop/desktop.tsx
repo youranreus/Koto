@@ -1667,7 +1667,8 @@ function ConnectedWindow({
   const composerKey = !sessionId
     ? JSON.stringify([view.targetKey, projectId, view.activeDraftId, "new"])
     : JSON.stringify([view.targetKey, projectId, sessionId]);
-  const [previousComposer, setPreviousComposer] = useState(composerKey);
+  const transientDraft = !sessionId && !view.activeDraftId;
+  const [previousComposer, setPreviousComposer] = useState({ composerKey, transientDraft });
   const [defaultHarnessId, setDefaultHarnessId] = useState<string | undefined>(
     readStoredDefaultHarness,
   );
@@ -2450,10 +2451,22 @@ function ConnectedWindow({
 
   // Reset only session-local state before rendering a new target. The shell,
   // navigation history and preferences must survive the switch.
-  if (previousComposer !== composerKey) {
+  if (previousComposer.composerKey !== composerKey) {
     const next = initialDraft();
+    // Before a draft has an identity, choosing a target or connecting to it
+    // must not discard text typed in the same composer.
+    if (
+      previousComposer.transientDraft &&
+      transientDraft &&
+      !next.prompt &&
+      !view.pending &&
+      !view.failed
+    ) {
+      next.prompt = draft.prompt;
+      if (draft.pastedTexts?.length) next.pastedTexts = draft.pastedTexts;
+    }
     dirtyDraftRef.current = null;
-    setPreviousComposer(composerKey);
+    setPreviousComposer({ composerKey, transientDraft });
     update(next);
     setSelection({
       selectionStart: next.prompt.length,
