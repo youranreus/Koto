@@ -630,3 +630,28 @@ struct DualConnectionRouterTests {
         await hubRouter.stop()
     }
 }
+
+extension DualConnectionRouterTests {
+    @Test func hubMeasuresOnlyAuthenticatedPongs() async throws {
+        let dialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, conn in
+                if case .hello(let hello) = frame {
+                    conn.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: hello.protocolVersion, role: .hub, capabilities: [],
+                        epochId: "hub", heartbeatIntervalMs: 20)))
+                }
+            }
+        }
+        let router = HubConnectionRouter(
+            credentialStore: InMemoryHubCredentialStore(initialCredential: makeHubCredential(deviceId: UUID().uuidString)),
+            dialer: dialer)
+        await router.start()
+        let measured = await waitUntil { await router.diagnostics().samples.count >= 2 }
+        #expect(measured)
+        await router.stop()
+        let snapshot = await router.diagnostics()
+        #expect(snapshot.reconnects1h == 0)
+        #expect(snapshot.disconnects24h == 0)
+        #expect(snapshot.peakMs != nil)
+    }
+}

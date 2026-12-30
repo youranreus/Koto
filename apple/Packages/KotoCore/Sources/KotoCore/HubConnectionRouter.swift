@@ -159,6 +159,21 @@ public actor HubConnectionRouter {
     }
     private var codingResumes: [String: CodingResume] = [:]
     private var pendingResponses: [String: PendingResponseEntry] = [:]
+    private var history = LinkHistory()
+    public func diagnostics() -> LinkDiagnostics { history.read() }
+    func networkChanged() { if !history.key.isEmpty { history.record(.network) } }
+
+    private func pong(_ elapsed: Duration) {
+        guard !backgrounded else { return }
+        let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
+        let now = LinkHistory.now
+        history.prune(now)
+        let sample = LinkDiagnostics.Sample(at: now, ms: ms)
+        history.snapshot.latest = sample
+        history.snapshot.lastCommunicationAt = now
+        history.snapshot.samples.append(sample)
+    }
+
     private var backgrounded = false
     private var eventSubscribers: [UUID: AsyncStream<HubRouterIncomingEvent>.Continuation] = [:]
 
@@ -215,6 +230,7 @@ public actor HubConnectionRouter {
         heartbeatTask = nil
 
         if let connection = activeConnection {
+            history.record(.closed, reason: .manual)
             activeConnection = nil
             await connection.close(code: 1000, reason: "client_stopped")
         }
@@ -249,6 +265,7 @@ public actor HubConnectionRouter {
     /// Leave an established socket alone, but do not start another dial while
     /// suspended. The mobile controller explicitly restarts on foreground loss.
     func setBackgrounded(_ value: Bool) {
+        if value && !backgrounded && !history.key.isEmpty { history.record(.suspended) }
         backgrounded = value
     }
 
@@ -897,6 +914,7 @@ public actor HubConnectionRouter {
                     return
                 }
                 credential = loaded
+                history.load(loaded)
             } catch {
                 guard isCurrentGeneration(generation) else { return }
                 attempt += 1
@@ -958,6 +976,9 @@ public actor HubConnectionRouter {
                     }
                     heartbeatTask?.cancel()
                     heartbeatTask = nil
+                    if activeConnection != nil {
+                        history.record(backgrounded ? .closed : .disconnected, reason: history.timeout ? .heartbeat_timeout : .unknown)
+                    }
                     activeConnection = nil
                     failAllPendingResponses(with: error)
 
@@ -988,6 +1009,9 @@ public actor HubConnectionRouter {
                     }
                     heartbeatTask?.cancel()
                     heartbeatTask = nil
+                    if activeConnection != nil {
+                        history.record(backgrounded ? .closed : .disconnected, reason: history.timeout ? .heartbeat_timeout : .unknown)
+                    }
                     activeConnection = nil
                     let closedError = KotoCoreError.transportClosed(error.localizedDescription)
                     failAllPendingResponses(with: closedError)
@@ -1032,6 +1056,7 @@ public actor HubConnectionRouter {
                 forAttempt: max(1, attempt),
                 randomUnit: randomUnit
             )
+            history.record(.retry)
             transitionState(.reconnecting(attempt: max(1, attempt), nextRetryIn: delay, lastError: lastErrorDescription))
 
             do {
@@ -1065,6 +1090,7 @@ public actor HubConnectionRouter {
             await connection.close(code: 1000, reason: "stale_generation")
             return
         }
+        history.record(.connected)
         activeConnection = connection
         lastKnownEpochId = info.epochId
         transitionState(.connected(info))
@@ -1099,6 +1125,7 @@ public actor HubConnectionRouter {
 
     private func handleIncomingMessage(_ message: LoopbackTransportMessage, generation: UInt64) {
         guard isCurrentGeneration(generation) else { return }
+        history.snapshot.lastCommunicationAt = LinkHistory.now
         switch message {
         case .text(let jsonString):
             guard let data = jsonString.data(using: .utf8) else { return }
@@ -1290,7 +1317,10 @@ public actor HubConnectionRouter {
                 do {
                     try await Task.sleep(for: .milliseconds(intervalMs))
                     try Task.checkCancellation()
+                    let start = ContinuousClock.now
                     try await connection.sendPing()
+                    try Task.checkCancellation()
+                    await self?.pong(start.duration(to: .now))
                 } catch is CancellationError {
                     return
                 } catch {
