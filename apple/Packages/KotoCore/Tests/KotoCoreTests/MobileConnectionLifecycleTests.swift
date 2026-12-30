@@ -954,3 +954,45 @@ extension MobileConnectionLifecycleTests {
         #expect(next.outbox.isEmpty)
     }
 }
+
+extension MobileConnectionLifecycleTests {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KOTO_MEASURE_FEEDBACK"] == "1"))
+    @MainActor func measureOfflineFeedback() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = try KotoCacheDatabase(path: directory.appendingPathComponent("cache.sqlite").path)
+        let ids = ["first", "second"]
+        for id in ids {
+            try cache.upsertSession(TestFixtures.makeSession(sessionId: id, machineId: "remote"))
+            let transcript = (1...100).map { (seq: Int) in
+                TranscriptEntry(id: "\(id)-\(seq)", seq: seq, turnId: nil, timestamp: "2026-12-15T00:00:00Z",
+                                kind: .assistantMessage(text: "\(id) message \(seq)"))
+            }
+            try cache.saveSessionDetail(
+                SessionDetailState(sessionId: id, lastSessionSeq: 100, transcript: transcript),
+                machineId: "remote"
+            )
+        }
+        let (store, _, _, _) = makeMobileHarness(server: HubSyncServerStub(), credential: makeCredential(), cache: cache)
+        for sample in 0..<100 {
+            let id = ids[sample % ids.count]
+            let openStart = ContinuousClock.now
+            try await store.openSession(id)
+            let content = store.sessionDetailsById[id]?.transcript.last?.kind
+            let openDuration = openStart.duration(to: .now)
+            try #require(content == .assistantMessage(text: "\(id) message 100"))
+
+            let text = "send \(sample)"
+            let sendStart = ContinuousClock.now
+            try store.enqueueText(text, sessionId: id, mind: false)
+            let pending = store.outbox.first
+            let sendDuration = sendStart.duration(to: .now)
+            let message = try #require(pending)
+            try #require(message.text == text)
+            print("feedback \(openDuration) \(sendDuration)")
+            try store.cancelText(message.id)
+            await store.closeSession(id)
+        }
+    }
+}
