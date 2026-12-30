@@ -630,3 +630,84 @@ struct DualConnectionRouterTests {
         await hubRouter.stop()
     }
 }
+
+extension DualConnectionRouterTests {
+    @Test func hubMeasuresOnlyAuthenticatedPongs() async throws {
+        let dialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, conn in
+                if case .hello(let hello) = frame {
+                    conn.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: hello.protocolVersion, role: .hub, capabilities: [],
+                        epochId: "hub", heartbeatIntervalMs: 20)))
+                }
+            }
+        }
+        let router = HubConnectionRouter(
+            credentialStore: InMemoryHubCredentialStore(initialCredential: makeHubCredential(deviceId: UUID().uuidString)),
+            dialer: dialer)
+        await router.start()
+        let measured = await waitUntil { await router.diagnostics().samples.count >= 2 }
+        #expect(measured)
+        await router.stop()
+        let snapshot = await router.diagnostics()
+        #expect(snapshot.reconnects1h == 0)
+        #expect(snapshot.disconnects24h == 0)
+        #expect(snapshot.peakMs != nil)
+    }
+}
+
+extension DualConnectionRouterTests {
+    @Test func hubExitsStalledPingAndCountsOneRecovery() async throws {
+        let dialer = MockLoopbackDialer { _, _, attempt in
+            let connection = MockLoopbackConnection { frame, conn in
+                if case .hello(let hello) = frame {
+                    conn.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: hello.protocolVersion, role: .hub, capabilities: [],
+                        epochId: "hub", heartbeatIntervalMs: 20)))
+                }
+            }
+            if attempt <= 1 { connection.pingDelay = .seconds(10) }
+            return connection
+        }
+        let router = HubConnectionRouter(
+            credentialStore: InMemoryHubCredentialStore(initialCredential: makeHubCredential(deviceId: UUID().uuidString)),
+            dialer: dialer)
+        await router.start()
+        let measured = await waitUntil { await router.diagnostics().reconnects1h == 1 }
+        #expect(measured)
+        await router.stop()
+        let snapshot = await router.diagnostics()
+        #expect(snapshot.reconnects1h == 1)
+        #expect(snapshot.disconnects24h == 1)
+        #expect(snapshot.events.contains { $0.reason == .heartbeat_timeout })
+    }
+}
+
+extension DualConnectionRouterTests {
+    @Test func proxyTimingBelongsOnlyToItsTarget() async throws {
+        let dialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, conn in
+                switch frame {
+                case .hello(let hello):
+                    conn.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: hello.protocolVersion, role: .hub, capabilities: [], epochId: "hub")))
+                case .req(let request):
+                    conn.pushServerFrame(.res(KotoResFrame(id: request.id, ok: true,
+                        hubMs: 23, machineMs: 13, targetMachineId: "remote", result: .bool(true))))
+                default: break
+                }
+            }
+        }
+        let router = HubConnectionRouter(
+            credentialStore: InMemoryHubCredentialStore(initialCredential: makeHubCredential()), dialer: dialer)
+        await router.start()
+        defer { Task { await router.stop() } }
+        let ready = await waitUntil { await router.state.isConnected }
+        #expect(ready)
+        let _: Bool = try await router.proxyMachineRequest(machineId: "remote", method: "session.snapshot", params: ["sessionId":"s"])
+        let timing = await router.requestTiming(for: "remote")
+        #expect(timing?.hubMs == 23)
+        #expect(timing?.machineMs == 13)
+        #expect(await router.requestTiming(for: "other") == nil)
+    }
+}

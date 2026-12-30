@@ -400,6 +400,7 @@ extension KotoStore {
             setComposerDraft("", for: "mind:\(sessionId)")
         }
 
+        let tracked = trackDelivery(id: clientActionId, session: sessionId, text: text, mind: true)
         do {
             let result = try await hub.sendMindMessage(
                 KotoMindSessionSendParams(
@@ -420,8 +421,10 @@ extension KotoStore {
             if result.status == .streaming || result.status == .queued || result.status == .steered {
                 updateMindSessionStatusLocally(sessionId: sessionId, status: .running)
             }
+            finishDelivery(tracked)
             return result
         } catch {
+            finishDelivery(tracked, error: error)
             let kotoError = Self.mindDeliveryError(from: error)
             markPendingMindUserMessageFailed(
                 sessionId: sessionId,
@@ -823,6 +826,12 @@ extension KotoStore {
     public func applyMindSessionDetail(_ result: KotoMindSessionGetResult) {
         let session = result.session
         let sessionId = session.sessionId
+        // A recovery read may race an unknown-turn event. Never make the
+        // composer writable again using a snapshot from before that event.
+        if let current = mindSessionsById[sessionId], current.status == .unknownTurn,
+           session.status != .unknownTurn, current.updatedAt >= session.updatedAt {
+            return
+        }
         mindSessionsById[sessionId] = session
         try? cache?.upsertMindSession(session)
 

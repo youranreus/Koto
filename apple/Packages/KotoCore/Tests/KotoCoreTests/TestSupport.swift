@@ -73,13 +73,13 @@ enum TestFixtures {
         )
     }
 
-    static func makeCapabilities() -> KotoHarnessCapabilities {
+    static func makeCapabilities(steer: Bool = false) -> KotoHarnessCapabilities {
         KotoHarnessCapabilities(
             resumeSession: true,
             loadSession: true,
             listSessions: true,
             cancelTurn: true,
-            steerTurn: false,
+            steerTurn: steer,
             requestPermission: true,
             thinkingStream: true,
             planStream: false,
@@ -97,6 +97,7 @@ enum TestFixtures {
         title: String = "Implement KotoCore",
         status: KotoCodingSessionStatus = .idle,
         sessionSeq: Int = 0,
+        turn: String? = nil,
         harnessLoaded: Bool = true,
         lastActivityAt: String = "2026-12-10T10:02:00Z",
         cwd: String = "/Users/dev/Koto"
@@ -114,9 +115,9 @@ enum TestFixtures {
             interactionMode: .default,
             origin: .user,
             handoffFromSessionId: nil,
-            capabilities: makeCapabilities(),
+            capabilities: makeCapabilities(steer: turn != nil),
             sessionSeq: sessionSeq,
-            activeTurnId: nil,
+            activeTurnId: turn,
             queuedTurnCount: 0,
             pendingRuntimeRequestCount: 0,
             harnessLoaded: harnessLoaded,
@@ -214,7 +215,10 @@ final class MockLoopbackConnection: LoopbackWebSocketConnection, @unchecked Send
         }
     }
 
+    var pingDelay: Duration = .zero
+
     func sendPing() async throws {
+        if pingDelay > .zero { try await Task.sleep(for: pingDelay) }
         if isClosed {
             throw KotoCoreError.transportClosed("Mock connection closed")
         }

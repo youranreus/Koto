@@ -40,6 +40,9 @@ public final class KotoStore {
     public internal(set) var remoteIndexedDiffSummariesBySessionId: [String: KotoHubSessionDiffSummaryRecord] = [:]
     public internal(set) var pendingRuntimeRequestsById: [String: KotoRuntimeRequest] = [:]
     public internal(set) var sessionFilePanes: [String: KotoSessionFilePane] = [:]
+    public internal(set) var outbox: [WaitingText] = []
+    @ObservationIgnored var checkingOutbox = false
+    @ObservationIgnored var submittingActions = Set<String>()
     public internal(set) var composerDrafts: [String: String] = [:]
     public internal(set) var lastNotice: TransientNotice?
     public internal(set) var machineMetrics: KotoMachineMetricsSnapshot?
@@ -66,7 +69,9 @@ public final class KotoStore {
 
     public internal(set) var mindSessionsById: [String: KotoMindSession] = [:]
     public internal(set) var mindSessionDetailsById: [String: MindSessionDetailState] = [:]
-    public internal(set) var mindBinding: KotoMindBindingStatus?
+    public internal(set) var mindBinding: KotoMindBindingStatus? {
+        didSet { try? cache?.saveBinding(mindBinding) }
+    }
     public var isMindOnline: Bool { isHubConnected && mindBinding?.status == "online" }
     nonisolated public static let defaultAssistantDisplayName = "助理"
 
@@ -583,7 +588,20 @@ public final class KotoStore {
         self.remoteSessionRefreshDebounce = remoteSessionRefreshDebounce
 
         // Hydrate immediately from GRDB cache for zero-latency cold start
-        let hydrated = try? cache?.loadHydrationState()
+        let mobile = resolvedLocalRouter == nil && resolvedHubRouter != nil && resolvedCredentialStore != nil
+        let credential = try? resolvedCredentialStore?.loadCredential()
+        let hydrated: CachedHydrationState?
+        if mobile {
+            if let credential, let cache, (try? cache.selectPairing(credential)) != nil {
+                hydrated = try? cache.loadHydrationState()
+                self.mindBinding = try? cache.cachedBinding()
+                self.outbox = (try? cache.cachedOutbox()) ?? []
+            } else {
+                hydrated = nil
+            }
+        } else {
+            hydrated = try? cache?.loadHydrationState()
+        }
         let hydratedLocalMachineId = hydrated?.machine?.machineId
         let initialLocalMachineId = hydratedLocalMachineId
             ?? dualRouter?.initialResolvedLocalMachineId
@@ -609,13 +627,14 @@ public final class KotoStore {
         } else if let resolvedCredentialStore {
             self.attachmentClient = KotoAttachmentClient(
                 hubEndpointProvider: HubCredentialAttachmentEndpointProvider(credentialStore: resolvedCredentialStore),
+                mobilePairing: mobile ? credential : nil,
                 localMachineId: initialLocalMachineId
             )
         } else {
             self.attachmentClient = KotoAttachmentClient(localMachineId: initialLocalMachineId)
         }
 
-        if let loadedCredential = try? resolvedCredentialStore?.loadCredential() {
+        if let loadedCredential = credential {
             self.hubCredential = loadedCredential
             self.hubConnectionState = .disconnected
         }
@@ -1434,6 +1453,7 @@ public final class KotoStore {
 
         let attachmentIds = attachments.isEmpty ? nil : attachments.map(\.attachmentId)
 
+        let tracked = trackDelivery(id: clientActionId, session: sessionId, text: prompt, mind: false)
         do {
             let result: KotoSessionPromptResult = try await sendRoutedMachineRequest(
                 targetMachineId: targetMachineId,
@@ -1478,8 +1498,10 @@ public final class KotoStore {
             } else {
                 sessionDetailsById[sessionId] = updatedDetail
             }
+            finishDelivery(tracked)
             return result
         } catch {
+            finishDelivery(tracked, error: error)
             let kotoError = Self.localizedCodingSendError(from: error)
             markPendingUserMessageFailed(sessionId: sessionId, clientActionId: clientActionId, error: kotoError)
             throw error
@@ -1489,6 +1511,9 @@ public final class KotoStore {
     /// Maps Coding Session send/cancel/retry errors to concise Chinese copy matching Mac,
     /// distinguishing unknown outcomes (timeout/disconnect) from explicit rejections.
     public static func localizedCodingSendError(from error: Error) -> KotoError {
+        if case KotoCoreError.decodingFailed = error {
+            return KotoError(code: .timeout, message: "未收到完整回执，发送结果尚未确认", retryable: true)
+        }
         if case KotoCoreError.timeout = error {
             return KotoError(
                 code: .timeout,
@@ -1605,6 +1630,10 @@ public final class KotoStore {
         sessionId: String,
         entryId: String
     ) async throws -> Bool {
+        if outbox.contains(where: { Self.actionEntryId($0.id) == entryId && $0.checking }) {
+            await resumeOutbox()
+            return !outbox.contains(where: { Self.actionEntryId($0.id) == entryId })
+        }
         try await openSession(sessionId)
         guard var detail = sessionDetailsById[sessionId],
               let index = detail.transcript.firstIndex(where: { $0.id == entryId }) else {

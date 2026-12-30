@@ -108,7 +108,7 @@ public struct HubConnectionRouterConfiguration: Sendable, Equatable {
         handshakeTimeout: Duration = .seconds(10),
         defaultRPCTimeout: Duration = .seconds(15),
         worktreeRPCTimeout: Duration = .seconds(60),
-        backoffPolicy: ReconnectBackoffPolicy = ReconnectBackoffPolicy()
+        backoffPolicy: ReconnectBackoffPolicy = ReconnectBackoffPolicy(maxDelay: .milliseconds(1600))
     ) {
         self.protocolVersion = protocolVersion
         self.capabilities = capabilities
@@ -159,6 +159,24 @@ public actor HubConnectionRouter {
     }
     private var codingResumes: [String: CodingResume] = [:]
     private var pendingResponses: [String: PendingResponseEntry] = [:]
+    private var lastInbound = ContinuousClock.now
+    private var history = LinkHistory()
+    public func requestTiming(for machineId: String) -> RemoteRequestTiming? { history.requests[machineId] }
+    public func diagnostics() -> LinkDiagnostics { history.read() }
+    func networkChanged() { if !history.key.isEmpty { history.record(.network) } }
+
+    private func pong(_ elapsed: Duration) {
+        guard !backgrounded, !Task.isCancelled else { return }
+        lastInbound = .now
+        let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
+        let now = LinkHistory.now
+        history.prune(now)
+        let sample = LinkDiagnostics.Sample(at: now, ms: ms)
+        history.snapshot.latest = sample
+        history.snapshot.lastCommunicationAt = now
+        history.snapshot.samples.append(sample)
+    }
+
     private var backgrounded = false
     private var eventSubscribers: [UUID: AsyncStream<HubRouterIncomingEvent>.Continuation] = [:]
 
@@ -215,6 +233,7 @@ public actor HubConnectionRouter {
         heartbeatTask = nil
 
         if let connection = activeConnection {
+            history.record(.closed, reason: .manual)
             activeConnection = nil
             await connection.close(code: 1000, reason: "client_stopped")
         }
@@ -249,6 +268,7 @@ public actor HubConnectionRouter {
     /// Leave an established socket alone, but do not start another dial while
     /// suspended. The mobile controller explicitly restarts on foreground loss.
     func setBackgrounded(_ value: Bool) {
+        if value && !backgrounded && !history.key.isEmpty { history.record(.suspended) }
         backgrounded = value
     }
 
@@ -398,11 +418,18 @@ public actor HubConnectionRouter {
             clientActionId: clientActionId,
             channel: channel
         )
+        let start = ContinuousClock.now
+        let owner = history.key
         let response = try await sendFrameAndAwaitResponse(
             id: id,
             wireFrame: .req(reqFrame),
             timeout: timeout ?? configuration.defaultRPCTimeout
         )
+        let explicit: String? = if case .string(let id) = params?["machineId"] { id } else { nil }
+        if owner == history.key, let target = explicit ?? response.targetMachineId {
+            history.requests[target] = RemoteRequestTiming(at: LinkHistory.now,
+                totalMs: start.duration(to: .now).asSeconds * 1000, hubMs: response.hubMs, machineMs: response.machineMs)
+        }
         if response.ok {
             guard let result = response.result else {
                 throw KotoCoreError.decodingFailed("Missing result for Hub RPC \(method)")
@@ -897,6 +924,7 @@ public actor HubConnectionRouter {
                     return
                 }
                 credential = loaded
+                history.load(loaded)
             } catch {
                 guard isCurrentGeneration(generation) else { return }
                 attempt += 1
@@ -958,6 +986,9 @@ public actor HubConnectionRouter {
                     }
                     heartbeatTask?.cancel()
                     heartbeatTask = nil
+                    if activeConnection != nil {
+                        history.record(backgrounded ? .closed : .disconnected, reason: history.timeout ? .heartbeat_timeout : .unknown)
+                    }
                     activeConnection = nil
                     failAllPendingResponses(with: error)
 
@@ -988,6 +1019,9 @@ public actor HubConnectionRouter {
                     }
                     heartbeatTask?.cancel()
                     heartbeatTask = nil
+                    if activeConnection != nil {
+                        history.record(backgrounded ? .closed : .disconnected, reason: history.timeout ? .heartbeat_timeout : .unknown)
+                    }
                     activeConnection = nil
                     let closedError = KotoCoreError.transportClosed(error.localizedDescription)
                     failAllPendingResponses(with: closedError)
@@ -1032,6 +1066,7 @@ public actor HubConnectionRouter {
                 forAttempt: max(1, attempt),
                 randomUnit: randomUnit
             )
+            history.record(.retry)
             transitionState(.reconnecting(attempt: max(1, attempt), nextRetryIn: delay, lastError: lastErrorDescription))
 
             do {
@@ -1065,6 +1100,8 @@ public actor HubConnectionRouter {
             await connection.close(code: 1000, reason: "stale_generation")
             return
         }
+        lastInbound = .now
+        history.record(.connected)
         activeConnection = connection
         lastKnownEpochId = info.epochId
         transitionState(.connected(info))
@@ -1099,6 +1136,8 @@ public actor HubConnectionRouter {
 
     private func handleIncomingMessage(_ message: LoopbackTransportMessage, generation: UInt64) {
         guard isCurrentGeneration(generation) else { return }
+        lastInbound = .now
+        history.snapshot.lastCommunicationAt = LinkHistory.now
         switch message {
         case .text(let jsonString):
             guard let data = jsonString.data(using: .utf8) else { return }
@@ -1287,29 +1326,45 @@ public actor HubConnectionRouter {
 
         heartbeatTask = Task { [weak self] in
             while !Task.isCancelled {
-                do {
-                    try await Task.sleep(for: .milliseconds(intervalMs))
-                    try Task.checkCancellation()
-                    try await connection.sendPing()
-                } catch is CancellationError {
-                    return
-                } catch {
-                    if Task.isCancelled {
-                        return
-                    }
-                    await self?.handleHeartbeatFailure(connection: connection, generation: generation)
-                    return
-                }
+                do { try await Task.sleep(for: .milliseconds(intervalMs)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                await self.probe(connection, interval: .milliseconds(intervalMs), generation: generation)
             }
         }
     }
 
-    private func handleHeartbeatFailure(
-        connection: any LoopbackWebSocketConnection,
-        generation: UInt64
-    ) async {
-        guard isCurrentGeneration(generation) else { return }
-        await connection.close(code: 1001, reason: "heartbeat_timeout")
+    // A WebSocket ping can wait forever for a callback. Keep a separate deadline
+    // and explicitly cancel it on lifecycle changes, even when the callback stalls.
+    private func probe(_ connection: any LoopbackWebSocketConnection, interval: Duration, generation: UInt64) async {
+        guard !backgrounded, !Task.isCancelled else { return }
+        let start = ContinuousClock.now
+        let watchdog = Task {
+            let period = min(interval, .seconds(5))
+            var misses = 0
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: period) } catch { return }
+                guard !Task.isCancelled, isCurrentGeneration(generation), activeConnection != nil else { return }
+                if backgrounded { misses = 0; continue }
+                history.missed.append(LinkHistory.now)
+                misses = lastInbound.duration(to: .now) < period ? 0 : misses + 1
+                if misses >= 2 {
+                    history.timeout = true
+                    await connection.close(code: 1001, reason: "heartbeat_timeout")
+                    return
+                }
+            }
+        }
+        defer { watchdog.cancel() }
+        await withTaskCancellationHandler {
+            do {
+                try await connection.sendPing()
+                pong(start.duration(to: .now))
+            } catch {
+                guard !Task.isCancelled else { return }
+                watchdog.cancel()
+                await connection.close(code: 1001, reason: "ping_failed")
+            }
+        } onCancel: { watchdog.cancel() }
     }
 
     // MARK: - Helpers

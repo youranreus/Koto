@@ -166,6 +166,13 @@ extension KotoIOSModel {
                 placeholder: "加载会话中…"
             )
         }
+        if waitingForHub || activeCodingMachine?.status == .offline {
+            let allowed = !store.isMachinePanicLocked(session.machineId) && !isCodingSubmitting
+                && !activeCodingDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && activeCodingPendingAttachments.isEmpty && codingPendingUploadCount == 0
+            return KotoComposerGateState(canSend: allowed, isReadOnly: false,
+                offlineNotice: nil, placeholder: "恢复连接后发送")
+        }
         return KotoComposerGateState.evaluateForTargetMachine(
             isTargetLocalMachine: false,
             localConnectionState: .disconnected,
@@ -188,7 +195,7 @@ extension KotoIOSModel {
             isRunningTurn: isActiveCodingTurnRunning,
             draftText: activeCodingDraftText,
             pendingAttachmentCount: activeCodingPendingAttachments.count,
-            isWritable: isActiveCodingSessionWritable,
+            isWritable: isActiveCodingSessionWritable || activeCodingComposerGate.canSend,
             isSubmitting: isCodingSubmitting,
             isUploadingAttachments: codingPendingUploadCount > 0,
             supportsSteerTurn: activeCodingSession?.capabilities.steerTurn ?? false
@@ -677,6 +684,11 @@ extension KotoIOSModel {
         }
 
         let rawText = store.composerDraft(for: sessionId)
+        if waitingForHub || activeCodingMachine?.status == .offline {
+            do { try store.enqueueText(rawText, sessionId: sessionId, mind: false, draft: sessionId) }
+            catch { showFeedback("未能保存待发消息，草稿已保留") }
+            return
+        }
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachments = codingPendingAttachmentsBySessionId[sessionId] ?? []
         let promptText: String

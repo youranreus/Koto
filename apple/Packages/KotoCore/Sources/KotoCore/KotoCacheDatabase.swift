@@ -173,7 +173,59 @@ public final class KotoCacheDatabase: Sendable {
                 DELETE FROM hub_sync_metadata;
                 """)
         }
+        migrator.registerMigration("v7_mobile_pairing") { db in
+            try db.execute(sql: "CREATE TABLE mobile_pairing (id INTEGER PRIMARY KEY, owner BLOB NOT NULL, binding BLOB, outbox BLOB)")
+        }
         try migrator.migrate(dbQueue)
+    }
+
+    func selectPairing(_ credential: HubCredential) throws {
+        let owner = try JSONEncoder().encode([credential.hubUrl, credential.hubId, credential.deviceId, credential.enrolledAt])
+        let (previous, hub) = try dbQueue.read { db in
+            (try Data.fetchOne(db, sql: "SELECT owner FROM mobile_pairing"),
+             try String.fetchOne(db, sql: "SELECT hubId FROM hub_sync_metadata"))
+        }
+        if previous == owner { return }
+        if previous != nil || (hub != nil && hub != credential.hubId) {
+            try clearHubCachedState(preservingLocalMachineId: nil)
+        }
+        try dbQueue.write { db in
+            _ = try db.execute(sql: "INSERT OR REPLACE INTO mobile_pairing(id, owner) VALUES(1, ?)", arguments: [owner])
+        }
+    }
+
+    func saveOutbox(_ messages: [WaitingText], clearing draft: String? = nil) throws {
+        let data = try JSONEncoder().encode(messages)
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE mobile_pairing SET outbox = ?", arguments: [data])
+            guard db.changesCount == 1 else { throw KotoCoreError.readOnlyDisconnected }
+            if let draft {
+                try db.execute(sql: "DELETE FROM composer_drafts WHERE sessionId = ?", arguments: [draft])
+            }
+        }
+    }
+
+    func cachedOutbox() throws -> [WaitingText] {
+        try dbQueue.read { db in
+            try Data.fetchOne(db, sql: "SELECT outbox FROM mobile_pairing").map {
+                try JSONDecoder().decode([WaitingText].self, from: $0)
+            } ?? []
+        }
+    }
+
+    func saveBinding(_ value: KotoMindBindingStatus?) throws {
+        let data = try value.map { try JSONEncoder().encode($0) }
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE mobile_pairing SET binding = ?", arguments: [data])
+        }
+    }
+
+    func cachedBinding() throws -> KotoMindBindingStatus? {
+        try dbQueue.read { db in
+            try Data.fetchOne(db, sql: "SELECT binding FROM mobile_pairing").map {
+                try JSONDecoder().decode(KotoMindBindingStatus.self, from: $0)
+            }
+        }
     }
 
     // MARK: - Cold-Start Hydration
@@ -624,6 +676,7 @@ public final class KotoCacheDatabase: Sendable {
                     machineId,
                 ]
             )
+            try Self.trimMobileHistory(db)
         }
     }
 
@@ -814,6 +867,7 @@ public final class KotoCacheDatabase: Sendable {
                 """,
                 arguments: [detail.sessionId, detail.isStale, data, now]
             )
+            try Self.trimMobileHistory(db)
         }
     }
 
@@ -920,6 +974,8 @@ public final class KotoCacheDatabase: Sendable {
                     arguments: [localMachineId]
                 )
             } else {
+                try db.execute(sql: "DELETE FROM composer_drafts")
+                try db.execute(sql: "DELETE FROM mobile_pairing")
                 try db.execute(sql: "DELETE FROM cached_machines WHERE isLocal = 0")
                 try db.execute(sql: "DELETE FROM cached_projects")
                 try db.execute(sql: "DELETE FROM cached_sessions")
@@ -1176,5 +1232,54 @@ public final class KotoCacheDatabase: Sendable {
                 proposal.updatedAt,
             ]
         )
+    }
+}
+
+extension KotoCacheDatabase {
+    private static let historySize = """
+        SELECT COALESCE((SELECT SUM(length(detailJson)) FROM cached_session_details),0)
+             + COALESCE((SELECT SUM(length(detailJson)) FROM cached_mind_session_details),0)
+        """
+
+    private static func trimMobileHistory(_ db: Database) throws {
+        guard try Int.fetchOne(db, sql: "SELECT id FROM mobile_pairing") != nil else { return }
+        let budget = 64 * 1024 * 1024
+        var bytes = try Int.fetchOne(db, sql: historySize) ?? 0
+        guard bytes > budget else { return }
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT 0 AS mind, sessionId, length(detailJson) AS bytes, updatedAt FROM cached_session_details
+            UNION ALL
+            SELECT 1, sessionId, length(detailJson), updatedAt FROM cached_mind_session_details
+            ORDER BY updatedAt
+            """)
+        for row in rows {
+            let mind: Bool = row["mind"]
+            let id: String = row["sessionId"]
+            let size: Int = row["bytes"]
+            let table = mind ? "cached_mind_session_details" : "cached_session_details"
+            try db.execute(sql: "DELETE FROM \(table) WHERE sessionId = ?", arguments: [id])
+            bytes -= size
+            if bytes <= budget { break }
+        }
+    }
+
+    func historyBytes() throws -> Int {
+        try dbQueue.read { try Int.fetchOne($0, sql: Self.historySize) ?? 0 }
+    }
+
+    func clearHistory() throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM cached_session_details")
+            try db.execute(sql: "DELETE FROM cached_mind_session_details")
+        }
+    }
+}
+
+extension KotoStore {
+    public func cachedHistoryBytes() throws -> Int { try cache?.historyBytes() ?? 0 }
+
+    public func clearHistoryCache() throws {
+        try cache?.clearHistory()
+        diffPatchCache = DiffPatchCache()
     }
 }

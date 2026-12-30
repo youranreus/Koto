@@ -98,11 +98,21 @@ struct KotoIOSRootView: View {
                 model.refreshMindAndKanbanState()
             }
         }
-        .task(id: needsRecoveryTip) {
+        .task(id: shouldCheckOutbox) {
+            guard shouldCheckOutbox else { return }
+            while !Task.isCancelled {
+                await model.store.resumeOutbox()
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            }
+        }
+        .task(id: needsRecoveryTip ? (model.waitingForHub ? 1 : 2) : 0) {
             showRecoveryTip = false
+            prolongedInterruption = false
             guard needsRecoveryTip else { return }
-            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
             showRecoveryTip = true
+            do { try await Task.sleep(for: .seconds(25)) } catch { return }
+            prolongedInterruption = true
         }
         .environment(\.kotoCopyFeedback, { model.showFeedback("已复制") })
         .sensoryFeedback(.selection, trigger: model.selectedTab)
@@ -214,10 +224,16 @@ struct KotoIOSRootView: View {
 
     // MARK: - Main Tab Shell
 
+    @State private var prolongedInterruption = false
     @State private var showRecoveryTip = false
+    private var shouldCheckOutbox: Bool {
+        model.lifecycleController.scenePhase == .active && !model.waitingForHub
+            && !model.store.outbox.isEmpty
+    }
+
     private var needsRecoveryTip: Bool {
         model.lifecycleController.scenePhase == .active && !model.showsUnpairedOnboarding &&
-            (model.recovery != nil || !model.store.isHubConnected || mindConnectionTip != nil)
+            (model.waitingForHub || mindConnectionTip != nil)
     }
 
     private var mainShell: some View {
@@ -531,9 +547,21 @@ struct KotoIOSRootView: View {
 
     private var connectionTip: some View {
         let state = model.store.hubConnectionState
+        let recovering: Bool = switch state {
+        case .connecting, .reconnecting, .disconnected: true
+        default: false
+        }
         let summary = KotoHubConnectionPresentation.summary(for: state)
         return HStack(spacing: 7) {
-            if let message = mindConnectionTip {
+            if (recovering || model.lifecycleController.networkPath?.isSatisfied == false) && model.store.isHubConfigured {
+                if prolongedInterruption {
+                    Text("无法连接 Hub")
+                    Button("重试") { model.lifecycleController.triggerManualReconnect() }
+                } else {
+                    ProgressView().controlSize(.small)
+                    Text("正在恢复连接…")
+                }
+            } else if let message = mindConnectionTip {
                 if model.store.mindBinding == nil { ProgressView().controlSize(.small) }
                 Text(message).lineLimit(1)
                 if model.store.mindBinding?.status == "unpaired" {
@@ -935,5 +963,56 @@ private extension View {
         padding(.horizontal, 15)
             .background(KotoDesignTokens.Colors.surfaceElevated,
                         in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.settingsCard))
+    }
+}
+
+struct PendingTexts: View {
+    let model: KotoIOSModel
+    let session: String?
+    let mind: Bool
+
+    var body: some View {
+        let messages = model.store.outbox.filter { item in
+            guard item.sessionId == session, item.mind == mind else { return false }
+            let id = KotoStore.actionEntryId(item.id)
+            if mind {
+                return model.store.mindSessionDetailsById[item.sessionId]?.transcript.contains { $0.id == id } != true
+            }
+            return model.store.sessionDetailsById[item.sessionId]?.transcript.contains { $0.id == id } != true
+        }
+        if !messages.isEmpty {
+            TimelineView(.periodic(from: .now, by: 1)) { tick in
+                ScrollView {
+                    ForEach(messages) { item in
+                        let expired = item.requiresConfirmation(at: tick.date)
+                        VStack(alignment: .leading) {
+                            Text(item.text).textSelection(.enabled)
+                            HStack {
+                                if item.checking {
+                                    Text("正在核对发送结果")
+                                } else {
+                                    if item.retainForEditing {
+                                        Text("消息未发送")
+                                        Button("退回编辑") {
+                                            change { try model.store.returnToDraft(item.id, key: mind ? model.activeMindDraftKey : item.sessionId) }
+                                        }
+                                    } else if expired {
+                                        Button("确认发送") { change { try model.store.confirmText(item.id) } }
+                                    } else {
+                                        Text("等待发送")
+                                    }
+                                    Spacer()
+                                    Button("取消") { change { try model.store.cancelText(item.id) } }
+                                }
+                            }.font(.caption)
+                        }.padding(.horizontal, 12)
+                    }
+                }.frame(maxHeight: 104)
+            }
+        }
+    }
+
+    private func change(_ action: () throws -> Void) {
+        do { try action() } catch { model.showFeedback("未能更新待发消息，请重试") }
     }
 }

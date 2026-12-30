@@ -746,13 +746,13 @@ struct KotoIOSCodingSessionDetailView: View {
             if let harnessId = session?.harnessId {
                 KotoHarnessBadge(harnessId: harnessId, showsLabel: true, iconSize: 18)
             }
-            Text(model.isActiveCodingSessionWritable ? "会话已就绪" : "离线只读浏览")
+            Text(model.isActiveCodingSessionWritable ? "会话已就绪" : "当前离线")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
             Text(
                 model.isActiveCodingSessionWritable
                     ? "输入指令即可继续对话，点击右下角智能体图标可调整模型、思考深度与执行策略。"
-                    : "目标设备当前离线，仅支持查阅本地缓存的历史记录与变更摘要。"
+                    : "可以查看已保存的记录，也可以先写好消息。"
             )
             .font(KotoDesignTokens.Typography.bodyCompact)
             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -1174,6 +1174,7 @@ private struct KotoIOSCodingFloatingComposer: View {
         let pendingAttachments = model.activeCodingPendingAttachments
 
         VStack(alignment: .leading, spacing: 6) {
+            PendingTexts(model: model, session: model.activeCodingSessionId, mind: false)
             if let offlineNotice = gate.offlineNotice, gate.isReadOnly {
                 HStack(spacing: 5) {
                     KotoIcon(.wifiOff, size: 11)

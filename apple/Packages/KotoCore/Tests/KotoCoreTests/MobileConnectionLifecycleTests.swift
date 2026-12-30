@@ -44,6 +44,10 @@ private final class ControlledNetworkPathMonitor: NetworkPathMonitoring, @unchec
 private final class HubSyncServerStub: @unchecked Sendable {
     private let lock = NSLock()
     private weak var connection: MockLoopbackConnection?
+    var currentTurn: KotoSessionTurn?
+    private var sends = 0
+    var deliveries: Int { lock.withLock { sends } }
+    var skipFirstStatus = false
     private var _checks = 0
     var checks: Int { lock.withLock { _checks } }
     func disconnect() { lock.withLock { connection }?.simulateDisconnect() }
@@ -189,8 +193,30 @@ private final class HubSyncServerStub: @unchecked Sendable {
 
         case .req(let req):
             switch req.method {
+            case "hub.machine.proxy":
+                let value: KotoJSONValue?
+                switch req.params?["method"] {
+                case .string("session.snapshot"):
+                    let snapshot = KotoSessionSnapshot(epochId: "remote", sessionSeq: 0,
+                        session: TestFixtures.makeSession(sessionId: "s", machineId: "remote", turn: currentTurn?.turnId),
+                        activeTurn: currentTurn,
+                        queuedTurns: [], pendingRuntimeRequests: [], recentEvents: [], generatedAt: "now")
+                    value = try? KotoJSONCodec.encodeToValue(snapshot)
+                case .string("session.steer"):
+                    conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: false,
+                        error: KotoError(code: .conflict, message: "turn ended", retryable: false))))
+                    return
+                case .string("session.prompt"):
+                    lock.withLock { sends += 1 }
+                    value = nil // lost result
+                case .string("session.prompt.get"):
+                    value = .object(["status": .string("accepted")])
+                default: value = nil
+                }
+                conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: value)))
             case "hub.status":
                 lock.withLock { _checks += 1 }
+                if skipFirstStatus && checks == 1 { return }
                 let status = KotoHubStatusResult(hub: makeHubState())
                 if let encoded = try? KotoJSONCodec.encodeToValue(status) {
                     conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: encoded)))
@@ -684,5 +710,173 @@ struct MobileConnectionLifecycleTests {
             if seq == 11 { #expect(published.isEmpty) }
         }
         #expect(published == ["Title 13"])
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func coldStartDoesNotExposeAnotherClientsDraftOrDirectory() throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub(epochId: "hub-epoch-1")
+        let (first, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        first.setComposerDraft("private", for: "shared-id")
+        try cache.upsertMachine(TestFixtures.makeMachineState(machineId: "remote"), isLocal: false)
+        let (same, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        #expect(same.composerDraft(for: "shared-id") == "private")
+        let other = HubCredential(
+            hubId: "hub-ios-1", deviceId: "another", role: .client, credential: "test",
+            hubUrl: "https://hub.example.com", wsUrl: "wss://hub.example.com/ws",
+            epochId: "hub-epoch-1", enrolledAt: "2026-12-12T00:00:00Z")
+        let (next, _, _, _) = makeMobileHarness(server: server, credential: other, cache: cache)
+        #expect(next.composerDraft(for: "shared-id").isEmpty)
+        #expect(next.machines.isEmpty)
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func offlineMessageKeepsOriginalDeadlineAndCanBeCancelledAfterRestart() throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub(epochId: "hub-epoch-1")
+        try cache.upsertSession(TestFixtures.makeSession(sessionId: "s", machineId: "remote"))
+        let (first, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        let start = Date(timeIntervalSince1970: 1000)
+        try first.enqueueText("等网络恢复", sessionId: "s", mind: false, now: start)
+        let (next, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        let message = try #require(next.outbox.first)
+        #expect(message.text == "等网络恢复")
+        #expect(!message.requiresConfirmation(at: start.addingTimeInterval(599)))
+        #expect(message.requiresConfirmation(at: start.addingTimeInterval(601)))
+        try next.cancelText(message.id)
+        let (again, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        #expect(again.outbox.isEmpty)
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func recoveryChecksLostReceiptWithoutDeliveringTwice() async throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        let session = TestFixtures.makeSession(sessionId: "s", machineId: "remote")
+        try cache.upsertSession(session)
+        server.setSubscribeBehavior(.resyncRequired(reason: .epochMismatch, snapshot: server.makeDirectorySnapshot(
+            machines: [TestFixtures.makeMachineState(machineId: "remote", status: .online)], sessions: [session])))
+        let (store, controller, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        defer { Task { await controller.stop() } }
+        try store.enqueueText("一次", sessionId: "s", mind: false)
+        controller.start()
+        let ready = await waitForInitialHubSyncIdle(store: store, server: server)
+        #expect(ready)
+        await store.resumeOutbox()
+        #expect(store.outbox.first?.checking == true)
+        await store.resumeOutbox()
+        #expect(store.outbox.isEmpty)
+        #expect(server.deliveries == 1)
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func clearingHistoryPreservesDraftAndUnsubmittedMessages() async throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        let session = TestFixtures.makeSession(sessionId: "s", machineId: "remote")
+        try cache.upsertSession(session)
+        try cache.saveSessionDetail(SessionDetailState(sessionId: "s"), machineId: "remote")
+        let (store, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        try store.enqueueText("待发", sessionId: "s", mind: false)
+        store.setComposerDraft("草稿", for: "s")
+        #expect(try store.cachedHistoryBytes() > 0)
+        try store.clearHistoryCache()
+        #expect(try store.cachedHistoryBytes() == 0)
+        let (next, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        #expect(next.sessionDetailsById["s"] == nil)
+        #expect(next.composerDraft(for: "s") == "草稿")
+        #expect(next.outbox.first?.text == "待发")
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func removedMachineDoesNotLeaveReadableHistoryOrPendingWrites() throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        let session = TestFixtures.makeSession(sessionId: "s", machineId: "remote")
+        try cache.upsertMachine(TestFixtures.makeMachineState(machineId: "remote"), isLocal: false)
+        try cache.upsertSession(session)
+        try cache.saveSessionDetail(SessionDetailState(sessionId: "s"), machineId: "remote")
+        let (store, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        try store.enqueueText("待发", sessionId: "s", mind: false)
+        store.setComposerDraft("私有", for: "s")
+        store.applyHubDirectorySnapshot(server.makeDirectorySnapshot(), markRemoteSessionDetailsStale: false)
+        #expect(store.sessionDetailsById["s"] == nil)
+        #expect(store.outbox.isEmpty)
+        let (next, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        #expect(next.sessionDetailsById["s"] == nil)
+        #expect(next.composerDraft(for: "s").isEmpty)
+        #expect(next.outbox.isEmpty)
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func rejectedSteerStaysEditableAndNeverStartsAnotherTurn() async throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        let session = TestFixtures.makeSession(sessionId: "s", machineId: "remote", turn: "original")
+        server.currentTurn = KotoSessionTurn(turnId: "original", sessionId: "s", status: .running, prompt: "test",
+            runtimeMode: .approvalRequired, interactionMode: .default, createdAt: "now")
+        try cache.upsertSession(session)
+        server.setSubscribeBehavior(.resyncRequired(reason: .epochMismatch, snapshot: server.makeDirectorySnapshot(
+            machines: [TestFixtures.makeMachineState(machineId: "remote", status: .online)], sessions: [session])))
+        let (store, controller, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        defer { Task { await controller.stop() } }
+        try store.enqueueText("仅本轮", sessionId: "s", mind: false)
+        controller.start()
+        let ready = await waitForInitialHubSyncIdle(store: store, server: server)
+        #expect(ready)
+        await store.resumeOutbox()
+        await store.resumeOutbox()
+        #expect(store.outbox.first?.retainForEditing == true)
+        #expect(server.deliveries == 0)
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func oneSlowForegroundProbeDoesNotReplaceResponsiveConnection() async throws {
+        let server = HubSyncServerStub()
+        server.skipFirstStatus = true
+        let (store, controller, dialer, _) = makeMobileHarness(server: server, credential: makeCredential())
+        defer { Task { await controller.stop() } }
+        controller.start()
+        let ready = await waitForInitialHubSyncIdle(store: store, server: server)
+        #expect(ready)
+        controller.handleScenePhaseChange(.background)
+        controller.handleScenePhaseChange(.active)
+        let restored = await waitUntilMain { server.checks >= 1 && !controller.isRecovering }
+        #expect(restored)
+        #expect(store.isHubConnected)
+        #expect(dialer.attempts.count == 1)
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func onlineSendLostResultPersistsOnlyForReceiptLookup() async throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        let session = TestFixtures.makeSession(sessionId: "s", machineId: "remote")
+        server.setSubscribeBehavior(.resyncRequired(reason: .epochMismatch, snapshot: server.makeDirectorySnapshot(
+            machines: [TestFixtures.makeMachineState(machineId: "remote", status: .online)], sessions: [session])))
+        let (first, controller, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        controller.start()
+        let ready = await waitForInitialHubSyncIdle(store: first, server: server)
+        #expect(ready)
+        _ = try? await first.sendPrompt(sessionId: "s", prompt: "已发", clientActionId: "same")
+        await controller.stop()
+        let (next, second, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        #expect(next.outbox.first?.checking == true)
+        #expect(next.outbox.first?.id == "same")
+        second.start()
+        let connected = await waitUntilMain { next.isHubConnected && !second.isRecovering }
+        #expect(connected)
+        await next.resumeOutbox()
+        #expect(next.outbox.isEmpty)
+        #expect(server.deliveries == 1)
+        await second.stop()
     }
 }
