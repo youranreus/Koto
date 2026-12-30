@@ -365,6 +365,7 @@ extension KotoStore {
         sessionId: String,
         text: String,
         attachmentIds: [String]? = nil,
+        attachments: [KotoAttachmentMetadata] = [],
         linkedTaskId: String? = nil,
         references: [KotoMindContextReferenceInput]? = nil,
         clientActionId: String = UUID().uuidString,
@@ -400,13 +401,14 @@ extension KotoStore {
             setComposerDraft("", for: "mind:\(sessionId)")
         }
 
-        let tracked = trackDelivery(id: clientActionId, session: sessionId, text: text, mind: true, references: mergedRefs)
+        let tracked = trackDelivery(id: clientActionId, session: sessionId, text: text, mind: true,
+                                    attachments: attachments, references: mergedRefs)
         do {
             let result = try await hub.sendMindMessage(
                 KotoMindSessionSendParams(
                     sessionId: sessionId,
                     text: text,
-                    attachmentIds: attachmentIds,
+                    attachmentIds: attachments.isEmpty ? attachmentIds : attachments.map(\.attachmentId),
                     linkedTaskId: linkedTaskId,
                     references: references
                 ),

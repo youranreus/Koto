@@ -256,6 +256,9 @@ private final class HubSyncServerStub: @unchecked Sendable {
                 if let encoded = try? KotoJSONCodec.encodeToValue(res) {
                     conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: encoded)))
                 }
+            case "mind.session.send":
+                lock.withLock { sends += 1 }
+                conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: nil)))
             case "mind.binding.get":
                 let res = KotoMindBindingStatus(status: "unpaired", displayName: "助理")
                 if let encoded = try? KotoJSONCodec.encodeToValue(res) {
@@ -1009,5 +1012,30 @@ extension MobileConnectionLifecycleTests {
             try store.cancelText(message.id)
             await store.closeSession(id)
         }
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func unknownMindDeliveryKeepsAttachmentForEditingAfterRestart() async throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        let (first, controller, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        controller.start()
+        let ready = await waitForInitialHubSyncIdle(store: first, server: server)
+        #expect(ready)
+        first.mindBinding = .init(status: "online", displayName: "助理", bindingId: "b", sessionId: "s", adapter: "basic")
+        let file = KotoAttachmentMetadata(attachmentId: "file", filename: "note.txt",
+            mimeType: "text/plain", kind: .text, source: .pasteText, sizeBytes: 11,
+            sha256: String(repeating: "a", count: 64), status: .available,
+            createdAt: "2026-12-10T10:00:00.000Z", expiresAt: "2027-01-01T10:00:00.000Z")
+        _ = try? await first.sendMindMessage(sessionId: "s", text: "查看", attachments: [file], clientActionId: "lost")
+        await controller.stop()
+        let (next, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        let item = try #require(next.outbox.first)
+        #expect(item.checking)
+        #expect(item.attachments == [file])
+        try next.returnToDraft(item.id, key: "mind:s", confirmUnknown: true)
+        #expect(next.composerDraft(for: "mind:s") == "查看")
+        #expect(server.deliveries == 1)
     }
 }

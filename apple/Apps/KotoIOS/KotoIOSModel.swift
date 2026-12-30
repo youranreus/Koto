@@ -1460,7 +1460,6 @@ final class KotoIOSModel {
         Task {
             defer { isMindSubmitting = false }
             var payload = initialPayload
-            let attachmentIds = payload.pendingAttachments.isEmpty ? nil : payload.pendingAttachments.map(\.attachmentId)
             let referencesParam = payload.stagedReferences.isEmpty ? nil : payload.stagedReferences
 
             let targetSessionId: String
@@ -1502,7 +1501,7 @@ final class KotoIOSModel {
                 _ = try await store.sendMindMessage(
                     sessionId: targetSessionId,
                     text: payload.resolvedText,
-                    attachmentIds: attachmentIds,
+                    attachments: payload.pendingAttachments,
                     linkedTaskId: payload.linkedTaskId,
                     references: referencesParam,
                     clientActionId: payload.clientActionId,
