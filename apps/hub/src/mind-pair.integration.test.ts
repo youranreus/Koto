@@ -94,3 +94,82 @@ it("keeps the active PA until credentials are saved and recovers a lost confirma
   relay.disconnect(replacement.bindingId);
   await worker;
 });
+
+it.for(["complete", "interrupted", "error", "unknown"])(
+  "closes only pending sync questions on PA result %s",
+  async (status, { onTestFinished }) => {
+    const db = new DatabaseSync(":memory:");
+    const relay = new MindRelay(db, Date.now, () => {});
+    const server = createServer();
+    server.on("upgrade", relay.handleUpgrade.bind(relay));
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no port");
+    const pa = new WebSocket(`ws://127.0.0.1:${address.port}/mind`);
+    onTestFinished(() => {
+      pa.terminate();
+      relay.close();
+      server.close();
+      db.close();
+    });
+    await once(pa, "open");
+    pa.send(
+      JSON.stringify({
+        type: "pair",
+        code: relay.issue().code,
+        adapter: "demo",
+        capabilities: ["questions"],
+      }),
+    );
+    await once(pa, "message");
+    const { sessionId } = relay.createMindSession().session;
+    const { turnId } = relay.sendMindMessage({ sessionId, text: "start" });
+    for (const requestId of ["answered", "sync", "async"]) {
+      const mode = requestId === "async" ? "async" : "sync";
+      pa.send(
+        JSON.stringify({
+          type: "question",
+          sessionId,
+          turnId,
+          mode,
+          requestId,
+          eventId: requestId,
+          group: { questions: [{ id: "choice", question: "Continue?" }], dismissible: true },
+        }),
+      );
+    }
+    await vi.waitFor(() => {
+      const detail = relay.getMindSession({ sessionId });
+      expect("activeMessages" in detail && detail.activeMessages).toHaveLength(3);
+    });
+    relay.sendMindMessage({
+      sessionId,
+      text: "skip",
+      questionResponse: { requestId: "answered", decision: "decline", responsePayload: {} },
+    });
+    pa.send(
+      JSON.stringify({
+        type: "result",
+        sessionId,
+        turnId,
+        eventId: "end",
+        status,
+        text: "done",
+      }),
+    );
+    await vi.waitFor(() => expect(relay.getActiveTurnId(sessionId)).toBeUndefined());
+    const statuses = (hub: MindRelay) =>
+      hub
+        .getMindSession({ sessionId })
+        .messages.flatMap((m) => (m.questionRequest ? [m.questionRequest.status] : []));
+    expect(statuses(relay)).toEqual(["resolved", "cancelled", "pending"]);
+
+    // Recreate the stale history persisted by older Hubs.
+    db.exec(`UPDATE mind_visible_messages SET message=json_set(message,'$.questionRequest.status','pending')
+    WHERE role='question:sync'`);
+    const reopened = new MindRelay(db, Date.now, () => {});
+    expect(statuses(reopened)).toEqual(["resolved", "cancelled", "pending"]);
+    reopened.close();
+  },
+);

@@ -61,6 +61,17 @@ function digest(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
 
+// A synchronous question can only resume its originating turn. Older Hubs
+// completed the enclosing message without closing the nested request.
+const cancelFinishedQuestions = `
+  UPDATE mind_visible_messages
+  SET message=json_set(message,'$.questionRequest.status','cancelled')
+  WHERE role LIKE 'question:%'
+    AND json_extract(message,'$.status')='complete'
+    AND json_extract(message,'$.questionRequest.status')='pending'
+    AND json_extract(message,'$.questionRequest.requestedSchema.async')=0
+`;
+
 export class MindRelay {
   private readonly db: DatabaseSync;
   private readonly now: () => number;
@@ -100,7 +111,8 @@ export class MindRelay {
         role TEXT NOT NULL,
         message TEXT NOT NULL,
         UNIQUE(session_id,turn_id,role)
-      )
+      );
+      ${cancelFinishedQuestions};
     `);
   }
 
@@ -778,6 +790,9 @@ export class MindRelay {
           .prepare(
             "UPDATE mind_visible_messages SET message=json_set(message,'$.status','complete') WHERE session_id=? AND turn_id=? AND role LIKE 'question:%'",
           )
+          .run(sessionId, turnId);
+        this.db
+          .prepare(`${cancelFinishedQuestions} AND session_id=? AND turn_id=?`)
           .run(sessionId, turnId);
         if (partial)
           this.db
