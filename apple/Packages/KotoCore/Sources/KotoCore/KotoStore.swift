@@ -40,6 +40,8 @@ public final class KotoStore {
     public internal(set) var remoteIndexedDiffSummariesBySessionId: [String: KotoHubSessionDiffSummaryRecord] = [:]
     public internal(set) var pendingRuntimeRequestsById: [String: KotoRuntimeRequest] = [:]
     public internal(set) var sessionFilePanes: [String: KotoSessionFilePane] = [:]
+    public internal(set) var outbox: [WaitingText] = []
+    @ObservationIgnored var checkingOutbox = false
     public internal(set) var composerDrafts: [String: String] = [:]
     public internal(set) var lastNotice: TransientNotice?
     public internal(set) var machineMetrics: KotoMachineMetricsSnapshot?
@@ -592,6 +594,7 @@ public final class KotoStore {
             if let credential, let cache, (try? cache.selectPairing(credential)) != nil {
                 hydrated = try? cache.loadHydrationState()
                 self.mindBinding = try? cache.cachedBinding()
+                self.outbox = (try? cache.cachedOutbox()) ?? []
             } else {
                 hydrated = nil
             }

@@ -174,7 +174,7 @@ public final class KotoCacheDatabase: Sendable {
                 """)
         }
         migrator.registerMigration("v7_mobile_pairing") { db in
-            try db.execute(sql: "CREATE TABLE mobile_pairing (id INTEGER PRIMARY KEY, owner BLOB NOT NULL, binding BLOB)")
+            try db.execute(sql: "CREATE TABLE mobile_pairing (id INTEGER PRIMARY KEY, owner BLOB NOT NULL, binding BLOB, outbox BLOB)")
         }
         try migrator.migrate(dbQueue)
     }
@@ -191,6 +191,25 @@ public final class KotoCacheDatabase: Sendable {
         }
         try dbQueue.write { db in
             _ = try db.execute(sql: "INSERT OR REPLACE INTO mobile_pairing(id, owner) VALUES(1, ?)", arguments: [owner])
+        }
+    }
+
+    func saveOutbox(_ messages: [WaitingText], clearing draft: String? = nil) throws {
+        let data = try JSONEncoder().encode(messages)
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE mobile_pairing SET outbox = ?", arguments: [data])
+            guard db.changesCount == 1 else { throw KotoCoreError.readOnlyDisconnected }
+            if let draft {
+                try db.execute(sql: "DELETE FROM composer_drafts WHERE sessionId = ?", arguments: [draft])
+            }
+        }
+    }
+
+    func cachedOutbox() throws -> [WaitingText] {
+        try dbQueue.read { db in
+            try Data.fetchOne(db, sql: "SELECT outbox FROM mobile_pairing").map {
+                try JSONDecoder().decode([WaitingText].self, from: $0)
+            } ?? []
         }
     }
 

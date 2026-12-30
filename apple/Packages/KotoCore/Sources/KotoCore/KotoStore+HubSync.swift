@@ -1718,6 +1718,7 @@ extension KotoStore {
         mindSessionsById.removeAll()
         mindSessionDetailsById.removeAll()
         mindBinding = nil
+        outbox.removeAll()
         if localId == nil { composerDrafts.removeAll() }
 
         kanbanBoard = nil

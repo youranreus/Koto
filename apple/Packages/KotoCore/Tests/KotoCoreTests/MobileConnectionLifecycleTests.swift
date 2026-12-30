@@ -705,3 +705,22 @@ extension MobileConnectionLifecycleTests {
         #expect(next.machines.isEmpty)
     }
 }
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func offlineMessageKeepsOriginalDeadlineAndCanBeCancelledAfterRestart() throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub(epochId: "hub-epoch-1")
+        try cache.upsertSession(TestFixtures.makeSession(sessionId: "s", machineId: "remote"))
+        let (first, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        let start = Date(timeIntervalSince1970: 1000)
+        try first.enqueueText("等网络恢复", sessionId: "s", mind: false, now: start)
+        let (next, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        let message = try #require(next.outbox.first)
+        #expect(message.text == "等网络恢复")
+        #expect(!message.requiresConfirmation(at: start.addingTimeInterval(599)))
+        #expect(message.requiresConfirmation(at: start.addingTimeInterval(601)))
+        try next.cancelText(message.id)
+        let (again, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        #expect(again.outbox.isEmpty)
+    }
+}
