@@ -281,7 +281,6 @@ struct KotoIOSSettingsSheet: View {
             if let status = model.store.mindBinding {
                 assistantProfile(status)
                 if let id = status.bindingId {
-                    deviceSettings(status.grants ?? [], bindingId: id)
                     if status.capabilities.contains("context") || status.capabilities.contains("dispatch") {
                         Section {
                             Toggle("允许其他可信渠道使用工具", isOn: Binding(
@@ -295,28 +294,11 @@ struct KotoIOSSettingsSheet: View {
                             .disabled(bindingBusy)
                         } header: {
                             Text("其他设置")
-                        } footer: {
-                            Text("仅允许已核验来源的请求，仍按设备和项目授权执行")
                         }
                     }
                 }
 
                 Section("连接管理") {
-                    if status.bindingId != nil {
-                        DisclosureGroup("诊断信息") {
-                            if let adapter = status.adapter {
-                                LabeledContent("智能体类型", value: adapter)
-                            }
-                            if let last = status.lastConnectedAt {
-                                LabeledContent("上次连接", value: last).monospacedDigit()
-                            }
-                            Text("在智能体所在环境运行 koto-pa doctor 诊断连接").textSelection(.enabled)
-                        }
-                    }
-                    Text("在智能体所在环境运行一次性配对命令")
-                    if status.bindingId != nil {
-                        Text("更换后将开始新会话，沿用已有的设备和项目授权")
-                    }
                     Button(status.bindingId == nil ? "生成命令" : "更换智能体") {
                         performPairingAction { pairingCommand = try await model.store.mindPairingCommand() }
                     }
@@ -328,10 +310,7 @@ struct KotoIOSSettingsSheet: View {
                             model.showFeedback("已复制配对命令")
                         }
                     }
-                }
-
-                if let id = status.bindingId {
-                    Section {
+                    if let id = status.bindingId {
                         Button("解除配对", role: .destructive) { removingBinding = id }
                             .disabled(bindingBusy)
                             .confirmationDialog("现有授权将失效，已启动的开发会话继续运行", isPresented: Binding(
@@ -353,8 +332,6 @@ struct KotoIOSSettingsSheet: View {
             removingBinding = nil
         }
         .modifier(SettingsSurface())
-        .overlay { KotoFloatingMenuOverlay() }
-        .coordinateSpace(name: KotoFloatingMenuCoordinateSpace.name)
         .navigationTitle(model.assistantDisplayName)
     }
 
@@ -362,39 +339,46 @@ struct KotoIOSSettingsSheet: View {
         !model.store.isHubConnected || changingBinding || model.isSavingAssistantName
     }
 
+    @ViewBuilder
     private func assistantProfile(_ status: KotoMindBindingStatus) -> some View {
-        Section("基础信息") {
-            HStack {
-                AssistantAvatar(source: status.avatar, size: 54, revision: status.avatarRevision) {
+        Section {
+            VStack(spacing: 10) {
+                AssistantAvatar(source: status.avatar, size: 76, revision: status.avatarRevision) {
                     AssistantRobot()
                 }
-                Spacer()
                 if let id = status.bindingId {
-                    PhotosPicker("更换头像", selection: $selectedPhoto, matching: .images)
-                        .buttonStyle(.borderless)
-                        .onChange(of: selectedPhoto) { _, item in
-                            guard let item else { return }
-                            selectedPhoto = nil
-                            performPairingAction {
-                                guard let data = try? await item.loadTransferable(type: Data.self),
-                                      let avatar = Self.avatarURL(data) else {
-                                    model.showFeedback("无法读取照片，请换一张重试")
-                                    return
+                    HStack(spacing: 20) {
+                        PhotosPicker("更换头像", selection: $selectedPhoto, matching: .images)
+                            .buttonStyle(.borderless)
+                            .onChange(of: selectedPhoto) { _, item in
+                                guard let item else { return }
+                                selectedPhoto = nil
+                                performPairingAction {
+                                    guard let data = try? await item.loadTransferable(type: Data.self),
+                                          let avatar = Self.avatarURL(data) else {
+                                        model.showFeedback("无法读取照片，请换一张重试")
+                                        return
+                                    }
+                                    try await model.store.updateMindAccess(.init(avatar: .string(avatar), bindingId: id))
                                 }
-                                try await model.store.updateMindAccess(.init(avatar: .string(avatar), bindingId: id))
                             }
-                        }
-                    if status.avatar != nil {
-                        Button("恢复默认") {
-                            performPairingAction {
-                                try await model.store.updateMindAccess(.init(avatar: .null, bindingId: id))
+                        if status.avatar != nil || status.avatarRevision != nil {
+                            Button("恢复默认") {
+                                performPairingAction {
+                                    try await model.store.updateMindAccess(.init(avatar: .null, bindingId: id))
+                                }
                             }
+                            .buttonStyle(.borderless)
                         }
-                        .buttonStyle(.borderless)
                     }
                 }
             }
+            .frame(maxWidth: .infinity)
             .disabled(bindingBusy)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+        Section("基础信息") {
             LabeledContent("名称") {
                 TextField(KotoStore.defaultAssistantDisplayName, text: $assistantNameDraft)
                     .multilineTextAlignment(.trailing)
@@ -409,11 +393,6 @@ struct KotoIOSSettingsSheet: View {
             }
             LabeledContent("连接状态", value: !model.store.isHubConnected ? "Hub 离线" :
                 status.status == "online" ? "在线" : status.status == "offline" ? "离线" : "未接入")
-            if status.bindingId != nil {
-                DisclosureGroup("支持功能") {
-                    Text((["基础对话"] + status.capabilities.compactMap { Self.capabilityNames[$0] }).joined(separator: "、"))
-                }
-            }
         }
     }
 
@@ -436,78 +415,6 @@ struct KotoIOSSettingsSheet: View {
         }
         return nil
     }
-
-    private func deviceSettings(_ grants: [KotoMindGrant], bindingId: String) -> some View {
-        let projects = Dictionary(grouping: grants.filter { $0.projectId != nil }, by: \.machineId)
-        return Section("设备与项目") {
-            if grants.isEmpty { Text("暂无已连接的设备") }
-            ForEach(grants.filter { $0.projectId == nil }, id: \.machineId) { machine in
-                let children = projects[machine.machineId] ?? []
-                let status = model.store.machinesById[machine.machineId]?.status ?? .offline
-                let label = KotoHubConnectionPresentation.machineStatusBadge(for: status).label
-                DisclosureGroup {
-                    Toggle("允许访问", isOn: Binding(
-                        get: { machine.enabled },
-                        set: { value in
-                            performPairingAction {
-                                try await model.store.updateMindAccess(.init(bindingId: bindingId, machineId: machine.machineId, enabled: value))
-                            }
-                        }
-                    ))
-                    .disabled(bindingBusy)
-                    grantSettings(machine).disabled(bindingBusy || status == .offline)
-                    if children.isEmpty {
-                        Text("该设备上还没有项目").foregroundStyle(.secondary)
-                    }
-                    ForEach(children, id: \.grantKey) { project in
-                        grantSettings(project).disabled(bindingBusy || status == .offline)
-                    }
-                } label: {
-                    VStack(alignment: .leading) {
-                        Text(machine.name)
-                        Text("\(label) · \(children.count) 个项目 · \(machine.effectiveAccess)")
-                            .monospacedDigit().font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-    }
-
-    private func grantSettings(_ grant: KotoMindGrant) -> some View {
-        let project = grant.projectId.flatMap { model.store.projectsById[$0] }
-        let levels: [KotoAuthorizationLevel] = [.contextOnly, .readOnly, .approveRequired, .autoDispatch]
-        let modes: [KotoRuntimeMode] = [.approvalRequired, .autoAcceptEdits, .auto, .fullAccess]
-        return VStack(alignment: .leading) {
-            if grant.projectId != nil { Text("项目 · \(grant.name)") }
-            Text("有效权限 · \(grant.effectiveAccess)").font(.footnote).foregroundStyle(.secondary)
-            LabeledContent("授权等级") {
-                KotoSelect(selection: Binding(get: { levels.firstIndex(of: project?.authorizationLevel ?? grant.authorizationLevel) ?? 0 },
-                    set: { index in savePolicy(grant, level: levels[index]) }),
-                    options: Array(levels.indices), label: { KotoSecurityCeilingPresentation.displayName(for: levels[$0]) })
-            }
-            LabeledContent("执行上限") {
-                KotoSelect(selection: Binding(get: { modes.firstIndex(of: project?.mindMaxRuntimeMode ?? grant.mindMaxRuntimeMode) ?? 0 },
-                    set: { index in savePolicy(grant, mode: modes[index]) }),
-                    options: Array(modes.indices), label: { KotoStrategyPolicy.displayName(for: modes[$0]) })
-            }
-        }
-    }
-
-    private func savePolicy(_ grant: KotoMindGrant, level: KotoAuthorizationLevel? = nil, mode: KotoRuntimeMode? = nil) {
-        performPairingAction {
-            if let projectId = grant.projectId {
-                try await model.store.updateProjectPolicy(projectId: projectId, authorizationLevel: level, mindMaxRuntimeMode: mode)
-            } else {
-                try await model.store.updateMachinePolicy(machineId: grant.machineId, authorizationLevel: level, mindMaxRuntimeMode: mode)
-            }
-            try await model.store.refreshMindBinding()
-        }
-    }
-
-    private static let capabilityNames = [
-        "streaming": "流式回复", "interrupt": "中断回复", "questions": "补充提问",
-        "kanban": "任务看板", "context": "跨设备上下文", "dispatch": "派发任务"
-    ]
 
     private func performPairingAction(_ action: @escaping @MainActor () async throws -> Void) {
         guard !changingBinding else { return }
@@ -1325,16 +1232,4 @@ private struct HubConnectionDiagram: View {
         }
         .accessibilityHidden(true)
     }
-}
-
-
-private extension KotoMindGrant {
-    var effectiveAccess: String {
-        guard enabled else { return "仅上下文" }
-        let level = KotoSecurityCeilingPresentation.displayName(for: authorizationLevel)
-        guard authorizationLevel == .autoDispatch || authorizationLevel == .approveRequired else { return level }
-        return level + " · " + KotoStrategyPolicy.displayName(for: mindMaxRuntimeMode)
-    }
-
-    var grantKey: [String] { [machineId, projectId ?? ""] }
 }

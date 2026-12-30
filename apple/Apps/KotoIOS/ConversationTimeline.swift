@@ -83,7 +83,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     private var timeline = KotoIOSMessageLayout()
     private var rows: [Row] { timeline.rows }
     private let markdown = KotoBubbleMarkdownCache()
-    private let reader = ReaderPage()
+    private let reader = ReaderPage.takePrepared()
     private var selecting = false
     private var webRows: [Row: ReaderRow] = [:]
     private var source: ConversationTimeline<Item>?
@@ -653,7 +653,25 @@ struct ReaderRow: Encodable, Equatable {
 
 // One offline page per conversation. UIKit owns the reading position and native
 // cards. Only rows in the existing layout window cross the WebKit boundary.
+@MainActor
 final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+    // Only a fresh, empty document can be handed off. Never reuse conversation data.
+    private static var prepared: ReaderPage?
+
+    static func prepare() {
+        if prepared == nil { prepared = ReaderPage() }
+    }
+
+    static func discardPrepared() {
+        prepared?.detach()
+        prepared = nil
+    }
+
+    static func takePrepared() -> ReaderPage {
+        defer { prepared = nil }
+        return prepared ?? ReaderPage()
+    }
+
     struct Placement: Encodable, Equatable {
         let row: ReaderRow
         let top: CGFloat

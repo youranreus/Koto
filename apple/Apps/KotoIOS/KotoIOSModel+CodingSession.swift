@@ -19,7 +19,8 @@ extension KotoIOSModel {
             machinePanicsById: store.machinePanicsById,
             isGlobalPanicActive: store.isGlobalPanicActive,
             isHubConnected: store.isHubConnected,
-            selectedMachineId: nil
+            selectedMachineId: nil,
+            includeLiveSummaries: false
         )
     }
 

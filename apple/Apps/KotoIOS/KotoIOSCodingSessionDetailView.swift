@@ -182,21 +182,36 @@ struct KotoIOSCodingSessionDetailView: View {
         }
         .safeAreaBar(edge: .top, spacing: 0) {
             Color.clear.frame(height: 16)
-                .background { ConversationEdgeBackdrop().padding(.top, -44) }
+                .background {
+                    // Cover the navigation and status bars together, including during a push.
+                    ConversationEdgeBackdrop()
+                        .ignoresSafeArea(.container, edges: .top)
+                }
                 .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isNewSessionMode || !model.isCodingDiffViewActive {
+                VStack(spacing: 0) {
+                    if isNewSessionMode {
+                        NewCodingComposerInset(model: model, skills: skillNames) {
+                            newCreationSentISO = ISO8601DateFormatter().string(from: Date())
+                            scrollToBottomToken += 1
+                        }
+                    } else {
+                        bottomComposerInset
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .background {
+                    ConversationEdgeBackdrop(edge: .bottom)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .allowsHitTesting(false)
+                }
+            }
         }
         .scrollEdgeEffectHidden(false, for: .vertical)
         .scrollEdgeEffectStyle(.soft, for: .vertical)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if isNewSessionMode {
-                NewCodingComposerInset(model: model, skills: skillNames) {
-                    newCreationSentISO = ISO8601DateFormatter().string(from: Date())
-                    scrollToBottomToken += 1
-                }
-            } else if !model.isCodingDiffViewActive {
-                bottomComposerInset
-            }
-        }
         .sheet(
             isPresented: $model.isSessionSettingsSheetPresented,
             onDismiss: {
@@ -1150,11 +1165,6 @@ struct KotoIOSCodingSessionDetailView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 30)
                 .padding(.bottom, 6)
-                .background {
-                    ConversationEdgeBackdrop(edge: .bottom)
-                        .ignoresSafeArea(.container, edges: .bottom)
-                        .allowsHitTesting(false)
-                }
             } else {
                 KotoIOSCodingFloatingComposer(model: model, skills: skillNames) {
                     scrollToBottomToken += 1

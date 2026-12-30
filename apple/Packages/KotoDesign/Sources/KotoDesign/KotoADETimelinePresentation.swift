@@ -37,15 +37,12 @@ public enum KotoADEDurationFormatter: Sendable {
 /// Formats relative timestamps and absolute hover tooltips matching Grok Build ADE buckets
 /// (`<60s 刚刚`, `<1h 分钟前`, `<24h 小时前`, `<30d 天前` without a week bucket, `<365d 个月前`, `>=365d 年前`).
 public enum KotoADETimestampFormatter: Sendable {
+    private static let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let standard = Date.ISO8601FormatStyle()
+
     public static func parseISO8601(_ raw: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: raw) {
-            return date
-        }
-        let standard = ISO8601DateFormatter()
-        standard.formatOptions = [.withInternetDateTime]
-        return standard.date(from: raw)
+        let style = raw.contains(".") ? fractional : standard
+        return try? style.parse(raw)
     }
 
     public static func formatRelative(date: Date, now: Date = Date()) -> String {

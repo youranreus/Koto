@@ -74,13 +74,20 @@ export function post(action: string, value: unknown) {
 function ReplyImage({ row, id, alt }: { row: string; id: string; alt: string }) {
   const [attempt, retry] = useState(0);
   const [src, setSrc] = useState<string | null>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retry must reload even when row and id are unchanged.
   useEffect(() => {
     let cancelled = false;
-    const bridge = (window as Window & {
-      webkit?: { messageHandlers: { replyImage?: {
-        postMessage(request: { row: string; id: string }): Promise<string | null>;
-      } } };
-    }).webkit?.messageHandlers.replyImage;
+    const bridge = (
+      window as Window & {
+        webkit?: {
+          messageHandlers: {
+            replyImage?: {
+              postMessage(request: { row: string; id: string }): Promise<string | null>;
+            };
+          };
+        };
+      }
+    ).webkit?.messageHandlers.replyImage;
     async function load() {
       try {
         const result = await bridge?.postMessage({ row, id });
@@ -90,21 +97,33 @@ function ReplyImage({ row, id, alt }: { row: string; id: string; alt: string }) 
       }
     }
     void load();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [row, id, attempt]);
   if (src === undefined || src === "expired")
     return <span className="imageFallback">{src ? "图片已过期" : "正在加载图片…"}</span>;
   return (
     <span className="richFigure">
       {src ? (
-        <button type="button" className="imageTrigger" onClick={() => post("attachment", { row, id })}>
+        <button
+          type="button"
+          className="imageTrigger"
+          onClick={() => post("attachment", { row, id })}
+        >
           <img src={src} alt={alt || "图片"} onError={() => setSrc(null)} />
         </button>
       ) : (
-        <button type="button" className="imageFallback" onClick={() => {
-          setSrc(undefined);
-          retry((n) => n + 1);
-        }}>图片加载失败，点此重试</button>
+        <button
+          type="button"
+          className="imageFallback"
+          onClick={() => {
+            setSrc(undefined);
+            retry((n) => n + 1);
+          }}
+        >
+          图片加载失败，点此重试
+        </button>
       )}
     </span>
   );
@@ -114,11 +133,16 @@ function activity(item: Item, running: boolean, rowId: string): TurnItem {
   const base = { id: item.id, startMs: 0 };
   if (item.kind === "markdown")
     return {
-      ...base, kind: item.kind, text: item.text, streaming: running,
+      ...base,
+      kind: item.kind,
+      text: item.text,
+      streaming: running,
       images: item.images?.map((file) => ({
         ...file,
         kind: "image" as const,
-        renderPreview: (alt: string) => <ReplyImage key={file.id} row={rowId} id={file.id} alt={alt} />,
+        renderPreview: (alt: string) => (
+          <ReplyImage key={file.id} row={rowId} id={file.id} alt={alt} />
+        ),
       })),
     };
   if (item.kind === "plan")
