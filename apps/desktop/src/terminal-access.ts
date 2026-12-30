@@ -7,14 +7,18 @@ export type RunAction = { name: string; command: string; directory: string };
 export type Script = RunAction & { id: string; custom: boolean };
 export type TerminalIntent =
   | { kind: "open" | "toggle" | "scripts" }
-  | { kind: "select" | "close" | "restart" | "run" | "remove"; id: string }
+  | { kind: "restore" | "select" | "close" | "restart" | "run" | "remove"; id: string }
   | { kind: "save" | "custom"; action: RunAction }
   | { kind: "resize"; id: string; cols: number; rows: number }
   | { kind: "link"; id: string; url: string }
   | { kind: "input"; id: string; data: string; binary?: true }
   | { kind: "dock"; dock: "bottom" | "right" };
 export type TerminalRequest = FileTarget & TerminalIntent;
-export type TerminalFrame = FileTarget & { id: string; data: Uint8Array };
+export type TerminalFrame = FileTarget & {
+  id: string;
+  data: Uint8Array;
+  replay?: { cols: number; rows: number };
+};
 export type TerminalBridge = (input: TerminalRequest) => Promise<Script[] | undefined>;
 export function terminalGesture(r: TerminalRequest) {
   return JSON.stringify([
@@ -61,7 +65,8 @@ export function parseTerminal(args: unknown[]): TerminalRequest {
     if ((r.kind === "save" || r.kind === "custom") && n === 5 && validAction(r.action)) return r;
     if ("id" in r && text(r.id)) {
       if (r.kind === "link" && n === 6 && text(r.url) && /^https?:\/\//i.test(r.url)) return r;
-      if (["select", "close", "restart", "run", "remove"].includes(r.kind) && n === 5) return r;
+      if (["restore", "select", "close", "restart", "run", "remove"].includes(r.kind) && n === 5)
+        return r;
       if (
         r.kind === "resize" &&
         n === 7 &&

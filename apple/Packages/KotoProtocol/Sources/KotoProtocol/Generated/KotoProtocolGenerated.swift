@@ -6275,6 +6275,7 @@ public struct KotoHubPtyAttachParams: Codable, Sendable, Equatable {
 
 public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
     public let instanceId: String?
+    public let restore: Bool?
     public let runCommand: String?
     public let sessionId: String?
     public let projectId: String?
@@ -6288,6 +6289,7 @@ public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
 
     public init(
         instanceId: String? = nil,
+        restore: Bool? = nil,
         runCommand: String? = nil,
         sessionId: String? = nil,
         projectId: String? = nil,
@@ -6300,6 +6302,7 @@ public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
         hubPtyId: String? = nil
     ) {
         self.instanceId = instanceId
+        self.restore = restore
         self.runCommand = runCommand
         self.sessionId = sessionId
         self.projectId = projectId
@@ -7375,6 +7378,8 @@ public struct KotoMachineConfigUpdateParams: Codable, Sendable, Equatable {
     public let maxRuntimeMode: KotoRuntimeMode?
     public let mindMaxRuntimeMode: KotoRuntimeMode?
     public let allowRemoteTerminal: Bool?
+    public let saveTerminalHistory: Bool?
+    public let clearTerminalHistory: Bool?
 
     public init(
         name: String? = nil,
@@ -7382,7 +7387,9 @@ public struct KotoMachineConfigUpdateParams: Codable, Sendable, Equatable {
         localCeiling: KotoAuthorizationLevel? = nil,
         maxRuntimeMode: KotoRuntimeMode? = nil,
         mindMaxRuntimeMode: KotoRuntimeMode? = nil,
-        allowRemoteTerminal: Bool? = nil
+        allowRemoteTerminal: Bool? = nil,
+        saveTerminalHistory: Bool? = nil,
+        clearTerminalHistory: Bool? = nil
     ) {
         self.name = name
         self.harnesses = harnesses
@@ -7390,6 +7397,8 @@ public struct KotoMachineConfigUpdateParams: Codable, Sendable, Equatable {
         self.maxRuntimeMode = maxRuntimeMode
         self.mindMaxRuntimeMode = mindMaxRuntimeMode
         self.allowRemoteTerminal = allowRemoteTerminal
+        self.saveTerminalHistory = saveTerminalHistory
+        self.clearTerminalHistory = clearTerminalHistory
     }
 }
 
@@ -7411,6 +7420,7 @@ public struct KotoMachineConfigView: Codable, Sendable, Equatable {
     public let mindMaxRuntimeMode: KotoRuntimeMode
     public let effectiveMindMaxRuntimeMode: KotoRuntimeMode?
     public let allowRemoteTerminal: Bool
+    public let saveTerminalHistory: Bool?
     public let panicLocked: Bool?
     public let harnesses: [KotoHarnessConfigRecord]?
 
@@ -7422,6 +7432,7 @@ public struct KotoMachineConfigView: Codable, Sendable, Equatable {
         mindMaxRuntimeMode: KotoRuntimeMode,
         effectiveMindMaxRuntimeMode: KotoRuntimeMode? = nil,
         allowRemoteTerminal: Bool,
+        saveTerminalHistory: Bool? = nil,
         panicLocked: Bool? = nil,
         harnesses: [KotoHarnessConfigRecord]? = nil
     ) {
@@ -7432,6 +7443,7 @@ public struct KotoMachineConfigView: Codable, Sendable, Equatable {
         self.mindMaxRuntimeMode = mindMaxRuntimeMode
         self.effectiveMindMaxRuntimeMode = effectiveMindMaxRuntimeMode
         self.allowRemoteTerminal = allowRemoteTerminal
+        self.saveTerminalHistory = saveTerminalHistory
         self.panicLocked = panicLocked
         self.harnesses = harnesses
     }
@@ -7762,6 +7774,7 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
     public let mindMaxRuntimeMode: KotoRuntimeMode
     public let effectiveMindMaxRuntimeMode: KotoRuntimeMode?
     public let allowRemoteTerminal: Bool
+    public let saveTerminalHistory: Bool?
     public let panicLocked: Bool?
     public let panicReason: String?
     public let panicTriggeredAt: String?
@@ -7783,6 +7796,7 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
         mindMaxRuntimeMode: KotoRuntimeMode,
         effectiveMindMaxRuntimeMode: KotoRuntimeMode? = nil,
         allowRemoteTerminal: Bool,
+        saveTerminalHistory: Bool? = nil,
         panicLocked: Bool? = nil,
         panicReason: String? = nil,
         panicTriggeredAt: String? = nil,
@@ -7803,6 +7817,7 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
         self.mindMaxRuntimeMode = mindMaxRuntimeMode
         self.effectiveMindMaxRuntimeMode = effectiveMindMaxRuntimeMode
         self.allowRemoteTerminal = allowRemoteTerminal
+        self.saveTerminalHistory = saveTerminalHistory
         self.panicLocked = panicLocked
         self.panicReason = panicReason
         self.panicTriggeredAt = panicTriggeredAt
@@ -10173,6 +10188,7 @@ public struct KotoPtyResizeResult: Codable, Sendable, Equatable {
 
 public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
     public let instanceId: String?
+    public let restore: Bool?
     public let runCommand: String?
     public let sessionId: String?
     public let projectId: String?
@@ -10184,6 +10200,7 @@ public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
 
     public init(
         instanceId: String? = nil,
+        restore: Bool? = nil,
         runCommand: String? = nil,
         sessionId: String? = nil,
         projectId: String? = nil,
@@ -10194,6 +10211,7 @@ public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
         term: String? = nil
     ) {
         self.instanceId = instanceId
+        self.restore = restore
         self.runCommand = runCommand
         self.sessionId = sessionId
         self.projectId = projectId
@@ -10206,6 +10224,7 @@ public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
 }
 
 public struct KotoPtySpawnResult: Codable, Sendable, Equatable {
+    public let history: Bool?
     public let runStarted: Bool?
     public let ptyId: String
     public let channel: String
@@ -10219,6 +10238,7 @@ public struct KotoPtySpawnResult: Codable, Sendable, Equatable {
     public let startedAt: String
 
     public init(
+        history: Bool? = nil,
         runStarted: Bool? = nil,
         ptyId: String,
         channel: String,
@@ -10231,6 +10251,7 @@ public struct KotoPtySpawnResult: Codable, Sendable, Equatable {
         pid: Int,
         startedAt: String
     ) {
+        self.history = history
         self.runStarted = runStarted
         self.ptyId = ptyId
         self.channel = channel

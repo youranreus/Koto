@@ -4033,6 +4033,10 @@
           "minLength": 1,
           "type": "string"
         },
+        "restore": {
+          "const": true,
+          "type": "boolean"
+        },
         "rows": {
           "maximum": 500,
           "minimum": 1,
@@ -5764,6 +5768,10 @@
         "allowRemoteTerminal": {
           "type": "boolean"
         },
+        "clearTerminalHistory": {
+          "const": true,
+          "type": "boolean"
+        },
         "harnesses": {
           "items": {
             "$ref": "#/$defs/HarnessConfigPatch"
@@ -5782,6 +5790,9 @@
         "name": {
           "minLength": 1,
           "type": "string"
+        },
+        "saveTerminalHistory": {
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -5832,6 +5843,9 @@
           "type": "string"
         },
         "panicLocked": {
+          "type": "boolean"
+        },
+        "saveTerminalHistory": {
           "type": "boolean"
         }
       },
@@ -6450,6 +6464,9 @@
         "platform": {
           "minLength": 1,
           "type": "string"
+        },
+        "saveTerminalHistory": {
+          "type": "boolean"
         },
         "startedAt": {
           "format": "date-time",
@@ -10255,6 +10272,10 @@
           "minLength": 1,
           "type": "string"
         },
+        "restore": {
+          "const": true,
+          "type": "boolean"
+        },
         "rows": {
           "maximum": 500,
           "minimum": 1,
@@ -10296,6 +10317,10 @@
         "cwd": {
           "minLength": 1,
           "type": "string"
+        },
+        "history": {
+          "const": true,
+          "type": "boolean"
         },
         "pid": {
           "exclusiveMinimum": 0,

@@ -811,6 +811,8 @@ export {
   ptyCloseResultSchema,
   ptyEventTypeSchema,
   ptyExitedPayloadSchema,
+  ptyHistoryParamsSchema,
+  ptyHistoryResultSchema,
   ptyResizeParamsSchema,
   ptyResizeResultSchema,
   ptySpawnParamsSchema,

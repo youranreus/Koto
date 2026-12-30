@@ -151,7 +151,7 @@ export function receiveTerminalMenu(send: () => void) {
 export async function terminal(...args: unknown[]) {
   const request = parseTerminal(args);
   if (request.kind === "toggle" && menu) menu = false;
-  else if (request.kind !== "resize" && request.kind !== "scripts") {
+  else if (request.kind !== "restore" && request.kind !== "resize" && request.kind !== "scripts") {
     if (request.kind === "input" && consumeTerminalReply(request))
       return ipcRenderer.invoke(terminalChannel, request);
     if (

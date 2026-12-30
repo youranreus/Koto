@@ -83,6 +83,7 @@ import {
   projectUpdateResultSchema,
   ptyAttachParamsSchema,
   ptyCloseParamsSchema,
+  ptyHistoryParamsSchema,
   ptyResizeParamsSchema,
   ptySpawnParamsSchema,
   type ReqFrame,
@@ -526,6 +527,7 @@ export class MachineDaemon {
       maxRuntimeMode: this.config.maxRuntimeMode,
       mindMaxRuntimeMode: this.config.mindMaxRuntimeMode,
       allowRemoteTerminal: this.config.allowRemoteTerminal,
+      saveTerminalHistory: this.config.saveTerminalHistory ?? true,
       ...(panicLock !== null
         ? {
             panicLocked: true,
@@ -1130,6 +1132,8 @@ export class MachineDaemon {
       });
 
       this.ptyManager = new PtyManager({
+        historyPath: `${this.paths.machineDbPath}.terminals`,
+        saveHistory: () => this.config?.saveTerminalHistory !== false,
         store: this.store,
         getChildProcessEnv: (extra) => this.getChildProcessEnv(extra),
         getAllowRemoteTerminal: () => this.config?.allowRemoteTerminal ?? false,
@@ -1212,6 +1216,7 @@ export class MachineDaemon {
           await this.ptyManager?.closeAllForSession(sessionId, "closed");
         },
         onSessionDeleted: (sessionId) => {
+          this.ptyManager?.forgetSession(sessionId);
           this.sessionSubscribers.delete(sessionId);
         },
         ...(this.options.onPermissionRequest !== undefined
@@ -1842,6 +1847,9 @@ export class MachineDaemon {
             this.harnessCatalog.applyConfig(this.config.harnesses);
           }
           const policyAfterConfig = this.dispatchGuard?.getEffectiveMachinePolicy();
+          this.ptyManager?.setHistorySaving(this.config.saveTerminalHistory !== false);
+          if (patch.clearTerminalHistory === true && this.config.saveTerminalHistory === false)
+            this.ptyManager?.clearHistory();
           if (previous.allowRemoteTerminal && !this.config.allowRemoteTerminal) {
             this.ptyManager?.revokeRemoteTerminals();
           }
@@ -3463,6 +3471,12 @@ export class MachineDaemon {
           )) as unknown as JsonObject;
         }
 
+        case "pty.history": {
+          const parsed = ptyHistoryParamsSchema.safeParse(req.params);
+          if (!parsed.success || !this.ptyManager)
+            throw new KotoTransportError(createKotoError("invalid_request", "缺少终端信息", false));
+          return await this.ptyManager.historyPage(parsed.data, connection);
+        }
         case "pty.attach": {
           this.assertAcceptingMutations();
           const manager = this.ptyManager;
@@ -3495,6 +3509,15 @@ export class MachineDaemon {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),
             );
+          }
+          if (parsed.data.restore && parsed.data.sessionId && parsed.data.instanceId) {
+            const device = "hubDeviceId" in parsed.data ? parsed.data.hubDeviceId : undefined;
+            await this.ptyManager.waitForHistory(
+              parsed.data.sessionId,
+              connection.isLocal ? null : typeof device === "string" ? device : null,
+              parsed.data.instanceId,
+            );
+            this.assertAcceptingMutations();
           }
           if (parsed.data.sessionId && this.sessions?.isDrainingSession(parsed.data.sessionId)) {
             throw new KotoTransportError(createKotoError("forbidden", "会话正在关闭", false));

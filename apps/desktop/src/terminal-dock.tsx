@@ -303,7 +303,9 @@ export function TerminalProvider({
     () =>
       bridge.onTerminal?.((frame) => {
         if (frame.targetKey === view.targetKey)
-          return screensRef.current.get(screenKey(frame, frame.id))?.term.write(frame.data);
+          return screensRef.current
+            .get(screenKey(frame, frame.id))
+            ?.term.write(frame.data, frame.replay);
       }),
     [bridge, view.targetKey],
   );

@@ -873,6 +873,8 @@ function MachineAuthorizationEditor({
   const [ceilingAuth, setCeilingAuth] = useState<AuthorizationLevel>(machine.localCeiling);
   const [ceilingMax, setCeilingMax] = useState<RuntimeMode>(machine.maxRuntimeMode);
   const [ceilingMind, setCeilingMind] = useState<RuntimeMode>(machine.mindMaxRuntimeMode);
+  const [saveHistory, setSaveHistory] = useState(machine.saveTerminalHistory !== false);
+  const [clearHistory, setClearHistory] = useState(false);
   const [allowRemoteTerminal, setAllowRemoteTerminal] = useState<boolean>(
     machine.allowRemoteTerminal,
   );
@@ -895,6 +897,8 @@ function MachineAuthorizationEditor({
     setCeilingMax(machine.maxRuntimeMode);
     setCeilingMind(machine.mindMaxRuntimeMode);
     setAllowRemoteTerminal(machine.allowRemoteTerminal);
+    setSaveHistory(machine.saveTerminalHistory !== false);
+    setClearHistory(false);
     setGrantAuth(
       minAuthorizationLevel(
         machine.localCeiling,
@@ -909,10 +913,12 @@ function MachineAuthorizationEditor({
     );
   }, [machine]);
 
+  const historyDirty = saveHistory !== (machine.saveTerminalHistory !== false) || clearHistory;
   const ceilingDirty =
     ceilingAuth !== machine.localCeiling ||
     ceilingMax !== machine.maxRuntimeMode ||
     ceilingMind !== machine.mindMaxRuntimeMode ||
+    historyDirty ||
     allowRemoteTerminal !== machine.allowRemoteTerminal;
 
   const grantDirty = grantAuth !== initialGrantAuth || grantMind !== initialGrantMind;
@@ -926,6 +932,8 @@ function MachineAuthorizationEditor({
     maxRuntimeMode: ceilingMax,
     mindMaxRuntimeMode: ceilingMind,
     allowRemoteTerminal,
+    ...(historyDirty ? { saveTerminalHistory: saveHistory } : {}),
+    ...(clearHistory && !saveHistory ? { clearTerminalHistory: true as const } : {}),
   };
 
   const grantAction: ProjectSettingsRequest = {
@@ -993,6 +1001,41 @@ function MachineAuthorizationEditor({
               />
             </label>
 
+            {machine.saveTerminalHistory !== undefined && (
+              <>
+                <label htmlFor="terminal-history-save">
+                  <span>
+                    保存终端历史
+                    <small>在本机保存最近的终端输出，可能包含敏感信息。关闭后停止写入磁盘。</small>
+                  </span>
+                  <Switch
+                    id="terminal-history-save"
+                    aria-label="保存终端历史"
+                    checked={saveHistory}
+                    disabled={busy}
+                    onCheckedChange={(value) => {
+                      setSaveHistory(value);
+                      setClearHistory(false);
+                    }}
+                  />
+                </label>
+                {!saveHistory && (
+                  <label htmlFor="terminal-history-clear">
+                    <span>
+                      同时删除已保存的终端历史
+                      <small>保存后会删除本机所有终端的历史记录，无法撤销。</small>
+                    </span>
+                    <Switch
+                      id="terminal-history-clear"
+                      aria-label="同时删除已保存的终端历史"
+                      checked={clearHistory}
+                      disabled={busy}
+                      onCheckedChange={setClearHistory}
+                    />
+                  </label>
+                )}
+              </>
+            )}
             {ceilingDirty && (
               <div className="row dailySettingsActions">
                 <Button
@@ -1004,6 +1047,8 @@ function MachineAuthorizationEditor({
                     setCeilingMax(machine.maxRuntimeMode);
                     setCeilingMind(machine.mindMaxRuntimeMode);
                     setAllowRemoteTerminal(machine.allowRemoteTerminal);
+                    setSaveHistory(machine.saveTerminalHistory !== false);
+                    setClearHistory(false);
                   }}
                 >
                   取消
@@ -1013,9 +1058,14 @@ function MachineAuthorizationEditor({
                   variant="primary"
                   disabled={busy}
                   data-projects-action={JSON.stringify(ceilingAction)}
-                  onClick={() => void onSend(ceilingAction, "已保存本机安全上限")}
+                  onClick={() =>
+                    void onSend(
+                      ceilingAction,
+                      historyDirty ? "已保存本机设置" : "已保存本机安全上限",
+                    )
+                  }
                 >
-                  保存上限
+                  {clearHistory ? "确认删除并保存" : historyDirty ? "保存设置" : "保存上限"}
                 </Button>
               </div>
             )}

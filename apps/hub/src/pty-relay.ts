@@ -21,6 +21,10 @@ export class PtyRelay {
       // Keep policy denial and auditing in MachineProxyRouter.
       return request(params);
     }
+    if (method === "pty.history") {
+      if (typeof params.sessionId !== "string" || !params.sessionId) throw this.denied();
+      return request({ ...params, hubDeviceId: identity.device.deviceId });
+    }
     if (method !== "pty.spawn" && method !== "pty.attach") {
       const owner = typeof params.ptyId === "string" ? this.owners.get(params.ptyId) : undefined;
       if (owner?.client !== client || owner.machine !== machine.mux) throw this.denied();

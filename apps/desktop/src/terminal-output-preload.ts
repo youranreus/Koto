@@ -10,7 +10,7 @@ const consumers = new Set<Consumer>();
 ipcRenderer.on(terminalData, async (_event, frame: TerminalFrame, token: string) => {
   let retire: (() => void) | undefined;
   try {
-    retire = observeTerminalOutput(frame);
+    if (!frame.replay) retire = observeTerminalOutput(frame);
     await Promise.allSettled(Array.from(consumers, async (consume) => consume(frame)));
   } finally {
     retire?.();

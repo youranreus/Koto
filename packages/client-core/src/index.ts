@@ -476,8 +476,8 @@ export class LocalClient {
       () => this.publish(),
     );
     const active = this.feed?.session;
-    if (active?.status === "settled" || active?.status === "archived")
-      this.terminals.release(active.sessionId);
+    if (active?.status === "settled") this.terminals.suspend(active.sessionId);
+    if (active?.status === "archived") this.terminals.release(active.sessionId);
     this.cacheFeed();
     for (const listener of this.listeners) listener(this.snapshot());
   }

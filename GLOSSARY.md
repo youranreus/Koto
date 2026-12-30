@@ -140,6 +140,10 @@ _Avoid_: Plugin, Preset, Prompt Template
 **User Terminal**:
 归属一条 **Coding Session**、供用户交互操作的终端实例。它与 **Harness** 自行执行命令的环境相互独立。
 
+**Terminal History**:
+归属一个 **User Terminal** 的近期屏幕内容与可向上回看的输出。原进程结束后，这些内容仍可供用户查看。
+_Avoid_: Shell 命令历史
+
 **Run Action**:
 在 **Project** 中定义、可由用户在具体 **Session Workspace** 中重复启动的开发任务，例如启动服务或运行测试。
 

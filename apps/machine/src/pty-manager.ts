@@ -1,6 +1,7 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
+import { readlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { relative, resolve, sep } from "node:path";
 import type { Writable } from "node:stream";
@@ -32,6 +33,7 @@ import {
 } from "@koto/transport";
 import { resolveTargetDirectory } from "./project-reader.ts";
 import type { MachineStore } from "./store.ts";
+import { TerminalArchive, TerminalHistory } from "./terminal-history.ts";
 
 const DEFAULT_PTY_COLS = 80;
 const DEFAULT_PTY_ROWS = 24;
@@ -45,6 +47,7 @@ export interface PtyProcessExitInfo {
 
 export interface PtyProcess {
   readonly pid: number;
+  shellPid?: number;
   write(data: Uint8Array): void;
   resize(cols: number, rows: number): void;
   pause(): void;
@@ -113,6 +116,7 @@ def set_winsize(r, c):
         pass
 
 os.close(ready_read)
+print(json.dumps({"type":"shell","pid":pid}), file=sys.stderr, flush=True)
 set_winsize(rows, cols)
 os.write(ready_write, b"1")
 os.close(ready_write)
@@ -290,6 +294,7 @@ finally:
 `;
 
 class PythonPtyProcess implements PtyProcess {
+  shellPid?: number;
   readonly pid: number;
   private readonly child: ChildProcess;
   private readonly controlStream: Writable | null;
@@ -363,9 +368,11 @@ class PythonPtyProcess implements PtyProcess {
     try {
       const parsed = JSON.parse(trimmed) as {
         type?: unknown;
+        pid?: unknown;
         exitCode?: unknown;
         signal?: unknown;
       };
+      if (parsed.type === "shell" && typeof parsed.pid === "number") this.shellPid = parsed.pid;
       if (parsed.type === "exit") {
         this.reportedExit = {
           ...(typeof parsed.exitCode === "number" ? { exitCode: parsed.exitCode } : {}),
@@ -542,11 +549,17 @@ interface ManagedPtyEntry {
   cols: number;
   rows: number;
   binding: {
+    start: number;
     connection: TransportConnection;
     mux: StreamMux;
     stream: PtyStream;
     unsubscribe: () => void;
   } | null;
+  history?: TerminalHistory;
+  historyBusy?: boolean;
+  historyKey?: string;
+  unrecord?: () => void;
+  cwdTimer?: NodeJS.Timeout;
   readonly process: PtyProcess;
   closeReason: PtyCloseReason | null;
   disposed: boolean;
@@ -554,6 +567,8 @@ interface ManagedPtyEntry {
 }
 
 export interface PtyManagerOptions {
+  historyPath?: string;
+  saveHistory?: () => boolean;
   readonly store: MachineStore;
   readonly getChildProcessEnv: (
     extraEnv?: Readonly<Record<string, string | undefined>>,
@@ -590,12 +605,111 @@ export class PtyManager {
   private readonly instances = new Map<string, ManagedPtyEntry>();
   private readonly streams = new Map<string, ManagedPtyEntry>();
 
+  private archive?: TerminalArchive;
+  private readonly saveHistory: () => boolean;
+  private readonly finishing = new Map<string, Promise<void>>();
+  private readonly pages = new Map<
+    string,
+    { key: string; data: string; offset: number; cols: number; rows: number; expires: number }
+  >();
   constructor(options: PtyManagerOptions) {
+    this.saveHistory = options.saveHistory ?? (() => true);
+    if (options.historyPath) {
+      try {
+        this.archive = new TerminalArchive(options.historyPath);
+      } catch {
+        /* Storage failures must not prevent a shell from starting. */
+      }
+    }
     this.store = options.store;
     this.getChildProcessEnv = options.getChildProcessEnv;
     this.getAllowRemoteTerminal = options.getAllowRemoteTerminal;
     this.defaultShell = options.defaultShell;
     this.backend = options.backend ?? new PythonPtyBackend();
+  }
+
+  forgetSession(sessionId: string) {
+    for (const entry of this.entries) if (entry.sessionId === sessionId) entry.history?.discard();
+    this.archive?.removeSession(sessionId);
+  }
+  setHistorySaving(enabled: boolean) {
+    for (const entry of this.entries) entry.history?.setSaving(enabled);
+  }
+  clearHistory() {
+    this.pages.clear();
+    this.archive?.clear();
+  }
+  async waitForHistory(session: string, device: string | null, instance: string) {
+    await this.finishing.get(JSON.stringify([session, device, instance]));
+  }
+  async historyPage(
+    params: {
+      sessionId: string;
+      instanceId: string;
+      hubDeviceId?: string | undefined;
+      ptyId?: string | undefined;
+      cursor?: string | undefined;
+      remove?: boolean | undefined;
+    },
+    connection: TransportConnection,
+  ): Promise<JsonObject> {
+    this.assertConnectionAllowed(connection);
+    const { sessionId, instanceId, hubDeviceId, ptyId, cursor } = params;
+    const denied = () =>
+      new KotoTransportError(createKotoError("forbidden", "无法访问此终端", false));
+    if (!connection.isLocal && !hubDeviceId) throw denied();
+    this.requireActiveSession(sessionId, undefined);
+    const key = JSON.stringify([sessionId, connection.isLocal ? null : hubDeviceId, instanceId]);
+    const entry = this.instances.get(instanceId);
+    if (
+      entry &&
+      (entry.historyKey !== key ||
+        !ptyId ||
+        entry.binding?.stream.ptyId !== ptyId ||
+        entry.binding.connection !== connection)
+    )
+      throw denied();
+    if (this.finishing.has(key)) await this.finishing.get(key);
+    if (params.remove) {
+      if (this.instances.has(instanceId)) throw denied();
+      this.archive?.remove(key);
+      return { removed: true };
+    }
+    for (const [id, page] of this.pages) if (page.expires < Date.now()) this.pages.delete(id);
+    let page = cursor ? this.pages.get(cursor) : undefined;
+    if (cursor) {
+      if (!page || page.key !== key) throw denied();
+      this.pages.delete(cursor);
+    } else {
+      const start = entry?.binding?.start ?? 0;
+      const saved = entry?.history ? await entry.history.snapshot(true) : this.archive?.read(key);
+      if (!saved)
+        throw new KotoTransportError(createKotoError("not_found", "没有可恢复的终端内容", false));
+      page = {
+        key,
+        data: saved.data,
+        cols: saved.cols,
+        rows: saved.rows,
+        offset: "offset" in saved ? Number(saved.offset) - start : 0,
+        expires: Date.now() + 30000,
+      };
+    }
+    this.assertConnectionAllowed(connection);
+    if (!page || (entry && entry.binding?.stream.ptyId !== ptyId)) throw denied();
+    const { cols, rows, offset } = page;
+    const data = page.data.slice(0, 512 * 1024);
+    if (data.length === page.data.length) return { cols, rows, offset, data };
+    const next = randomUUID();
+    const oldest = this.pages.keys().next().value;
+    if (this.pages.size >= 8 && oldest) this.pages.delete(oldest);
+    this.pages.set(next, {
+      ...page,
+      data: page.data.slice(data.length),
+      expires: Date.now() + 30000,
+    });
+    const expiry = setTimeout(() => this.pages.delete(next), 30000);
+    expiry.unref();
+    return { cols, rows, offset, data, cursor: next };
   }
 
   getActivePtyCount(): number {
@@ -628,7 +742,26 @@ export class PtyManager {
   ): PtySpawnResult {
     this.assertConnectionAllowed(connection);
 
-    const { cwd, sessionId, projectId } = this.resolveTargetDirectory(params);
+    let { cwd, sessionId, projectId } = this.resolveTargetDirectory(params);
+    const key =
+      params.instanceId && sessionId && (connection.isLocal || params.hubDeviceId)
+        ? JSON.stringify([
+            sessionId,
+            connection.isLocal ? null : params.hubDeviceId,
+            params.instanceId,
+          ])
+        : undefined;
+    const previous =
+      key && this.saveHistory() && params.restore && !params.runCommand
+        ? this.archive?.read(key)
+        : undefined;
+    if (previous) {
+      try {
+        cwd = this.workspaceDirectory(cwd, previous.cwd);
+      } catch {
+        /* The last working directory disappeared or left this workspace. */
+      }
+    }
     const directory = statSync(cwd, { bigint: true });
     if (projectId) resolveTargetDirectory(this.store, projectId, sessionId, true);
     const cols = params.cols ?? DEFAULT_PTY_COLS;
@@ -704,6 +837,31 @@ export class PtyManager {
       disposed: false,
       unsubExit: () => {},
     };
+    if (key && sessionId && this.archive) {
+      const sid = sessionId;
+      entry.historyKey = key;
+      const history = new TerminalHistory(
+        this.archive.worker(),
+        cols,
+        rows,
+        cwd,
+        previous,
+        (value) => {
+          if (this.saveHistory() && this.store.getSession(sid)) this.archive?.save(key, sid, value);
+        },
+        (busy) => {
+          if (entry.disposed) return;
+          entry.historyBusy = busy;
+          const bound = entry.binding?.stream;
+          if (busy) proc.pause();
+          else if (!bound || bound.availableSendCreditBytes > bound.bufferedSendBytes)
+            proc.resume();
+        },
+      );
+      history.setSaving(this.saveHistory());
+      entry.history = history;
+      entry.unrecord = proc.onData((chunk) => history.write(chunk));
+    }
     this.entries.add(entry);
     if (entry.instanceId) this.instances.set(entry.instanceId, entry);
     entry.unsubExit = proc.onExit((info) => this.finalizeEntry(entry, info));
@@ -742,6 +900,36 @@ export class PtyManager {
     return mux.openPty(id);
   }
 
+  // Shell integration is optional. Only sample the child shell after Enter,
+  // never poll every terminal or use the helper process's own working directory.
+  private sampleDirectory(entry: ManagedPtyEntry) {
+    if (!entry.history || !this.saveHistory() || entry.history.hasDirectoryReports) return;
+    clearTimeout(entry.cwdTimer);
+    entry.cwdTimer = setTimeout(() => {
+      const pid = entry.process.shellPid;
+      if (!pid || entry.disposed || entry.history?.hasDirectoryReports) return;
+      const update = (path: string) => {
+        if (!entry.disposed && path.startsWith("/")) entry.history?.directory(path);
+      };
+      if (process.platform === "linux") void readlink(`/proc/${pid}/cwd`).then(update, () => {});
+      if (process.platform === "darwin")
+        execFile(
+          "/usr/sbin/lsof",
+          ["-nP", "-a", "-p", String(pid), "-d", "cwd", "-Fn"],
+          { timeout: 1500 },
+          (err, stdout) => {
+            if (!err)
+              update(
+                stdout
+                  .split("\n")
+                  .find((line) => line.startsWith("n/"))
+                  ?.slice(1) ?? "",
+              );
+          },
+        );
+    }, 300).unref();
+  }
+
   private bind(
     entry: ManagedPtyEntry,
     connection: TransportConnection,
@@ -755,13 +943,15 @@ export class PtyManager {
         entry.binding?.stream === stream &&
         !entry.closeReason &&
         (connection.isLocal || this.getAllowRemoteTerminal())
-      )
+      ) {
         proc.write(chunk);
+        if (chunk.includes(13) || chunk.includes(10)) this.sampleDirectory(entry);
+      }
     });
     // The final write can settle at zero credit. Only a later CREDIT frame
     // can make the process writable again, even with no pending writes.
     const unsubCredit = stream.onSendCredit(() => {
-      if (entry.binding?.stream === stream) proc.resume();
+      if (entry.binding?.stream === stream && !entry.historyBusy) proc.resume();
     });
     const unsubOutput = proc.onData((chunk) => {
       if (entry.binding?.stream !== stream || stream.state !== "open") return;
@@ -780,6 +970,7 @@ export class PtyManager {
         this.disconnectStream(entry, ev.error?.code === "slow_consumer");
     });
     entry.binding = {
+      start: entry.history?.bytes ?? 0,
       connection,
       mux,
       stream,
@@ -793,6 +984,7 @@ export class PtyManager {
     this.streams.set(ptyId, entry);
     return ptySpawnResultSchema.parse({
       ptyId,
+      ...(entry.history ? { history: true as const } : {}),
       channel: ptyChannel(ptyId),
       ...(entry.sessionId ? { sessionId: entry.sessionId } : {}),
       ...(entry.projectId ? { projectId: entry.projectId } : {}),
@@ -813,7 +1005,7 @@ export class PtyManager {
     binding.unsubscribe();
     if (binding.stream.state === "open") binding.stream.close();
     // Detached processes must continue draining output without retaining old connections.
-    if (!entry.disposed) entry.process.resume();
+    if (!entry.disposed && !entry.historyBusy) entry.process.resume();
   }
 
   private disconnectStream(entry: ManagedPtyEntry, slow = false) {
@@ -829,6 +1021,7 @@ export class PtyManager {
     const entry = this.requireOwnedEntry(params.ptyId, connection);
     entry.cols = params.cols;
     entry.rows = params.rows;
+    entry.history?.resize(params.cols, params.rows);
     entry.process.resize(params.cols, params.rows);
     return ptyResizeResultSchema.parse({
       ptyId: params.ptyId,
@@ -852,6 +1045,11 @@ export class PtyManager {
       throw err;
     }
     entry.closeReason = "closed";
+    entry.history?.discard();
+    if (entry.historyKey) {
+      this.archive?.remove(entry.historyKey);
+      for (const [id, page] of this.pages) if (page.key === entry.historyKey) this.pages.delete(id);
+    }
     entry.process.kill(params.signal ?? "SIGHUP");
     return ptyCloseResultSchema.parse({
       ptyId: params.ptyId,
@@ -910,6 +1108,9 @@ export class PtyManager {
     for (const entry of [...this.entries.values()]) {
       this.finalizeEntry(entry, {});
     }
+    await Promise.allSettled(this.finishing.values());
+    this.archive?.close();
+    this.pages.clear();
     this.entries.clear();
     this.streams.clear();
     this.instances.clear();
@@ -938,6 +1139,15 @@ export class PtyManager {
     }
     entry.disposed = true;
     entry.unsubExit();
+    clearTimeout(entry.cwdTimer);
+    entry.unrecord?.();
+    if (entry.history && entry.historyKey) {
+      const key = entry.historyKey;
+      const done = entry.history.finish().finally(() => {
+        if (this.finishing.get(key) === done) this.finishing.delete(key);
+      });
+      this.finishing.set(key, done);
+    }
     this.entries.delete(entry);
     if (entry.instanceId) this.instances.delete(entry.instanceId);
     if (!entry.binding) return;

@@ -291,10 +291,17 @@ export class DesktopWorkspace {
       )
         this.publish(this.view());
     });
-    const stop = client.terminals.onData((sessionId, id, data) => {
+    const stop = client.terminals.onData((sessionId, id, data, replay) => {
       const scope = this.terminalScopes.scope(sessionId, id);
       if (scope && key === this.key && !this.closed)
-        return this.io.terminalData?.({ targetKey: key, scope, sessionId, id, data });
+        return this.io.terminalData?.({
+          targetKey: key,
+          scope,
+          sessionId,
+          id,
+          data,
+          ...(replay ? { replay } : {}),
+        });
     });
     this.stopTerminal = () => {
       unsubscribe();
