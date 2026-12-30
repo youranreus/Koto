@@ -233,6 +233,10 @@ function AnimatedTray({
 }
 
 export interface ModelPickerProps {
+  contextWindows?: import("@koto/protocol").ContextWindowOption[];
+  contextWindow?: string;
+  defaultEffort?: string | undefined;
+  onChangeContextWindow?: (value: string) => void;
   deferred?: boolean;
   fastMode?: boolean;
   onChangeFastMode?: (enabled: boolean) => void;
@@ -248,6 +252,10 @@ export interface ModelPickerProps {
 }
 export function CascadingModelPicker({
   deferred,
+  contextWindow = "default",
+  contextWindows,
+  onChangeContextWindow,
+  defaultEffort,
   fastMode,
   onChangeFastMode,
   catalog = MODEL_CATALOG,
@@ -261,18 +269,21 @@ export function CascadingModelPicker({
   onChangeEffort,
 }: ModelPickerProps) {
   const [open, setOpen] = useState(false);
-  const [submenu, setSubmenu] = useState<"none" | "effort" | "fast" | "model">("none");
+  const [submenu, setSubmenu] = useState<"none" | "effort" | "context" | "fast" | "model">("none");
   const [query, setQuery] = useState("");
   const [flipLeft, setFlipLeft] = useState(false);
   const rootRef = useRef<HTMLFieldSetElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const hover = useCascadeHover(rootRef, open, setSubmenu);
-  function activate(branch: "model" | "effort" | "fast") {
+  function activate(branch: "model" | "effort" | "context" | "fast") {
     hover.cancel();
     setSubmenu(branch);
     requestAnimationFrame(() => {
       if (branch === "model") searchRef.current?.focus({ preventScroll: true });
-      else rootRef.current?.querySelector<HTMLElement>(".effortSubPanel button")?.focus();
+      else
+        rootRef.current
+          ?.querySelector<HTMLElement>(".effortSubPanel button:not(:disabled)")
+          ?.focus();
     });
   }
 
@@ -388,8 +399,20 @@ export function CascadingModelPicker({
     return [...groups.values()];
   }, [filteredModels]);
 
+  const activeWindow = contextWindows?.find((w) => w.value === contextWindow);
+  function compatible(value: string, level: string, fast: boolean) {
+    const combos = contextWindows?.find((w) => w.value === value)?.combinations;
+    return (
+      !combos ||
+      combos.some(
+        (c) =>
+          (c.fast === undefined || c.fast === fast) &&
+          (!c.effort || c.effort === (!level || level === "Default" ? defaultEffort : level)),
+      )
+    );
+  }
   function choiceRow(
-    branch: "fast" | "effort",
+    branch: "fast" | "effort" | "context",
     label: string,
     currentLabel: string,
     selected: string,
@@ -431,6 +454,13 @@ export function CascadingModelPicker({
                 key={opt.value}
                 type="button"
                 role="menuitemradio"
+                disabled={
+                  !compatible(
+                    branch === "context" ? opt.value : contextWindow,
+                    branch === "effort" ? opt.value : effort,
+                    branch === "fast" ? opt.value === "true" : !!fastMode,
+                  )
+                }
                 aria-checked={opt.value === selected}
                 className="cascadeRow"
                 onClick={() => {
@@ -442,6 +472,9 @@ export function CascadingModelPicker({
                 {opt.value === selected && <Icon name="check" size="xs" />}
               </button>
             ))}
+            {branch === "context" && (
+              <div className="contextWindowHint">较长的上下文可能增加用量</div>
+            )}
           </div>
         )}
       </div>
@@ -516,6 +549,7 @@ export function CascadingModelPicker({
         <span className="modelTriggerPrimary">{modelLabel}</span>
         <span className="modelTriggerMeta">
           {effortLabel}
+          {activeWindow && !activeWindow.isDefault && " · " + activeWindow.label}
           {deferred && " · 下轮生效"}
         </span>
         {fastMode && <Icon name="zap" size="base" variant="fill" />}
@@ -543,6 +577,20 @@ export function CascadingModelPicker({
               (value) => onChangeFastMode(value === "true"),
             )}
           {choiceRow("effort", "思考深度", effortLabel, effort, options, onChangeEffort)}
+          {contextWindows &&
+            contextWindows.length > 1 &&
+            onChangeContextWindow &&
+            choiceRow(
+              "context",
+              "上下文长度",
+              activeWindow?.label ?? "不可用",
+              contextWindow,
+              contextWindows.map((w) => ({
+                value: w.value,
+                label: w.isDefault ? "默认 · " + w.label : w.label,
+              })),
+              onChangeContextWindow,
+            )}
           <hr className="cascadeDivider" />
           <div className="cascadeRowAnchor">
             <button

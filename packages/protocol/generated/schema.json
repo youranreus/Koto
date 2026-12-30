@@ -1138,6 +1138,11 @@
         "capabilities": {
           "$ref": "#/$defs/HarnessCapabilities"
         },
+        "contextWindow": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
         "createdAt": {
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -1283,6 +1288,20 @@
       ],
       "type": "string"
     },
+    "ContextCombination": {
+      "$id": "#/$defs/ContextCombination",
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "fast": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "ContextCompactionStatus": {
       "$id": "#/$defs/ContextCompactionStatus",
       "enum": [
@@ -1300,6 +1319,35 @@
         "manual"
       ],
       "type": "string"
+    },
+    "ContextWindowOption": {
+      "$id": "#/$defs/ContextWindowOption",
+      "additionalProperties": false,
+      "properties": {
+        "combinations": {
+          "items": {
+            "$ref": "#/$defs/ContextCombination"
+          },
+          "type": "array"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "label": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "value": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label",
+        "isDefault"
+      ],
+      "type": "object"
     },
     "DaemonDiscoveryInfo": {
       "$id": "#/$defs/DaemonDiscoveryInfo",
@@ -3048,6 +3096,12 @@
       "$id": "#/$defs/HarnessModelInfo",
       "additionalProperties": false,
       "properties": {
+        "contextWindows": {
+          "items": {
+            "$ref": "#/$defs/ContextWindowOption"
+          },
+          "type": "array"
+        },
         "defaultThinkingLevel": {
           "minLength": 1,
           "type": "string"
@@ -3063,6 +3117,10 @@
           "type": "boolean"
         },
         "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "preferredContextWindow": {
           "minLength": 1,
           "type": "string"
         },
@@ -10878,6 +10936,11 @@
           },
           "type": "array"
         },
+        "contextWindow": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
         "createWorktree": {
           "$ref": "#/$defs/SessionCreateWorktreeSpec"
         },
@@ -12878,6 +12941,11 @@
       "$id": "#/$defs/SessionStrategyUpdateParams",
       "additionalProperties": false,
       "properties": {
+        "contextWindow": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
         "fastMode": {
           "type": "boolean"
         },
@@ -12944,6 +13012,11 @@
             "$ref": "#/$defs/HarnessThinkingOption"
           },
           "type": "array"
+        },
+        "contextWindow": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
         },
         "fastMode": {
           "type": "boolean"
@@ -13197,6 +13270,11 @@
         "completedAt": {
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "contextWindow": {
+          "maxLength": 64,
+          "minLength": 1,
           "type": "string"
         },
         "createdAt": {

@@ -1690,6 +1690,7 @@ function ConnectedWindow({
       ...(view.composer?.createWorktree ? { createWorktree: view.composer.createWorktree } : {}),
       harnessId: preferredHarness?.id ?? "codex",
       ...(view.composer?.model ? { model: view.composer.model } : {}),
+      ...(view.composer?.contextWindow ? { contextWindow: view.composer.contextWindow } : {}),
       ...(view.composer?.fastMode ? { fastMode: true } : {}),
       ...(view.composer?.thinkingLevel ? { thinkingLevel: view.composer.thinkingLevel } : {}),
       ...(view.composer?.pastedTexts?.length
@@ -1737,6 +1738,9 @@ function ConnectedWindow({
       ...(dirty.draft.pastedTexts?.length ? { pastedTexts: dirty.draft.pastedTexts } : {}),
       ...(!dirty.sessionId && dirty.draft.harnessId ? { harnessId: dirty.draft.harnessId } : {}),
       ...(!dirty.sessionId && dirty.draft.model ? { model: dirty.draft.model } : {}),
+      ...(!dirty.sessionId && dirty.draft.contextWindow
+        ? { contextWindow: dirty.draft.contextWindow }
+        : {}),
       ...(!dirty.sessionId ? { fastMode: !!dirty.draft.fastMode } : {}),
       ...(!dirty.sessionId && dirty.draft.thinkingLevel
         ? { thinkingLevel: dirty.draft.thinkingLevel }
@@ -1805,6 +1809,7 @@ function ConnectedWindow({
         ...prev,
         harnessId: preferred.id,
         model: undefined,
+        contextWindow: undefined,
         fastMode: false,
         thinkingLevel: undefined,
       }));
@@ -2311,6 +2316,7 @@ function ConnectedWindow({
         ...(nextDraft.pastedTexts?.length ? { pastedTexts: nextDraft.pastedTexts } : {}),
         ...(nextDraft.harnessId ? { harnessId: nextDraft.harnessId } : {}),
         ...(nextDraft.model ? { model: nextDraft.model } : {}),
+        ...(nextDraft.contextWindow ? { contextWindow: nextDraft.contextWindow } : {}),
         fastMode: !!nextDraft.fastMode,
         ...(nextDraft.thinkingLevel ? { thinkingLevel: nextDraft.thinkingLevel } : {}),
         ...(nextDraft.worktreeId ? { worktreeId: nextDraft.worktreeId } : {}),
@@ -2681,6 +2687,10 @@ function ConnectedWindow({
     return entries;
   }, [model?.id, activeHarnessId, orderedHarnesses]);
 
+  const draftWindows = useRef(new Map<string, string>());
+  const windowKey = (harness: string | undefined, id: string) =>
+    JSON.stringify([location.machineId, projectId, view.activeDraftId, harness, id]);
+
   function changeDraftSettings(patch: Partial<Draft>) {
     update((previous) => {
       const next = { ...previous, ...patch };
@@ -2694,6 +2704,23 @@ function ConnectedWindow({
     model: model?.id ?? (isCatalogPending ? "加载智能体中…" : "暂无模型"),
     effort,
     disabled: disabled || isCatalogPending || !modelCatalog.length,
+    ...(model?.contextWindows &&
+    !tool?.unavailable &&
+    (!sessionId || model.id === (strategy?.model ?? tool?.defaultModel))
+      ? {
+          contextWindows: model.contextWindows,
+          contextWindow:
+            (sessionId
+              ? strategy?.contextWindow
+              : (draft.contextWindow ?? model.preferredContextWindow)) ?? "default",
+          defaultEffort: model.defaultThinkingLevel,
+          onChangeContextWindow: (contextWindow: string) => {
+            if (!sessionId) return changeDraftSettings({ contextWindow });
+            if (view.turnActive) setDeferred(true);
+            void run({ kind: "strategy", projectId, sessionId, contextWindow });
+          },
+        }
+      : {}),
     ...(supportsFastMode ? { fastMode } : {}),
     deferred: deferred && !!view.turnActive,
     catalog: modelCatalog,
@@ -2727,6 +2754,8 @@ function ConnectedWindow({
           ...(!keepFastMode && fastMode ? { fastMode: false } : {}),
         });
       } else {
+        if (model && draft.contextWindow)
+          draftWindows.current.set(windowKey(activeHarnessId, model.id), draft.contextWindow);
         const nextHarness = pickedHarnessId ?? draft.harnessId ?? activeHarnessId;
         if (pickedHarnessId) {
           setDefaultHarnessId(pickedHarnessId);
@@ -2746,6 +2775,9 @@ function ConnectedWindow({
           harnessId: nextHarness,
           ...(nextMode ? { runtimeMode: nextMode } : {}),
           model: nextModel,
+          contextWindow:
+            draftWindows.current.get(windowKey(nextHarness, nextModel)) ??
+            nextTool?.models.find((m) => m.id === nextModel)?.preferredContextWindow,
           fastMode: nextHarness === activeHarnessId && keepFastMode,
           thinkingLevel: undefined,
         });
@@ -2923,6 +2955,7 @@ function ConnectedWindow({
               runtimeMode: resolvedDraftRuntimeMode,
               ...worktreePatch,
               ...(pastedTexts.length ? { pastedTexts } : {}),
+              ...(draft.contextWindow ? { contextWindow: draft.contextWindow } : {}),
               ...(fastMode ? { fastMode: true } : {}),
               ...(draft.thinkingLevel ? { thinkingLevel: draft.thinkingLevel } : {}),
             },
@@ -3716,6 +3749,7 @@ function ConnectedWindow({
             harnessId: nextId,
             ...(nextMode ? { runtimeMode: nextMode } : {}),
             model: undefined,
+            contextWindow: undefined,
             fastMode: false,
             thinkingLevel: undefined,
           };

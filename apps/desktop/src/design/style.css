@@ -4259,6 +4259,15 @@ body {
   overflow-y: auto;
   min-width: 132px;
 }
+.cascadePanel .contextWindowHint {
+  border-top: 1px solid var(--koto-border-tertiary);
+  color: var(--koto-text-tertiary);
+  padding: 8px 10px 4px;
+  font-size: 12px;
+  white-space: normal;
+  width: 180px;
+  max-width: 100%;
+}
 .cascadePanel.modelSubPanel {
   width: 268px;
   display: flex;
@@ -4328,8 +4337,12 @@ body {
   color: var(--koto-text-primary);
   text-align: left;
 }
+.cascadeRow:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 .cascadeRow.active,
-.cascadeRow:hover {
+.cascadeRow:not(:disabled):hover {
   background: var(--koto-fill-hover);
 }
 .cascadeRowLabel {

@@ -205,6 +205,12 @@ export function minRuntimeMode(...modes: Array<RuntimeMode | undefined>): Runtim
   return lowest;
 }
 
+function isWindowRejection(message: string) {
+  return /上下文长度|model_context_window|(?:unsupported|invalid|denied|unavailable).*(?:context[ _-]?window|\[1m\])|context[ _-]?window.*(?:not supported|invalid|unavailable)/i.test(
+    message,
+  );
+}
+
 function harnessAttachment(r: ResolvedTurnAttachment): HarnessPromptAttachment {
   return {
     attachmentId: r.metadata.attachmentId,
@@ -1052,6 +1058,9 @@ export class SessionManager {
         harnessId: source.harnessId,
         model: params.model ?? source.model,
         thinkingLevel: params.thinkingLevel ?? source.thinkingLevel,
+        contextWindow:
+          params.contextWindow ??
+          (params.model && params.model !== source.model ? undefined : source.contextWindow),
         fastMode: params.fastMode ?? source.fastMode ?? false,
         runtimeMode: this.sideRuntimeMode(source),
       };
@@ -1084,6 +1093,13 @@ export class SessionManager {
     const fastMode = this.resolveFastMode(harnessId, requestedModel, params.fastMode);
     const requestedThinkingLevel = params.thinkingLevel ?? modelDefaults?.thinkingLevel;
     const initialThinkingLevels = modelDefaults?.availableThinkingLevels;
+    const contextWindow = this.resolveContextWindow(
+      harnessId,
+      requestedModel,
+      params.contextWindow,
+      requestedThinkingLevel,
+      fastMode,
+    );
 
     const {
       cwd: sessionCwd,
@@ -1175,6 +1191,7 @@ export class SessionManager {
       interactionMode,
       ...(requestedModel !== undefined ? { model: requestedModel } : {}),
       fastMode,
+      contextWindow,
       ...(requestedThinkingLevel !== undefined ? { thinkingLevel: requestedThinkingLevel } : {}),
       ...(initialThinkingLevels !== undefined
         ? { availableThinkingLevels: initialThinkingLevels }
@@ -1202,6 +1219,7 @@ export class SessionManager {
     // Eagerly initialize the underlying harness session (session/new)
     try {
       const openInput = {
+        contextWindow,
         ...(await this.runtimeContext(session)),
         sessionId: session.sessionId,
         cwd: session.cwd,
@@ -1233,16 +1251,24 @@ export class SessionManager {
         !!fork,
       );
       session = updated.session;
+      if (params.contextWindow)
+        this.harnessCatalog?.rememberContextWindow(harnessId, requestedModel, contextWindow);
       if (updated.machineEvent !== undefined) {
         machineSeq = updated.machineEvent.seq;
         this.onMachineEvent(updated.machineEvent);
       }
     } catch (err) {
       this.mcp.revoke(session.sessionId);
+      const windowFailure =
+        contextWindow !== "default" &&
+        isWindowRejection(err instanceof Error ? err.message : String(err));
+      if (windowFailure && !params.contextWindow)
+        this.harnessCatalog?.rememberContextWindow(harnessId, requestedModel, "default");
       const failedUpdate = this.store.updateSession(
         session.sessionId,
         {
           status: "failed",
+          ...(windowFailure ? { contextWindow: "default" } : {}),
           harnessLoaded: false,
         },
         { emitMachineEvent: true },
@@ -2122,6 +2148,8 @@ export class SessionManager {
           : activeTurn.runtimeMode === runtimeMode &&
             activeTurn.interactionMode === interactionMode &&
             activeTurn.model === effectiveModel &&
+            (activeTurn.contextWindow ?? "default") ===
+              (latestAfterModelSync.contextWindow ?? "default") &&
             !!activeTurn.fastMode === !!latestAfterModelSync.fastMode &&
             activeTurn.thinkingLevel === effectiveThinkingLevel) &&
         latestSession?.harnessSessionId !== undefined
@@ -2189,6 +2217,7 @@ export class SessionManager {
       runtimeMode,
       interactionMode,
       ...(effectiveModel !== undefined ? { model: effectiveModel } : {}),
+      contextWindow: latestAfterModelSync.contextWindow ?? "default",
       fastMode: latestAfterModelSync.fastMode ?? false,
       ...(effectiveThinkingLevel !== undefined ? { thinkingLevel: effectiveThinkingLevel } : {}),
       queued: shouldQueue,
@@ -2483,6 +2512,33 @@ export class SessionManager {
     return { interruptedSessionIds, skippedHumanSessionIds };
   }
 
+  private resolveContextWindow(
+    harnessId: HarnessId,
+    model: string | undefined,
+    requested: string | undefined,
+    effort: string | undefined,
+    fast: boolean,
+  ): string {
+    const info = this.harnessCatalog?.getEntry(harnessId)?.models.find((m) => m.id === model);
+    const value = requested ?? info?.preferredContextWindow ?? "default";
+    if (!info?.contextWindows?.length && value === "default") return value;
+    const option = info?.contextWindows?.find((w) => w.value === value);
+    if (
+      !option ||
+      (option.combinations &&
+        !option.combinations.some(
+          (c) =>
+            (c.fast === undefined || c.fast === fast) &&
+            (!c.effort || c.effort === (effort ?? info?.defaultThinkingLevel)),
+        ))
+    ) {
+      throw new KotoTransportError(
+        createKotoError("invalid_request", "当前模型配置不支持所选上下文长度，请重新选择。", false),
+      );
+    }
+    return value;
+  }
+
   private resolveFastMode(
     harnessId: HarnessId,
     model: string | undefined,
@@ -2624,6 +2680,14 @@ export class SessionManager {
           nextModel === (params.model ?? session.model)
             ? requestedFastMode
             : this.resolveFastMode(session.harnessId, nextModel, undefined, requestedFastMode);
+        const contextWindow = this.resolveContextWindow(
+          session.harnessId,
+          nextModel,
+          params.contextWindow ??
+            (nextModel === session.model ? (session.contextWindow ?? "default") : undefined),
+          nextThinkingLevel ?? undefined,
+          fastMode,
+        );
         const updated = this.store.updateSession(
           session.sessionId,
           {
@@ -2631,6 +2695,7 @@ export class SessionManager {
             interactionMode: nextInteractionMode,
             ...(nextModel !== undefined ? { model: nextModel } : {}),
             fastMode,
+            contextWindow,
             thinkingLevel: nextThinkingLevel,
             ...(nextAvailableThinkingLevels !== undefined
               ? { availableThinkingLevels: nextAvailableThinkingLevels }
@@ -2639,6 +2704,8 @@ export class SessionManager {
           { emitMachineEvent: true },
         );
 
+        if (params.contextWindow)
+          this.harnessCatalog?.rememberContextWindow(session.harnessId, nextModel, contextWindow);
         const strategyEv = this.store.appendSessionEvent(
           session.sessionId,
           "session.strategy.updated",
@@ -2648,6 +2715,7 @@ export class SessionManager {
             interactionMode: nextInteractionMode,
             ...(nextModel !== undefined ? { model: nextModel } : {}),
             fastMode,
+            contextWindow,
             ...(nextThinkingLevel !== null ? { thinkingLevel: nextThinkingLevel } : {}),
             ...(nextAvailableThinkingLevels !== undefined
               ? {
@@ -3810,15 +3878,33 @@ export class SessionManager {
 
   private async ensureHarnessLoaded(
     session: CodingSession,
-    strategy: Pick<CodingSession, "model" | "thinkingLevel" | "runtimeMode" | "interactionMode">,
+    strategy: Pick<
+      CodingSession,
+      "contextWindow" | "model" | "thinkingLevel" | "runtimeMode" | "interactionMode"
+    >,
   ): Promise<CodingSession> {
     const adapter = this.getAdapterOrThrow(session.harnessId);
+    if (adapter.needsWindowReload?.(session.sessionId, strategy.contextWindow ?? "default")) {
+      await adapter.unloadSession(session.sessionId);
+    }
     if (adapter.isSessionLoaded(session.sessionId) && session.harnessSessionId !== undefined) {
       return session;
     }
 
     this.mcp.revoke(session.sessionId);
     const callbacks = this.wireAdapterCallbacks(session.sessionId);
+    const opening = { ...session, ...strategy };
+    const openInput = {
+      ...(await this.runtimeContext(opening)),
+      contextWindow: opening.contextWindow ?? "default",
+      sessionId: session.sessionId,
+      cwd: session.cwd,
+      runtimeMode: opening.runtimeMode,
+      interactionMode: opening.interactionMode,
+      ...(opening.model !== undefined ? { model: opening.model } : {}),
+      ...(opening.thinkingLevel !== undefined ? { thinkingLevel: opening.thinkingLevel } : {}),
+      ...callbacks,
+    };
     let handle: Awaited<ReturnType<HarnessAdapter["resumeSession"]>>;
     // Codex starts persisting its rollout with the first prompt. The current
     // turn is already stored here, so a count of one proves no earlier turn.
@@ -3829,15 +3915,8 @@ export class SessionManager {
     if (session.harnessSessionId !== undefined && !firstCodexTurn) {
       try {
         handle = await adapter.resumeSession({
-          ...(await this.runtimeContext({ ...session, ...strategy })),
-          sessionId: session.sessionId,
+          ...openInput,
           harnessSessionId: session.harnessSessionId,
-          cwd: session.cwd,
-          runtimeMode: session.runtimeMode,
-          interactionMode: session.interactionMode,
-          ...(session.model !== undefined ? { model: session.model } : {}),
-          ...(session.thinkingLevel !== undefined ? { thinkingLevel: session.thinkingLevel } : {}),
-          ...callbacks,
         });
       } catch (err) {
         if (
@@ -3869,16 +3948,7 @@ export class SessionManager {
           "原会话缺少可恢复的智能体上下文标识，无法续聊，请新建会话继续。",
         );
       }
-      handle = await adapter.createSession({
-        ...(await this.runtimeContext({ ...session, ...strategy })),
-        sessionId: session.sessionId,
-        cwd: session.cwd,
-        runtimeMode: session.runtimeMode,
-        interactionMode: session.interactionMode,
-        ...(session.model !== undefined ? { model: session.model } : {}),
-        ...(session.thinkingLevel !== undefined ? { thinkingLevel: session.thinkingLevel } : {}),
-        ...callbacks,
-      });
+      handle = await adapter.createSession(openInput);
     }
 
     const resumedEv = this.store.appendSessionEvent(session.sessionId, "session.harness.resumed", {
@@ -3888,15 +3958,21 @@ export class SessionManager {
     });
     this.onSessionEvent(session.sessionId, resumedEv);
 
+    // A queued turn can resume an older model. Never overwrite newer user choices.
+    const latest = this.store.getSession(session.sessionId);
+    const sameSelection =
+      latest?.model === opening.model && latest?.thinkingLevel === opening.thinkingLevel;
     const updated = this.store.updateSession(
       session.sessionId,
       {
         harnessSessionId: handle.harnessSessionId,
         capabilities: handle.capabilities,
         harnessLoaded: true,
-        ...(handle.model !== undefined ? { model: handle.model } : {}),
-        ...(handle.thinkingLevel !== undefined ? { thinkingLevel: handle.thinkingLevel } : {}),
-        ...(handle.availableThinkingLevels !== undefined
+        ...(sameSelection && handle.model !== undefined ? { model: handle.model } : {}),
+        ...(sameSelection && handle.thinkingLevel !== undefined
+          ? { thinkingLevel: handle.thinkingLevel }
+          : {}),
+        ...(sameSelection && handle.availableThinkingLevels !== undefined
           ? { availableThinkingLevels: handle.availableThinkingLevels }
           : {}),
       },
@@ -4012,7 +4088,15 @@ export class SessionManager {
         }
       }
 
+      const contextWindow = this.resolveContextWindow(
+        session.harnessId,
+        turn.model ?? session.model,
+        turn.contextWindow ?? "default",
+        turn.thinkingLevel ?? session.thinkingLevel,
+        !!turn.fastMode,
+      );
       const strategy = {
+        contextWindow,
         runtimeMode: effectiveRuntimeMode,
         interactionMode,
         ...(turn.model !== undefined ? { model: turn.model } : {}),
@@ -4303,6 +4387,7 @@ export class SessionManager {
             runtimeMode: effectiveRuntimeMode,
             interactionMode,
             ...(turnModel !== undefined ? { model: turnModel } : {}),
+            contextWindow,
             fastMode: this.resolveFastMode(session.harnessId, turnModel, turn.fastMode),
             ...(turnThinkingLevel !== undefined ? { thinkingLevel: turnThinkingLevel } : {}),
           },
@@ -4395,8 +4480,10 @@ export class SessionManager {
 
       const terminalStatus = isProcessCrash ? "interrupted" : "failed";
       const completedAt = new Date().toISOString();
-      const errorMessage =
-        err instanceof HarnessUnresumableContextError
+      const windowFailure = isWindowRejection(err instanceof Error ? err.message : String(err));
+      const errorMessage = windowFailure
+        ? "无法使用所选上下文长度，请检查模型配置后重试。"
+        : err instanceof HarnessUnresumableContextError
           ? `无法恢复原智能体上下文，已停止续聊，请新建会话继续。（${err.message}）`
           : err instanceof Error
             ? err.message
@@ -4422,10 +4509,30 @@ export class SessionManager {
       this.onSessionEvent(session.sessionId, endEv);
 
       const remainingQueued = this.store.listQueuedTurns(session.sessionId).length;
+      const latest = this.store.getSession(session.sessionId);
+      const rejectedWindow =
+        turn.contextWindow &&
+        latest?.model === turn.model &&
+        latest?.contextWindow === turn.contextWindow &&
+        windowFailure;
+      const prior = rejectedWindow
+        ? this.store.lastCompletedWindow(session.sessionId, turn.model)
+        : undefined;
+      const info = prior
+        ? this.harnessCatalog?.getEntry(session.harnessId)?.models.find((m) => m.id === turn.model)
+        : undefined;
+      const rollback =
+        prior &&
+        (prior === turn.contextWindow || !info?.contextWindows?.some((w) => w.value === prior))
+          ? "default"
+          : prior;
+      if (rollback && info?.preferredContextWindow === turn.contextWindow)
+        this.harnessCatalog?.rememberContextWindow(session.harnessId, turn.model, rollback);
       const updated = this.store.updateSession(
         session.sessionId,
         {
           status: terminalStatus,
+          ...(rollback ? { contextWindow: rollback } : {}),
           ...(turn.fastMode &&
           /快速模式|fast[ _-]?mode|service[ _-]?tier|priority tier/i.test(errorMessage) &&
           this.store.getSession(session.sessionId)?.model === turn.model

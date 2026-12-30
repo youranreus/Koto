@@ -1884,6 +1884,7 @@ public final class KotoStore {
         interactionMode: KotoInteractionMode? = nil,
         model: String? = nil,
         thinkingLevel: String? = nil,
+        contextWindow: String? = nil,
         fastMode: Bool? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
@@ -1895,6 +1896,7 @@ public final class KotoStore {
                 runtimeMode: runtimeMode,
                 interactionMode: interactionMode,
                 model: model,
+                contextWindow: contextWindow,
                 fastMode: fastMode,
                 thinkingLevel: thinkingLevel
             ),
@@ -3151,6 +3153,7 @@ public final class KotoStore {
                     runtimeMode: payload.runtimeMode,
                     interactionMode: payload.interactionMode,
                     model: payload.model ?? existing.model,
+                    contextWindow: payload.contextWindow ?? existing.contextWindow,
                     fastMode: payload.fastMode ?? existing.fastMode,
                     thinkingLevel: updatedThinkingLevel,
                     availableThinkingLevels: updatedThinkingLevels,
@@ -3206,6 +3209,7 @@ public final class KotoStore {
                     runtimeMode: existing.runtimeMode,
                     interactionMode: existing.interactionMode,
                     model: existing.model,
+                    contextWindow: existing.contextWindow,
                     fastMode: existing.fastMode,
                     thinkingLevel: existing.thinkingLevel,
                     availableThinkingLevels: existing.availableThinkingLevels,
@@ -3498,6 +3502,7 @@ public final class KotoStore {
                     runtimeMode: existing.runtimeMode,
                     interactionMode: existing.interactionMode,
                     model: existing.model,
+                    contextWindow: existing.contextWindow,
                     fastMode: existing.fastMode,
                     thinkingLevel: existing.thinkingLevel,
                     availableThinkingLevels: existing.availableThinkingLevels,

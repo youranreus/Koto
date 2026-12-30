@@ -154,15 +154,32 @@ function tools(catalog: Catalog) {
           ? { requiresCliPath: entry.capabilities.requiresCliPath }
           : {}),
       },
-      models: entry.models.map(({ id, name, supportedThinkingLevels, supportsFastMode }) => ({
-        id,
-        name,
-        ...(supportsFastMode ? { supportsFastMode } : {}),
-        ...(customIds.has(id) ? { custom: true } : {}),
-        ...(supportedThinkingLevels.length
-          ? { levels: supportedThinkingLevels.map(({ value, label }) => ({ value, label })) }
-          : {}),
-      })),
+      models: entry.models.map(
+        ({
+          id,
+          name,
+          supportedThinkingLevels,
+          supportsFastMode,
+          contextWindows,
+          preferredContextWindow,
+          defaultThinkingLevel,
+        }) => ({
+          id,
+          name,
+          ...(contextWindows
+            ? {
+                contextWindows,
+                ...(preferredContextWindow ? { preferredContextWindow } : {}),
+                ...(defaultThinkingLevel ? { defaultThinkingLevel } : {}),
+              }
+            : {}),
+          ...(supportsFastMode ? { supportsFastMode } : {}),
+          ...(customIds.has(id) ? { custom: true } : {}),
+          ...(supportedThinkingLevels.length
+            ? { levels: supportedThinkingLevels.map(({ value, label }) => ({ value, label })) }
+            : {}),
+        }),
+      ),
     };
   });
 }
@@ -946,6 +963,7 @@ function options(draft?: LocalDraft) {
 function creationOptions(draft?: LocalDraft) {
   return {
     ...options(draft),
+    ...(draft?.contextWindow ? { contextWindow: draft.contextWindow } : {}),
     ...(draft?.fastMode ? { fastMode: true } : {}),
     ...(draft?.title ? { title: draft.title } : {}),
     ...(draft?.worktreeId ? { worktreeId: draft.worktreeId } : {}),
@@ -1317,6 +1335,7 @@ export class LocalDesktop {
           return {
             harnessId: state.session.harnessId,
             model: state.session.model,
+            contextWindow: state.session.contextWindow,
             fastMode: state.session.fastMode,
             thinkingLevel: state.session.thinkingLevel,
             runtimeMode: state.session.runtimeMode ?? "approval-required",
@@ -1439,7 +1458,13 @@ export class LocalDesktop {
     if (this.sideHarness) {
       if (input.harnessId !== this.sideHarness) throw Error("wrong_session");
       await this.client.createSession(
-        { prompt: input.prompt, ...options(draft), model: draft?.model, fastMode: draft?.fastMode },
+        {
+          prompt: input.prompt,
+          ...options(draft),
+          model: draft?.model,
+          contextWindow: draft?.contextWindow,
+          fastMode: draft?.fastMode,
+        },
         input.pastedTexts,
       );
       return;
@@ -1487,6 +1512,7 @@ export class LocalDesktop {
       },
       input.pastedTexts,
     );
+    if (draft?.contextWindow) void this.loadCatalog().catch(() => {});
   }
   private async attach(
     intent: ComposerAction & { kind: "attachFile" | "pasteAttachment" },
@@ -1708,6 +1734,7 @@ export class LocalDesktop {
           const { kind: _, projectId: __, ...patch } = intent;
           strategyTitle = state.session.title;
           await this.client.updateStrategy(patch);
+          if (intent.contextWindow) void this.loadCatalog().catch(() => {});
           break;
         }
         case "returnToDraft":

@@ -315,6 +315,7 @@ export {
   type HarnessSkillScope,
   type HarnessSkillsListParams,
   type HarnessSkillsListResult,
+  type ContextWindowOption,
   type HarnessThinkingOption,
   harnessAccountInfoSchema,
   harnessAuthCancelParamsSchema,

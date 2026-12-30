@@ -339,13 +339,14 @@ function SideBody({
   const target = { projectId, ...(sessionId ? { sessionId } : {}) };
   type Settings = Pick<
     Extract<Intent, { kind: "strategy" }>,
-    "model" | "thinkingLevel" | "fastMode"
+    "model" | "thinkingLevel" | "fastMode" | "contextWindow"
   >;
   const [settings, setSettings] = useState<Settings>(() => {
-    const { model, thinkingLevel, fastMode } = view.composer ?? {};
+    const { model, thinkingLevel, fastMode, contextWindow } = view.composer ?? {};
     return {
       ...(model ? { model } : {}),
       ...(thinkingLevel ? { thinkingLevel } : {}),
+      ...(contextWindow ? { contextWindow } : {}),
       ...(fastMode !== undefined ? { fastMode } : {}),
     };
   });
@@ -579,6 +580,14 @@ function SideBody({
           model: model ?? "",
           effort: overrides.thinkingLevel ?? strategy.thinkingLevel ?? "",
           disabled: blocked,
+          ...(selectedModel?.contextWindows
+            ? {
+                contextWindows: selectedModel.contextWindows,
+                defaultEffort: selectedModel.defaultThinkingLevel,
+                contextWindow: overrides.contextWindow ?? strategy.contextWindow ?? "default",
+                onChangeContextWindow: (contextWindow: string) => configure({ contextWindow }),
+              }
+            : {}),
           ...(selectedModel?.supportsFastMode
             ? { fastMode: overrides.fastMode ?? !!strategy.fastMode }
             : {}),
@@ -593,6 +602,8 @@ function SideBody({
           onChangeModel: (model) =>
             configure({
               model,
+              contextWindow:
+                tool.models.find((m) => m.id === model)?.preferredContextWindow ?? "default",
               ...(!tool.models.find((m) => m.id === model)?.supportsFastMode
                 ? { fastMode: false }
                 : {}),

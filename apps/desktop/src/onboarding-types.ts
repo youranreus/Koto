@@ -155,6 +155,7 @@ export interface LocalView {
     | {
         harnessId: string;
         model?: string | undefined;
+        contextWindow?: string | undefined;
         fastMode?: boolean | undefined;
         thinkingLevel?: string | undefined;
         runtimeMode: NonNullable<LocalDraft["runtimeMode"]>;
@@ -224,6 +225,9 @@ export interface LocalView {
       id: string;
       name: string;
       custom?: boolean;
+      contextWindows?: import("@koto/protocol").ContextWindowOption[];
+      preferredContextWindow?: string;
+      defaultThinkingLevel?: string;
       supportsFastMode?: boolean;
       levels?: { value: string; label: string }[];
     }[];

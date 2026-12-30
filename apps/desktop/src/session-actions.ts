@@ -9,7 +9,7 @@ export const runtimeNames = {
 } satisfies Record<NonNullable<LocalDraft["runtimeMode"]>, string>;
 export type SessionOptions = Pick<
   LocalDraft,
-  "runtimeMode" | "thinkingLevel" | "fastMode" | "createWorktree" | "worktreeId"
+  "runtimeMode" | "thinkingLevel" | "fastMode" | "contextWindow" | "createWorktree" | "worktreeId"
 >;
 type Target = { projectId: string; sessionId: string };
 export type SessionIntent =
@@ -48,10 +48,11 @@ export type SessionIntent =
           } & SessionOptions)
         | ({ kind: "strategy"; model?: string; interactionMode?: "plan" | "default" } & Pick<
             SessionOptions,
-            "runtimeMode" | "thinkingLevel" | "fastMode"
+            "runtimeMode" | "thinkingLevel" | "fastMode" | "contextWindow"
           >)
       ));
 export const optionFields = [
+  "contextWindow",
   "fastMode",
   "runtimeMode",
   "thinkingLevel",
@@ -69,6 +70,7 @@ export function validOptions(
 ): r is Record<string, unknown> & SessionOptions {
   if ("runtimeMode" in r && !(text(r.runtimeMode) && Object.hasOwn(runtimeNames, r.runtimeMode)))
     return false;
+  if ("contextWindow" in r && !text(r.contextWindow)) return false;
   if ("fastMode" in r && typeof r.fastMode !== "boolean") return false;
   if ("thinkingLevel" in r && !text(r.thinkingLevel)) return false;
   if ("worktreeId" in r && (!text(r.worktreeId) || "createWorktree" in r)) return false;
@@ -229,6 +231,7 @@ export function sessionIntent(r: Record<string, unknown>): SessionIntent | undef
         "runtimeMode",
         "model",
         "thinkingLevel",
+        "contextWindow",
         "fastMode",
         "interactionMode",
       ].includes(k),
@@ -245,6 +248,7 @@ export function sessionIntent(r: Record<string, unknown>): SessionIntent | undef
       ...(r.interactionMode === "plan" || r.interactionMode === "default"
         ? { interactionMode: r.interactionMode }
         : {}),
+      ...(r.contextWindow ? { contextWindow: r.contextWindow } : {}),
       ...(r.fastMode !== undefined ? { fastMode: r.fastMode } : {}),
       ...(text(model) ? { model } : {}),
       ...(r.runtimeMode ? { runtimeMode: r.runtimeMode } : {}),

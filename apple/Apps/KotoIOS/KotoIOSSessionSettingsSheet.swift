@@ -3,6 +3,39 @@ import KotoDesign
 import KotoProtocol
 import SwiftUI
 
+extension KotoHarnessModelInfo {
+    func allowsWindow(_ value: String?, effort: String?, fast: Bool) -> Bool {
+        let option = contextWindows?.first { $0.value == (value ?? "default") }
+        return option?.combinations?.contains {
+            ($0.fast == nil || $0.fast == fast) &&
+            ($0.effort == nil || $0.effort == (effort ?? defaultThinkingLevel))
+        } ?? true
+    }
+}
+
+struct ContextWindowPicker: View {
+    let info: KotoHarnessModelInfo
+    @Binding var selection: String?
+    let effort: String?
+    let fast: Bool
+
+    var body: some View {
+        if let options = info.contextWindows, options.count > 1 {
+            Picker("上下文长度", selection: Binding(
+                get: { selection ?? info.preferredContextWindow ?? "default" },
+                set: { selection = $0 }
+            )) {
+                ForEach(options, id: \.value) { option in
+                    Text(option.isDefault ? "默认 · \(option.label)" : option.label)
+                        .tag(option.value)
+                        .disabled(!info.allowsWindow(option.value, effort: effort, fast: fast))
+                }
+                Text("较长的上下文可能增加用量").disabled(true)
+            }
+        }
+    }
+}
+
 struct SessionFormToolbar: ToolbarContent {
     let confirmLabel: String
     let canConfirm: Bool
@@ -80,6 +113,8 @@ struct KotoIOSSessionSettingsSheet: View {
     @Bindable var model: KotoIOSModel
     @Environment(\.dismiss) private var dismiss
 
+    @State private var editedWindows: [String: String] = [:]
+    @State private var contextWindow: String?
     @State private var fastMode = false
     @State private var selectedModelId: String = ""
     @State private var selectedThinkingLevel: String = ""
@@ -98,6 +133,10 @@ struct KotoIOSSessionSettingsSheet: View {
 
     private var availableModels: [KotoHarnessModelInfo] {
         pickerPresentation?.groups.first?.models ?? []
+    }
+
+    private var windowModel: KotoHarnessModelInfo? {
+        availableModels.first { $0.id == selectedModelId }
     }
 
     private var supportsFastMode: Bool {
@@ -223,7 +262,9 @@ struct KotoIOSSessionSettingsSheet: View {
                                 get: { selectedModelId },
                                 set: { newModelId in
                                     hasUserModifiedModel = true
+                                    editedWindows[selectedModelId] = contextWindow
                                     selectedModelId = newModelId
+                                    contextWindow = editedWindows[newModelId] ?? windowModel?.preferredContextWindow ?? "default"
                                     if !supportsFastMode { fastMode = false }
                                     syncThinkingSelection(forModelId: newModelId)
                                 }
@@ -247,13 +288,19 @@ struct KotoIOSSessionSettingsSheet: View {
                             Picker("思考深度", selection: thinkingBinding) {
                                 ForEach(availableThinkingLevels, id: \.value) { opt in
                                     Text(opt.label).tag(opt.value)
+                                        .disabled(windowModel?.allowsWindow(contextWindow, effort: opt.value, fast: fastMode) == false)
                                 }
                             }
                             .disabled(isReadOnly)
                         }
+                        if let info = windowModel {
+                            ContextWindowPicker(info: info, selection: $contextWindow,
+                                                effort: selectedThinkingLevel, fast: fastMode)
+                                .disabled(isReadOnly)
+                        }
                         if supportsFastMode {
                             Toggle("快速模式", isOn: $fastMode)
-                                .disabled(isReadOnly)
+                                .disabled(isReadOnly || windowModel?.allowsWindow(contextWindow, effort: selectedThinkingLevel, fast: !fastMode) == false)
                         }
                     }
 
@@ -348,6 +395,7 @@ struct KotoIOSSessionSettingsSheet: View {
     private func initializeFromActiveSession() {
         guard !didInitialize, let session else { return }
         didInitialize = true
+        contextWindow = session.contextWindow ?? "default"
         fastMode = session.fastMode == true
         let pres = pickerPresentation
         selectedModelId = pres?.activeModelId ?? session.model ?? availableModels.first?.id ?? ""
@@ -417,6 +465,7 @@ struct KotoIOSSessionSettingsSheet: View {
         model.applySessionSettings(
             model: modelValue.isEmpty ? nil : modelValue,
             thinkingLevel: thinkingValue.isEmpty ? nil : thinkingValue,
+            contextWindow: windowModel?.contextWindows == nil ? nil : contextWindow,
             fastMode: supportsFastMode ? fastMode : nil,
             runtimeMode: canSwitchRuntimeMode ? selectedRuntimeMode : nil,
             interactionMode: .default

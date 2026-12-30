@@ -539,6 +539,7 @@ function parsePayload(request: Record<string, unknown>): Intent {
               ? { interactionMode: request.interactionMode }
               : {}),
             ...(request.runtimeMode ? { runtimeMode: request.runtimeMode } : {}),
+            ...(request.contextWindow ? { contextWindow: request.contextWindow } : {}),
             ...(request.fastMode !== undefined ? { fastMode: request.fastMode } : {}),
             ...(request.thinkingLevel ? { thinkingLevel: request.thinkingLevel } : {}),
             ...(request.worktreeId ? { worktreeId: request.worktreeId } : {}),

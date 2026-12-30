@@ -85,6 +85,9 @@ _Avoid_: Thread, Chat, Conversation
 **Session Timeline**（会话时间线）:
 **Session** 内的有序记录，涵盖消息、思考过程、工具调用、**Session Plan** 更新、**Context Compaction** 和待处理交互，同一条消息可分多次生成、一次工具调用可经历多个状态。**Coding Session** 向用户展示完整记录并折叠工具调用，而 **Mind Session** 仅展示用户与 **Mind** 的对话消息（含单轮内的中间回复）、**Structured Question** 及必要的异常/中断状态，不展示思考过程、工具调用、**Context Compaction** 和系统消息。
 
+**Context Window Selection**（上下文长度选择）:
+一条 **Coding Session** 为当前模型选用的上下文窗口档位，可跟随执行设备上该模型的默认值，也可指定该 **Harness** 支持的长度。它与当前已用的上下文量、触发 **Context Compaction** 的阈值相互独立。
+
 **Context Compaction**（上下文压缩）:
 **Coding Session** 内 **Harness** 自动或经用户指令压缩历史上下文的事件记录，作为独立条目持久保存在 **Session Timeline** 中，记录进行中、完成、失败或中断状态以及可用的压缩前后 Token 数量，不折叠进工具调用分组。
 

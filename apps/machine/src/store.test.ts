@@ -160,6 +160,42 @@ describe("MachineStore (machine.db persistence, epochId, machineSeq, retention)"
   });
 });
 
+it("keeps queued context windows independent of session edits and remembers completed windows", () => {
+  const store = new MachineStore({ machineId: "local", dbPath: ":memory:" });
+  try {
+    const project = store.registerProject({ name: "test", rootPath: process.cwd() }).project;
+    const settings = {
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      model: "astra",
+      contextWindow: "872000",
+    } as const;
+    const { sessionId } = store.createSession({
+      ...settings,
+      projectId: project.projectId,
+      cwd: project.rootPath,
+      title: "Window",
+      harnessId: "codex",
+      origin: "user",
+      capabilities: new CodexHarnessAdapter().getDefaultCapabilities(),
+    }).session;
+    const { turn } = store.enqueueSessionTurn({
+      ...settings,
+      sessionId,
+      prompt: "queued",
+      queued: true,
+    });
+    store.updateSession(sessionId, { contextWindow: "default" });
+    expect(store.getSession(sessionId)?.contextWindow).toBe("default");
+    expect(store.getTurn(turn.turnId)?.contextWindow).toBe("872000");
+    expect(store.lastCompletedWindow(sessionId, "astra")).toBe("default");
+    store.updateTurn(turn.turnId, { status: "completed", completedAt: new Date().toISOString() });
+    expect(store.lastCompletedWindow(sessionId, "astra")).toBe("872000");
+  } finally {
+    store.close();
+  }
+});
+
 it("counts the last usage per earlier turn and ignores restore snapshots", () => {
   const store = new MachineStore({ machineId: "local", dbPath: ":memory:" });
   try {

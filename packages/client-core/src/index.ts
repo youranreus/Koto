@@ -2603,6 +2603,7 @@ export class LocalClient {
         ...(input.attachmentIds ? { attachmentIds: input.attachmentIds } : {}),
         ...(input.model !== undefined ? { model: input.model } : {}),
         ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+        ...(input.contextWindow ? { contextWindow: input.contextWindow } : {}),
         ...(input.fastMode !== undefined ? { fastMode: input.fastMode } : {}),
         sideChat: this.sideOrigin,
       };

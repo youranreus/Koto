@@ -54,6 +54,19 @@ export const harnessThinkingOptionSchema = z.object({
 });
 export type HarnessThinkingOption = z.infer<typeof harnessThinkingOptionSchema>;
 
+export const contextCombinationSchema = z.object({
+  effort: nonEmptyString.optional(),
+  fast: z.boolean().optional(),
+});
+
+export const contextWindowOptionSchema = z.object({
+  value: nonEmptyString,
+  label: nonEmptyString,
+  isDefault: z.boolean(),
+  combinations: z.array(contextCombinationSchema).optional(),
+});
+export type ContextWindowOption = z.infer<typeof contextWindowOptionSchema>;
+
 export const harnessModelInfoSchema = z.object({
   id: nonEmptyString,
   name: nonEmptyString,
@@ -61,6 +74,8 @@ export const harnessModelInfoSchema = z.object({
   isDefault: z.boolean().optional(),
   supportedThinkingLevels: z.array(harnessThinkingOptionSchema),
   defaultThinkingLevel: nonEmptyString.optional(),
+  contextWindows: z.array(contextWindowOptionSchema).optional(),
+  preferredContextWindow: nonEmptyString.optional(),
   supportsFastMode: z.boolean().optional(),
   supportsAdaptiveThinking: z.boolean().optional(),
 });

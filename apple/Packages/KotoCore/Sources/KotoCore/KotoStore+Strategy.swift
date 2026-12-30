@@ -10,6 +10,7 @@ extension KotoStore {
         var interactionMode: KotoInteractionMode?
         var model: String?
         var thinkingLevel: String?
+        var contextWindow: String?
         var fastMode: Bool?
     }
 
@@ -37,7 +38,7 @@ extension KotoStore {
             cwd: s.cwd, worktreeId: s.worktreeId, worktreePath: s.worktreePath, branch: s.branch,
             status: status ?? s.status, runtimeMode: edit?.runtimeMode ?? s.runtimeMode,
             interactionMode: edit?.interactionMode ?? s.interactionMode,
-            model: edit?.model ?? s.model, fastMode: edit?.fastMode ?? s.fastMode,
+            model: edit?.model ?? s.model, contextWindow: edit?.contextWindow ?? (switchingModel ? nil : s.contextWindow), fastMode: edit?.fastMode ?? s.fastMode,
             thinkingLevel: edit?.thinkingLevel ?? (switchingModel ? nil : s.thinkingLevel),
             availableThinkingLevels: switchingModel ? nil : s.availableThinkingLevels, origin: s.origin,
             sourceMindSessionId: s.sourceMindSessionId, sourceDispatchProposalId: s.sourceDispatchProposalId,
@@ -52,7 +53,7 @@ extension KotoStore {
     public func stageStrategy(
         sessionId: String, runtimeMode: KotoRuntimeMode? = nil,
         interactionMode: KotoInteractionMode? = nil, model: String? = nil, thinkingLevel: String? = nil,
-        fastMode: Bool? = nil
+        contextWindow: String? = nil, fastMode: Bool? = nil
     ) -> Task<Void, Error> {
         var queue = strategyBatches[sessionId] ?? []
         var batch: StrategyBatch
@@ -76,7 +77,7 @@ extension KotoStore {
                 }
                 _ = try await self.updateSessionStrategy(
                     sessionId: sessionId, runtimeMode: head.runtimeMode, interactionMode: head.interactionMode,
-                    model: head.model, thinkingLevel: head.thinkingLevel, fastMode: head.fastMode
+                    model: head.model, thinkingLevel: head.thinkingLevel, contextWindow: head.contextWindow, fastMode: head.fastMode
                 )
             }
             batch = StrategyBatch(id: id, completion: task)
@@ -85,6 +86,7 @@ extension KotoStore {
         batch.interactionMode = interactionMode ?? batch.interactionMode
         if let model, model != batch.model {
             batch.model = model
+            batch.contextWindow = nil
             if let session = sessionsById[sessionId],
                harnessEntry(for: session.harnessId, machineId: session.machineId)?
                 .models.first(where: { $0.id == model })?.supportsFastMode != true {
@@ -93,6 +95,7 @@ extension KotoStore {
             batch.thinkingLevel = nil
         }
         batch.thinkingLevel = thinkingLevel ?? batch.thinkingLevel
+        batch.contextWindow = contextWindow ?? batch.contextWindow
         batch.fastMode = fastMode ?? batch.fastMode
         queue.append(batch)
         strategyBatches[sessionId] = queue

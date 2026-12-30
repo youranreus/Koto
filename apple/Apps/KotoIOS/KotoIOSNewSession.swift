@@ -178,6 +178,8 @@ struct NewCodingTargetSheet: View {
     @State private var agent: KotoHarnessId?
     @State private var modelID: String?
     @State private var thinking: String?
+    @State private var editedWindows: [String: String] = [:]
+    @State private var contextWindow: String?
     @State private var fastMode = false
     @State private var mode = KotoRuntimeMode.approvalRequired
     @State private var loaded: String?
@@ -334,11 +336,14 @@ struct NewCodingTargetSheet: View {
     @ViewBuilder private var settings: some View {
         let models = ready ? agents.first { $0.harnessId == agent }?.models ?? [] : []
         let levels = picker?.availableThinkingLevels ?? []
+        let info = models.first { $0.id == picker?.activeModelId }
         Section("模型与思考深度") {
             Picker("模型", selection: Binding(
                 get: { picker?.activeModelId ?? "" },
                 set: { id in
+                    if let previous = picker?.activeModelId { editedWindows[previous] = contextWindow }
                     modelID = id
+                    contextWindow = editedWindows[id]
                     thinking = nil
                     if models.first(where: { $0.id == id })?.supportsFastMode != true { fastMode = false }
                 }
@@ -356,11 +361,19 @@ struct NewCodingTargetSheet: View {
                 if picker?.activeThinkingLevel == nil {
                     Text(levels.isEmpty ? "不可用" : "默认").tag("").disabled(true)
                 }
-                ForEach(levels, id: \.value) { Text($0.label).tag($0.value) }
+                ForEach(levels, id: \.value) { level in
+                    Text(level.label).tag(level.value)
+                        .disabled(info?.allowsWindow(contextWindow ?? info?.preferredContextWindow, effort: level.value, fast: fastMode) == false)
+                }
             }
             .disabled(levels.count <= 1)
+            if let info {
+                ContextWindowPicker(info: info, selection: $contextWindow,
+                                    effort: picker?.activeThinkingLevel, fast: fastMode)
+            }
             if picker?.supportsFastMode == true {
                 Toggle("快速模式", isOn: $fastMode)
+                    .disabled(info?.allowsWindow(contextWindow ?? info?.preferredContextWindow, effort: picker?.activeThinkingLevel, fast: !fastMode) == false)
             }
         }
         Section {
@@ -396,10 +409,12 @@ struct NewCodingTargetSheet: View {
     }
 
     private func selectAgent(_ id: KotoHarnessId?) {
+        editedWindows.removeAll()
         agent = id
         let restoring = draft.target?.machine == machine && draft.target?.harness == id
         modelID = restoring ? draft.model : nil
         thinking = restoring ? draft.thinking : nil
+        contextWindow = restoring ? draft.contextWindow : nil
         fastMode = restoring && draft.fastMode
         let preferred = restoring ? draft.mode : .approvalRequired
         let entry = agents.first { $0.harnessId == id }
@@ -457,6 +472,7 @@ struct NewCodingTargetSheet: View {
         draft.target = target
         draft.model = picker.activeModelId
         draft.thinking = picker.activeThinkingLevel
+        draft.contextWindow = contextWindow
         if picker.supportsFastMode { draft.fastMode = fastMode }
         draft.mode = mode
         model.draftError = nil
@@ -672,6 +688,11 @@ struct NewCodingComposerInset: View {
                                      skills: skills, placeholder: "发送消息", readOnly: false,
                                      newUploadIDs: uploadFailed || onlineMachine == nil ? [] :
                                         Set(draft.files.compactMap { $0.metadata == nil ? $0.id : nil }))
+                if let target = draft.target,
+                   let info = model.readyAgents(target.machine).first(where: { $0.harnessId == target.harness })?.models.first(where: { $0.id == draft.model }),
+                   let window = info.contextWindows?.first(where: { $0.value == (draft.contextWindow ?? info.preferredContextWindow ?? "default") && !$0.isDefault }) {
+                    Text(window.label).font(.caption).foregroundStyle(.secondary)
+                }
                 Button {
                     onDidStartCreating()
                     model.sendFirstMessage()

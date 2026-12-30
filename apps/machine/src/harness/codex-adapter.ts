@@ -1,4 +1,6 @@
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type HarnessAccountInfo,
   type HarnessCapabilities,
@@ -139,7 +141,38 @@ interface ActiveToolItemState {
 const MAX_STREAMED_TOOL_OUTPUT_CHARS = 65_536;
 const TOOL_OUTPUT_FLUSH_INTERVAL_MS = 250;
 
+function codexWindowCatalog(home: string) {
+  const result = new Map<string, NonNullable<HarnessModelInfo["contextWindows"]>>();
+  try {
+    const cache = JSON.parse(readFileSync(join(home, "models_cache.json"), "utf8"));
+    for (const { slug, context_window: base, max_context_window: max } of cache.models) {
+      if (!Number.isSafeInteger(base) || !Number.isSafeInteger(max) || base <= 0 || max <= base)
+        continue;
+      const sizes = [base, ...(base < 500000 && max > 500000 ? [500000] : []), max];
+      result.set(
+        slug,
+        sizes.map((size) => ({
+          value: size === base ? "default" : String(size),
+          label: size % 1000 ? String(size) : size / 1000 + "K",
+          isDefault: size === base,
+        })),
+      );
+    }
+  } catch {
+    // Model metadata is optional on older or third-party servers.
+  }
+  return result;
+}
+
+function windowConfig(value?: string) {
+  if (!value || value === "default") return {};
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) <= 0)
+    throw new Error("无效的上下文长度");
+  return { model_context_window: Number(value) };
+}
+
 interface ActiveCodexProcess {
+  contextWindow?: string;
   kotoMcp?: NonNullable<HarnessCreateSessionInput["kotoMcp"]>;
   supportsAdditionalContext: boolean;
   sentContext?: ConfirmedRuntimeContext;
@@ -843,6 +876,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       }
 
       const models: HarnessModelInfo[] = [];
+      let windows: ReturnType<typeof codexWindowCatalog> | undefined;
       let cursor: string | null = null;
       for (let page = 0; page < 5; page += 1) {
         const listRes: CodexModelListResponse = await tempClient.request<CodexModelListResponse>(
@@ -853,6 +887,9 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           },
           timeoutMs,
         );
+        windows ??= codexWindowCatalog(
+          detectedHomeDir ?? env.CODEX_HOME ?? join(homedir(), ".codex"),
+        );
         for (const rawModel of listRes?.data ?? []) {
           const normalized = normalizeCodexModel(rawModel);
           if (normalized !== null) {
@@ -861,6 +898,8 @@ export class CodexHarnessAdapter implements HarnessAdapter {
               rawModel.additionalSpeedTiers?.find((id) => id === "fast");
             if (tier) this.fastTiers.set(normalized.id, tier);
             else this.fastTiers.delete(normalized.id);
+            const options = windows.get(normalized.id);
+            if (options) normalized.contextWindows = options;
             models.push(tier ? { ...normalized, supportsFastMode: true } : normalized);
           }
         }
@@ -1004,6 +1043,11 @@ export class CodexHarnessAdapter implements HarnessAdapter {
     }
   }
 
+  needsWindowReload(sessionId: string, window: string) {
+    const proc = this.processes.get(sessionId);
+    return !!proc && (proc.contextWindow ?? "default") !== window;
+  }
+
   private async availableServer(proc: ActiveCodexProcess, input: HarnessCreateSessionInput) {
     if (!input.kotoMcp) return;
     // The dotted override merges with user configuration. Avoid mixing a
@@ -1027,6 +1071,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
   }
   private startThread(input: HarnessCreateSessionInput, sourceId?: string) {
     return this.openSession(input, async (proc) => {
+      proc.contextWindow = input.contextWindow ?? "default";
       const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, input.cwd);
       const response = await registerSession(
         proc,
@@ -1039,7 +1084,14 @@ export class CodexHarnessAdapter implements HarnessAdapter {
               cwd: input.cwd,
               approvalPolicy: policy.approvalPolicy,
               sandbox: policy.sandboxMode,
-              ...(server ? { config: { "mcp_servers.koto": stdio(server) } } : {}),
+              ...(server || proc.contextWindow !== "default"
+                ? {
+                    config: {
+                      ...windowConfig(input.contextWindow),
+                      ...(server ? { "mcp_servers.koto": stdio(server) } : {}),
+                    },
+                  }
+                : {}),
               ...(input.model !== undefined ? { model: input.model } : {}),
             },
             this.initTimeoutMs,
@@ -1063,6 +1115,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
   async resumeSession(input: HarnessResumeSessionInput): Promise<HarnessSessionHandle> {
     return this.openSession(input, async (proc) => {
+      proc.contextWindow = input.contextWindow ?? "default";
       const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, input.cwd);
       const response = await registerSession(
         proc,
@@ -1075,7 +1128,14 @@ export class CodexHarnessAdapter implements HarnessAdapter {
               cwd: input.cwd,
               approvalPolicy: policy.approvalPolicy,
               sandbox: policy.sandboxMode,
-              ...(server ? { config: { "mcp_servers.koto": stdio(server) } } : {}),
+              ...(server || proc.contextWindow !== "default"
+                ? {
+                    config: {
+                      ...windowConfig(input.contextWindow),
+                      ...(server ? { "mcp_servers.koto": stdio(server) } : {}),
+                    },
+                  }
+                : {}),
               ...(input.model !== undefined ? { model: input.model } : {}),
             },
             this.initTimeoutMs,
