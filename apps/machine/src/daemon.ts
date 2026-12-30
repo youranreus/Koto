@@ -1598,16 +1598,21 @@ export class MachineDaemon {
   attachConnection(connection: TransportConnection): StreamMux {
     const mux = connection.createStreamMux();
 
-    mux.onRequest(async (req) => {
-      if (req.method === "machine.drain" || req.method === "machine.status") {
-        return this.handleRpcRequest(req, connection, mux);
-      }
-      // Include work accepted before the lease, even before its first turn is registered.
-      this.inFlight++;
+    mux.onRequest(async (req, timing) => {
+      const started = performance.now();
       try {
-        return await this.handleRpcRequest(req, connection, mux);
+        if (req.method === "machine.drain" || req.method === "machine.status") {
+          return await this.handleRpcRequest(req, connection, mux);
+        }
+        // Include work accepted before the lease, even before its first turn is registered.
+        this.inFlight++;
+        try {
+          return await this.handleRpcRequest(req, connection, mux);
+        } finally {
+          this.inFlight--;
+        }
       } finally {
-        this.inFlight--;
+        if (!connection.isLocal) timing.machineMs = performance.now() - started;
       }
     });
     mux.onSubscribe((sub) => {

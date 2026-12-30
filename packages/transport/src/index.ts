@@ -99,6 +99,7 @@ export {
   SESSION_EVENTS_MAX_CATCHUP_LAG,
   validateSubCursor,
 } from "./cursors.ts";
+export { ConnectionHistory } from "./diagnostics.ts";
 export { createKotoError, isKotoTransportError, KotoTransportError } from "./errors.ts";
 export {
   createInMemoryDuplexPair,
@@ -148,6 +149,7 @@ export {
   type TransportDirection,
   type TransportSecurityDecorator,
 } from "./security.ts";
+export type { RequestTiming, ResponseTiming } from "./stream-mux.ts";
 export {
   type ControlWireFrame,
   DEFAULT_EPHEMERAL_MAX_QUEUED_BYTES,

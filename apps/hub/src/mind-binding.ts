@@ -29,6 +29,7 @@ import {
   parseKotoUri,
 } from "@koto/protocol";
 import {
+  type ConnectionHistory,
   createKotoError,
   KotoTransportError,
   validAvatarDimensions,
@@ -78,6 +79,7 @@ export class MindRelay {
   private readonly db: DatabaseSync;
   private readonly now: () => number;
   private code: { value: string; deadline: number } | undefined;
+  private history: ConnectionHistory | undefined;
   private active: WebSocket | undefined;
   private readonly server = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   private readonly publish: Publish;
@@ -271,24 +273,40 @@ export class MindRelay {
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
     this.server.handleUpgrade(req, socket, head, (ws) => {
       const timer = setTimeout(() => ws.terminate(), 10000);
+      let sent: number | undefined;
+      let expired = false;
       let alive = true;
       const heartbeat = setInterval(() => {
-        if (!alive) return ws.terminate();
+        if (!alive) {
+          expired = true;
+          if (this.active === ws) this.history?.timeout();
+          return ws.terminate();
+        }
         alive = false;
-        if (ws.readyState === WebSocket.OPEN) ws.ping();
+        if (ws.readyState === WebSocket.OPEN) {
+          sent = performance.now();
+          ws.ping(String(sent));
+        }
       }, 30_000);
-      ws.on("pong", () => {
+      ws.on("pong", (payload) => {
+        if (sent === undefined || payload.toString() !== String(sent)) return;
+        if (this.active === ws) this.history?.sample(performance.now() - sent);
+        sent = undefined;
         alive = true;
       });
       ws.on("error", () => ws.terminate());
       ws.on("close", () => {
         clearInterval(heartbeat);
         clearTimeout(timer);
-        if (this.active === ws) this.active = undefined;
+        if (this.active === ws) {
+          this.history?.record("disconnected", expired ? "heartbeat_timeout" : "unknown");
+          this.active = undefined;
+        }
       });
       let pending: ReturnType<typeof candidate> | undefined;
       ws.on("message", (data, binary) => {
         if (ws.readyState !== WebSocket.OPEN) return;
+        if (this.active === ws) this.history?.communication();
         let frame: MindConnectorFrame;
         try {
           frame = mindConnectorFrameSchema.parse(binary ? null : JSON.parse(data.toString()));
@@ -469,6 +487,8 @@ export class MindRelay {
     }
     if (pairing) this.code = undefined;
     const previous = this.active;
+    this.history = this.store?.connectionHistory("mind:" + status.bindingId);
+    this.history?.record("connected");
     this.active = ws;
     previous?.close(4401);
     if (replacing) this.tools?.cancel();
@@ -978,6 +998,8 @@ export class MindRelay {
   }
 
   close() {
+    if (this.active) this.history?.record("closed", "manual");
+    this.active = undefined;
     for (const ws of this.server.clients) ws.terminate();
     this.server.close();
   }

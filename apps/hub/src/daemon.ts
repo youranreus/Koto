@@ -106,6 +106,7 @@ import {
   isKotoTransportError,
   KotoTransportError,
   parseLogicalChannel,
+  type ResponseTiming,
   type StreamMux,
   sessionChannel,
   type TransportConnection,
@@ -2545,6 +2546,7 @@ export class HubDaemon {
     this.activeConnections.set(connection, { device, mux });
 
     if (device.role === "machine") {
+      this.store.connectionHistory(device.deviceId).attach(mux);
       const storedMachine = this.store?.getMachine(device.deviceId);
       const previous = this.proxyRouter.registerMachine({
         machineId: device.deviceId,
@@ -2594,8 +2596,8 @@ export class HubDaemon {
       );
     });
 
-    mux.onRequest((rpcReq) => {
-      const promise = this.handleRpcRequest(rpcReq, device, connection);
+    mux.onRequest((rpcReq, timing) => {
+      const promise = this.handleRpcRequest(rpcReq, device, connection, timing);
       const tracked = promise.then(
         () => undefined,
         () => undefined,
@@ -2708,6 +2710,7 @@ export class HubDaemon {
     req: ReqFrame,
     device: HubDeviceSummary,
     connection: TransportConnection,
+    timing: ResponseTiming,
   ): Promise<JsonValue | undefined> {
     if (this.store === null) {
       throw new KotoTransportError(
@@ -3066,6 +3069,25 @@ export class HubDaemon {
         return outcome.result as unknown as JsonObject;
       }
 
+      case "hub.connection.diagnostics": {
+        assertDeviceRole(device, "client", req.method);
+        if (!this.store.isActiveDevice(device.deviceId)) {
+          throw new KotoTransportError(createKotoError("unauthorized", "设备未配对", false));
+        }
+        const store = this.store;
+        const machines = Object.fromEntries(
+          store
+            .listDevices()
+            .filter((d) => d.role === "machine" && d.status === "active")
+            .map((d) => [d.deviceId, store.connectionHistory(d.deviceId).snapshot()]),
+        );
+        const binding = this.mindRelay?.getStatus().bindingId;
+        return {
+          machines,
+          ...(binding ? { mind: store.connectionHistory("mind:" + binding).snapshot() } : {}),
+        } as unknown as JsonObject;
+      }
+
       case "hub.machines.list": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(hubMachinesListParamsSchema, req.params, req.method);
@@ -3227,6 +3249,7 @@ export class HubDaemon {
           }
         }
         const proxied = await this.proxyRouter.forwardRpc({
+          timing,
           store: this.store,
           machineId: params.machineId,
           method: params.method,
@@ -3639,6 +3662,7 @@ export class HubDaemon {
             return this.forwardPty(connection, this.store, machineId, req.method, forwardedParams);
           }
           const proxiedResult = await this.proxyRouter.forwardRpc({
+            timing,
             store: this.store,
             machineId,
             method: req.method,
