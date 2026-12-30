@@ -44,10 +44,11 @@ export async function fingerprint(root: string) {
 
 export function preparedInspector(inspect = bundleInspector()) {
   const checked = new Map<string, Release>();
-  return async (path: string) => {
+  return async (path: string, cachedOnly = false) => {
     const key = await fingerprint(path);
     const hit = checked.get(key);
     if (hit) return hit;
+    if (cachedOnly) throw Error();
     const release = await inspect(path);
     if (key !== (await fingerprint(path))) throw Error("应用内容已变化");
     checked.set(key, release);
@@ -107,7 +108,9 @@ export async function prepareBundles(
     signal.throwIfAborted();
     if ((await inspect(staged)).version !== feed.version) throw Error();
   }
-  const results = await Promise.allSettled([inspect(installed), next()]);
-  for (const item of results) if (item.status === "rejected") throw item.reason;
+  // Warm rollback evidence in parallel. A slow or unsigned original must not
+  // delay preparation of a valid replacement.
+  void inspect(installed).catch(() => {});
+  await next();
   return inspect;
 }

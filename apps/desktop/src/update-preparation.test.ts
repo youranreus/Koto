@@ -112,3 +112,20 @@ test.runIf(process.platform === "darwin")(
     }
   },
 );
+
+test("rollback eligibility uses only a completed check of an unchanged original", async () => {
+  const { bundle, cleanup } = fixture();
+  try {
+    const inspect = vi.fn(async () => ({ version: "1.0.1", seal: "old", payload: "same" }));
+    const check = preparedInspector(inspect);
+    await expect(check(bundle, true)).rejects.toThrow();
+    expect(inspect).not.toHaveBeenCalled();
+    await check(bundle);
+    await expect(check(bundle, true)).resolves.toMatchObject({ seal: "old" });
+    writeFileSync(join(bundle, "Contents", "binary"), "modified");
+    await expect(check(bundle, true)).rejects.toThrow();
+    expect(inspect).toHaveBeenCalledOnce();
+  } finally {
+    cleanup();
+  }
+});

@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { exchangeBundles, inspectBundle } from "./update-macos.ts";
+import { exchangeBundles, identifyUpdateTarget, inspectBundle } from "./update-macos.ts";
 
 test.skipIf(process.platform !== "darwin")(
   "atomic swap always keeps the prior package and can undo a failed launch",
@@ -69,3 +69,35 @@ test("an interrupted update retains the last service or exchange checkpoint", as
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test.runIf(process.platform === "darwin")(
+  "an unsigned target must still match Koto and the running version",
+  async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "update-target-")));
+    try {
+      const app = join(root, "KotoMac.app");
+      const executable = join(app, "Contents/MacOS/KotoMac");
+      const plist = join(app, "Contents/Info.plist");
+      mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
+      writeFileSync(executable, "unsigned");
+      const info = {
+        CFBundleIdentifier: "dev.koto.mac",
+        CFBundleExecutable: "KotoMac",
+        CFBundleShortVersionString: "1.0.0",
+      };
+      writeFileSync(plist, JSON.stringify(info));
+      const target = await identifyUpdateTarget(app, "1.0.0");
+      await expect(identifyUpdateTarget(app, "1.0.1")).rejects.toThrow();
+      rmSync(executable);
+      symlinkSync(plist, executable);
+      await expect(identifyUpdateTarget(app, "1.0.0")).rejects.toThrow();
+      rmSync(executable);
+      writeFileSync(executable, "replacement");
+      expect((await identifyUpdateTarget(app, "1.0.0")).id).not.toBe(target.id);
+      writeFileSync(plist, JSON.stringify({ ...info, CFBundleIdentifier: "another.app" }));
+      await expect(identifyUpdateTarget(app, "1.0.0")).rejects.toThrow();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

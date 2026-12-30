@@ -269,9 +269,9 @@ export function createUpdates(
     get timing() {
       return timing;
     },
-    inspect(path: string) {
+    inspect(path: string, cachedOnly = false) {
       if (!inspector) throw Error();
-      return inspector(path);
+      return inspector(path, cachedOnly);
     },
     check,
     automatic(value: boolean) {

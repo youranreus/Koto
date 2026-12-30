@@ -209,6 +209,27 @@ export function bundleInspector(report?: (name: string, seal: string) => void) {
 export function inspectBundle(path: string) {
   return bundleInspector()(path);
 }
+export async function identifyUpdateTarget(path: string, version: string) {
+  const contents = join(path, "Contents");
+  const executable = join(contents, "MacOS/KotoMac");
+  const plist = join(contents, "Info.plist");
+  const ids = [path, executable, plist].map((file) => {
+    const stat = lstatSync(file, { bigint: true });
+    if (realpathSync(file) !== file || !(file === path ? stat.isDirectory() : stat.isFile()))
+      throw Error();
+    return [stat.dev, stat.ino, ...(file === path ? [] : [stat.ctimeNs])].join(":");
+  });
+  const { stdout } = await systemTool("/usr/bin/plutil", ["-convert", "json", "-o", "-", plist]);
+  const info = JSON.parse(stdout);
+  if (
+    info.CFBundleIdentifier !== "dev.koto.mac" ||
+    info.CFBundleExecutable !== "KotoMac" ||
+    info.CFBundleShortVersionString !== version
+  )
+    throw Error();
+  return { version, id: ids.join("/") };
+}
+
 // Local evidence only. Installation always requires bundleInspector and Gatekeeper.
 export async function inspectLocalBundle(
   path: string,

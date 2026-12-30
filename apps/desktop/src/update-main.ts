@@ -12,12 +12,13 @@ import {
   serviceRecovery,
   unregisteredForUpdate,
 } from "./service-settings.ts";
-import { installUpdate } from "./update.ts";
+import { installUpdate, type Release } from "./update.ts";
 import type { Feed } from "./update-feed.ts";
 import { bundleFiles } from "./update-fs.ts";
 import {
   bundleInspector,
   exchangeBundles,
+  identifyUpdateTarget,
   type UpdatePhase,
   updateReceipt,
 } from "./update-macos.ts";
@@ -38,13 +39,13 @@ export async function manualUpdate(
   cached?: {
     feed: Feed;
     path: string;
-    inspect: ReturnType<typeof bundleInspector>;
+    inspect: (path: string, cachedOnly?: boolean) => Promise<Release>;
     timing: { verifyMs: number; prepareMs: number };
     discard: () => void;
   },
 ): Promise<ServiceReport & { installed?: boolean }> {
   if (!app.isPackaged || process.execPath !== executable || realpathSync(executable) !== executable)
-    return { ok: false, message: "请先将正式版 Koto 安装到应用程序文件夹。" };
+    return { ok: false, message: "请先将 Koto 安装到应用程序文件夹。" };
   let waitingMs = 0;
   const prompt = (message: string, detail: string, label: string) => {
     const before = Date.now();
@@ -62,18 +63,16 @@ export async function manualUpdate(
     waitingMs += Date.now() - before;
     return confirmed;
   };
-  let originalSeal = "";
-  const host = serviceHost(
-    parent,
-    current,
-    undefined,
-    cached
-      ? async () => {
-          const active = await cached.inspect(installed);
-          return active.version === app.getVersion() && active.seal === originalSeal;
-        }
-      : undefined,
-  );
+  let originalSeal: string | null = null;
+  let targetId: string | undefined;
+  const inspectBundle = cached?.inspect ?? bundleInspector();
+  // This callback only authorizes stopping the existing service for this
+  // replacement. It never authorizes starting code from an unsigned bundle.
+  const host = serviceHost(parent, current, undefined, async () => {
+    if (targetId) return (await identifyUpdateTarget(installed, app.getVersion())).id === targetId;
+    const active = await inspectBundle(installed);
+    return active.version === app.getVersion() && active.seal === originalSeal;
+  });
   if (action === "install")
     host.confirmUpdateInterrupt = (work) =>
       prompt(
@@ -99,7 +98,9 @@ export async function manualUpdate(
     return phase && phase !== "approved";
   }
   function warn(message: string) {
-    const detail = recoveryAdvice(phase, directory);
+    const detail = targetId
+      ? "请保留项目和会话数据，手动安装新版 Koto 后再启用本机后台服务。"
+      : recoveryAdvice(phase, directory);
     dialog.showErrorBox(
       "请检查更新状态",
       message.includes(detail) ? message : `${message}\n${detail}`,
@@ -128,25 +129,36 @@ export async function manualUpdate(
         }) === "enabled"
       );
     };
-    const inspectBundle = cached?.inspect ?? bundleInspector();
-    const script = readFileSync(join(__dirname, "update-helper.cjs"));
-    let installedSeal = "";
+    let script: Buffer | undefined;
+    let installedSeal: string | undefined;
     const result = await installUpdate({
       current,
+      async identifyOriginal(slot) {
+        const target = await identifyUpdateTarget(
+          slot === "installed" ? installed : staged,
+          app.getVersion(),
+        );
+        targetId ??= target.id;
+        return target;
+      },
       async inspect(slot) {
         const active = slot === "installed";
-        const release = await inspectBundle(active ? installed : staged).catch((error) => {
-          if (!active && !swapped && !exchanged) cached?.discard();
-          throw error;
-        });
-        if (!swapped) {
-          if (active) originalSeal = release.seal;
-          else installedSeal = release.seal;
-        }
-        const expectedVersion = active !== swapped ? app.getVersion() : expected;
+        const original = active !== swapped;
+        const cachedOnly = original && !originalSeal && !!cached;
+        const release = await inspectBundle(active ? installed : staged, cachedOnly).catch(
+          (error) => {
+            if (!active && !swapped && !exchanged) cached?.discard();
+            throw error;
+          },
+        );
+        const expectedVersion = original ? app.getVersion() : expected;
         if (expectedVersion && release.version !== expectedVersion) {
           if (!active && !swapped && !exchanged) cached?.discard();
           throw Error();
+        }
+        if (!swapped) {
+          if (active) originalSeal ??= release.seal;
+          else installedSeal ??= release.seal;
         }
         return release;
       },
@@ -160,7 +172,9 @@ export async function manualUpdate(
                 (changed
                   ? "如已启用应用托管，会先安全停止本机后台服务。更新成功后会自动恢复。"
                   : "本机后台服务会继续运行。") +
-                  `项目和会话会保留。请记下恢复方法。\n${recoverySteps(dirname(staged))}`,
+                  (originalSeal
+                    ? `项目和会话会保留。请记下恢复方法。\n${recoverySteps(dirname(staged))}`
+                    : "项目和会话会保留。如果更新失败，无法自动恢复旧版。"),
                 "安装并重启",
               );
         if (confirmed) {
@@ -179,15 +193,18 @@ export async function manualUpdate(
           if (!unregisteredForUpdate(host) || !host.free()) throw Error();
           checkStopped(host.home);
         }
-        const previous = swapped ? staged : installed;
         checkpoint(swapped ? "rollingBack" : "exchanging");
         if (staged !== backupPath) {
           renameSync(staged, backupPath);
           staged = backupPath;
         }
+        // Read from the verified candidate at its unique path before exchange.
+        // Electron may still cache the old ASAR at the live application path.
+        if (!swapped)
+          script = readFileSync(join(staged, "Contents/Resources/app.asar/update-helper.cjs"));
         exchanged = true;
         exchangeBundles(
-          join(previous, "Contents/Resources/koto-machine/bin/node"),
+          join(staged, "Contents/Resources/koto-machine/bin/node"),
           installed,
           staged,
         );
@@ -200,6 +217,7 @@ export async function manualUpdate(
         return resume();
       },
       async scheduleRestart() {
+        if (!script || !installedSeal) throw Error();
         const backup = basename(dirname(staged));
         const action = restore
           ? "restore"
