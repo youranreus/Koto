@@ -685,38 +685,42 @@ struct KotoIOSMindSessionSwitcherSheet: View {
                                 model.selectMindSession(session.sessionId)
                                 dismiss()
                             } label: {
-                                HStack(spacing: 10) {
+                                HStack(spacing: 12) {
                                     KotoIcon(
                                         isSelected ? .sparkles : .messageSquare,
-                                        size: KotoDesignTokens.Icon.Size.base,
+                                        size: 20,
                                         color: isSelected ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textSecondary
                                     )
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(session.title)
-                                            .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
+                                            .font(.body.weight(isSelected ? .semibold : .regular))
                                             .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                                         Text("\(session.messageCount) 条消息 · \(session.status == .unknownTurn ? "需恢复确认" : (session.status == .running ? "回复中" : "就绪"))")
-                                            .font(.system(size: 11.5))
+                                            .font(.caption)
                                             .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                                     }
                                     Spacer()
                                     if isSelected {
-                                        KotoIcon(.check, size: KotoDesignTokens.Icon.Size.xs, color: KotoDesignTokens.accentColor)
+                                        KotoIcon(.check, size: 20, color: KotoDesignTokens.accentColor)
                                     }
                                 }
+                                .padding(.vertical, 4)
                             }
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
                 }
             }
+            .modifier(SettingsSurface())
             .navigationTitle("\(model.assistantDisplayName)会话")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("关闭") { dismiss() }
+                    SheetCloseButton()
                 }
             }
         }
+        .modifier(SettingsSheetPresentation())
     }
 }
 

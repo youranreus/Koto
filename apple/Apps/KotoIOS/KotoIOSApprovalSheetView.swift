@@ -37,7 +37,6 @@ private enum KotoIOSApprovalFilter: String, CaseIterable, Identifiable {
 ///   instruction), jump-to-session shortcut, and offline read-only gating.
 struct KotoIOSApprovalSheetView: View {
     @Bindable var model: KotoIOSModel
-    @Environment(\.dismiss) private var dismiss
 
     @State private var selectedFilter: KotoIOSApprovalFilter = .all
 
@@ -148,19 +147,8 @@ struct KotoIOSApprovalSheetView: View {
                                             if isFocused {
                                                 focusedBadgeStrip(title: "通知定位")
                                             }
-                                            if item.request.questionGroup != nil {
-                                                Button {
-                                                    model.jumpToCodingSession(item.request.sessionId)
-                                                } label: {
-                                                    VStack(alignment: .leading) {
-                                                        Text(item.sessionTitle).font(.caption)
-                                                        Text(item.request.title)
-                                                        Text("前往会话回答").foregroundStyle(KotoDesignTokens.accentColor)
-                                                    }
-                                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                                    .padding(KotoDesignTokens.Spacing.md)
-                                                }
-                                                .buttonStyle(.plain)
+                                            if let group = item.request.questionGroup {
+                                                questionCard(item, group: group)
                                             } else {
                                                 KotoIOSRuntimeRequestCardView(
                                                     request: item.request,
@@ -205,12 +193,12 @@ struct KotoIOSApprovalSheetView: View {
                     }
                 }
             }
-            .background(KotoDesignTokens.Colors.canvasBackground)
+            .modifier(SettingsSurface())
             .navigationTitle(stack.totalCount > 0 ? "审批中心 (\(stack.totalCount))" : "审批中心")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("关闭") { dismiss() }
+                    SheetCloseButton()
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -220,7 +208,7 @@ struct KotoIOSApprovalSheetView: View {
                             ProgressView()
                                 .controlSize(.small)
                         } else {
-                            KotoIcon(.rotateCw, size: KotoDesignTokens.Icon.Size.sm)
+                            KotoIcon(.rotateCw, size: 20)
                         }
                     }
                     .disabled(!model.store.isHubConnected || model.isHydratingApprovals)
@@ -240,6 +228,7 @@ struct KotoIOSApprovalSheetView: View {
             .animation(.easeInOut(duration: 0.18), value: stack.totalCount)
             .animation(.easeInOut(duration: 0.18), value: wakePhase)
         }
+        .modifier(SettingsSheetPresentation())
     }
 
     // MARK: - Two-Phase Wake Banners & Focused Terminal Card
@@ -469,6 +458,53 @@ struct KotoIOSApprovalSheetView: View {
             )
         }
         .buttonStyle(.plain)
+    }
+
+    private func questionCard(_ item: KotoIOSRuntimeRequestItem, group: QuestionGroup) -> some View {
+        let questions = group.questions
+        let preview = questions.first?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let accent = KotoDesignTokens.accentColor
+        return Button {
+            model.jumpToCodingSession(item.request.sessionId)
+        } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    KotoIcon(.messageCircleQuestion, size: 20, color: accent)
+                        .frame(width: 36, height: 36)
+                        .background(accent.opacity(0.1), in: Circle())
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.sessionTitle)
+                            .font(.headline)
+                            .lineLimit(2)
+                        Text(questions.count > 1 ? "补充提问 · 共 \(questions.count) 个问题" : "补充提问")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if !preview.isEmpty && preview != "补充提问" && preview != item.sessionTitle {
+                    Text(preview)
+                        .font(.body)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Divider()
+                HStack {
+                    Text("前往会话回答").font(.subheadline.weight(.medium))
+                    Spacer()
+                    KotoIcon(.chevronRight, size: 18, color: accent)
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(accent)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground),
+                        in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.settingsCard, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Unloaded / Offline Runtime Request Session Fallback Card
