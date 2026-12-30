@@ -7,14 +7,20 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { newer } from "./update.ts";
 import { type Feed, parseFeed, type UpdateState } from "./update-feed.ts";
+import { bundleFiles } from "./update-fs.ts";
 import { verifyImage } from "./update-macos.ts";
 import { prepareBundles } from "./update-preparation.ts";
-import { describeUpdateFailure, readFeed, receiveImage, verifyDigest } from "./update-source.ts";
+import {
+  describeUpdateFailure,
+  readFeed,
+  receiveImage,
+  UpdateFailure,
+  verifyDigest,
+} from "./update-source.ts";
 
 const interval = 6 * 3600000;
 export function createUpdates(
@@ -36,7 +42,9 @@ export function createUpdates(
     } catch {
       /* Orphaned cache, never used as authorization. */
     }
-    void rm(image(feed) + ".prepared", { force: true, recursive: true }).catch(() => {});
+    void bundleFiles
+      .rm(image(feed) + ".prepared", { force: true, recursive: true })
+      .catch(() => {});
   }
   const state: UpdateState = {
     installed,
@@ -235,14 +243,16 @@ export function createUpdates(
         remove(feed);
       }
       if (!signal.aborted) {
-        state.error =
-          state.stage === "verify"
-            ? "无法验证或准备更新，请检查存储空间后重试。"
+        const noSpace = error instanceof Error && "code" in error && error.code === "ENOSPC";
+        const verifying = state.stage === "verify";
+        state.error = noSpace
+          ? "存储空间不足，请腾出空间后重试。"
+          : verifying
+            ? "无法验证或准备更新，请重试。"
             : "下载中断，请重试。";
-        state.detail =
-          state.stage === "verify"
-            ? "更新包验证或展开失败"
-            : "GitHub · " + describeUpdateFailure(error);
+        if (noSpace) state.detail = describeUpdateFailure(error);
+        else if (!verifying) state.detail = "GitHub · " + describeUpdateFailure(error);
+        else state.detail = error instanceof UpdateFailure ? error.message : "更新包验证或展开失败";
       }
       return false;
     } finally {

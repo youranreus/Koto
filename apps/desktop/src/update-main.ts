@@ -1,5 +1,5 @@
 import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { app, type BrowserWindow, dialog } from "electron";
@@ -14,6 +14,7 @@ import {
 } from "./service-settings.ts";
 import { installUpdate } from "./update.ts";
 import type { Feed } from "./update-feed.ts";
+import { bundleFiles } from "./update-fs.ts";
 import {
   bundleInspector,
   exchangeBundles,
@@ -251,7 +252,7 @@ export async function manualUpdate(
   } finally {
     // The exchanged directory may be the only surviving backup.
     if (directory && !exchanged && !recoveryNeeded())
-      await rm(directory, { recursive: true, force: true }).catch(() => {});
+      await bundleFiles.rm(directory, { recursive: true, force: true }).catch(() => {});
   }
 }
 

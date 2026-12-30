@@ -1,13 +1,15 @@
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants, lstatSync, realpathSync } from "node:fs";
-import { open, readdir, readFile, readlink, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { PrivateJsonFile } from "@koto/client-core";
 import signature from "../native/signature.json" with { type: "json" };
 import type { Release } from "./update.ts";
+import { bundleFiles, bundleFs } from "./update-fs.ts";
 
+const { lstatSync, realpathSync } = bundleFs;
+const { open, readdir, readFile, readlink, realpath } = bundleFiles;
 const env = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LC_ALL: "C" };
 const run = promisify(execFile);
 export function systemTool(tool: string, args: string[]) {
