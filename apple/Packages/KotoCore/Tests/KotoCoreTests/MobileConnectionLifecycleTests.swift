@@ -44,6 +44,8 @@ private final class ControlledNetworkPathMonitor: NetworkPathMonitoring, @unchec
 private final class HubSyncServerStub: @unchecked Sendable {
     private let lock = NSLock()
     private weak var connection: MockLoopbackConnection?
+    private var sends = 0
+    var deliveries: Int { lock.withLock { sends } }
     private var _checks = 0
     var checks: Int { lock.withLock { _checks } }
     func disconnect() { lock.withLock { connection }?.simulateDisconnect() }
@@ -189,6 +191,22 @@ private final class HubSyncServerStub: @unchecked Sendable {
 
         case .req(let req):
             switch req.method {
+            case "hub.machine.proxy":
+                let value: KotoJSONValue?
+                switch req.params?["method"] {
+                case .string("session.snapshot"):
+                    let snapshot = KotoSessionSnapshot(epochId: "remote", sessionSeq: 0,
+                        session: TestFixtures.makeSession(sessionId: "s", machineId: "remote"),
+                        queuedTurns: [], pendingRuntimeRequests: [], recentEvents: [], generatedAt: "now")
+                    value = try? KotoJSONCodec.encodeToValue(snapshot)
+                case .string("session.prompt"):
+                    lock.withLock { sends += 1 }
+                    value = nil // lost result
+                case .string("session.prompt.get"):
+                    value = .object(["status": .string("accepted")])
+                default: value = nil
+                }
+                conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: value)))
             case "hub.status":
                 lock.withLock { _checks += 1 }
                 let status = KotoHubStatusResult(hub: makeHubState())
@@ -722,5 +740,27 @@ extension MobileConnectionLifecycleTests {
         try next.cancelText(message.id)
         let (again, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
         #expect(again.outbox.isEmpty)
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func recoveryChecksLostReceiptWithoutDeliveringTwice() async throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        let session = TestFixtures.makeSession(sessionId: "s", machineId: "remote")
+        try cache.upsertSession(session)
+        server.setSubscribeBehavior(.resyncRequired(reason: .epochMismatch, snapshot: server.makeDirectorySnapshot(
+            machines: [TestFixtures.makeMachineState(machineId: "remote", status: .online)], sessions: [session])))
+        let (store, controller, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        defer { Task { await controller.stop() } }
+        try store.enqueueText("一次", sessionId: "s", mind: false)
+        controller.start()
+        let ready = await waitForInitialHubSyncIdle(store: store, server: server)
+        #expect(ready)
+        await store.resumeOutbox()
+        #expect(store.outbox.first?.checking == true)
+        await store.resumeOutbox()
+        #expect(store.outbox.isEmpty)
+        #expect(server.deliveries == 1)
     }
 }

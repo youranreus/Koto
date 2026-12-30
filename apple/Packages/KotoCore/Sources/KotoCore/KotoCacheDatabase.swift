@@ -501,9 +501,7 @@ public final class KotoCacheDatabase: Sendable {
                     try db.execute(sql: "DELETE FROM cached_projects WHERE machineId != ?", arguments: [localMachineId])
                     try db.execute(sql: "DELETE FROM cached_sessions WHERE machineId != ?", arguments: [localMachineId])
                 } else {
-                    try db.execute(sql: "DELETE FROM composer_drafts")
-                try db.execute(sql: "DELETE FROM mobile_pairing")
-                try db.execute(sql: "DELETE FROM cached_machines WHERE isLocal = 0")
+                    try db.execute(sql: "DELETE FROM cached_machines WHERE isLocal = 0")
                     try db.execute(sql: "DELETE FROM cached_projects")
                     try db.execute(sql: "DELETE FROM cached_sessions")
                 }

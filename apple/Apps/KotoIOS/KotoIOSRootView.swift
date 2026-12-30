@@ -98,6 +98,13 @@ struct KotoIOSRootView: View {
                 model.refreshMindAndKanbanState()
             }
         }
+        .task(id: shouldCheckOutbox) {
+            guard shouldCheckOutbox else { return }
+            while !Task.isCancelled {
+                await model.store.resumeOutbox()
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            }
+        }
         .task(id: needsRecoveryTip) {
             showRecoveryTip = false
             prolongedInterruption = false
@@ -219,6 +226,11 @@ struct KotoIOSRootView: View {
 
     @State private var prolongedInterruption = false
     @State private var showRecoveryTip = false
+    private var shouldCheckOutbox: Bool {
+        model.lifecycleController.scenePhase == .active && !model.lifecycleController.isRecovering
+            && model.store.isHubConnected && !model.store.outbox.isEmpty
+    }
+
     private var needsRecoveryTip: Bool {
         model.lifecycleController.scenePhase == .active && !model.showsUnpairedOnboarding &&
             (model.recovery != nil || !model.store.isHubConnected || mindConnectionTip != nil)
@@ -951,5 +963,47 @@ private extension View {
         padding(.horizontal, 15)
             .background(KotoDesignTokens.Colors.surfaceElevated,
                         in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.settingsCard))
+    }
+}
+
+struct PendingTexts: View {
+    let model: KotoIOSModel
+    let session: String?
+    let mind: Bool
+
+    var body: some View {
+        let messages = model.store.outbox.filter { $0.sessionId == session && $0.mind == mind }
+        if !messages.isEmpty {
+            TimelineView(.periodic(from: .now, by: 1)) { tick in
+                ScrollView {
+                    ForEach(messages) { item in
+                        let expired = item.requiresConfirmation(at: tick.date)
+                        VStack(alignment: .leading) {
+                            Text(item.text).textSelection(.enabled)
+                            HStack {
+                                if item.checking {
+                                    Text("正在核对发送结果")
+                                } else {
+                                    if item.retainForEditing {
+                                        Text("原回合已变化，消息未发送")
+                                        Button("复制") { UIPasteboard.general.string = item.text }
+                                    } else if expired {
+                                        Button("确认发送") { change { try model.store.confirmText(item.id) } }
+                                    } else {
+                                        Text("等待发送")
+                                    }
+                                    Spacer()
+                                    Button("取消") { change { try model.store.cancelText(item.id) } }
+                                }
+                            }.font(.caption)
+                        }.padding(.horizontal, 12)
+                    }
+                }.frame(maxHeight: 104)
+            }
+        }
+    }
+
+    private func change(_ action: () throws -> Void) {
+        do { try action() } catch { model.showFeedback("未能更新待发消息，请重试") }
     }
 }

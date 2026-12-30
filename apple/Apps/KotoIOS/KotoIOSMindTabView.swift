@@ -611,6 +611,7 @@ struct KotoIOSMindFloatingComposer: View {
 
         VStack(alignment: .leading, spacing: 8) {
 
+            PendingTexts(model: model, session: model.activeMindSessionId, mind: true)
             HStack(alignment: .bottom, spacing: 2) {
                 KotoIOSComposerInput(
                     model: model, destination: .mind, focus: focus, selection: selection, skills: nil,
