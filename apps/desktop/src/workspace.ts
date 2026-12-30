@@ -1480,7 +1480,8 @@ export class DesktopWorkspace {
       );
       return this.view();
     }
-    this.failure = undefined;
+    if (action.kind !== "connectionDetails" && action.kind !== "cacheUsage")
+      this.failure = undefined;
     switch (action.kind) {
       case "finishSetup":
         this.profile.save({ ...this.profile.current, setupComplete: true });

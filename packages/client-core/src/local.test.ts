@@ -3311,3 +3311,65 @@ test("a queued steer stays with the original turn and a lost acknowledgement is 
   expect(restarted.snapshot().pending).toBeUndefined();
   expect(writes).toEqual(["session.steer"]);
 });
+
+test("an offline first message remains pinned to the original project after restart", async () => {
+  const storage = memory();
+  storage.save({ version: 1, project, epochId: "epoch" });
+  const client = new LocalClient({ storage });
+  client.queueCreation({ harnessId: "codex", prompt: "go" });
+  const id = client.snapshot().pending?.clientActionId;
+  const writes: unknown[] = [];
+  const resumed = new LocalClient({ storage });
+  await resumed.connect(
+    connection({
+      async request(method, params, action) {
+        if (method === "project.list") return directory;
+        if (method === "session.create") {
+          writes.push([params.projectId, action]);
+          return created;
+        }
+        throw Error(method);
+      },
+      async subscribe(_, __, receive) {
+        receive(snapshot);
+        return () => {};
+      },
+    }),
+  );
+  expect(writes).toEqual([["p", id]]);
+  expect(resumed.snapshot().session?.sessionId).toBe("s");
+});
+
+test("a queued message can resume after switching to another cached session", async () => {
+  const storage = memory();
+  const sibling = { ...session, sessionId: "other" };
+  storage.save({ version: 1, project, epochId: "epoch", session, sessions: [session, sibling] });
+  const client = new LocalClient({ storage });
+  client.queueMessage({ sessionId: "s", prompt: "later" });
+  client.selectProject("p", "other");
+  const writes: unknown[] = [];
+  const resumed = new LocalClient({ storage });
+  await resumed.connect(
+    connection({
+      async request(method, params) {
+        if (method === "project.list") return directory;
+        if (method === "session.snapshot") return snapshot;
+        if (method === "session.prompt") {
+          writes.push(params.sessionId);
+          return { sessionId: "s", epochId: "epoch", sessionSeq: 2, queued: true, turn };
+        }
+        throw Error(method);
+      },
+      async subscribe(id, _, receive) {
+        receive({ ...snapshot, session: id === "s" ? session : sibling });
+        return () => {};
+      },
+    }),
+  );
+  expect(writes).toEqual(["s"]);
+  expect(resumed.snapshot().session?.sessionId).toBe("other");
+  resumed.disconnect();
+  const reopened = new LocalClient({ storage });
+  reopened.selectProject("p", "s");
+  expect(reopened.snapshot().pending).toBeUndefined();
+});

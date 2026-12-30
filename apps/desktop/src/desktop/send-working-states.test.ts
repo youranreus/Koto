@@ -690,6 +690,88 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
     }
   });
 
+  it("opens the topology from the footer and separates client and device diagnostics", async () => {
+    const initial = makeBaseView({
+      machines: [
+        { machineId: "mac", name: "Mac mini", local: true, connected: true, hubPresence: "online" },
+      ],
+    });
+    const report = { samples: [], events: [], timeouts: 0, disconnects24h: 0, reconnects1h: 0 };
+    const app = mountWorkspace(initial, (intent, curr) =>
+      intent.kind === "connectionDetails"
+        ? {
+            ...curr,
+            diagnostics: {
+              client: { ...report, latest: { at: Date.now(), ms: 123 } },
+              machines: { mac: { ...report, latest: { at: Date.now(), ms: 456 } } },
+              requests: { mac: { at: Date.now(), totalMs: 892, hubMs: 520, machineMs: 200 } },
+            },
+          }
+        : curr,
+    );
+    try {
+      await app.render();
+      await act(async () =>
+        document.querySelector<HTMLButtonElement>("[data-sidebar-devices]")?.click(),
+      );
+      const machine = document.querySelector<HTMLButtonElement>(".hubBranch");
+      expect(machine?.textContent).toContain("456 ms");
+      act(() => machine?.click());
+      const details = document.querySelector(".connectionReport")?.textContent;
+      expect(details).toContain("123 ms");
+      expect(details).toContain("456 ms");
+      expect(details).toContain("892 ms");
+      expect(details).toContain("复制脱敏日志");
+    } finally {
+      app.unmount();
+    }
+  });
+  it("shows an offline assistant message as waiting without a working indicator", async () => {
+    const initial = makeBaseView({ hubStatus: "offline" });
+    if (!initial.assistant) throw Error("fixture");
+    const assistant = {
+      ...initial.assistant,
+      connected: false,
+      sessionId: "mind",
+      binding: {
+        bindingId: "b",
+        sessionId: "mind",
+        displayName: "助理",
+        status: "offline" as const,
+        capabilities: [],
+      },
+    };
+    const app = mountWorkspace({ ...initial, assistant }, (intent, curr) => {
+      if (intent.kind === "assistant" && intent.action.kind === "send") {
+        return {
+          ...curr,
+          revision: curr.revision + 1,
+          assistant: {
+            ...assistant,
+            pending: {
+              waiting: true,
+              clientActionId: "id",
+              input: { text: "离线问题", references: [], attachments: [] },
+            },
+          },
+        };
+      }
+      return curr;
+    });
+    try {
+      await app.render();
+      act(() => document.querySelector<HTMLButtonElement>("button.mind")?.click());
+      act(() => {
+        editDraft(requireEditor(), "离线问题");
+      });
+      await act(async () => findButton("发送给助理")?.click());
+      expect(findButton("取消待发并编辑")).toBeTruthy();
+      expect(document.querySelector(".userBubbleBody")?.textContent).toContain("离线问题");
+      expect(document.querySelector(".assistantWaitingBubble")).toBeNull();
+    } finally {
+      app.unmount();
+    }
+  });
   it("shows optimistic bubble + 3 dots on Mind send, inline failure with 重试/退回编辑 without auto-refill, and removes 3 dots on unknown outcome", async () => {
     const sendGate = Promise.withResolvers<View>();
     const initial = makeBaseView();

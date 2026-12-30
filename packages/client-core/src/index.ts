@@ -31,6 +31,7 @@ import {
   sessionListResultSchema,
   sessionPromptParamsSchema,
   sessionPromptResultSchema,
+  sessionSnapshotSchema,
   sessionStrategyUpdateParamsSchema,
   sessionStrategyUpdateResultSchema,
   sessionTurnUpdateResultSchema,
@@ -761,9 +762,14 @@ export class LocalClient {
         }
       }
       this.publish();
+      const parked = this.record?.inactive?.filter((item) => item.pending?.unsent) ?? [];
       if (this.record?.pending?.unsent) await this.resumeMessage().catch(() => {});
       else if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId))
         await this.refreshSession();
+      for (const item of parked) {
+        if (this.connection !== connection || !connection.connected) break;
+        await this.resumeParked(connection, item).catch(() => {});
+      }
     } catch (error) {
       if (this.connection === connection) this.disconnect();
       throw error;
@@ -1920,6 +1926,90 @@ export class LocalClient {
       this.managing.delete(sessionId);
     }
   }
+  // Reuse the same validation and receipt transition as a visible composer.
+  // A parked message has no right to change the selection or take over a live subscription.
+  private async resumeParked(
+    connection: LocalConnection,
+    item: NonNullable<LocalRecord["inactive"]>[number],
+  ) {
+    const id = item.pending?.clientActionId;
+    if (!id || !this.record?.inactive?.some((entry) => entry.pending?.clientActionId === id))
+      return;
+    const worker = new LocalClient({
+      now: this.now,
+      storage: {
+        ...(this.storage.attachments ? { attachments: this.storage.attachments } : {}),
+        load: () => ({ version: 1, ...item }),
+        save: ({ session, pending, failed }) => {
+          const record = this.record;
+          if (!record || this.connection !== connection || !connection.connected)
+            throw Error("disconnected");
+          const current = record.inactive?.find((entry) => entry.pending?.clientActionId === id);
+          if (!current) {
+            if (record.pending?.clientActionId !== id || record.pending.unsent)
+              throw Error("wrong_session");
+            this.save({ ...record, session, pending, failed });
+            return;
+          }
+          this.save({
+            ...record,
+            inactive: record.inactive?.map((entry) =>
+              entry === current ? { ...entry, session, pending, failed } : entry,
+            ),
+          });
+        },
+      },
+    });
+    try {
+      await worker.connect({
+        ...connection,
+        get connected() {
+          return connection.connected;
+        },
+        close() {},
+        onSessionUpdate: () => () => {},
+        subscribe: async (sessionId, _, receive) => {
+          receive(
+            sessionSnapshotSchema.parse(
+              await connection.request("session.snapshot", { sessionId }),
+            ),
+          );
+          return () => {};
+        },
+      });
+    } finally {
+      worker.disconnect();
+    }
+  }
+  queueCreation(input: LocalCreate, pastedTexts?: readonly string[]) {
+    const record = this.record;
+    if (
+      this.connected ||
+      !record ||
+      record.session ||
+      record.pending ||
+      record.failed ||
+      this.sideOrigin ||
+      input.sideChat ||
+      input.createWorktree ||
+      input.attachmentIds ||
+      this.importing.has(this.selection)
+    )
+      throw Error("cannot_create");
+    const draft = this.selectedComposer();
+    this.save({
+      ...record,
+      drafts: otherDrafts(record),
+      pending: {
+        unsent: {},
+        clientActionId: this.newId(),
+        createdAt: new Date(this.now()).toISOString(),
+        input: createFields.parse(input),
+        attachments: draft?.attachments,
+        pastedTexts: pastedTexts ? [...pastedTexts] : draft?.pastedTexts,
+      },
+    });
+  }
   queueMessage(
     input: Pick<
       LocalCreate,
@@ -1970,11 +2060,23 @@ export class LocalClient {
     if (
       !pending?.unsent ||
       !record ||
-      !pending.sessionId ||
       record.epochId !== this.online().epochId ||
       !this.listed(record)
     )
       return;
+    if (!pending.sessionId) {
+      const age = this.now() - Date.parse(pending.createdAt);
+      if (
+        age < 0 ||
+        age > 600000 ||
+        record.session ||
+        pending.input.createWorktree ||
+        pending.input.sideChat
+      )
+        return;
+      await this.submit(pending.input, pending.pastedTexts, undefined, pending);
+      return;
+    }
     await this.subscribeSession(true);
     const session = this.feed?.session;
     const age = this.now() - Date.parse(pending.createdAt);

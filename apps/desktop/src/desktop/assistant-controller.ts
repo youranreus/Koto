@@ -273,7 +273,7 @@ export function mapAssistantTranscript(
   const persistedUserCount = messages.filter((msg) => msg.role === "user").length;
   const isSendingPending = Boolean(assistant.busy && assistant.pending);
   if (
-    isSendingPending &&
+    (isSendingPending || assistant.pending?.waiting) &&
     assistant.pending &&
     !messages.some((msg) => msg.id === `msg:pending:${assistant.pending?.clientActionId}`)
   ) {

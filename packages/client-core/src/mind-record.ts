@@ -26,6 +26,10 @@ const record = z.object({
   draft,
   session: mindSessionSchema.optional(),
   messages: z.array(mindMessageSchema),
+  archives: z
+    .array(z.object({ session: mindSessionSchema, messages: z.array(mindMessageSchema) }))
+    .optional(),
+  archiveId: z.string().optional(),
   sources: z.array(z.object({ turnId: z.string().min(1), uris: z.array(z.string()) })).default([]),
   failed: operation.optional(),
   pending: operation.optional(),

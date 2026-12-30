@@ -2764,7 +2764,20 @@ function ConnectedWindow({
     workbench: blankWorkbench(current.id, path),
   };
 
-  const offlineFollowup = !!sessionId && !view.connected;
+  const canWaitForConnection =
+    !view.connected &&
+    Boolean(
+      sessionId ||
+        (projectId &&
+          model &&
+          tool &&
+          !tool.unavailable &&
+          !draftPermissionBlockedReason &&
+          !toolsBlocked &&
+          !uploadsBlocked &&
+          !isCatalogPending &&
+          !workspaceChoiceToPatch(workspaceChoice).createWorktree),
+    );
   async function send() {
     if (sendingRef.current || isLocked()) return;
     if (view.turnActive && !canSteer) {
@@ -2781,7 +2794,7 @@ function ConnectedWindow({
       pastedTexts.length > 0 ||
       (Boolean(sessionId) && messageReferences.length > 0);
     if (
-      (!offlineFollowup &&
+      (!canWaitForConnection &&
         (toolsBlocked ||
           uploadsBlocked ||
           (sessionId && view.detail !== "ready") ||
@@ -3660,7 +3673,9 @@ function ConnectedWindow({
     assistantSubmitting ||
       !view.assistant ||
       (!view.assistant.connected &&
-        (!view.assistant.binding?.bindingId || !view.assistant.sessionId)) ||
+        (!view.assistant.binding?.bindingId ||
+          !view.assistant.sessionId ||
+          view.assistant.sessionId !== view.assistant.binding.sessionId)) ||
       view.assistant.busy,
   );
   const { pending: pendingAssistantPastes, paste: pasteAssistantFiles } = useInlinePaste(
@@ -4683,7 +4698,7 @@ function ConnectedWindow({
               if (!sessionId) return;
               void run({ kind: "removeReference", projectId, sessionId, seq });
             },
-            canSendOverride: offlineFollowup
+            canSendOverride: canWaitForConnection
               ? undefined
               : toolsBlocked ||
                   uploadsBlocked ||
@@ -4694,7 +4709,7 @@ function ConnectedWindow({
                 ? false
                 : undefined,
             disableAttachments: isConnectingDraft || !view.connected,
-            sendButtonLabel: offlineFollowup
+            sendButtonLabel: canWaitForConnection
               ? "等待连接后发送"
               : !view.connected && !isConnectingDraft
                 ? "设备离线，暂时无法发送"

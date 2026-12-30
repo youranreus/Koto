@@ -105,6 +105,9 @@ export class MindClient {
   readonly deviceId: string;
   constructor(directory: string, hubId: string, deviceId: string) {
     this.store = new MindStore(directory, hubId, deviceId);
+    const { session, archives = [], archiveId } = this.store.state;
+    this.sessions = [...(session ? [session] : []), ...archives.map((a) => a.session)];
+    this.archive = archives.find((a) => a.session.sessionId === archiveId);
     this.hubId = hubId;
     this.deviceId = deviceId;
   }
@@ -116,7 +119,7 @@ export class MindClient {
     for (const listener of this.listeners) listener();
   }
   snapshot() {
-    const { sources, ...state } = this.store.state;
+    const { sources, archives: _archives, archiveId: _archiveId, ...state } = this.store.state;
     const byTurn = new Map(sources.map(({ turnId, uris }) => [turnId, uris]));
     const reply =
       this.activeMessages.length === 1 &&
@@ -171,7 +174,6 @@ export class MindClient {
     return hub;
   }
   disconnect() {
-    this.archive = undefined;
     this.ready = false;
     this.checked = false;
     this.generation++;
@@ -225,7 +227,7 @@ export class MindClient {
       const list = mindSessionListResultSchema.parse(await hub.request("mind.session.list", {}));
       this.current(hub);
       if (list.epochId !== hub.epochId) throw Error("wrong_hub");
-      this.sessions = list.sessions;
+      if (list.sessions.length) this.sessions = list.sessions;
       const primary = list.sessions[0];
       const existing = this.session
         ? list.sessions.find((s) => s.sessionId === this.session?.sessionId)
@@ -240,8 +242,6 @@ export class MindClient {
       }
       if (primary) {
         await this.open(hub, primary);
-      } else if (this.session) {
-        this.commit({ session: undefined, messages: [] });
       }
     })().finally(() => {
       if (this.finding === finding) this.finding = undefined;
@@ -249,24 +249,46 @@ export class MindClient {
     this.finding = finding;
     return finding;
   }
+  private historySelection = 0;
   async selectSession(sessionId: string) {
+    const selection = ++this.historySelection;
     if (this.busy || this.store.state.pending) throw Error("unavailable");
-    const hub = this.current();
-    if (this.session?.sessionId === sessionId) this.archive = undefined;
-    else {
-      if (!this.sessions.some((s) => s.sessionId === sessionId)) throw Error("wrong_session");
-      const detail = mindSessionGetResultSchema.parse(
-        await hub.request("mind.session.get", { sessionId }),
-      );
-      this.current(hub);
-      if (
-        detail.session.sessionId !== sessionId ||
-        detail.messages.some((m) => m.sessionId !== sessionId)
-      )
-        throw Error("wrong_session");
-      this.archive = detail;
+    if (this.session?.sessionId === sessionId) {
+      this.archive = undefined;
+      this.commit({ archiveId: undefined });
+      return;
     }
-    this.publish();
+    if (!this.sessions.some((s) => s.sessionId === sessionId)) throw Error("wrong_session");
+    const cached = this.store.state.archives?.find((a) => a.session.sessionId === sessionId);
+    if (cached) {
+      this.archive = cached;
+      this.commit({ archiveId: sessionId });
+      if (!this.hub?.connected) return;
+    }
+    const hub = this.current();
+    const detail = mindSessionGetResultSchema.parse(
+      await hub.request("mind.session.get", { sessionId }),
+    );
+    this.current(hub);
+    if (
+      detail.session.sessionId !== sessionId ||
+      detail.messages.some((m) => m.sessionId !== sessionId)
+    )
+      throw Error("wrong_session");
+    if (selection !== this.historySelection) return;
+    this.archive = detail;
+    const archives = [
+      detail,
+      ...(this.store.state.archives ?? []).filter((a) => a.session.sessionId !== sessionId),
+    ].slice(0, 8);
+    let bytes = 0;
+    const bounded = archives.filter((a) => {
+      const size = Buffer.byteLength(JSON.stringify(a));
+      if (bytes + size > 8 * 1024 * 1024) return false;
+      bytes += size;
+      return true;
+    });
+    this.commit({ archives: bounded, archiveId: sessionId });
   }
 
   private async open(hub: HubServices, session: MindSession) {
@@ -300,7 +322,10 @@ export class MindClient {
       throw Error("offline");
     }
     this.off.push(off);
-    this.commit({ session });
+    if (this.session && session.sessionId !== this.session.sessionId) {
+      this.archive = undefined;
+      this.commit({ session, messages: [], sources: [], archives: [], archiveId: undefined });
+    } else this.commit({ session });
     this.off.push(
       hub.onEvent((frame) => {
         if (this.hub !== hub) return;
@@ -570,13 +595,14 @@ export class MindClient {
   }
   historyBytes(clear = false) {
     if (clear) {
+      this.historySelection++;
       this.archive = undefined;
-      this.commit({ messages: [], sources: [] });
+      this.commit({ messages: [], sources: [], archives: [], archiveId: undefined });
       return 0;
     }
-    const { messages, sources } = this.store.state;
-    return messages.length || sources.length
-      ? Buffer.byteLength(JSON.stringify({ messages, sources }))
+    const { messages, sources, archives } = this.store.state;
+    return messages.length || sources.length || archives?.length
+      ? Buffer.byteLength(JSON.stringify({ messages, sources, archives }))
       : 0;
   }
   queueMessage(bindingId: string) {

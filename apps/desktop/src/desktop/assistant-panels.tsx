@@ -560,7 +560,7 @@ export function AssistantRecoveryBanners({
                 ? "等待原助理连接，超过 10 分钟需重新确认"
                 : "发送结果未知，请先核对发送结果"}
             </strong>
-            {op.input.text && <p className="m7RecoveryText">{op.input.text}</p>}
+            {!op.waiting && op.input.text && <p className="m7RecoveryText">{op.input.text}</p>}
             {(op.input.references.length > 0 || op.input.attachments.length > 0) && (
               <div className="m7RecoveryMeta">
                 {op.input.references.map((ref) => {

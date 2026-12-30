@@ -332,6 +332,7 @@ export class AssistantDesktop {
     );
     return {
       connected:
+        this.confirmed &&
         connected &&
         this.binding?.status === "online" &&
         this.binding.sessionId === session?.sessionId,

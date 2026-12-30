@@ -260,3 +260,41 @@ test("an offline assistant message waits for the same binding after restart", as
   expect(sends).toEqual([id]);
   expect(resumed.snapshot().pending).toBeUndefined();
 });
+
+test("the selected assistant history remains readable during a Hub outage and offline restart", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-mind-offline-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const old = { ...mindSession, sessionId: "archive", title: "上周" };
+  const hub = makeHub(async (method, params) => {
+    if (method === "mind.session.list")
+      return { epochId: "epoch-1", hubSeq: 1, sessions: [mindSession, old] };
+    if (method === "mind.session.get")
+      return params.sessionId === "archive"
+        ? {
+            session: old,
+            messages: [
+              {
+                messageId: "1",
+                sessionId: "archive",
+                role: "user",
+                text: "上周工作",
+                createdAt: now,
+              },
+            ],
+          }
+        : { session: mindSession, messages: [] };
+    throw Error(method);
+  });
+  const client = new MindClient(dir, "hub-1", "dev-1");
+  await client.connect(hub);
+  await client.selectSession("archive");
+  client.disconnect();
+  expect(client.snapshot().messages[0]?.text).toBe("上周工作");
+  const next = new MindClient(dir, "hub-1", "dev-1");
+  expect(next.snapshot().messages[0]?.text).toBe("上周工作");
+  await next.selectSession("mind-1");
+  await next.selectSession("archive");
+  expect(next.snapshot().messages[0]?.text).toBe("上周工作");
+});

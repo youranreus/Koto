@@ -1471,7 +1471,10 @@ export class LocalDesktop {
     if (!resolution.mode) {
       throw Error("cursor_ceiling_below_auto");
     }
-    await this.client.createSession(
+    const submit = this.client.connected
+      ? this.client.createSession.bind(this.client)
+      : this.client.queueCreation.bind(this.client);
+    await submit(
       {
         prompt: input.prompt,
         harnessId: tool.harnessId,
