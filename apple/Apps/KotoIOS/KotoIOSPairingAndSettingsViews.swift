@@ -1308,7 +1308,7 @@ private struct HubConnectionDiagram: View {
     }
 
     private var beams: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || !machines.contains { $0.status == .online })) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || !reachable || !machines.contains { $0.status == .online })) { timeline in
             Canvas { context, size in
                 let phase = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3) / 3
                 let start = CGPoint(x: size.width / 2, y: 0)
@@ -1345,10 +1345,14 @@ private extension KotoMindGrant {
 
 private func linkDate(_ at: Int) -> Date { Date(timeIntervalSince1970: Double(at) / 1000) }
 
+private func milliseconds(_ ms: Double) -> String {
+    ms.formatted(.number.precision(.fractionLength(0...1))) + " 毫秒"
+}
+
 private func linkLatency(_ data: LinkDiagnostics?) -> String {
     guard let sample = data?.latest else { return "暂无数据" }
     let stale = Date.now.timeIntervalSince(linkDate(sample.at)) >= 60 || data?.disconnectedAt != nil
-    return (stale ? "上次 " : "") + "\(Int(sample.ms.rounded())) 毫秒"
+    return (stale ? "上次 " : "") + milliseconds(sample.ms)
 }
 
 private struct LinkPanel: View {
@@ -1376,8 +1380,7 @@ private struct LinkPanel: View {
             }
             if let local {
                 let links = machines.compactMap { remote?.machines[$0.machineId] }
-                // Only the ordered, typed metrics leave the process. No machine keys or labels.
-                let data = try? JSONEncoder().encode([local] + links + [remote?.mind].compactMap { $0 })
+                let data = export(local, links, model.store.mindBinding?.bindingId == nil ? nil : remote?.mind)
                 if let data { ShareLink("导出脱敏日志", item: String(decoding: data, as: UTF8.self)) }
             }
         }
@@ -1395,9 +1398,27 @@ private struct LinkPanel: View {
         }
     }
 
+    private func export(_ local: LinkDiagnostics, _ links: [LinkDiagnostics], _ mind: LinkDiagnostics?) -> Data? {
+        var report = ["client-hub": local]
+        report["hub-assistant"] = mind
+        for (index, link) in links.enumerated() {
+            report["hub-device-\(index + 1)"] = link
+        }
+        return try? JSONEncoder().encode(report)
+    }
+
     private func row(_ title: String, _ id: String, _ data: LinkDiagnostics?) -> some View {
         DisclosureGroup(isExpanded: Binding(get: { selected == id }, set: { selected = $0 ? id : nil })) {
             if let data {
+                if let request = data.request {
+                    LabeledContent("最近请求", value: linkDate(request.at).formatted())
+                    LabeledContent("实际往返", value: milliseconds(request.totalMs))
+                    if let hub = request.hubMs { LabeledContent("Hub 转发等待", value: milliseconds(hub)) }
+                    if let machine = request.machineMs { LabeledContent("设备处理", value: milliseconds(machine)) }
+                    if let sample = local?.latest {
+                        LabeledContent("本机到 Hub", value: milliseconds(sample.ms) + " · " + linkDate(sample.at).formatted())
+                    }
+                }
                 LinkDetail(data: data)
             } else {
                 Text("暂无数据")
@@ -1427,7 +1448,7 @@ private struct LinkDetail: View {
             LabeledContent("连接时长", value: Duration.seconds(max(0, until.timeIntervalSince(linkDate(at)))).formatted())
         }
         if let average = data.averageMs, let peak = data.peakMs {
-            LabeledContent("近一分钟平均 / 最高", value: "\(Int(average.rounded())) / \(Int(peak.rounded())) 毫秒")
+            LabeledContent("近一分钟平均 / 最高", value: milliseconds(average) + " / " + milliseconds(peak))
             Chart(data.samples, id: \.at) { item in
                 LineMark(x: .value("时间", linkDate(item.at)), y: .value("毫秒", item.ms))
             }.frame(height: 100)

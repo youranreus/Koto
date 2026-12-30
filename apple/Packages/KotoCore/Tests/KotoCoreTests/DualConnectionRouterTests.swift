@@ -682,3 +682,32 @@ extension DualConnectionRouterTests {
         #expect(snapshot.events.contains { $0.reason == .heartbeat_timeout })
     }
 }
+
+extension DualConnectionRouterTests {
+    @Test func proxyTimingBelongsOnlyToItsTarget() async throws {
+        let dialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, conn in
+                switch frame {
+                case .hello(let hello):
+                    conn.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: hello.protocolVersion, role: .hub, capabilities: [], epochId: "hub")))
+                case .req(let request):
+                    conn.pushServerFrame(.res(KotoResFrame(id: request.id, ok: true,
+                        hubMs: 23, machineMs: 13, targetMachineId: "remote", result: .bool(true))))
+                default: break
+                }
+            }
+        }
+        let router = HubConnectionRouter(
+            credentialStore: InMemoryHubCredentialStore(initialCredential: makeHubCredential()), dialer: dialer)
+        await router.start()
+        defer { Task { await router.stop() } }
+        let ready = await waitUntil { await router.state.isConnected }
+        #expect(ready)
+        let _: Bool = try await router.proxyMachineRequest(machineId: "remote", method: "session.snapshot", params: ["sessionId":"s"])
+        let timing = await router.requestTiming(for: "remote")
+        #expect(timing?.hubMs == 23)
+        #expect(timing?.machineMs == 13)
+        #expect(await router.requestTiming(for: "other") == nil)
+    }
+}

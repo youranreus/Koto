@@ -161,6 +161,7 @@ public actor HubConnectionRouter {
     private var pendingResponses: [String: PendingResponseEntry] = [:]
     private var lastInbound = ContinuousClock.now
     private var history = LinkHistory()
+    public func requestTiming(for machineId: String) -> RemoteRequestTiming? { history.requests[machineId] }
     public func diagnostics() -> LinkDiagnostics { history.read() }
     func networkChanged() { if !history.key.isEmpty { history.record(.network) } }
 
@@ -417,11 +418,18 @@ public actor HubConnectionRouter {
             clientActionId: clientActionId,
             channel: channel
         )
+        let start = ContinuousClock.now
+        let owner = history.key
         let response = try await sendFrameAndAwaitResponse(
             id: id,
             wireFrame: .req(reqFrame),
             timeout: timeout ?? configuration.defaultRPCTimeout
         )
+        let explicit: String? = if case .string(let id) = params?["machineId"] { id } else { nil }
+        if owner == history.key, let target = explicit ?? response.targetMachineId {
+            history.requests[target] = RemoteRequestTiming(at: LinkHistory.now,
+                totalMs: start.duration(to: .now).asSeconds * 1000, hubMs: response.hubMs, machineMs: response.machineMs)
+        }
         if response.ok {
             guard let result = response.result else {
                 throw KotoCoreError.decodingFailed("Missing result for Hub RPC \(method)")

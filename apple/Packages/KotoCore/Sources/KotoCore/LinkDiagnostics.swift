@@ -1,5 +1,12 @@
 import Foundation
 
+public struct RemoteRequestTiming: Codable, Sendable, Equatable {
+    public let at: Int
+    public let totalMs: Double
+    public let hubMs: Double?
+    public let machineMs: Double?
+}
+
 public struct LinkDiagnostics: Codable, Sendable {
     public struct Sample: Codable, Sendable {
         public let at: Int
@@ -19,6 +26,7 @@ public struct LinkDiagnostics: Codable, Sendable {
         public let durationMs: Int?
     }
 
+    public var request: RemoteRequestTiming?
     public var connectedAt: Int?
     public var disconnectedAt: Int?
     public var lastCommunicationAt: Int?
@@ -42,6 +50,7 @@ struct LinkHistory {
     var snapshot = LinkDiagnostics()
     var missed: [Int] = []
     var timeout = false
+    var requests: [String: RemoteRequestTiming] = [:]
 
     mutating func load(_ credential: HubCredential) {
         let namespace = "links." + [credential.hubId, credential.deviceId, credential.enrolledAt].joined(separator: "|")
@@ -96,9 +105,9 @@ struct LinkHistory {
         let mean = values.reduce(0, +) / Double(values.count)
         result.averageMs = mean
         result.peakMs = peak
-        if values.count >= 3 {
+        if values.count >= 2 && result.disconnectedAt == nil {
             let base = mean < 80 ? 0 : mean < 200 ? 1 : mean < 500 ? 2 : 3
-            let unstable = missed.count >= 2 || result.reconnects1h >= 3 || values.filter { $0 > mean * 2 }.count >= 2
+            let unstable = missed.count >= 2 || result.reconnects1h >= 3 || values.filter { abs($0 - mean) > max(80, mean / 2) }.count >= 2
             let ranks: [LinkDiagnostics.Quality] = [.excellent, .good, .fair, .poor]
             result.quality = ranks[min(3, base + (unstable ? 1 : 0))]
         }
@@ -107,7 +116,7 @@ struct LinkHistory {
 }
 
 public struct HubLinkReport: Decodable, Sendable {
-    public let machines: [String: LinkDiagnostics]
+    public internal(set) var machines: [String: LinkDiagnostics]
     public let mind: LinkDiagnostics?
 }
 
@@ -115,6 +124,15 @@ extension KotoStore {
     public func localLink() async -> LinkDiagnostics? { await hubRouter?.diagnostics() }
     public func remoteLinks() async -> HubLinkReport? {
         guard isHubConnected else { return nil }
-        return try? await hubRouter?.sendRequest(method: "hub.connection.diagnostics", params: [String:String](), timeout: .seconds(3))
+        let pairing = hubCredential
+        var links: HubLinkReport? = try? await hubRouter?.sendRequest(method: "hub.connection.diagnostics", params: [String:String](), timeout: .seconds(3))
+        if links == nil { links = HubLinkReport(machines: [:], mind: nil) }
+        for machine in machines {
+            let timing = await hubRouter?.requestTiming(for: machine.machineId)
+            if let timing {
+                links?.machines[machine.machineId, default: LinkDiagnostics()].request = timing
+            }
+        }
+        return pairing == hubCredential && isHubConnected ? links : nil
     }
 }
