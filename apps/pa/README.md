@@ -49,3 +49,37 @@ test -f "$plugin_dir/.koto-pa" && cp apps/pa/src/hermes/koto-context/__init__.py
 ## 隔离验收
 
 在安装了 Hermes v1.0.0、无真实渠道凭据和模型密钥的独立测试容器中，确认 PATH 中的 `python3` 能导入 Hermes 的 `gateway.session_context` 后，从仓库根执行 `node tests/pa-hermes-smoke.ts`，再执行 `node tests/pa-hermes-smoke.ts work` 验证指定配置。脚本启动真实 Hermes 网关，接入 Hub 的会话中继并在回环地址提供固定模型响应，检查配对、流式回复中断线恢复、上下文延续、同步和异步提问、停止回复、附件、从 Hermes CLI 创建的任务与会话关联、实时摘要、设备查询和解配。可信渠道开关测试使用 Hermes 会话上下文模拟发送者，不连接外部消息服务。
+
+## Hermes 定时任务投递到主私聊
+
+使用含此功能的同一提交构建 Hub 和连接器（上文的 1.1.0 包不含投递命令）。先升级 Hub，再切换 Hermes 主机上的 CLI。沿用已确认的配对、现有 /mind 地址和 koto-context 扩展，无需重新配对、修改反代或证书。用原系统用户运行 `koto-pa status`，对照 Koto 当前主私聊，人工把末尾的会话 ID 固定在任务配置中。禁止执行时自动取最新 ID，换绑后必须重新核对。仅允许可信本地任务以该账号运行，保护 ~/.koto-pa（目录 0700、凭据 0600），不要开放 HTTP 转发、把令牌传给模型或给群聊开放 shell。
+
+在任务的成功或失败回调中，把最终通知以 UTF-8 纯文本写入标准输入。失败摘要先脱敏。不要把命令放进模型提示或消息监听器。保留 Telegram 群聊原路由。下面的变量由任务配置提供，RUN 是原计划运行时间或稳定的运行编号，重试不可重新生成。
+
+```sh
+# 每次日记任务只选对应的一个分支
+printf '%s\n' '今日日记已归档。' | koto-pa deliver --session "$CHAT" --key "diary:$RUN:ok"
+printf '%s\n' '日记归档失败，请检查同步状态。' | koto-pa deliver --session "$CHAT" --key "diary:$RUN:failed"
+koto-pa deliver --session "$CHAT" --key "research:$RUN" < "$SUMMARY_FILE"
+printf '%s\n' '请复查上周的研究结论。' | koto-pa deliver --session "$CHAT" --key "review:$RUN"
+```
+
+正文非空，最多 16000 个 UTF-16 单元，不含 NUL。键长 1–128，ASCII 字母或数字开头，其余允许字母、数字及 `._:-`。标准输出为 JSON。
+
+- 退出 0，accepted 或 duplicate。按绑定、会话和键保存唯一消息，返回原 messageId、turnId、bindingId、sessionId 和 key。回执证明 Hub 已落库，不保证手机送达。移动通知遵守原有偏好，失败摘要也是正常助理消息。入库后若进程在事件发布前崩溃，重新加载历史可见，重试不会补推。
+- 退出 75，busy 表示正在回复或结果待确认，unavailable 表示连接失败、超时或回执不确定。连接器长连接离线时，只要 Hub 可达且会话空闲仍可写入。CLI 不保留队列。由调度器持久保存原目标、键和原文（包括末尾换行），例如按 1、5、15、60 分钟重试，耗尽后告警。不要改键重发。
+- 退出 1，denied、invalid 或 conflict。停止自动重试，检查配对、参数、版本或同键正文差异。不要自动换目标。私聊追问时现有扩展可从实时摘要读取最近三条提醒，每条最多 1500 个 UTF-16 单元，受扩展总长度限制。
+
+### 隔离私聊验收与回滚
+
+仅在已配对的测试账号运行，确认 CHAT 是测试私聊。连续两次执行应返回同一 messageId，双端仅一条助理消息，开启全部通知的测试手机至多一次通用提醒，点入同一私聊。重开后追问「刚才的验收编号是什么」，检查上下文。回复中换新键应返回 75，结束后原样重试。
+
+```sh
+koto-pa status
+CHAT='<已核对的测试会话 UUID>'
+for attempt in 1 2; do
+  printf '%s\n' '复查提醒，验收编号 R731。' | koto-pa deliver --session "$CHAT" --key review:smoke:R731
+done
+```
+
+回滚时先暂停新增的任务回调和重试，切回原 CLI 和 Hub 镜像。没有新增数据库结构，保留配对、历史和已成功的回执，不执行 disconnect。恢复前核对待重试任务。

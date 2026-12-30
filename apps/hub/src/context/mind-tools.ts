@@ -69,7 +69,19 @@ export class MindTools {
     if (!allowed(name)) return toolDenied();
     if (name === "situation") {
       if (source.kind !== "koto") return toolDenied();
-      return JSON.parse(JSON.stringify(await buildHubSituationSnapshot(this.options)));
+      // Only the authenticated private turn can see these assistant messages.
+      const recentAssistantNotices = this.db
+        .prepare(
+          "SELECT json_extract(message,'$.text') AS text, json_extract(message,'$.createdAt') AS createdAt FROM mind_visible_messages WHERE session_id=? AND role='assistant' AND turn_id GLOB 'delivery-*' ORDER BY rowid DESC LIMIT 3",
+        )
+        .all(sessionId)
+        .map((row) => ({ createdAt: row.createdAt, text: String(row.text).slice(0, 1500) }));
+      return JSON.parse(
+        JSON.stringify({
+          ...(recentAssistantNotices.length && { recentAssistantNotices }),
+          ...(await buildHubSituationSnapshot(this.options)),
+        }),
+      );
     }
     const trustedChannel = source.kind === "trusted";
     const sourceMindTurnId =

@@ -3,9 +3,23 @@ import { fork } from "node:child_process";
 import { once } from "node:events";
 import { parseArgs } from "node:util";
 import { disconnect, hubUrl, online, readBinding, serve } from "./connection.ts";
+import { deliverFromStdin } from "./delivery.ts";
 import { adapterInfo, discover, openHermes } from "./hermes/adapter.ts";
 
 async function main() {
+  if (process.argv[2] === "deliver") {
+    const receipt = await (async () => {
+      const { values } = parseArgs({
+        args: process.argv.slice(3),
+        options: { session: { type: "string" }, key: { type: "string" } },
+      });
+      return deliverFromStdin(values.session, values.key);
+    })().catch(() => ({ status: "invalid" }));
+    console.log(JSON.stringify(receipt));
+    if (["busy", "unavailable"].includes(receipt.status)) process.exitCode = 75;
+    else if (!["accepted", "duplicate"].includes(receipt.status)) process.exitCode = 1;
+    return;
+  }
   const {
     positionals: [command],
     values,
@@ -79,6 +93,7 @@ async function main() {
       current.url,
       adapterInfo.displayName,
       current.profile,
+      current.sessionId,
     );
 }
 main().catch((e) => {

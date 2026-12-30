@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, type KeyObject, verify } from "node:crypto";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createSecureServer, type Http2SecureServer, type ServerHttp2Stream } from "node:http2";
 import type { AddressInfo } from "node:net";
@@ -23,6 +24,8 @@ import {
   WssOutboundAdapter,
 } from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
+import WebSocket from "ws";
+import { deliver } from "../../../pa/src/delivery.ts";
 import { HubDaemon } from "../daemon.ts";
 
 interface CapturedApnsPush {
@@ -1072,6 +1075,56 @@ describe("APNs preferences, Live Activity tokens, activity snapshot, and turn no
     await daemon.getApnsService()?.flushPending();
     expect(mock.pushes.slice(3)).toHaveLength(1);
     expect(mock.pushes[3]?.deviceToken).toBe(tokenAll);
+
+    // A paired proactive delivery follows the same privacy and deep-link path.
+    // biome-ignore lint/complexity/useLiteralKeys: access the private test fixture without exposing a pairing API
+    const relay = daemon["requireMindService"]();
+    const url = `${listen.httpUrl.replace("http:", "ws:")}/mind`;
+    const worker = new WebSocket(url);
+    await once(worker, "open");
+    worker.send(
+      JSON.stringify({
+        type: "pair",
+        code: relay.issue().code,
+        adapter: "hermes",
+        capabilities: ["context"],
+      }),
+    );
+    const { bindingId, sessionId, token } = JSON.parse(String((await once(worker, "message"))[0]));
+    const delivery = {
+      type: "deliver" as const,
+      bindingId,
+      sessionId,
+      token,
+      key: "research",
+      text: "PRIVATE_RESEARCH",
+    };
+    expect(await deliver(url, delivery)).toMatchObject({ status: "accepted" });
+    expect(await deliver(url, delivery)).toMatchObject({ status: "duplicate" });
+    await daemon.getApnsService()?.flushPending();
+    expect(mock.pushes).toHaveLength(5);
+    expect(mock.pushes[4]?.body.koto).toMatchObject({
+      sessionId,
+      deepLink: `koto://mind/${sessionId}`,
+      eventKind: "turn_completed",
+    });
+    expect(JSON.stringify(mock.pushes[4]?.body)).not.toContain(delivery.text);
+    const prompt = once(worker, "message");
+    const { turnId } = relay.sendMindMessage({ sessionId, text: "继续" });
+    await prompt;
+    worker.send(
+      JSON.stringify({
+        type: "tool",
+        requestId: "context",
+        source: { kind: "koto", turnId, sessionId },
+        name: "situation",
+        arguments: {},
+      }),
+    );
+    expect(
+      JSON.parse(String((await once(worker, "message"))[0])).result.recentAssistantNotices,
+    ).toMatchObject([{ text: delivery.text }]);
+    worker.close();
 
     // Verify Mind sessions NEVER appear in apns.activity.snapshot
     const snapRes = await fetch(`${listen.httpUrl}/api/v1/apns/activity`, {
