@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
-import { hostname, tmpdir, userInfo } from "node:os";
+import { hostname, networkInterfaces, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { connectHub, connectLoopback, enrollHub, preflightLocalStop } from "@koto/client-core";
 import {
@@ -10,6 +10,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  powerMonitor,
   protocol,
   safeStorage,
   screen,
@@ -394,6 +395,33 @@ function localWorkspace() {
     publish,
   );
   if (!sandboxCheck) workspace.start(pendingServiceRestart(directory));
+  // Compare interfaces in memory only. Never persist network addresses in diagnostics.
+  function interfaces() {
+    try {
+      return JSON.stringify(
+        Object.entries(networkInterfaces())
+          .flatMap(
+            ([name, items]) =>
+              items?.filter((item) => !item.internal).map((item) => [name, item.address]) ?? [],
+          )
+          .sort(),
+      );
+    } catch {
+      return undefined;
+    }
+  }
+  let lastNetwork = interfaces();
+  const networkTimer = setInterval(() => {
+    const next = interfaces();
+    if (next && next !== lastNetwork) {
+      lastNetwork = next;
+      workspace.connectionEvent("network");
+    }
+  }, 2000);
+  networkTimer.unref();
+  app.once("will-quit", () => clearInterval(networkTimer));
+  powerMonitor.on("suspend", () => workspace.connectionEvent("suspended"));
+  powerMonitor.on("resume", () => workspace.connectionEvent("network"));
   app.once("will-quit", () => workspace.close());
   return workspace;
 }

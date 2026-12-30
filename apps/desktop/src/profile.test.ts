@@ -45,7 +45,9 @@ test("pairing stores only encrypted credentials and retains directory after key 
   expect(restored.credentials).toBeUndefined();
   expect(restored.current.selected).toBe("m");
   expect(restored.current.machines[0]?.machineId).toBe("m");
+  const priorScope = restored.current.pairing?.scope;
   restored.pair({ ...auth, deviceId: "new-client" });
+  expect(restored.current.pairing?.scope).not.toBe(priorScope);
   expect(restored.current.selected).toBe("m");
   restored.pair({ ...auth, hubId: "other-hub" });
   expect(restored.current.selected).toBeUndefined();
