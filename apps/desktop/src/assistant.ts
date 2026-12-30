@@ -3,10 +3,15 @@ import {
   DispatchClient,
   type HubServices,
   MindClient,
+  PrivateJsonFile,
   TaskClient,
   watchMindBinding,
 } from "@koto/client-core";
-import { extractInlineKotoReferenceUris, type MindBindingStatus } from "@koto/protocol";
+import {
+  extractInlineKotoReferenceUris,
+  type MindBindingStatus,
+  mindBindingStatusSchema,
+} from "@koto/protocol";
 import type { CollaborationIntent } from "./assistant-actions.ts";
 import { attachmentError } from "./attachment-error.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
@@ -45,6 +50,7 @@ function operation(op: Snapshot["pending"], includeFailureMessage = false) {
     op && {
       clientActionId: op.clientActionId,
       input: draft(op.input),
+      ...(op.unsent ? { waiting: true } : {}),
       ...(includeFailureMessage ? { errorMessage: describeMindSendFailure(op.errorCode) } : {}),
     }
   );
@@ -68,6 +74,8 @@ function describeMindConnectionError(error: unknown): string {
 }
 
 export class AssistantDesktop {
+  private readonly profile: PrivateJsonFile<MindBindingStatus>;
+  private confirmed = false;
   private binding: MindBindingStatus | undefined;
   private readonly mind: MindClient;
   private readonly tasks: TaskClient;
@@ -82,6 +90,15 @@ export class AssistantDesktop {
   private connecting: Promise<unknown> | undefined;
   private connectionError: string | undefined;
   constructor(root: string, hubId: string, deviceId: string, changed: () => void) {
+    this.profile = new PrivateJsonFile(root, "binding.json", (value) =>
+      mindBindingStatusSchema.parse(value),
+    );
+    try {
+      const cached = this.profile.load();
+      if (cached?.bindingId) this.binding = { ...cached, status: "offline" };
+    } catch {
+      /* A bad profile must not block loading saved conversations. */
+    }
     this.mind = new MindClient(root, hubId, deviceId);
     this.tasks = new TaskClient(this.mind);
     this.dispatch = new DispatchClient(root);
@@ -89,6 +106,7 @@ export class AssistantDesktop {
     const notify = () => {
       if (this.mind.snapshot().connected) this.connectionError = undefined;
       this.syncRetry();
+      this.resumeMessage();
       changed();
     };
     this.unsubscribe = [
@@ -179,7 +197,8 @@ export class AssistantDesktop {
     this.connecting = undefined;
     this.connectionError = undefined;
     this.services = services;
-    this.binding = undefined;
+    this.confirmed = false;
+
     const off = services.onClose(() => {
       if (this.services !== services) return;
       this.stopBinding?.();
@@ -205,9 +224,28 @@ export class AssistantDesktop {
     this.applyBinding(binding);
     this.watchBinding(services);
   }
+  private resumeMessage() {
+    const binding = this.binding;
+    if (
+      this.confirmed &&
+      this.services?.connected &&
+      binding?.bindingId &&
+      binding.sessionId &&
+      binding.status === "online"
+    )
+      void this.mind.resumeMessage(binding.bindingId, binding.sessionId).catch(() => {});
+  }
   private applyBinding(binding: MindBindingStatus | undefined) {
+    this.confirmed = true;
     const switched = binding?.bindingId !== this.binding?.bindingId;
     this.binding = binding;
+    if (binding) {
+      try {
+        this.profile.save(binding);
+      } catch {
+        /* Still show the live binding. */
+      }
+    }
     if (switched || !binding?.capabilities.includes("kanban")) this.tasks.disconnect();
     if (
       binding &&
@@ -217,6 +255,7 @@ export class AssistantDesktop {
     )
       this.mind.disconnect();
     this.syncRetry();
+    this.resumeMessage();
     this.changed();
   }
   close() {
@@ -249,6 +288,9 @@ export class AssistantDesktop {
     const uri = await services.readMindAttachment(id, save);
     current();
     return { filename, uri };
+  }
+  historyBytes(clear: boolean) {
+    return this.mind.historyBytes(clear);
   }
   invalidate() {
     this.mind.invalidateUploads();
@@ -290,6 +332,7 @@ export class AssistantDesktop {
     );
     return {
       connected:
+        this.confirmed &&
         connected &&
         this.binding?.status === "online" &&
         this.binding.sessionId === session?.sessionId,
@@ -374,13 +417,17 @@ export class AssistantDesktop {
           (!sameStoredRefs && !sameMergedRefs)
         )
           throw Error("draft_changed");
-        if (!this.view().connected) throw Error("offline");
         for (const uri of inlineUris) {
           try {
             mind.addReference({ uri });
           } catch {
             // Keep inline mention text intact if URI is invalid or exceeds reference cap.
           }
+        }
+        if (!this.view().connected) {
+          if (!this.binding?.bindingId || this.binding.sessionId !== mind.snapshot().primaryId)
+            throw Error("offline");
+          return mind.queueMessage(this.binding.bindingId);
         }
         return mind.send();
       }
@@ -392,7 +439,8 @@ export class AssistantDesktop {
         if (mind.snapshot().pending && !a.confirmUnknown) throw Error("unresolved_message");
         return mind.discard(a.id);
       case "editFailed":
-        if (mind.snapshot().pending && !a.confirmUnknown) throw Error("unresolved_message");
+        if (mind.snapshot().pending && !mind.snapshot().pending?.unsent && !a.confirmUnknown)
+          throw Error("unresolved_message");
         return mind.editFailed(a.id, a.confirmUnknown);
       case "resolveUnknown":
         return mind.resolveUnknown(a.admissionId, a.executionGeneration);

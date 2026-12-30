@@ -1429,7 +1429,7 @@ test("Hub presence enables a cold remote draft and survives Hub reconnect", asyn
   app.start();
   const remote = () => app.currentView().directory?.locations.find((m) => m.machineId === "other");
   await vi.waitFor(() => expect(app.currentView().hubStatus).toBe("connected"));
-  expect(remote()).toMatchObject({ online: true, needsConnection: true, projects: [] });
+  await vi.waitFor(() => expect(remote()).toMatchObject({ online: true, projects: [{ id: "p" }] }));
   const targetKey = app.currentView().targetKey ?? "";
   const data = service.directory();
   update({
@@ -1441,7 +1441,7 @@ test("Hub presence enables a cold remote draft and survives Hub reconnect", asyn
   });
   expect(app.currentView().machines).toMatchObject([
     { local: true, name: "Studio", hubPresence: "online" },
-    { local: false, name: "Laptop", connected: false, hubPresence: "online" },
+    { local: false, name: "Laptop", connected: true, hubPresence: "online" },
   ]);
   update({ ...data, machines: data.machines.map((m) => ({ ...m, status: "offline" as const })) });
   expect(app.currentView().machines?.map((m) => m.hubPresence)).toEqual(["offline", "offline"]);
@@ -1449,7 +1449,7 @@ test("Hub presence enables a cold remote draft and survives Hub reconnect", asyn
   update(data);
   expect(remote()?.online).toBe(true);
   service.close();
-  expect(app.currentView().machines?.map((m) => m.hubPresence)).toEqual(["unknown", "unknown"]);
+  expect(app.currentView().machines?.map((m) => m.hubPresence)).toEqual(["unknown", "online"]);
   expect(remote()).toMatchObject({ online: false, unavailable: "Hub 未连接" });
   io.open.mockRejectedValueOnce(Error("network"));
   expect((await app.run({ kind: "reconnectHub", targetKey })).error).toContain("无法连接 Hub");
@@ -1458,11 +1458,7 @@ test("Hub presence enables a cold remote draft and survives Hub reconnect", asyn
   const intent = { kind: "startMachineSession", machineId: "other", targetKey };
   const result = await app.run(parseIntent(intent));
   expect(result.error).toBeUndefined();
-  expect(result).toMatchObject({
-    machineId: "other",
-    connectingRemote: true,
-    workspaceOptionsStatus: "loading",
-  });
+  expect(result).toMatchObject({ machineId: "other" });
   await vi.waitFor(() =>
     expect(app.currentView()).toMatchObject({
       machineId: "other",
@@ -2202,4 +2198,233 @@ test("a saved assistant profile replaces the workspace binding before the next p
   write.resolve();
   await renaming;
   expect(app.currentView().assistant?.binding?.displayName).toBe("小满");
+});
+
+test("assistant remains visible through a failed binding query and offline restart", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services();
+  let available = true;
+  io.open.mockResolvedValueOnce({
+    ...hub(),
+    services: {
+      hubId: "h",
+      deviceId: "client",
+      epochId: "e",
+      connected: true,
+      onClose: () => () => {},
+      onEvent: () => () => {},
+      subscribeMind: async () => () => {},
+      uploadAttachment: vi.fn(),
+      request: async (method) => {
+        if (method === "mind.binding.get" && available)
+          return { status: "online", bindingId: "one", displayName: "小满", capabilities: [] };
+        throw Error("unavailable");
+      },
+    },
+  });
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
+  expect(app.currentView().assistant?.binding?.displayName).toBe("小满");
+  available = false;
+  await vi.advanceTimersByTimeAsync(3100);
+  expect(app.currentView().assistant?.binding?.displayName).toBe("小满");
+  app.close();
+  const next = new DesktopWorkspace(dir, open(), io, vi.fn());
+  onTestFinished(() => next.close());
+  expect(next.currentView().assistant?.binding?.displayName).toBe("小满");
+});
+
+test("Hub loss preserves the count and stages recovery without declaring a machine offline", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services();
+  const service = hub();
+  io.open.mockResolvedValueOnce(service);
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
+  service.close();
+  const { computeDeviceFooter } = await import("./desktop/assistant-controller.ts");
+  const label = () => computeDeviceFooter(app.currentView()).label;
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(label()).toBe("2 台设备在线");
+  await vi.advanceTimersByTimeAsync(17000);
+  expect(label()).toContain("正在恢复");
+  await vi.advanceTimersByTimeAsync(25000);
+  expect(label()).toContain("无法连接 Hub");
+  io.open.mockResolvedValueOnce(hub());
+  await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
+  expect(label()).toBe("2 台设备在线");
+});
+
+test("connection details omit raw remote fields, unknown machines and credentials", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services();
+  io.open.mockResolvedValueOnce({
+    ...hub(),
+    services: {
+      hubId: "h",
+      deviceId: "client",
+      epochId: "e",
+      connected: true,
+      onClose: () => () => {},
+      onEvent: () => () => {},
+      subscribeMind: async () => () => {},
+      uploadAttachment: vi.fn(),
+      request: async (method) => {
+        if (method !== "hub.connection.diagnostics") throw Error("unsupported");
+        const report = {
+          samples: [],
+          events: [],
+          timeouts: 0,
+          disconnects24h: 1,
+          reconnects1h: 1,
+          raw: "private-path",
+        };
+        return { machines: { other: report, forbidden: report } };
+      },
+    },
+  });
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
+  const result = await app.run(
+    parseIntent({ kind: "connectionDetails", targetKey: app.currentView().targetKey }),
+  );
+  expect(result.diagnostics?.machines.other?.disconnects24h).toBe(1);
+  expect(JSON.stringify(result.diagnostics)).not.toMatch(/private-path|forbidden|secret-hub-token/);
+});
+
+test("unselected online computers become accessible after startup and reconnect", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services();
+  const first = hub();
+  io.open.mockResolvedValueOnce(first).mockResolvedValueOnce(hub());
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  const online = () =>
+    app
+      .currentView()
+      .machines?.filter((m) => m.connected)
+      .map((m) => m.machineId);
+  await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
+  await vi.waitFor(() => expect(online()).toEqual(["mac", "other"]));
+  first.close();
+  await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
+  await vi.waitFor(() => expect(online()).toEqual(["mac", "other"]));
+});
+
+test("clearing downloaded history preserves offline drafts across restart", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services();
+  io.open.mockResolvedValueOnce(hub());
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
+  const targetKey = app.currentView().targetKey ?? "";
+  await app.run({ kind: "select", projectId: "p", targetKey });
+  await app.run({ kind: "draft", projectId: "p", prompt: "do not erase", targetKey });
+  const key = createHash("sha256")
+    .update(JSON.stringify([p.current.pairing?.scope, "mac"]))
+    .digest("hex");
+  writeFileSync(join(dir, "remote-" + key, "timeline-" + "a".repeat(64) + ".json"), "cached", {
+    mode: 0o600,
+  });
+  expect(
+    (await app.run(parseIntent({ kind: "cacheUsage", targetKey }))).cacheBytes,
+  ).toBeGreaterThan(0);
+  expect((await app.run(parseIntent({ kind: "clearCache", targetKey }))).cacheBytes).toBe(0);
+  app.close();
+  const next = new DesktopWorkspace(dir, open(), io, vi.fn());
+  onTestFinished(() => next.close());
+  expect(next.currentView().composer?.prompt).toBe("do not erase");
+});
+
+test("an explicit Hub revocation removes remote content without erasing local projects", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "cli", localId: "mac" });
+  p.pair(auth);
+  const io = services();
+  const service = hub();
+  let revoke = () => {};
+  io.open.mockResolvedValueOnce({
+    ...service,
+    onRevoked: (fn) => {
+      revoke = fn;
+    },
+  });
+  io.connect.mockImplementation(async () => machine("mac"));
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  app.start();
+  await vi.waitFor(() =>
+    expect(app.currentView().machines?.find((m) => m.machineId === "other")?.connected).toBe(true),
+  );
+  revoke();
+  expect(app.currentView().projects[0]?.name).toBe("mac");
+  expect(app.currentView().machines?.map((m) => m.machineId)).toEqual(["mac"]);
+  expect(open().credentials).toBeUndefined();
+});
+
+test("network changes interrupt backoff and ordinary retries can recover within three seconds", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services();
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  app.start();
+  await vi.advanceTimersByTimeAsync(20000);
+  const restored = hub();
+  io.open.mockResolvedValueOnce(restored);
+  await vi.advanceTimersByTimeAsync(2900);
+  expect(app.currentView().connected).toBe(true);
+  restored.close();
+  io.open.mockResolvedValueOnce(hub());
+  app.connectionEvent("network");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(app.currentView().connected).toBe(true);
 });

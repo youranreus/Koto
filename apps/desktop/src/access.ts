@@ -49,7 +49,15 @@ export type Intent = { targetKey?: string } & (
   | { kind: "loadSessions" | "finishSetup" }
   | { kind: "startSession"; machineId: string; projectId: string; projectPath: string }
   | { kind: "openProject"; machineId: string; projectId: string; sessionId?: string }
-  | { kind: "pair" | "reconnectHub" | "takeover" }
+  | {
+      kind:
+        | "cacheUsage"
+        | "clearCache"
+        | "connectionDetails"
+        | "pair"
+        | "reconnectHub"
+        | "takeover";
+    }
   | CollaborationIntent
   | SessionIntent
   | ComposerAction
@@ -87,6 +95,9 @@ export type View = LocalView & {
   directory?: ReturnType<typeof import("./session-directory.ts").sessionDirectory>;
   machines?: readonly Device[] | undefined;
   localEnrolled?: boolean | undefined;
+  cacheBytes?: number;
+  diagnostics?: import("@koto/client-core").ConnectionDetails;
+  recovery?: "retrying" | "unreachable" | undefined;
   hubStatus?: HubStatus | undefined;
   assistant?: ReturnType<AssistantDesktop["view"]> | undefined;
   assistantError?: string | undefined;
@@ -216,6 +227,9 @@ export function parseIntent(request: unknown): Intent {
         "openProject",
         "pair",
         "takeover",
+        "clearCache",
+        "cacheUsage",
+        "connectionDetails",
         "reconnectHub",
         "prompt",
         "attachFile",
@@ -440,6 +454,9 @@ function parsePayload(request: Record<string, unknown>): Intent {
     case "read":
     case "pair":
     case "takeover":
+    case "cacheUsage":
+    case "clearCache":
+    case "connectionDetails":
     case "reconnectHub":
     case "enable":
     case "connect":

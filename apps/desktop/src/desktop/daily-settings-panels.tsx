@@ -27,6 +27,7 @@ import { runtimeNames } from "../session-actions.ts";
 import { type Editor, editors, settingsGesture } from "../settings-access.ts";
 import type { SystemResult } from "../system-types.ts";
 import { useCopyFeedback } from "../use-copy-feedback.ts";
+import { LinkDetails, latency, useDiagnostics } from "./connection-details.tsx";
 import { DeviceTabs, deviceLabel } from "./device-tabs.tsx";
 import type { DevRuntimeMeta } from "./runtime.ts";
 
@@ -1195,20 +1196,104 @@ export function MachinePermissionsSection({
   );
 }
 
-function HubConnections({ view }: { view: View }) {
+function HistorySettings({ bridge, view }: { bridge: DesktopBridge; view: View }) {
+  const [size, setSize] = useState<number>();
+  const [error, setError] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const targetKey = view.targetKey;
+  useEffect(() => {
+    if (!targetKey || !bridge.local) return;
+    let stale = false;
+    setConfirm(false);
+    void bridge
+      .local({ kind: "cacheUsage", targetKey })
+      .then((value) => {
+        if (!stale) setSize(value.cacheBytes);
+      })
+      .catch(() => {
+        if (!stale) setError(true);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [bridge, targetKey]);
+  return (
+    <div className="row dailySettingsStack">
+      <span className="dailySettingsRowText">
+        <strong>
+          离线历史 ·{" "}
+          {size === undefined
+            ? "正在统计"
+            : size < 1024
+              ? `${size} 字节`
+              : `${Math.ceil(size / 1024)} KB`}
+        </strong>
+        <small>
+          {error
+            ? "无法访问缓存，请检查本机文件权限"
+            : confirm
+              ? "将移除已下载的会话和助理历史。已打开的会话可能重新缓存。"
+              : "清理后保留草稿、待发消息和未确认的消息"}
+        </small>
+      </span>
+      {confirm && (
+        <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+          取消
+        </Button>
+      )}
+      <Button
+        size="sm"
+        variant={confirm ? "danger" : "ghost"}
+        disabled={!size || !targetKey}
+        onClick={async () => {
+          if (!confirm || !targetKey) {
+            setConfirm(true);
+            return;
+          }
+          setConfirm(false);
+          try {
+            setSize((await bridge.local({ kind: "clearCache", targetKey })).cacheBytes);
+            setError(false);
+          } catch {
+            setError(true);
+          }
+        }}
+      >
+        {confirm ? "确认清理" : "清理缓存"}
+      </Button>
+    </div>
+  );
+}
+
+function HubConnections({ view, bridge }: { view: View; bridge: DesktopBridge }) {
+  const diagnostics = useDiagnostics(bridge, view);
+  const [selected, select] = useState<string>();
   const beamId = useId();
   const paired = view.machines?.filter(
     (m) => !m.local || view.localEnrolled || (m.hubPresence && m.hubPresence !== "unknown"),
   );
-  if (!paired?.length || view.hubStatus !== "connected") return null;
+  if (!paired || view.hubStatus === "unpaired") return null;
   const presence = (item: Device) => item.hubPresence ?? (!item.local ? item.presence : undefined);
   return (
     <fieldset aria-label="Hub 连接图" className="hubConnections">
       <div className="hubTree" style={{ minWidth: paired.length * 112 }}>
-        <strong className="hubRoot">
+        <button
+          type="button"
+          onClick={() => select(selected === "client" ? undefined : "client")}
+          className="hubRoot"
+        >
           <Icon name="server-rack" size="lg" />
-          Hub
-        </strong>
+          Hub · 本机客户端 {latency(diagnostics?.client)}
+        </button>
+        {view.assistant?.binding?.bindingId && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => select(selected === "mind" ? undefined : "mind")}
+          >
+            助理 · {latency(diagnostics?.mind)}
+          </Button>
+        )}
         <svg
           className="hubLinks"
           aria-hidden="true"
@@ -1225,7 +1310,7 @@ function HubConnections({ view }: { view: View }) {
           {paired.map((item, index) => {
             const x = (100 * (index + 0.5)) / paired.length;
             const d = `M50 0 C50 36 ${x} 28 ${x} 64`;
-            const online = presence(item) === "online";
+            const online = view.hubStatus === "connected" && presence(item) === "online";
             return (
               <g key={item.machineId} data-online={online}>
                 <path d={d} vectorEffect="non-scaling-stroke" />
@@ -1244,7 +1329,7 @@ function HubConnections({ view }: { view: View }) {
         </svg>
         <div className="hubBranches">
           {paired.map((item) => {
-            const status = presence(item);
+            const status = view.hubStatus === "connected" ? presence(item) : undefined;
             const label =
               status === "online"
                 ? "在线"
@@ -1256,17 +1341,26 @@ function HubConnections({ view }: { view: View }) {
                       ? "正在断开"
                       : "状态未知";
             return (
-              <div key={item.machineId} className="hubBranch" data-online={status === "online"}>
+              <button
+                type="button"
+                onClick={() => select(selected === item.machineId ? undefined : item.machineId)}
+                key={item.machineId}
+                className="hubBranch"
+                data-online={status === "online"}
+              >
                 <div className="hubNode">
                   <Icon name={machineIcon(item.formFactor)} size="lg" />
                 </div>
                 <span>{deviceLabel(item)}</span>
-                <small>{label}</small>
-              </div>
+                <small>
+                  {label} · {latency(diagnostics?.machines[item.machineId])}
+                </small>
+              </button>
             );
           })}
         </div>
       </div>
+      {selected && <LinkDetails key={selected} view={view} id={selected} data={diagnostics} />}
     </fieldset>
   );
 }
@@ -1401,9 +1495,10 @@ export function HubAndDevicesSettingsPanel({
     <div className="dailyServicePanel" data-settings-service="true">
       <h3>服务连接</h3>
 
+      <HistorySettings view={view} bridge={bridge} />
       <h4>Hub 与多机</h4>
       <div className="formGroup" data-setting-id="service-address">
-        <HubConnections view={view} />
+        <HubConnections view={view} bridge={bridge} />
         <div className="row dailySettingsStack">
           <span className="dailySettingsRowText">
             <strong>{HUB_STATUS_LABELS[status]}</strong>
@@ -1671,7 +1766,15 @@ export function HubAndDevicesSettingsPanel({
                         </button>
                       ))}
                   </strong>
-                  <small>{item.connected ? "已连接" : "未连接"}</small>
+                  <small>
+                    {item.connected
+                      ? "已连接"
+                      : item.presence === "online"
+                        ? "在线，暂时无法访问"
+                        : item.presence === "offline"
+                          ? "离线"
+                          : "暂时无法访问"}
+                  </small>
                 </span>
               </div>
             );

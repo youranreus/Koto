@@ -704,7 +704,10 @@ export default function Desktop({
   const notice =
     (view?.connectingLocal && !view.remote) || isConnectingRemote ? null : !view?.connected ? (
       <div className="composerNotice" role="status">
-        <span>{view?.remote ? "远程设备已离线" : "未连接本机后台服务"}，暂时无法发送消息</span>
+        <span>
+          {view?.remote ? "暂时无法访问远程设备" : "未连接本机后台服务"}
+          {view?.sessionId ? "，消息可等待连接后发送" : "，暂时无法发送消息"}
+        </span>
         <Button
           size="sm"
           variant="ghost"
@@ -1014,6 +1017,25 @@ function PendingReceiptBanner({
   run: Run;
 }) {
   const [confirmReturn, setConfirmReturn] = useState(false);
+  if (view.unsentId) {
+    const pendingId = view.unsentId;
+    return (
+      <section className="pendingReceiptBanner" role="status">
+        <div>
+          {view.connected
+            ? "消息尚未发出，请确认会话与当前任务后再发送。"
+            : "正在等待连接，超过 10 分钟需重新确认。"}
+        </div>
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={() => run({ kind: "returnToDraft", projectId, pendingId })}
+        >
+          取消待发并编辑
+        </Button>
+      </section>
+    );
+  }
   const returnId = view.returnableId ?? view.manualReturnId;
   const isManual = Boolean(view.manualReturnId && !view.returnableId);
 
@@ -2742,6 +2764,20 @@ function ConnectedWindow({
     workbench: blankWorkbench(current.id, path),
   };
 
+  const canWaitForConnection =
+    !view.connected &&
+    Boolean(
+      sessionId ||
+        (projectId &&
+          model &&
+          tool &&
+          !tool.unavailable &&
+          !draftPermissionBlockedReason &&
+          !toolsBlocked &&
+          !uploadsBlocked &&
+          !isCatalogPending &&
+          !workspaceChoiceToPatch(workspaceChoice).createWorktree),
+    );
   async function send() {
     if (sendingRef.current || isLocked()) return;
     if (view.turnActive && !canSteer) {
@@ -2758,15 +2794,16 @@ function ConnectedWindow({
       pastedTexts.length > 0 ||
       (Boolean(sessionId) && messageReferences.length > 0);
     if (
-      toolsBlocked ||
-      uploadsBlocked ||
-      (sessionId && view.detail !== "ready") ||
+      (!canWaitForConnection &&
+        (toolsBlocked ||
+          uploadsBlocked ||
+          (sessionId && view.detail !== "ready") ||
+          !view.connected ||
+          !model ||
+          !tool ||
+          tool.unavailable)) ||
       disabled ||
-      !view.connected ||
       !projectId ||
-      !model ||
-      !tool ||
-      tool.unavailable ||
       !hasDraftPayload
     )
       return;
@@ -2789,7 +2826,12 @@ function ConnectedWindow({
         const link = formatInlineAttachmentToken(file.id, file.filename).slice(0, -1);
         outboundPrompt = outboundPrompt.replace(token, () => `${link} "path:${encoded}")`);
       }
-      const first = { projectId, harnessId: tool.id, model: model.id, prompt: outboundPrompt };
+      const first = {
+        projectId,
+        harnessId: tool?.id ?? "",
+        model: model?.id ?? "",
+        prompt: outboundPrompt,
+      };
       const worktreePatch = workspaceChoiceToPatch(workspaceChoice);
       const cleared = { ...draft, prompt: "", pastedTexts: undefined };
       update(cleared);
@@ -3628,7 +3670,13 @@ function ConnectedWindow({
     view.assistant && (view.assistant.status === "running" || view.assistant.stream),
   );
   const assistantComposerDisabled = Boolean(
-    assistantSubmitting || !view.assistant || !view.assistant.connected || view.assistant.busy,
+    assistantSubmitting ||
+      !view.assistant ||
+      (!view.assistant.connected &&
+        (!view.assistant.binding?.bindingId ||
+          !view.assistant.sessionId ||
+          view.assistant.sessionId !== view.assistant.binding.sessionId)) ||
+      view.assistant.busy,
   );
   const { pending: pendingAssistantPastes, paste: pasteAssistantFiles } = useInlinePaste(
     view.targetKey ?? "",
@@ -3913,7 +3961,9 @@ function ConnectedWindow({
       hideUsage: true,
       path: "",
       canStop:
-        !assistantComposerDisabled && !!view.assistant.binding?.capabilities.includes("interrupt"),
+        view.assistant.connected &&
+        !assistantComposerDisabled &&
+        !!view.assistant.binding?.capabilities.includes("interrupt"),
       disableRunningSend: true,
       canSendOverride: assistantSendable,
       sendButtonLabel: `发送给${assistantName}`,
@@ -4648,18 +4698,20 @@ function ConnectedWindow({
               if (!sessionId) return;
               void run({ kind: "removeReference", projectId, sessionId, seq });
             },
-            canSendOverride:
-              toolsBlocked ||
-              uploadsBlocked ||
-              isCatalogPending ||
-              draftPermissionBlockedReason ||
-              !view.connected ||
-              (sessionId && view.detail !== "ready")
+            canSendOverride: canWaitForConnection
+              ? undefined
+              : toolsBlocked ||
+                  uploadsBlocked ||
+                  isCatalogPending ||
+                  draftPermissionBlockedReason ||
+                  !view.connected ||
+                  (sessionId && view.detail !== "ready")
                 ? false
                 : undefined,
             disableAttachments: isConnectingDraft || !view.connected,
-            sendButtonLabel:
-              !view.connected && !isConnectingDraft
+            sendButtonLabel: canWaitForConnection
+              ? "等待连接后发送"
+              : !view.connected && !isConnectingDraft
                 ? "设备离线，暂时无法发送"
                 : isConnectingDraft
                   ? "连接设备中…"

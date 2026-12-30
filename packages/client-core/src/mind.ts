@@ -48,7 +48,7 @@ export function watchMindBinding(
     }
     if (stopped || !hub.connected) return;
     const key = JSON.stringify(next);
-    if (key !== last) {
+    if (next && key !== last) {
       last = key;
       changed(next);
     }
@@ -105,6 +105,9 @@ export class MindClient {
   readonly deviceId: string;
   constructor(directory: string, hubId: string, deviceId: string) {
     this.store = new MindStore(directory, hubId, deviceId);
+    const { session, archives = [], archiveId } = this.store.state;
+    this.sessions = [...(session ? [session] : []), ...archives.map((a) => a.session)];
+    this.archive = archives.find((a) => a.session.sessionId === archiveId);
     this.hubId = hubId;
     this.deviceId = deviceId;
   }
@@ -116,7 +119,7 @@ export class MindClient {
     for (const listener of this.listeners) listener();
   }
   snapshot() {
-    const { sources, ...state } = this.store.state;
+    const { sources, archives: _archives, archiveId: _archiveId, ...state } = this.store.state;
     const byTurn = new Map(sources.map(({ turnId, uris }) => [turnId, uris]));
     const reply =
       this.activeMessages.length === 1 &&
@@ -171,7 +174,6 @@ export class MindClient {
     return hub;
   }
   disconnect() {
-    this.archive = undefined;
     this.ready = false;
     this.checked = false;
     this.generation++;
@@ -212,7 +214,7 @@ export class MindClient {
       await this.findPrimary(hub);
       this.current(hub);
       this.ready = true;
-      if (this.store.state.pending) await this.reconcile();
+      if (this.store.state.pending && !this.store.state.pending.unsent) await this.reconcile();
       this.publish();
     } catch (error) {
       if (this.hub === hub) this.disconnect();
@@ -225,7 +227,7 @@ export class MindClient {
       const list = mindSessionListResultSchema.parse(await hub.request("mind.session.list", {}));
       this.current(hub);
       if (list.epochId !== hub.epochId) throw Error("wrong_hub");
-      this.sessions = list.sessions;
+      if (list.sessions.length) this.sessions = list.sessions;
       const primary = list.sessions[0];
       const existing = this.session
         ? list.sessions.find((s) => s.sessionId === this.session?.sessionId)
@@ -240,8 +242,6 @@ export class MindClient {
       }
       if (primary) {
         await this.open(hub, primary);
-      } else if (this.session) {
-        this.commit({ session: undefined, messages: [] });
       }
     })().finally(() => {
       if (this.finding === finding) this.finding = undefined;
@@ -249,24 +249,46 @@ export class MindClient {
     this.finding = finding;
     return finding;
   }
+  private historySelection = 0;
   async selectSession(sessionId: string) {
+    const selection = ++this.historySelection;
     if (this.busy || this.store.state.pending) throw Error("unavailable");
-    const hub = this.current();
-    if (this.session?.sessionId === sessionId) this.archive = undefined;
-    else {
-      if (!this.sessions.some((s) => s.sessionId === sessionId)) throw Error("wrong_session");
-      const detail = mindSessionGetResultSchema.parse(
-        await hub.request("mind.session.get", { sessionId }),
-      );
-      this.current(hub);
-      if (
-        detail.session.sessionId !== sessionId ||
-        detail.messages.some((m) => m.sessionId !== sessionId)
-      )
-        throw Error("wrong_session");
-      this.archive = detail;
+    if (this.session?.sessionId === sessionId) {
+      this.archive = undefined;
+      this.commit({ archiveId: undefined });
+      return;
     }
-    this.publish();
+    if (!this.sessions.some((s) => s.sessionId === sessionId)) throw Error("wrong_session");
+    const cached = this.store.state.archives?.find((a) => a.session.sessionId === sessionId);
+    if (cached) {
+      this.archive = cached;
+      this.commit({ archiveId: sessionId });
+      if (!this.hub?.connected) return;
+    }
+    const hub = this.current();
+    const detail = mindSessionGetResultSchema.parse(
+      await hub.request("mind.session.get", { sessionId }),
+    );
+    this.current(hub);
+    if (
+      detail.session.sessionId !== sessionId ||
+      detail.messages.some((m) => m.sessionId !== sessionId)
+    )
+      throw Error("wrong_session");
+    if (selection !== this.historySelection) return;
+    this.archive = detail;
+    const archives = [
+      detail,
+      ...(this.store.state.archives ?? []).filter((a) => a.session.sessionId !== sessionId),
+    ].slice(0, 8);
+    let bytes = 0;
+    const bounded = archives.filter((a) => {
+      const size = Buffer.byteLength(JSON.stringify(a));
+      if (bytes + size > 8 * 1024 * 1024) return false;
+      bytes += size;
+      return true;
+    });
+    this.commit({ archives: bounded, archiveId: sessionId });
   }
 
   private async open(hub: HubServices, session: MindSession) {
@@ -300,7 +322,10 @@ export class MindClient {
       throw Error("offline");
     }
     this.off.push(off);
-    this.commit({ session });
+    if (this.session && session.sessionId !== this.session.sessionId) {
+      this.archive = undefined;
+      this.commit({ session, messages: [], sources: [], archives: [], archiveId: undefined });
+    } else this.commit({ session });
     this.off.push(
       hub.onEvent((frame) => {
         if (this.hub !== hub) return;
@@ -447,7 +472,7 @@ export class MindClient {
   }
   async reconcile() {
     const pending = this.store.state.pending;
-    if (!pending || this.busy) throw Error("unresolved_message");
+    if (!pending || pending.unsent || this.busy) throw Error("unresolved_message");
     const hub = this.current();
     const { sessionId, clientActionId } = pending;
     if (sessionId && this.session?.sessionId !== sessionId) throw Error("wrong_session");
@@ -568,6 +593,58 @@ export class MindClient {
       if (this.hub === hub) await this.refresh().catch(() => {});
     }
   }
+  historyBytes(clear = false) {
+    if (clear) {
+      this.historySelection++;
+      this.archive = undefined;
+      this.commit({ messages: [], sources: [], archives: [], archiveId: undefined });
+      return 0;
+    }
+    const { messages, sources, archives } = this.store.state;
+    return messages.length || sources.length || archives?.length
+      ? Buffer.byteLength(JSON.stringify({ messages, sources, archives }))
+      : 0;
+  }
+  queueMessage(bindingId: string) {
+    const { draft, pending, failed, session } = this.store.state;
+    if (
+      !bindingId ||
+      !session ||
+      this.archive ||
+      pending ||
+      failed ||
+      this.busy ||
+      session.unknownTurn ||
+      session.status === "unknown_turn"
+    )
+      throw Error("unavailable");
+    outbound(draft);
+    this.commit({
+      pending: {
+        clientActionId: randomUUID(),
+        input: draft,
+        sessionId: session.sessionId,
+        unsent: { bindingId, at: Date.now() },
+      },
+      draft: emptyDraft(),
+    });
+  }
+  async resumeMessage(bindingId: string, sessionId: string) {
+    const { pending } = this.store.state;
+    if (
+      !pending?.unsent ||
+      this.busy ||
+      !this.ready ||
+      pending.unsent.bindingId !== bindingId ||
+      pending.sessionId !== sessionId ||
+      this.session?.sessionId !== sessionId ||
+      this.session.status === "running"
+    )
+      return;
+    const age = Date.now() - pending.unsent.at;
+    if (age < 0 || age > 600000) return;
+    await this.submit(pending.input, true, pending.clientActionId);
+  }
   async send() {
     const { draft, pending, failed } = this.store.state;
     if (pending || failed) throw Error("unresolved_message");
@@ -612,7 +689,7 @@ export class MindClient {
     if (
       this.busy ||
       target?.clientActionId !== clientActionId ||
-      (pending && !this.checked && !confirmUnknown)
+      (pending && !pending.unsent && !this.checked && !confirmUnknown)
     )
       throw Error("unresolved_message");
     if (draft.text.trim() || draft.references.length || draft.attachments.length)
@@ -649,13 +726,17 @@ export class MindClient {
   invalidateUploads() {
     this.generation++;
   }
-  private async submit(input: MindDraft, retry: boolean) {
+  private async submit(input: MindDraft, retry: boolean, queuedId?: string) {
     if (this.archive || this.session?.unknownTurn || this.session?.status === "unknown_turn")
       throw Error("unavailable");
     const text = outbound(input);
     return this.exclusive(async (hub) => {
       const generation = this.generation;
-      const operation = { clientActionId: randomUUID(), input, sessionId: this.session?.sessionId };
+      const operation = {
+        clientActionId: queuedId ?? randomUUID(),
+        input,
+        sessionId: this.session?.sessionId,
+      };
       this.checked = false;
       this.commit({
         pending: operation,

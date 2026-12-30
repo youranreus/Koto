@@ -35,20 +35,25 @@ export interface AssistantSidebarSummary {
 export function computeDeviceFooter({
   machines = [],
   connectingLocal,
-}: Pick<View, "machines" | "connectingLocal">) {
-  const connected = machines.filter((machine) => machine.connected);
+  recovery,
+}: Pick<View, "machines" | "connectingLocal" | "recovery">) {
+  if (recovery === "retrying") return { status: "connecting", label: "正在恢复 Hub 连接" } as const;
+  if (recovery === "unreachable")
+    return { status: "offline", label: "无法连接 Hub，查看重试选项" } as const;
+  const connected = machines.filter(
+    (machine) =>
+      machine.presence === "online" ||
+      (machine.presence === "disconnected"
+        ? machine.hubPresence === "online"
+        : !machine.presence && machine.connected),
+  );
   const [only] = connected;
   if (!only) {
     return connectingLocal
       ? ({ status: "connecting", label: "正在连接本机" } as const)
       : ({ status: "offline", label: "设备未连接" } as const);
   }
-  const label =
-    connected.length > 1
-      ? `${connected.length} 台设备已连接`
-      : only.local
-        ? "本机"
-        : only.name || "远程设备";
+  const label = `${connected.length} 台设备在线`;
   return { status: "connected", label } as const;
 }
 
@@ -268,7 +273,7 @@ export function mapAssistantTranscript(
   const persistedUserCount = messages.filter((msg) => msg.role === "user").length;
   const isSendingPending = Boolean(assistant.busy && assistant.pending);
   if (
-    isSendingPending &&
+    (isSendingPending || assistant.pending?.waiting) &&
     assistant.pending &&
     !messages.some((msg) => msg.id === `msg:pending:${assistant.pending?.clientActionId}`)
   ) {

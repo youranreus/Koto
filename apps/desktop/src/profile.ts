@@ -10,6 +10,7 @@ type Cipher = Pick<
 interface Pairing {
   hubId: string;
   scope: string;
+  hubScope?: string;
   sealed: string;
 }
 type Preferences = {
@@ -50,11 +51,13 @@ function preferences(value: unknown): Preferences {
     throw Error("invalid_preferences");
   return p;
 }
-// A fresh client pairing rotates deviceId. The Hub is single-owner; never merge
-// workspaces across origins, Hub identities or operating system accounts.
-function namespace(auth: HubCredentials) {
+// Older profiles keyed history by Hub alone. Preserve their original scope
+// until re-pairing, then isolate pending actions by authenticated client.
+function namespace(auth: HubCredentials, legacy = false) {
   return createHash("sha256")
-    .update(JSON.stringify([new URL(auth.hubUrl).origin, auth.hubId]))
+    .update(
+      JSON.stringify([new URL(auth.hubUrl).origin, auth.hubId, ...(legacy ? [] : [auth.deviceId])]),
+    )
     .digest("hex");
 }
 export class DesktopProfile {
@@ -75,7 +78,8 @@ export class DesktopProfile {
       );
       if (auth.role !== "client" || auth.hubId !== pairing.hubId) return;
       const client = { ...auth, role: "client" as const };
-      if (namespace(client) === pairing.scope) this.auth = client;
+      if (namespace(client) === pairing.scope || namespace(client, true) === pairing.scope)
+        this.auth = client;
     } catch {
       // Preserve the directory and ciphertext so a failed keychain read never
       // erases drafts, switches to a different Hub or falls back to plaintext.
@@ -102,11 +106,14 @@ export class DesktopProfile {
   pair(auth: HubCredentials) {
     if (!this.available()) throw Error("unavailable");
     const scope = namespace(auth);
+    const hubScope = namespace(auth, true);
     const sealed = this.cipher.encryptString(JSON.stringify(auth)).toString("base64");
     this.save({
       ...this.state,
-      ...(scope === this.state.pairing?.scope ? {} : { selected: undefined, machines: [] }),
-      pairing: { scope, hubId: auth.hubId, sealed },
+      ...(hubScope === (this.state.pairing?.hubScope ?? this.state.pairing?.scope)
+        ? {}
+        : { selected: undefined, machines: [] }),
+      pairing: { scope, hubScope, hubId: auth.hubId, sealed },
     });
     this.auth = auth;
   }

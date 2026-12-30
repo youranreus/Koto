@@ -16,6 +16,7 @@ const draft = z.object({
   attachments: attachmentRefsSchema,
 });
 const operation = z.object({
+  unsent: z.object({ bindingId: z.string().min(1), at: z.number() }).optional(),
   clientActionId: z.uuid(),
   input: draft,
   sessionId: z.string().min(1).optional(),
@@ -25,6 +26,10 @@ const record = z.object({
   draft,
   session: mindSessionSchema.optional(),
   messages: z.array(mindMessageSchema),
+  archives: z
+    .array(z.object({ session: mindSessionSchema, messages: z.array(mindMessageSchema) }))
+    .optional(),
+  archiveId: z.string().optional(),
   sources: z.array(z.object({ turnId: z.string().min(1), uris: z.array(z.string()) })).default([]),
   failed: operation.optional(),
   pending: operation.optional(),
