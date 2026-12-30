@@ -256,72 +256,76 @@ test("a picker cannot commit after a second cancelled picker, target switch and 
   expect(attachment).toHaveBeenCalledTimes(4);
 });
 
-test("edits preserve trusted options, and reply only sends the selected attachments and references", async ({
-  onTestFinished,
-}) => {
-  const { desktop, client } = fixture(onTestFinished);
-  const options = {
-    runtimeMode: "approval-required" as const,
-    interactionMode: "plan" as const,
-    thinkingLevel: "high",
-    worktreeId: "w",
-  };
-  client.saveDraft({ projectId: "p", prompt: "before", ...options });
-  const edited = await desktop.run({ kind: "draft", projectId: "p", prompt: "after" });
-  expect(edited.composer).toMatchObject({ ...options, prompt: "after" });
-  const view = await desktop.run(attach);
-  const sessionId = "s";
-  const state = client.snapshot();
-  const first = view.composer?.attachments?.[0];
-  if (!state.composer || !first) throw Error("missing attachment");
-  const composer = {
-    ...state.composer,
-    sessionId,
-    references: [{ seq: 1, sessionId, text: "trusted" }],
-  };
-  vi.spyOn(client, "snapshot").mockReturnValue({
-    ...state,
-    composerTarget: { projectId: "p", sessionId },
-    composer,
-  });
-  const reply = vi.spyOn(client, "promptSession").mockRejectedValueOnce(Error("offline"));
-  const intent = {
-    kind: "prompt",
-    prompt: "",
-    sessionId,
-    attachmentIds: [first.id],
-    referenceSeqs: [1],
-  } as const;
-  for (const change of [
-    { attachmentIds: [] },
-    { attachmentIds: ["forged"] },
-    { referenceSeqs: [2] },
-    { sessionId: "t" },
-  ]) {
-    expect(
-      (
-        await desktop.run({
-          ...intent,
-          attachmentIds: [...intent.attachmentIds],
-          referenceSeqs: [1],
-          ...change,
-        })
-      ).error,
-    ).toBeTruthy();
-  }
-  expect(reply).not.toHaveBeenCalled();
-  await desktop.run({ ...intent, attachmentIds: [...intent.attachmentIds], referenceSeqs: [1] });
-  expect(reply).toHaveBeenCalledWith(
-    {
+test.for([true, false])(
+  "edits preserve trusted options, and reply only sends the selected attachments and references (connected=%s)",
+  async (connected, { onTestFinished }) => {
+    const { desktop, client } = fixture(onTestFinished);
+    const options = {
+      runtimeMode: "approval-required" as const,
+      interactionMode: "plan" as const,
+      thinkingLevel: "high",
+      worktreeId: "w",
+    };
+    client.saveDraft({ projectId: "p", prompt: "before", ...options });
+    const edited = await desktop.run({ kind: "draft", projectId: "p", prompt: "after" });
+    expect(edited.composer).toMatchObject({ ...options, prompt: "after" });
+    const view = await desktop.run(attach);
+    const sessionId = "s";
+    const state = client.snapshot();
+    const first = view.composer?.attachments?.[0];
+    if (!state.composer || !first) throw Error("missing attachment");
+    const composer = {
+      ...state.composer,
       sessionId,
+      references: [{ seq: 1, sessionId, text: "trusted" }],
+    };
+    vi.spyOn(client, "snapshot").mockReturnValue({
+      ...state,
+      connected,
+      composerTarget: { projectId: "p", sessionId },
+      composer,
+    });
+    const reply = vi
+      .spyOn(client, connected ? "promptSession" : "queueMessage")
+      .mockRejectedValueOnce(Error("offline"));
+    const intent = {
+      kind: "prompt",
       prompt: "",
-      runtimeMode: options.runtimeMode,
-      interactionMode: options.interactionMode,
-      thinkingLevel: options.thinkingLevel,
-    },
-    undefined,
-  );
-});
+      sessionId,
+      attachmentIds: [first.id],
+      referenceSeqs: [1],
+    } as const;
+    for (const change of [
+      { attachmentIds: [] },
+      { attachmentIds: ["forged"] },
+      { referenceSeqs: [2] },
+      { sessionId: "t" },
+    ]) {
+      expect(
+        (
+          await desktop.run({
+            ...intent,
+            attachmentIds: [...intent.attachmentIds],
+            referenceSeqs: [1],
+            ...change,
+          })
+        ).error,
+      ).toBeTruthy();
+    }
+    expect(reply).not.toHaveBeenCalled();
+    await desktop.run({ ...intent, attachmentIds: [...intent.attachmentIds], referenceSeqs: [1] });
+    expect(reply).toHaveBeenCalledWith(
+      {
+        sessionId,
+        prompt: "",
+        runtimeMode: options.runtimeMode,
+        interactionMode: options.interactionMode,
+        thinkingLevel: options.thinkingLevel,
+      },
+      undefined,
+    );
+  },
+);
 test("failed IDs stay bound to the original target and never substitute new text", async ({
   onTestFinished,
 }) => {
