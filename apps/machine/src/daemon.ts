@@ -2974,6 +2974,17 @@ export class MachineDaemon {
           }) as unknown as JsonObject;
         }
 
+        case "session.prompt.get": {
+          const parsed = sessionGetParamsSchema
+            .extend(sessionCreationGetParamsSchema.shape)
+            .safeParse(req.params);
+          if (!parsed.success || !this.sessions)
+            throw new KotoTransportError(
+              createKotoError("invalid_request", "请指定需要核对的会话和消息", false),
+            );
+          return this.sessions.getPromptReceipt(parsed.data.sessionId, parsed.data.clientActionId);
+        }
+        case "session.steer":
         case "session.prompt": {
           this.assertAcceptingMutations();
           const clientActionId = this.requireClientActionId(req);
@@ -2983,7 +2994,16 @@ export class MachineDaemon {
             );
           }
           const rawParams = (req.params ?? {}) as Record<string, unknown>;
-          const parsed = sessionPromptParamsSchema.safeParse(rawParams);
+          // Use a distinct method for delayed steering so older peers reject
+          // it instead of silently stripping an unfamiliar turn constraint.
+          const parsed = sessionPromptParamsSchema.safeParse(
+            req.method === "session.steer" ? { ...rawParams, deliveryMode: "steer" } : rawParams,
+          );
+          if (req.method === "session.steer" && !parsed.data?.expectedTurnId) {
+            throw new KotoTransportError(
+              createKotoError("invalid_request", "请指定要引导的轮次", false),
+            );
+          }
           if (!parsed.success) {
             throw new KotoTransportError(
               createKotoError("invalid_request", parsed.error.message, false),

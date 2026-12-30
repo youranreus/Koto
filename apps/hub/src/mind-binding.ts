@@ -275,24 +275,25 @@ export class MindRelay {
       const timer = setTimeout(() => ws.terminate(), 10000);
       let sent: number | undefined;
       let expired = false;
-      let alive = true;
+      let missed = 0;
       const heartbeat = setInterval(() => {
-        if (!alive) {
-          expired = true;
+        if (sent !== undefined) {
           if (this.active === ws) this.history?.timeout();
-          return ws.terminate();
+          if (++missed >= 2) {
+            expired = true;
+            return ws.terminate();
+          }
         }
-        alive = false;
         if (ws.readyState === WebSocket.OPEN) {
           sent = performance.now();
           ws.ping(String(sent));
         }
-      }, 30_000);
+      }, 15_000);
       ws.on("pong", (payload) => {
         if (sent === undefined || payload.toString() !== String(sent)) return;
         if (this.active === ws) this.history?.sample(performance.now() - sent);
         sent = undefined;
-        alive = true;
+        missed = 0;
       });
       ws.on("error", () => ws.terminate());
       ws.on("close", () => {

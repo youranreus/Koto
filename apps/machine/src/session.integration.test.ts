@@ -1040,8 +1040,15 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
         { clientActionId: "steer-expired" },
       ),
     ).rejects.toMatchObject({ code: "conflict" });
+    await expect(
+      client.mux.request(
+        "session.steer",
+        { sessionId, prompt: "No target" },
+        { clientActionId: "missing-turn" },
+      ),
+    ).rejects.toMatchObject({ code: "invalid_request" });
     const guided = (await client.mux.request(
-      "session.prompt",
+      "session.steer",
       { sessionId, prompt: "Stay here", deliveryMode: "steer", expectedTurnId: turn1.turn.turnId },
       { clientActionId: "steer-explicit" },
     )) as SessionPromptResult;
@@ -1052,6 +1059,12 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     });
     expect(steerCalls).toHaveLength(2);
 
+    expect(
+      await client.mux.request("session.prompt.get", {
+        sessionId,
+        clientActionId: "steer-explicit",
+      }),
+    ).toEqual({ status: "accepted" });
     // Release the single active turn and verify completion without any second turn
     promptGate.release?.();
     await waitFor(() =>
@@ -1066,6 +1079,15 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     );
     expect(steeredMsg?.payload.text).toBe("Change direction" + quote);
     expect(steeredMsg?.payload.turnId).toBe(turn1.turn.turnId);
+    await expect(
+      client.mux.request(
+        "session.steer",
+        { sessionId, prompt: "Too late", expectedTurnId: turn1.turn.turnId },
+        { clientActionId: "expired-turn" },
+      ),
+    ).rejects.toMatchObject({ code: "conflict" });
+    expect(steerCalls).toHaveLength(2);
+    expect(promptCallCount).toBe(1);
 
     await client.conn.close();
   });

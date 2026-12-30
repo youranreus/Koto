@@ -173,3 +173,40 @@ it.for(["complete", "interrupted", "error", "unknown"])(
     reopened.close();
   },
 );
+
+it("keeps a paired assistant through a missed pong and drops a silent connector", async ({
+  onTestFinished,
+}) => {
+  const db = new DatabaseSync(":memory:");
+  const relay = new MindRelay(db, Date.now, () => {});
+  const server = createServer();
+  server.on("upgrade", relay.handleUpgrade.bind(relay));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("no port");
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const peer = new WebSocket(`ws://127.0.0.1:${address.port}/mind`, { autoPong: false });
+  onTestFinished(() => {
+    peer.terminate();
+    relay.close();
+    server.close();
+    db.close();
+    vi.useRealTimers();
+  });
+  await once(peer, "open");
+  peer.send(
+    JSON.stringify({ type: "pair", code: relay.issue().code, adapter: "demo", capabilities: [] }),
+  );
+  await once(peer, "message");
+  for (let i = 0; i < 2; i++) {
+    const probe = once(peer, "ping");
+    vi.advanceTimersByTime(15_000);
+    await probe;
+    expect(relay.getStatus().status).toBe("online");
+  }
+  const closed = once(peer, "close");
+  vi.advanceTimersByTime(15_000);
+  await closed;
+  expect(relay.getStatus().status).toBe("offline");
+});
