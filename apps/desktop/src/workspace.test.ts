@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HubClient, HubCredentials, LocalConnection } from "@koto/client-core";
@@ -2306,6 +2306,7 @@ test("connection details omit raw remote fields, unknown machines and credential
   p.save({ ...p.current, mode: "remote" });
   p.pair(auth);
   const io = services();
+  let fail = false;
   io.open.mockResolvedValueOnce({
     ...hub(),
     services: {
@@ -2318,7 +2319,7 @@ test("connection details omit raw remote fields, unknown machines and credential
       subscribeMind: async () => () => {},
       uploadAttachment: vi.fn(),
       request: async (method) => {
-        if (method !== "hub.connection.diagnostics") throw Error("unsupported");
+        if (fail || method !== "hub.connection.diagnostics") throw Error("unsupported");
         const report = {
           samples: [],
           events: [],
@@ -2339,6 +2340,11 @@ test("connection details omit raw remote fields, unknown machines and credential
   );
   expect(result.diagnostics?.machines.other?.disconnects24h).toBe(1);
   expect(JSON.stringify(result.diagnostics)).not.toMatch(/private-path|forbidden|secret-hub-token/);
+  fail = true;
+  const failed = await app.run(
+    parseIntent({ kind: "connectionDetails", targetKey: app.currentView().targetKey }),
+  );
+  expect(failed.diagnostics?.refreshFailed).toBe(true);
 });
 
 test("unselected online computers become accessible after startup and reconnect", async ({
@@ -2460,4 +2466,42 @@ test("network changes interrupt backoff and ordinary retries can recover within 
   app.connectionEvent("network");
   await vi.advanceTimersByTimeAsync(1);
   expect(app.currentView().connected).toBe(true);
+});
+
+test("an offline machine retains its draft until the full directory removes it", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services();
+  const service = hub();
+  let receive: Parameters<HubClient["onDirectory"]>[0] = () => {};
+  service.onDirectory = (fn) => {
+    receive = fn;
+    return () => {};
+  };
+  io.open.mockResolvedValueOnce(service);
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
+  const targetKey = app.currentView().targetKey ?? "";
+  await app.run({ kind: "select", projectId: "p", targetKey });
+  await app.run({ kind: "draft", projectId: "p", prompt: "private", targetKey });
+  const key = createHash("sha256")
+    .update(JSON.stringify([p.current.pairing?.scope, "mac"]))
+    .digest("hex");
+  const cache = join(dir, `remote-${key}`);
+  const directory = service.directory();
+  receive({
+    ...directory,
+    machines: directory.machines.map((m) => ({ ...m, status: "offline" as const })),
+  });
+  expect(app.currentView().composer?.prompt).toBe("private");
+  expect(existsSync(cache)).toBe(true);
+  receive({ ...directory, machines: directory.machines.filter((m) => m.machineId !== "mac") });
+  expect(existsSync(cache)).toBe(false);
+  expect(open().current.machines.map((m) => m.machineId)).toEqual(["other"]);
+  expect(app.currentView().composer).toBeUndefined();
 });

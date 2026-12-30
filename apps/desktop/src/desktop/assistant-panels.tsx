@@ -557,7 +557,7 @@ export function AssistantRecoveryBanners({
           <div className="m7RecoveryBody">
             <strong>
               {op.waiting
-                ? "等待原助理连接，超过 10 分钟需重新确认"
+                ? `等待${assistant.binding?.displayName || "助理"}连接，超过 10 分钟需重新确认`
                 : "发送结果未知，请先核对发送结果"}
             </strong>
             {!op.waiting && op.input.text && <p className="m7RecoveryText">{op.input.text}</p>}

@@ -1198,6 +1198,7 @@ export function MachinePermissionsSection({
 
 function HistorySettings({ bridge, view }: { bridge: DesktopBridge; view: View }) {
   const [size, setSize] = useState<number>();
+  const [clearing, setClearing] = useState(false);
   const [error, setError] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const targetKey = view.targetKey;
@@ -1208,7 +1209,10 @@ function HistorySettings({ bridge, view }: { bridge: DesktopBridge; view: View }
     void bridge
       .local({ kind: "cacheUsage", targetKey })
       .then((value) => {
-        if (!stale) setSize(value.cacheBytes);
+        if (!stale) {
+          setSize(value.cacheBytes);
+          setError(value.cacheBytes === undefined);
+        }
       })
       .catch(() => {
         if (!stale) setError(true);
@@ -1223,7 +1227,9 @@ function HistorySettings({ bridge, view }: { bridge: DesktopBridge; view: View }
         <strong>
           离线历史 ·{" "}
           {size === undefined
-            ? "正在统计"
+            ? error
+              ? "统计失败"
+              : "正在统计"
             : size < 1024
               ? `${size} 字节`
               : `${Math.ceil(size / 1024)} KB`}
@@ -1232,7 +1238,7 @@ function HistorySettings({ bridge, view }: { bridge: DesktopBridge; view: View }
           {error
             ? "无法访问缓存，请检查本机文件权限"
             : confirm
-              ? "将移除已下载的会话和助理历史。已打开的会话可能重新缓存。"
+              ? `将移除已下载的会话和${view.assistantName || "助理"}历史。已打开的会话可能重新缓存。`
               : "清理后保留草稿、待发消息和未确认的消息"}
         </small>
       </span>
@@ -1244,18 +1250,21 @@ function HistorySettings({ bridge, view }: { bridge: DesktopBridge; view: View }
       <Button
         size="sm"
         variant={confirm ? "danger" : "ghost"}
-        disabled={!size || !targetKey}
+        disabled={clearing || !size || !targetKey}
         onClick={async () => {
           if (!confirm || !targetKey) {
             setConfirm(true);
             return;
           }
           setConfirm(false);
+          setClearing(true);
           try {
             setSize((await bridge.local({ kind: "clearCache", targetKey })).cacheBytes);
             setError(false);
           } catch {
             setError(true);
+          } finally {
+            setClearing(false);
           }
         }}
       >
@@ -1265,8 +1274,18 @@ function HistorySettings({ bridge, view }: { bridge: DesktopBridge; view: View }
   );
 }
 
-function HubConnections({ view, bridge }: { view: View; bridge: DesktopBridge }) {
-  const diagnostics = useDiagnostics(bridge, view);
+function HubConnections({
+  view,
+  bridge,
+  onToast,
+}: {
+  view: View;
+  bridge: DesktopBridge;
+  onToast: (toast: DailySettingsToast) => void;
+}) {
+  const { data: diagnostics, status } = useDiagnostics(bridge, view);
+  const reading = (value: Parameters<typeof latency>[0]) =>
+    status && !value ? "—" : latency(value);
   const [selected, select] = useState<string>();
   const beamId = useId();
   const paired = view.machines?.filter(
@@ -1276,6 +1295,7 @@ function HubConnections({ view, bridge }: { view: View; bridge: DesktopBridge })
   const presence = (item: Device) => item.hubPresence ?? (!item.local ? item.presence : undefined);
   return (
     <fieldset aria-label="Hub 连接图" className="hubConnections">
+      {status && <p role="status">{status}</p>}
       <div className="hubTree" style={{ minWidth: paired.length * 112 }}>
         <button
           type="button"
@@ -1283,7 +1303,7 @@ function HubConnections({ view, bridge }: { view: View; bridge: DesktopBridge })
           className="hubRoot"
         >
           <Icon name="server-rack" size="lg" />
-          Hub · 本机客户端 {latency(diagnostics?.client)}
+          Hub · 本机客户端 {reading(diagnostics?.client)}
         </button>
         {view.assistant?.binding?.bindingId && (
           <Button
@@ -1291,7 +1311,7 @@ function HubConnections({ view, bridge }: { view: View; bridge: DesktopBridge })
             variant="ghost"
             onClick={() => select(selected === "mind" ? undefined : "mind")}
           >
-            助理 · {latency(diagnostics?.mind)}
+            {view.assistantName || "助理"} · {reading(diagnostics?.mind)}
           </Button>
         )}
         <svg
@@ -1353,14 +1373,22 @@ function HubConnections({ view, bridge }: { view: View; bridge: DesktopBridge })
                 </div>
                 <span>{deviceLabel(item)}</span>
                 <small>
-                  {label} · {latency(diagnostics?.machines[item.machineId])}
+                  {label} · {reading(diagnostics?.machines[item.machineId])}
                 </small>
               </button>
             );
           })}
         </div>
       </div>
-      {selected && <LinkDetails key={selected} view={view} id={selected} data={diagnostics} />}
+      {selected && diagnostics && (
+        <LinkDetails
+          onToast={onToast}
+          key={selected}
+          view={view}
+          id={selected}
+          data={diagnostics}
+        />
+      )}
     </fieldset>
   );
 }
@@ -1495,10 +1523,10 @@ export function HubAndDevicesSettingsPanel({
     <div className="dailyServicePanel" data-settings-service="true">
       <h3>服务连接</h3>
 
-      <HistorySettings view={view} bridge={bridge} />
+      <HistorySettings key={view.targetKey} view={view} bridge={bridge} />
       <h4>Hub 与多机</h4>
       <div className="formGroup" data-setting-id="service-address">
-        <HubConnections view={view} bridge={bridge} />
+        <HubConnections onToast={onToast} view={view} bridge={bridge} />
         <div className="row dailySettingsStack">
           <span className="dailySettingsRowText">
             <strong>{HUB_STATUS_LABELS[status]}</strong>

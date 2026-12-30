@@ -15,10 +15,10 @@ export function latency(data?: ConnectionDiagnostics) {
 }
 
 export function useDiagnostics(bridge: DesktopBridge, view: View) {
-  const [result, setResult] = useState<View["diagnostics"]>();
+  const [result, setResult] = useState<{ data: View["diagnostics"]; failed: boolean }>();
   const targetKey = view.targetKey;
   const scope = JSON.stringify([
-    view.hubStatus,
+    targetKey,
     view.assistant?.binding?.bindingId,
     view.machines?.map((m) => m.machineId),
   ]);
@@ -31,9 +31,18 @@ export function useDiagnostics(bridge: DesktopBridge, view: View) {
       if (!targetKey) return;
       try {
         const next = await bridge.local({ kind: "connectionDetails", targetKey });
-        if (!stopped) setResult(next.diagnostics);
+        const data = next.diagnostics;
+        if (!stopped)
+          setResult((previous) => {
+            if (data && !data.refreshFailed) return { data, failed: false };
+            const last = previous?.data;
+            return {
+              data: last && data ? { ...last, client: data.client } : (last ?? data),
+              failed: true,
+            };
+          });
       } catch {
-        if (!stopped) setResult(undefined);
+        if (!stopped) setResult((previous) => ({ data: previous?.data, failed: true }));
       }
       if (!stopped) timer = setTimeout(refresh, 5000);
     }
@@ -43,7 +52,16 @@ export function useDiagnostics(bridge: DesktopBridge, view: View) {
       clearTimeout(timer);
     };
   }, [bridge, targetKey, scope]);
-  return result;
+  return {
+    data: result?.data,
+    status: !result
+      ? "正在读取连接详情"
+      : result.failed
+        ? result.data && !result.data.refreshFailed
+          ? "刷新失败，显示上次数据"
+          : "无法读取连接详情，正在重试"
+        : undefined,
+  };
 }
 
 function Segment({ label, data }: { label: string; data: ConnectionDiagnostics | undefined }) {
@@ -111,12 +129,13 @@ export function LinkDetails({
   view,
   id,
   data,
+  onToast,
 }: {
+  onToast: (toast: { message: string; tone?: "danger" }) => void;
   view: View;
   id: string;
   data: View["diagnostics"];
 }) {
-  const [copied, setCopied] = useState("");
   const machine = view.machines?.find((m) => m.machineId === id);
   const remote = machine ? data?.machines[id] : undefined;
   const request = machine ? data?.requests[id] : undefined;
@@ -132,7 +151,9 @@ export function LinkDetails({
       </p>
       <Segment label="本机客户端 → Hub" data={data?.client} />
       {machine && <Segment label={`${machine.name} 后台服务 → Hub`} data={remote} />}
-      {!machine && id === "mind" && <Segment label="Hub → 助理" data={mind} />}
+      {!machine && id === "mind" && (
+        <Segment label={`Hub → ${view.assistantName || "助理"}`} data={mind} />
+      )}
       {request && (
         <section>
           <strong>最近会话请求 · {time(request.at)}</strong>
@@ -151,15 +172,14 @@ export function LinkDetails({
             await copyText(
               JSON.stringify({ client: data?.client, device1: remote, mind, request1: request }),
             );
-            setCopied("已复制");
+            onToast({ message: "已复制脱敏日志" });
           } catch {
-            setCopied("复制失败，请重试");
+            onToast({ message: "复制失败，请重试", tone: "danger" });
           }
         }}
       >
         复制脱敏日志
-      </Button>{" "}
-      {copied}
+      </Button>
     </div>
   );
 }
