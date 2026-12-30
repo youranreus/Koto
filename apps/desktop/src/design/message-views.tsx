@@ -1215,7 +1215,6 @@ function ActivityStepRow({
         disabled={!hasDetail}
         onClick={handleToggle}
       >
-        {isTask && isRunning && <DotGridLoader />}
         <span className={`stepLabelInline ${isRunning ? "shimmerText" : ""}`}>
           <span className="stepVerb">{verb}</span>
           {target && (
@@ -1236,6 +1235,7 @@ function ActivityStepRow({
               </span>
             )}
         </span>
+        {isTask && isRunning && <DotGridLoader />}
         {hasDetail && (
           <span className={`stepChevron ${open ? "open" : ""}`} aria-hidden="true">
             <Icon name="chevron-right" size="xs" />

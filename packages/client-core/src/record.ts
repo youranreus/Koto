@@ -21,6 +21,7 @@ export const createFields = sessionCreateParamsSchema
     runtimeMode: true,
     interactionMode: true,
     model: true,
+    contextWindow: true,
     fastMode: true,
     thinkingLevel: true,
     worktreeId: true,
@@ -129,8 +130,18 @@ export const localRecordSchema = z
     directory: z.array(projectSchema).optional(),
     sessions: z.array(codingSessionSchema).optional(),
     inactive: z.array(projectStateSchema).optional(),
+    activeDraftId: z.uuid().optional(),
     drafts: z
-      .array(z.strictObject({ rootPath: z.string().min(1), value: localDraftSchema }))
+      .array(
+        z.strictObject({
+          id: z.uuid().optional(),
+          discarded: z.boolean().optional(),
+          updatedAt: z.number().optional(),
+          listed: z.boolean().optional(),
+          rootPath: z.string().min(1),
+          value: localDraftSchema,
+        }),
+      )
       .optional(),
     otherFailures: z
       .array(

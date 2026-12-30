@@ -108,6 +108,7 @@ export const machineStateSchema = z.object({
   mindMaxRuntimeMode: runtimeModeSchema,
   effectiveMindMaxRuntimeMode: runtimeModeSchema.optional(),
   allowRemoteTerminal: z.boolean(),
+  saveTerminalHistory: z.boolean().optional(),
   panicLocked: z.boolean().optional(),
   panicReason: nonEmptyString.optional(),
   panicTriggeredAt: isoTimestamp.optional(),
@@ -272,6 +273,7 @@ export const machineConfigViewSchema = z.object({
   mindMaxRuntimeMode: runtimeModeSchema,
   effectiveMindMaxRuntimeMode: runtimeModeSchema.optional(),
   allowRemoteTerminal: z.boolean(),
+  saveTerminalHistory: z.boolean().optional(),
   panicLocked: z.boolean().optional(),
   harnesses: z.array(harnessConfigRecordSchema).optional(),
 });
@@ -289,6 +291,8 @@ export const machineConfigUpdateParamsSchema = z.object({
   maxRuntimeMode: runtimeModeSchema.optional(),
   mindMaxRuntimeMode: runtimeModeSchema.optional(),
   allowRemoteTerminal: z.boolean().optional(),
+  saveTerminalHistory: z.boolean().optional(),
+  clearTerminalHistory: z.literal(true).optional(),
 });
 export type MachineConfigUpdateParams = z.infer<typeof machineConfigUpdateParamsSchema>;
 

@@ -41,6 +41,13 @@ export type Device = {
   connected: boolean;
 };
 export type Intent = { targetKey?: string } & (
+  | {
+      kind: "draftAction";
+      id: string;
+      action: "resume" | "discard" | "confirmDiscard" | "undo" | "prepare" | "list" | "reset";
+    }
+  | { kind: "moveDraft"; machineId: string; projectId: string }
+  | { kind: "chooseTree"; branch: string; path: string }
   | { kind: "layout"; scope: string; layout: WorkspaceLayout }
   | { kind: "mode"; mode: Mode }
   | { kind: "markRead"; sessionId: string; seq: number }
@@ -80,11 +87,20 @@ export type Intent = { targetKey?: string } & (
   | ({ kind: "send" } & FirstMessage)
 );
 export type View = LocalView & {
+  draftLaunchScope?: string | undefined;
   sideLease?: string;
   readProgress?: Record<string, import("./read-progress.ts").Progress>;
   installationPath?: string;
   backgroundTerminals?: import("./terminal-screens.ts").ScreenGroup[];
   terminals?: import("@koto/client-core").TerminalLayout | undefined;
+  layoutPreview?:
+    | {
+        scope: string;
+        right: WorkspaceLayout["right"];
+        sessionInfoOpen: boolean;
+        terminalId?: string;
+      }
+    | undefined;
   workbench?: { scope: string; layout: WorkspaceLayout } | undefined;
   changedFilesCount?: number | undefined;
   revision: number;
@@ -215,6 +231,9 @@ export function parseIntent(request: unknown): Intent {
         "assistant",
         "task",
         "dispatch",
+        "draftAction",
+        "moveDraft",
+        "chooseTree",
         "layout",
         "refreshWorkspace",
         "mode",
@@ -296,6 +315,30 @@ function parsePayload(request: Record<string, unknown>): Intent {
       if (action) return { kind, action };
       break;
     }
+    case "draftAction": {
+      const { id, action } = request;
+      if (
+        keys.length === 3 &&
+        nonempty(id) &&
+        (action === "resume" ||
+          action === "discard" ||
+          action === "confirmDiscard" ||
+          action === "undo" ||
+          action === "prepare" ||
+          action === "list" ||
+          action === "reset")
+      )
+        return { kind, id, action };
+      break;
+    }
+    case "moveDraft":
+      if (keys.length === 3 && nonempty(request.machineId) && typeof projectId === "string")
+        return { kind, machineId: request.machineId, projectId };
+      break;
+    case "chooseTree":
+      if (keys.length === 3 && nonempty(request.branch) && nonempty(request.path))
+        return { kind, branch: request.branch, path: request.path };
+      break;
     case "layout":
       if (
         keys.length === 3 &&
@@ -513,6 +556,7 @@ function parsePayload(request: Record<string, unknown>): Intent {
               ? { interactionMode: request.interactionMode }
               : {}),
             ...(request.runtimeMode ? { runtimeMode: request.runtimeMode } : {}),
+            ...(request.contextWindow ? { contextWindow: request.contextWindow } : {}),
             ...(request.fastMode !== undefined ? { fastMode: request.fastMode } : {}),
             ...(request.thinkingLevel ? { thinkingLevel: request.thinkingLevel } : {}),
             ...(request.worktreeId ? { worktreeId: request.worktreeId } : {}),

@@ -182,3 +182,31 @@ test("starts both initial bundle checks before waiting for either", async () => 
   expect(host.inspect.mock.calls).toEqual([["installed"], ["staged"]]);
   expect((await result).ok).toBe(true);
 });
+
+test.each(["success", "invalid candidate", "changed target", "lost backup", "restart failed"])(
+  "an identity-only installation is never executed or restored on %s",
+  async (scenario) => {
+    const { host, versions } = fixture();
+    const original = versions[0];
+    host.inspect.mockImplementation(async (slot) => {
+      const release = versions[slot === "installed" ? 0 : 1];
+      if (release === original || scenario === "invalid candidate") throw Error();
+      return release;
+    });
+    const identifyOriginal = vi.fn(async (slot: "installed" | "staged") => {
+      const replaced =
+        (scenario === "changed target" && host.prepare.mock.calls.length > 0) ||
+        (scenario === "lost backup" && slot === "staged");
+      return { version: "1.0.0", id: replaced ? "different" : "original" };
+    });
+    if (scenario === "restart failed") host.scheduleRestart.mockRejectedValueOnce(Error());
+    const result = await installUpdate({ ...host, identifyOriginal });
+    expect(result.ok).toBe(scenario === "success");
+    expect(host.resume).not.toHaveBeenCalled();
+    expect(host.swap).toHaveBeenCalledTimes(
+      scenario === "invalid candidate" || scenario === "changed target" ? 0 : 1,
+    );
+    if (scenario !== "invalid candidate") expect(host.prepare).toHaveBeenCalledWith(true);
+    if (scenario === "lost backup") expect(host.scheduleRestart).not.toHaveBeenCalled();
+  },
+);

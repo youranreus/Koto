@@ -294,6 +294,7 @@ describe("Three-track HarnessAdapter probe, model & thinking matrix, and live sw
         turnEffort: "low",
       });
 
+      expect(adapter.needsWindowReload("sess-codex-model", "872000")).toBe(true);
       // Unload and resume -> passes updated model to thread/resume
       await adapter.unloadSession("sess-codex-model");
       const resumed = await adapter.resumeSession({
@@ -304,8 +305,23 @@ describe("Three-track HarnessAdapter probe, model & thinking matrix, and live sw
         interactionMode: "default",
         model: "gpt-5.3-codex",
         thinkingLevel: "low",
+        contextWindow: "872000",
       });
       expect(resumed.model).toBe("gpt-5.3-codex");
+      expect(adapter.needsWindowReload("sess-codex-model", "872000")).toBe(false);
+      expect(adapter.needsWindowReload("sess-codex-model", "default")).toBe(true);
+      const resumedChunks: string[] = [];
+      await adapter.prompt(
+        {
+          sessionId: "sess-codex-model",
+          harnessSessionId: resumed.harnessSessionId,
+          prompt: "ECHO_MODEL_STATE",
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        },
+        createNoopCallbacks(resumedChunks),
+      );
+      expect(JSON.parse(resumedChunks.join("")).contextWindow).toBe(872000);
     });
   });
 
@@ -393,6 +409,25 @@ describe("Three-track HarnessAdapter probe, model & thinking matrix, and live sw
           createNoopCallbacks([]),
         );
         expect(fake.appliedFlagSettingsHistory.at(-1)).toEqual({ fastMode });
+      }
+
+      for (const contextWindow of ["1m", "default"]) {
+        const output: string[] = [];
+        await adapter.prompt(
+          {
+            sessionId: "sess-claude-model",
+            harnessSessionId: handle.harnessSessionId,
+            prompt: "ECHO_MODEL_STATE",
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            model: "claude-opus-4-6",
+            contextWindow,
+          },
+          createNoopCallbacks(output),
+        );
+        expect(JSON.parse(output.join("")).model).toBe(
+          contextWindow === "1m" ? "claude-opus-4-6[1m]" : "claude-opus-4-6",
+        );
       }
 
       // Switching to "adaptive" clears the previously pinned effortLevel via applyFlagSettings({ effortLevel: null })

@@ -675,7 +675,7 @@ public final class KotoStore {
                self.harnessCatalogsByMachineId[localId] == nil {
                 self.harnessCatalogsByMachineId[localId] = localCatalog
             }
-            self.sessionDetailsById = hydrated.sessionDetails.mapValues(Self.migrateLegacyPlanEntries)
+            self.sessionDetailsById = hydrated.sessionDetails.mapValues { Self.restoreReplyImages(Self.migrateLegacyPlanEntries($0)) }
             self.composerDrafts = hydrated.composerDrafts
 
             self.hubEpochId = hydrated.hubEpochId
@@ -1923,6 +1923,7 @@ public final class KotoStore {
         interactionMode: KotoInteractionMode? = nil,
         model: String? = nil,
         thinkingLevel: String? = nil,
+        contextWindow: String? = nil,
         fastMode: Bool? = nil,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoCodingSession {
@@ -1934,6 +1935,7 @@ public final class KotoStore {
                 runtimeMode: runtimeMode,
                 interactionMode: interactionMode,
                 model: model,
+                contextWindow: contextWindow,
                 fastMode: fastMode,
                 thinkingLevel: thinkingLevel
             ),
@@ -2909,24 +2911,20 @@ public final class KotoStore {
             guard let payload = try? KotoJSONCodec.decode(KotoSessionAssistantMessagePayload.self, from: frame.payload) else {
                 return
             }
-            if let itemId = payload.itemId {
-                var entry = TranscriptEntry(id: "\(payload.turnId):text:\(itemId)", seq: frame.seq,
-                    turnId: payload.turnId, timestamp: frame.timestamp, kind: .assistantMessage(text: payload.text))
+            var entry = TranscriptEntry(
+                id: payload.itemId.map { "\(payload.turnId):text:\($0)" } ?? "seq:\(frame.seq)",
+                seq: frame.seq, turnId: payload.turnId, timestamp: frame.timestamp,
+                kind: .assistantMessage(text: payload.text)
+            )
+            entry.replyImages = ReplyImage.resolve(payload)
+            if payload.itemId != nil {
                 entry.afterSeq = payload.afterSeq
                 entry.firstChunk = payload.firstChunk
                 upsertTranscriptEntry(entry, into: &detail)
                 detail.transcript.sort(by: SessionDetailState.precedes)
                 return
             }
-            detail.transcript.append(
-                TranscriptEntry(
-                    id: "seq:\(frame.seq)",
-                    seq: frame.seq,
-                    turnId: payload.turnId,
-                    timestamp: frame.timestamp,
-                    kind: .assistantMessage(text: payload.text)
-                )
-            )
+            detail.transcript.append(entry)
             if detail.activeTurn?.turnId == payload.turnId || detail.activeTurn == nil {
                 detail.finalizedReplyTurnId = payload.turnId
             }
@@ -3194,6 +3192,7 @@ public final class KotoStore {
                     runtimeMode: payload.runtimeMode,
                     interactionMode: payload.interactionMode,
                     model: payload.model ?? existing.model,
+                    contextWindow: payload.contextWindow ?? existing.contextWindow,
                     fastMode: payload.fastMode ?? existing.fastMode,
                     thinkingLevel: updatedThinkingLevel,
                     availableThinkingLevels: updatedThinkingLevels,
@@ -3249,6 +3248,7 @@ public final class KotoStore {
                     runtimeMode: existing.runtimeMode,
                     interactionMode: existing.interactionMode,
                     model: existing.model,
+                    contextWindow: existing.contextWindow,
                     fastMode: existing.fastMode,
                     thinkingLevel: existing.thinkingLevel,
                     availableThinkingLevels: existing.availableThinkingLevels,
@@ -3541,6 +3541,7 @@ public final class KotoStore {
                     runtimeMode: existing.runtimeMode,
                     interactionMode: existing.interactionMode,
                     model: existing.model,
+                    contextWindow: existing.contextWindow,
                     fastMode: existing.fastMode,
                     thinkingLevel: existing.thinkingLevel,
                     availableThinkingLevels: existing.availableThinkingLevels,
@@ -3707,6 +3708,22 @@ public final class KotoStore {
         )
         entry.afterSeq = payload.afterSeq ?? seq
         return entry
+    }
+
+    // Older cached transcripts kept only text, but still have the original events.
+    internal static func restoreReplyImages(_ detail: SessionDetailState) -> SessionDetailState {
+        var restored = detail
+        let frames = Dictionary(detail.events.lazy.filter {
+            $0.event == "session.assistant_message" && $0.payload["imageRefs"] != nil
+        }.map { ($0.seq, $0) }, uniquingKeysWith: { _, last in last })
+        guard !frames.isEmpty else { return detail }
+        for (index, entry) in detail.transcript.enumerated() where entry.replyImages == nil {
+            guard let seq = entry.seq, let frame = frames[seq], case .assistantMessage(let text) = entry.kind,
+                  let payload = try? KotoJSONCodec.decode(KotoSessionAssistantMessagePayload.self, from: frame.payload),
+                  payload.sessionId == detail.sessionId, payload.turnId == entry.turnId, payload.text == text else { continue }
+            restored.transcript[index].replyImages = ReplyImage.resolve(payload)
+        }
+        return restored
     }
 
     internal static func migrateLegacyPlanEntries(_ detail: SessionDetailState) -> SessionDetailState {

@@ -115,6 +115,42 @@ const SAMPLE_SDK_MODELS: readonly SDKModel[] = [
 ];
 
 describe("cursor-model", () => {
+  it("passes the native context value without changing fast or effort and infers Max from the variant", () => {
+    const models: SDKModel[] = [
+      {
+        id: "astra",
+        displayName: "Astra",
+        parameters: [
+          { id: "context", values: [{ value: "272k" }, { value: "1m" }] },
+          { id: "effort", values: [{ value: "high" }] },
+          { id: "fast", values: [{ value: "true" }, { value: "false" }] },
+        ],
+        variants: ["272k", "1m"].map((value) => ({
+          displayName: value,
+          isDefault: value === "272k",
+          isMaxMode: value === "1m",
+          params: [
+            { id: "context", value },
+            { id: "effort", value: "high" },
+            { id: "fast", value: "false" },
+          ],
+        })),
+      },
+    ];
+    expect(resolveCursorModelSelection("astra", "high", models, false, "1m")).toEqual({
+      id: "astra",
+      maxMode: true,
+      params: [
+        { id: "effort", value: "high" },
+        { id: "context", value: "1m" },
+        { id: "fast", value: "false" },
+      ],
+    });
+    expect(() => resolveCursorModelSelection("astra", "high", models, false, "872000")).toThrow(
+      "上下文长度",
+    );
+  });
+
   it("orders parameter priorities matching T3 Code (effort/reasoning/reasoning_effort < context < fast < thinking < other)", () => {
     expect(cursorParameterPriority("effort")).toBe(0);
     expect(cursorParameterPriority("reasoning")).toBe(0);
@@ -156,6 +192,18 @@ describe("cursor-model", () => {
       name: "Claude 4.5 Sonnet",
       description: "Balanced reasoning model",
       supportsFastMode: true,
+      contextWindows: [
+        {
+          value: "default",
+          label: "200K",
+          isDefault: true,
+          combinations: [
+            { effort: "medium", fast: true },
+            { effort: "xhigh", fast: false },
+          ],
+        },
+        { value: "1m", label: "1M", isDefault: false, combinations: [] },
+      ],
       supportedThinkingLevels: [
         { value: "low", label: "Low" },
         { value: "medium", label: "Medium" },

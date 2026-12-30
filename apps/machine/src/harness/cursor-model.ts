@@ -131,7 +131,28 @@ export function buildCursorHarnessModels(sdkModels: readonly SDKModel[]): Harnes
     const description = sdkModel.description?.trim();
     const isDefault = id === "default" || id === "auto";
 
+    const context = sortedParams.find((p) => p.id === "context");
+    const base = context && resolveDefaultParameterValue(sdkModel, context);
+    const variants = sdkModel.variants?.filter((v) => v.params.some((p) => p.id === "context"));
+    const contextWindows = context?.values.map(({ value, displayName }) => {
+      const combinations = variants
+        ?.filter((v) => v.params.some((p) => p.id === "context" && p.value === value))
+        .map(({ params }) => {
+          const effort = params.find((p) => p.id === thinkingParam?.id)?.value;
+          const fast = params.find((p) => p.id === "fast")?.value;
+          return { ...(effort ? { effort } : {}), ...(fast ? { fast: fast === "true" } : {}) };
+        });
+      return {
+        value: value === base ? "default" : value,
+        label: displayName || value.toUpperCase(),
+        isDefault: value === base,
+        ...(variants?.length && combinations ? { combinations } : {}),
+      };
+    });
     models.push({
+      ...(contextWindows && contextWindows.length > 1 && contextWindows.some((w) => w.isDefault)
+        ? { contextWindows }
+        : {}),
       id,
       name,
       ...(description ? { description } : {}),
@@ -201,11 +222,20 @@ export function resolveCursorModelSelection(
   thinkingLevel: string | undefined,
   sdkModels: readonly SDKModel[] = [],
   fastMode = false,
+  contextWindow = "default",
 ): CursorSdkModelSelection {
   const normalizedModelId = modelId.trim();
   const sdkModel = findCursorSdkModel(sdkModels, normalizedModelId);
   const resolvedId = normalizedModelId === "auto" ? "default" : normalizedModelId;
 
+  if (
+    contextWindow !== "default" &&
+    !sdkModel?.parameters?.some(
+      (p) => p.id === "context" && p.values.some((v) => v.value === contextWindow),
+    )
+  ) {
+    throw new Error("当前模型不支持所选上下文长度，请刷新模型列表。");
+  }
   if (sdkModel === undefined) {
     return { id: resolvedId };
   }
@@ -217,7 +247,9 @@ export function resolveCursorModelSelection(
   const params: ModelParameterValue[] = [];
   for (const parameter of sortedParams) {
     let value: string | undefined;
-    if (parameter.id === "fast" && isBooleanParameter(parameter)) {
+    if (parameter.id === "context" && contextWindow !== "default") {
+      value = contextWindow;
+    } else if (parameter.id === "fast" && isBooleanParameter(parameter)) {
       value = String(fastMode);
     } else if (
       thinkingParam !== undefined &&

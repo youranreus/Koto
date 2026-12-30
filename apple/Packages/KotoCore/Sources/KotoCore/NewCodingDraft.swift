@@ -39,6 +39,7 @@ public final class NewCodingDraft {
         var mode = KotoRuntimeMode.approvalRequired
         var model: String?
         var thinking: String?
+        var contextWindow: String?
         var fastMode: Bool?
         var files: [File] = []
         var action: String?
@@ -101,6 +102,7 @@ public final class NewCodingDraft {
             if next.target?.harness != newValue?.harness || next.target?.machine != newValue?.machine {
                 next.model = nil
                 next.thinking = nil
+                next.contextWindow = nil
                 next.fastMode = nil
             }
             next.target = newValue
@@ -131,9 +133,14 @@ public final class NewCodingDraft {
             guard state.action == nil, state.model != newValue else { return }
             var next = state
             next.model = newValue
+            next.contextWindow = nil
             next.fastMode = nil
             state = next
         }
+    }
+    public var contextWindow: String? {
+        get { state.contextWindow }
+        set { if state.action == nil { state.contextWindow = newValue } }
     }
     public var fastMode: Bool {
         get { state.fastMode == true }
@@ -351,7 +358,7 @@ extension NewCodingDraft {
     private func create(_ id: String, target: Target, using store: KotoStore) async -> Result {
         let params = KotoSessionCreateParams(
             projectId: target.project, harnessId: target.harness, runtimeMode: mode,
-            model: model, fastMode: state.fastMode, thinkingLevel: thinking, prompt: prompt,
+            model: model, contextWindow: state.contextWindow, fastMode: state.fastMode, thinkingLevel: thinking, prompt: prompt,
             attachmentIds: files.isEmpty ? nil : files.compactMap { $0.metadata?.attachmentId }
         )
         do {

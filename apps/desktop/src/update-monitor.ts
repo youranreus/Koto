@@ -1,4 +1,4 @@
-// Bundled separately and streamed from the running app to its own Node runtime.
+// Bundled separately and streamed from the verified candidate to its Node runtime.
 // Only a live parent can arm this process. Never accept a plan from disk.
 import { spawn } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -92,6 +92,7 @@ export async function monitorRestart(
   // require manual recovery. Never terminate an app on a performance timeout.
   if (
     !exited ||
+    !plan.originalSeal ||
     !plan.unchanged ||
     protocol?.stdout.trim() !== "1" ||
     existsSync(gate) ||

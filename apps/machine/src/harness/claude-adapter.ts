@@ -322,6 +322,7 @@ interface ActiveClaudeSession {
   runtimeMode: RuntimeMode;
   interactionMode: InteractionMode;
   model?: string;
+  appliedModel?: string;
   fastMode?: boolean;
   thinkingLevel?: string;
   appliedPermissionMode: ClaudeSdkPermissionMode;
@@ -1346,6 +1347,14 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         }
       }
 
+      for (const model of models) {
+        if (models.some((other) => other.id === model.id + "[1m]")) {
+          model.contextWindows = [
+            { value: "default", label: "标准", isDefault: true },
+            { value: "1m", label: "1M", isDefault: false },
+          ];
+        }
+      }
       const defaultEntry = models.find((m) => m.isDefault) ?? models[0];
       return {
         status: "ready",
@@ -1442,8 +1451,13 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     model?: string,
     thinkingLevel?: string | null,
   ): Promise<void> {
-    if (model !== undefined && model.length > 0 && model !== session.model) {
+    if (
+      model !== undefined &&
+      model.length > 0 &&
+      model !== (session.appliedModel ?? session.model)
+    ) {
       await session.sdkQuery.setModel(model);
+      session.appliedModel = model;
       session.model = model;
     }
 
@@ -1518,11 +1532,19 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
 
     session.runtimeMode = input.runtimeMode;
     session.interactionMode = input.interactionMode;
+    const selectedModel =
+      input.model && input.contextWindow === "1m" ? input.model + "[1m]" : input.model;
     if (
-      (input.model !== undefined && input.model !== session.model) ||
+      (selectedModel !== undefined && selectedModel !== (session.appliedModel ?? session.model)) ||
       (input.thinkingLevel !== undefined && input.thinkingLevel !== session.thinkingLevel)
     ) {
-      await this.applySessionModelAndThinking(session, input.model, input.thinkingLevel);
+      try {
+        await this.applySessionModelAndThinking(session, selectedModel, input.thinkingLevel);
+        if (input.model) session.model = input.model;
+      } catch (cause) {
+        if (input.contextWindow === "1m") throw new Error("无法切换上下文长度。", { cause });
+        throw cause;
+      }
     }
 
     const fastMode = input.fastMode ?? false;

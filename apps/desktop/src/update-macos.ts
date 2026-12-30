@@ -1,13 +1,15 @@
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { constants, lstatSync, realpathSync } from "node:fs";
-import { open, readdir, readFile, readlink, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { PrivateJsonFile } from "@koto/client-core";
 import signature from "../native/signature.json" with { type: "json" };
 import type { Release } from "./update.ts";
+import { bundleFiles, bundleFs } from "./update-fs.ts";
 
+const { lstatSync, realpathSync } = bundleFs;
+const { open, readdir, readFile, readlink, realpath } = bundleFiles;
 const env = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LC_ALL: "C" };
 const run = promisify(execFile);
 export function systemTool(tool: string, args: string[]) {
@@ -207,6 +209,27 @@ export function bundleInspector(report?: (name: string, seal: string) => void) {
 export function inspectBundle(path: string) {
   return bundleInspector()(path);
 }
+export async function identifyUpdateTarget(path: string, version: string) {
+  const contents = join(path, "Contents");
+  const executable = join(contents, "MacOS/KotoMac");
+  const plist = join(contents, "Info.plist");
+  const ids = [path, executable, plist].map((file) => {
+    const stat = lstatSync(file, { bigint: true });
+    if (realpathSync(file) !== file || !(file === path ? stat.isDirectory() : stat.isFile()))
+      throw Error();
+    return [stat.dev, stat.ino, ...(file === path ? [] : [stat.ctimeNs])].join(":");
+  });
+  const { stdout } = await systemTool("/usr/bin/plutil", ["-convert", "json", "-o", "-", plist]);
+  const info = JSON.parse(stdout);
+  if (
+    info.CFBundleIdentifier !== "dev.koto.mac" ||
+    info.CFBundleExecutable !== "KotoMac" ||
+    info.CFBundleShortVersionString !== version
+  )
+    throw Error();
+  return { version, id: ids.join("/") };
+}
+
 // Local evidence only. Installation always requires bundleInspector and Gatekeeper.
 export async function inspectLocalBundle(
   path: string,

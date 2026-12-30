@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -7,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -67,6 +69,62 @@ test("workspace access and a rollback claim are mutually exclusive", () => {
     expect(() => writeFileSync(gate, "rollback", { flag: "wx" })).toThrow();
     writeFileSync(gate, "rollback");
     expect(() => enterWorkspace(root)).toThrow();
+  } finally {
+    cleanup();
+  }
+});
+
+test.runIf(process.platform === "darwin")(
+  "Electron checks the physical ASAR and detects edits",
+  () => {
+    const { bundle, cleanup } = fixture();
+    try {
+      const electron = createRequire(import.meta.url)("electron") as string;
+      execFileSync(
+        electron,
+        [
+          "--input-type=module",
+          "-e",
+          `
+          import assert from "node:assert/strict";
+          import { join } from "node:path";
+          import { preparedInspector } from "./update-preparation.ts";
+          import { createRequire } from "node:module";
+          const fs = createRequire(process.execPath)("original-fs");
+          const bundle = process.argv[1];
+          const archive = join(bundle, "Contents", "app.asar");
+          fs.copyFileSync(join(process.resourcesPath, "default_app.asar"), archive);
+          let checks = 0;
+          const inspect = preparedInspector(async () => ({ version: String(++checks) }));
+          await inspect(bundle);
+          await inspect(bundle);
+          assert.equal(checks, 1);
+          fs.appendFileSync(archive, "changed");
+          await inspect(bundle);
+          assert.equal(checks, 2);
+        `,
+          bundle,
+        ],
+        { cwd: import.meta.dirname, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } },
+      );
+    } finally {
+      cleanup();
+    }
+  },
+);
+
+test("rollback eligibility uses only a completed check of an unchanged original", async () => {
+  const { bundle, cleanup } = fixture();
+  try {
+    const inspect = vi.fn(async () => ({ version: "1.0.1", seal: "old", payload: "same" }));
+    const check = preparedInspector(inspect);
+    await expect(check(bundle, true)).rejects.toThrow();
+    expect(inspect).not.toHaveBeenCalled();
+    await check(bundle);
+    await expect(check(bundle, true)).resolves.toMatchObject({ seal: "old" });
+    writeFileSync(join(bundle, "Contents", "binary"), "modified");
+    await expect(check(bundle, true)).rejects.toThrow();
+    expect(inspect).toHaveBeenCalledOnce();
   } finally {
     cleanup();
   }

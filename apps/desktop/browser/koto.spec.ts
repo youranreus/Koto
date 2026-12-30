@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { type DevServerHandle, startDevServer } from "../dev/vite-server.ts";
 import type { Intent, View } from "../src/access.ts";
+import type { TerminalFrame } from "../src/terminal-access.ts";
 import { view as workspaceView } from "./workspace.fixture.ts";
 
 async function expectMenuInsets(row: Locator, selector = ".settingsSelectMenu") {
@@ -1216,6 +1217,15 @@ async function setUpSessionSwitch(page: import("@playwright/test").Page) {
           return () => {};
         },
         async local(intent: Intent) {
+          if (location.hash === "#burst" && intent.kind === "openProject") {
+            if (intent.sessionId === "b") {
+              const stale = { ...view, sessionId: "b", revision: ++view.revision };
+              await new Promise<void>((resolve) => Object.assign(window, { finishOpen: resolve }));
+              publish(stale);
+              return stale;
+            }
+            return { ...view, revision: ++view.revision };
+          }
           if (location.hash === "#reading" && intent.kind === "openProject") {
             return intent.sessionId === "a"
               ? { ...view, revision: ++view.revision }
@@ -1325,6 +1335,25 @@ async function setUpSessionSwitch(page: import("@playwright/test").Page) {
   });
 }
 
+test("目标首帧之前回点原会话，迟到的推送和返回都不能抢回选中态", async ({ page }) => {
+  await setUpSessionSwitch(page);
+  await page.goto(`${server.url}/app?desktop=koto#burst`);
+  const current = page.locator('nav .session[aria-current="true"]');
+  const a = page.locator('[data-session-id="a"] .session');
+  const b = page.locator('[data-session-id="b"] .session');
+  await b.click();
+  await expect(b).toHaveAttribute("aria-current", "true");
+  await a.click();
+  await page.evaluate(async () => {
+    (window as unknown as { finishOpen(): void }).finishOpen();
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  });
+  await expect(current).toHaveCount(1);
+  await expect(a).toHaveAttribute("aria-current", "true");
+  await expect(page.locator(".scroll")).toHaveAttribute("data-reading-session", "a");
+});
+
 test("快速切回恢复阅读位置，离开超过五分钟后从最新消息打开", async ({ page }) => {
   await page.clock.install();
   await setUpSessionSwitch(page);
@@ -1415,7 +1444,7 @@ test("切换会话时先显示缓存，详情就绪后再替换", async ({ page 
   console.log("刷新正文可见耗时 ms", (await page.evaluate(() => performance.now())) - start);
 });
 
-test("切换会话等待详情后交叉淡化，侧栏常驻且新建不闪空态", async ({ page }) => {
+test("切换会话只淡入目标正文，侧栏常驻且新建不闪空态", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await setUpSessionSwitch(page);
   await page.goto(`${server.url}/app?desktop=koto`);
@@ -1459,10 +1488,8 @@ test("切换会话等待详情后交叉淡化，侧栏常驻且新建不闪空�
   await page.locator("nav .session").last().click();
   await expect(page.getByText("目标会话内容")).toBeVisible();
   const frames = await samples;
-  expect(frames.every((f) => f.opacity === "1" && f.visible.some((v) => v > 0))).toBe(true);
-  expect(frames.some((f) => f.visible.length === 2 && f.visible.every((v) => v > 0 && v < 1))).toBe(
-    true,
-  );
+  expect(frames.every((f) => f.opacity === "1" && f.visible.length === 1)).toBe(true);
+  expect(frames.some((f) => f.visible.some((v) => v > 0 && v < 1))).toBe(true);
   await expect(page.locator(".modelTriggerPrimary")).toHaveText("另一模型");
   await input.press("ControlOrMeta+z");
   await expect(input).toBeEmpty();
@@ -1756,6 +1783,55 @@ for (const result of ["completed", "failed"] as const) {
     await expect(summary).toHaveAttribute("aria-expanded", "false");
   });
 }
+
+test("窄屏长命令在预览和展开后都与组标题对齐且不能横滚", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await openRunningTools(page);
+  await expect(page.locator(".stepPeek")).toBeVisible();
+  await page.evaluate(() => {
+    const command = "echo " + "a".repeat(600);
+    const rows = [
+      { id: "u1", kind: "user", text: "执行" },
+      ...["a", "b"].map((id) => ({
+        id,
+        kind: "step",
+        toolCallId: id,
+        toolKind: "execute",
+        toolTitle: command,
+        toolStatus: "in_progress",
+        status: "running",
+        text: command,
+        toolData: { command, output: command, cwd: "/repo" },
+      })),
+    ];
+    window.dispatchEvent(new CustomEvent("m2-update", { detail: { rows } }));
+  });
+  await expect(page.locator(".stepPeek")).toContainText("aaaaaa");
+  const checkRows = async () => {
+    const result = await page
+      .locator(".activityGroup")
+      .first()
+      .evaluate((group) => {
+        const left = group.getBoundingClientRect().left;
+        return [
+          ...group.querySelectorAll(
+            ".activityGroupHeader, .stepPeek, .activityGroupBody, .stepRowTrigger, .stepAccordionBody",
+          ),
+        ].map((el) => ({
+          name: el.className,
+          indent: el.getBoundingClientRect().left - left,
+          overflow: el.scrollWidth - el.clientWidth,
+        }));
+      });
+    expect(result.filter((r) => r.indent !== 0 || r.overflow > 0)).toEqual([]);
+  };
+  await checkRows();
+  await page.locator(".stepPeek .stepRowTrigger").last().click();
+  await expect(page.locator(".stepShellOutput")).toContainText("aaaaaa");
+  const detail = page.locator(".stepAccordionScroll");
+  expect(await detail.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await checkRows();
+});
 
 test("M2 真实工具流、实时预览、审批与自由回答、停止中止与继续追问", async ({ page }) => {
   const calls = await openRunningTools(page);
@@ -7308,6 +7384,335 @@ test("历史消息先于工具目录恢复时，技能标签随目录补齐", as
   );
 });
 
+async function setUpTerminalSwitch(page: Page) {
+  await page.addInitScript((base) => {
+    const scope = "e".repeat(64);
+    const id = "one";
+    const size = { cols: 80, rows: 24 };
+    const items = [{ id, ...size, status: "live" as const, history: true as const }];
+    const right = { mode: "split" as const, size: 480 };
+    const layout = {
+      ...base.workbench?.layout,
+      right,
+      pinned: ["terminal:one"],
+      selected: "terminal:one",
+    };
+    const directory = ["session", "other"].map((sessionId) => ({
+      sessionId,
+      title: sessionId,
+      machineId: "one",
+      projectId: "repo",
+      machine: "工作室",
+      project: "Koto",
+      path: "/workspace/koto",
+      tool: "Codex",
+      settled: false,
+      online: true,
+      updatedAt: "2026-12-17T12:00:00Z",
+    }));
+    let revision = 0;
+    let publish: (view: ReturnType<typeof snapshot>) => void;
+    let output: (frame: TerminalFrame) => void | Promise<void>;
+    const calls: string[] = [];
+    const mounted = new MutationObserver(() => {
+      if (!document.querySelector("[data-terminal-host]")) return;
+      mounted.disconnect();
+      requestAnimationFrame(() => calls.push("firstPaint"));
+    });
+    mounted.observe(document, { childList: true, subtree: true });
+    const frame = (text: string, replay = false) =>
+      output({
+        targetKey: "desktop",
+        sessionId: "session",
+        scope,
+        id,
+        data: new TextEncoder().encode(text),
+        ...(replay ? { replay: size } : {}),
+      });
+    const snapshot = (sessionId: string, loading = false) => {
+      const active = sessionId === "session" && !loading;
+      return {
+        ...base,
+        sessionId,
+        revision: ++revision,
+        session: { ...base.session, title: sessionId },
+        directory: { items: directory, locations: [] },
+        detail: loading ? "loading" : "ready",
+        workbench: active ? { scope, layout } : undefined,
+        layoutPreview: loading
+          ? { scope, right, terminalId: id, sessionInfoOpen: false }
+          : undefined,
+        terminals: active ? { dock: "right", collapsed: false, activeId: id, items } : undefined,
+        backgroundTerminals: active ? [] : [{ sessionId: "session", scope, items }],
+      };
+    };
+    let current = snapshot("session");
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      terminalCalls: calls,
+      addOutput: (text = "\r\nbackground") => frame(text),
+      koto: {
+        listen(fn: typeof publish) {
+          publish = fn;
+          return () => {};
+        },
+        onTerminal(fn: typeof output) {
+          output = fn;
+          return () => {};
+        },
+        async terminal(request: { kind: string }) {
+          calls.push(request.kind);
+          if (request.kind === "restore") {
+            await frame("restored", true);
+            const host = document.querySelector("[data-terminal-host]");
+            calls.push(host?.getAnimations().length ? "fade" : "direct");
+          }
+        },
+        async local(intent: Intent) {
+          if (intent.kind !== "openProject" || !intent.sessionId) return current;
+          if (intent.sessionId === "session") {
+            current = snapshot("session", true);
+            publish(current);
+            await new Promise<void>((resolve) => Object.assign(window, { finishOpen: resolve }));
+          }
+          current = snapshot(intent.sessionId);
+          return current;
+        },
+      },
+    });
+  }, workspaceView);
+  await page.goto(server.url + "/app?desktop=koto");
+  await expect(page.locator("[data-terminal-host=one] .xterm-rows")).toContainText("restored");
+}
+
+async function expectTerminalFits(host: Locator) {
+  await expect
+    .poll(() =>
+      host.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        const row = el.querySelector(".xterm-rows > div:last-child");
+        const cursor = row?.querySelector(".xterm-cursor")?.getBoundingClientRect();
+        const grid = el.querySelector(".xterm-screen")?.getBoundingClientRect();
+        if (!row || !grid || !cursor) return;
+        const bottom = box.bottom - Number.parseFloat(style.paddingBottom);
+        return {
+          last: row.textContent?.includes("last gy_中文"),
+          cursor: cursor.bottom <= bottom,
+          bottom:
+            grid.bottom <= bottom && bottom - grid.bottom < row.getBoundingClientRect().height,
+          right: grid.right <= box.right - Number.parseFloat(style.paddingRight),
+        };
+      }),
+    )
+    .toEqual({ last: true, cursor: true, bottom: true, right: true });
+}
+
+for (const deviceScaleFactor of [1, 2]) {
+  test.describe(`终端 ${deviceScaleFactor}x`, () => {
+    test.use({ deviceScaleFactor });
+    test("终端满屏输出后末行、光标和最右列都在可见区域内", async ({ page }) => {
+      await setUpTerminalSwitch(page);
+      const host = page.locator("[data-terminal-host=one]");
+      await page.evaluate(() =>
+        Reflect.get(window, "addOutput")("output\r\n".repeat(100) + "last gy_中文"),
+      );
+      for (const height of [800, 723, 794, 636]) {
+        await page.setViewportSize({ width: 1280, height });
+        await expectTerminalFits(host);
+      }
+      const sash = page.locator("aside .wbSashInput");
+      await sash.hover();
+      await page.mouse.down();
+      const handle = await sash.boundingBox();
+      if (!handle) throw Error("missing workbench divider");
+      await page.mouse.move(handle.x + 80, handle.y + 100, { steps: 5 });
+      await page.mouse.up();
+      await expect.poll(() => host.evaluate((el) => el.clientWidth)).toBeLessThan(400);
+      await expectTerminalFits(host);
+      await page.locator('[data-session-id="other"] .session').click();
+      await page.locator('[data-session-id="session"] .session').click();
+      await expect(page.locator("[data-terminal-preview]")).toBeVisible();
+      await page.evaluate(() => Reflect.get(window, "finishOpen")());
+      await expect(page.locator("[data-terminal-viewport]")).toBeVisible();
+      await expectTerminalFits(host);
+    });
+  });
+}
+
+test("首次恢复终端在首帧请求历史，减少动态效果时直接显示，快切离开不接回旧终端", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await setUpTerminalSwitch(page);
+  const calls = await page.evaluate(() => Reflect.get(window, "terminalCalls") as string[]);
+  expect(calls).toContain("direct");
+  expect(calls.indexOf("restore")).toBeLessThan(calls.indexOf("firstPaint"));
+  const other = page.locator('[data-session-id="other"] .session');
+  await other.click();
+  await page.locator('[data-session-id="session"] .session').click();
+  await expect(page.locator("[data-terminal-preview]")).toHaveCount(1);
+  await other.click();
+  await page.evaluate(async () => {
+    Reflect.get(window, "finishOpen")();
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  });
+  await expect(other).toHaveAttribute("aria-current", "true");
+  await expect(page.locator("aside [data-terminal-host]")).toHaveCount(0);
+  await expect(page.locator("[data-terminal-park] [data-terminal-host]")).toHaveCount(1);
+});
+
+test("切回终端首帧复用后台画面，工作台就绪前保持只读且不重复回放", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await setUpTerminalSwitch(page);
+  const host = page.locator("[data-terminal-host=one]");
+  const original = await host.elementHandle();
+  const other = page.locator('[data-session-id="other"] .session');
+  const back = page.locator('[data-session-id="session"] .session');
+  await other.click();
+  await expect(page.locator("[data-terminal-park] [data-terminal-host]")).toHaveCount(1);
+  await page.evaluate(() => Reflect.get(window, "addOutput")());
+  await page.evaluate(() => {
+    const frames: (number | null)[] = [];
+    const sample = () => {
+      if (!Reflect.has(window, "terminalFrames")) return;
+      const panel = document.querySelector('.desktop > aside[aria-hidden="false"]');
+      if (panel) {
+        const rows = panel.querySelector(".xterm-rows");
+        frames.push(
+          rows?.textContent?.includes("restored") ? rows.getBoundingClientRect().top : null,
+        );
+      }
+      requestAnimationFrame(sample);
+    };
+    Object.assign(window, { terminalFrames: frames });
+    sample();
+  });
+  await back.click();
+  await expect(page.locator("[data-terminal-preview][inert] .xterm-rows")).toContainText(
+    "background",
+  );
+  expect(await host.getAttribute("data-terminal-input")).toBeNull();
+  await page.evaluate(() => Reflect.get(window, "finishOpen")());
+  await expect(page.locator("[data-terminal-viewport] .xterm-rows")).toContainText("background");
+  await expect(host).toHaveAttribute("data-terminal-input", /input/);
+  expect(await host.evaluate((el, old) => el === old, original)).toBe(true);
+  const result = await page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const frames = Reflect.get(window, "terminalFrames") as (number | null)[];
+    Reflect.deleteProperty(window, "terminalFrames");
+    return { frames, calls: Reflect.get(window, "terminalCalls") as string[] };
+  });
+  expect(result.frames.length).toBeGreaterThan(1);
+  expect(result.frames).not.toContain(null);
+  expect(new Set(result.frames).size).toBe(1);
+  expect(result.calls).toContain("fade");
+  expect(result.calls.filter((kind) => kind === "restore" || kind === "input")).toEqual([
+    "restore",
+  ]);
+});
+
+test("切回多屏长图复用预览并保持位置，工作台不经过中间宽度", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const requests: unknown[] = [];
+  await page.exposeFunction("readImage", (request: unknown) => {
+    requests.push(request);
+    return {
+      kind: "attachmentImage",
+      uri: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    };
+  });
+  await page.addInitScript((base) => {
+    const items = ["session", "other"].map((sessionId) => ({
+      machineId: "one",
+      projectId: "repo",
+      sessionId,
+      title: sessionId,
+      machine: "工作室",
+      project: "Koto",
+      path: "/workspace/koto",
+      tool: "Codex",
+      settled: false,
+      online: true,
+      updatedAt: "2026-12-17T12:00:00Z",
+    }));
+    let revision = 1;
+    let id = "session";
+    const snapshot = () => {
+      const image = id === "session";
+      return {
+        ...base,
+        revision: ++revision,
+        sessionId: id,
+        directory: { items, locations: [] },
+        session: { ...base.session, title: id },
+        workbench: image ? base.workbench : undefined,
+        layoutPreview: image
+          ? undefined
+          : {
+              scope: "b".repeat(64),
+              right: { size: 360, mode: "split" },
+              sessionInfoOpen: true,
+            },
+        detail: image ? "ready" : "loading",
+        rows: image
+          ? [
+              base.rows[0],
+              {
+                id: "reply",
+                kind: "assistant",
+                text: "![长图](result.png)",
+                attachments: [
+                  {
+                    id: "pic",
+                    filename: "result.png",
+                    offsets: [0],
+                    imageVersion: "v1",
+                    imageWidth: 2000,
+                    imageRatio: 0.2,
+                  },
+                ],
+              },
+            ]
+          : [{ kind: "user", id: "other", text: "其他会话" }],
+      };
+    };
+    Object.assign(window, {
+      kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+      koto: {
+        listen: () => () => {},
+        system: async () => ({}),
+        onSystem: () => () => {},
+        files: Reflect.get(window, "readImage"),
+        local: async (intent: Intent) => {
+          if (intent.kind === "openProject" && intent.sessionId) id = intent.sessionId;
+          return snapshot();
+        },
+      },
+    });
+  }, workspaceView);
+  await page.goto(server.url + "/app?desktop=koto");
+  const image = page.locator(".sizedReplyImage");
+  await expect(image.locator("img")).toHaveJSProperty("naturalWidth", 1);
+  await expect(image).toHaveCSS("height", "2100px");
+  const scroll = page.locator(".transcriptViewport > .scroll");
+  await scroll.evaluate((el) => {
+    el.scrollTop = 720;
+  });
+  await page.locator('[data-session-id="other"] .session').click();
+  await expect(page.locator(".sessionInfoPanel")).toBeVisible();
+  const panel = page.locator(".desktop > aside");
+  await expect(panel).toHaveAttribute("aria-hidden", "false");
+  expect(await panel.evaluate((el) => el.getAnimations().length)).toBe(0);
+  await page.locator('[data-session-id="session"] .session').click();
+  await expect(image.locator("img")).toHaveJSProperty("naturalWidth", 1);
+  await expect(page.locator(".sessionInfoPanel")).toHaveCount(0);
+  await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBe(720);
+  expect(requests).toMatchObject([{ id: "pic", thumbnail: false, previewMaxPixel: 2100 }]);
+});
+
 test("远程回复的本地路径图片通过附件加载、放大和保存", async ({ page }) => {
   const text =
     "查看结果\n\n![效果图](/tmp/result.png)\n\n![原图](other.png)\n\n`![示例](code.png)`";
@@ -7358,7 +7763,8 @@ test("远程回复的本地路径图片通过附件加载、放大和保存", as
               id: "shot",
               filename: "result.png",
               imageVersion: "v1",
-              imageRatio: 1,
+              imageWidth: 1000,
+              imageRatio: 1000 / 2400,
               offsets: [text.indexOf("![效果图]")],
             },
           ],
@@ -7368,7 +7774,12 @@ test("远程回复的本地路径图片通过附件加载、放大和保存", as
   );
   await page.goto(server.url + "/app?desktop=koto");
   const image = page.getByRole("button", { name: "放大图片：效果图" });
+  await expect(image).toHaveCSS("width", "420px");
+  await expect(image).toHaveCSS("height", "1008px");
+  await image.scrollIntoViewIfNeeded();
   await expect(image.locator("img")).toHaveJSProperty("naturalWidth", 1);
+  await expect(image).toHaveCSS("height", "1008px");
+  await page.getByRole("button", { name: "放大图片：原图" }).scrollIntoViewIfNeeded();
   await expect(
     page.getByRole("button", { name: "放大图片：原图" }).locator("img"),
   ).toHaveJSProperty("naturalWidth", 1);
@@ -7377,7 +7788,7 @@ test("远程回复的本地路径图片通过附件加载、放大和保存", as
   await expect
     .poll(() => calls.filter((c) => c.id === "shot"))
     .toMatchObject([
-      { kind: "attachmentImage", thumbnail: true, sessionId: "session" },
+      { kind: "attachmentImage", thumbnail: false, sessionId: "session" },
       { kind: "attachmentImage", thumbnail: false, sessionId: "session" },
       { kind: "saveAttachment", sessionId: "session" },
     ]);

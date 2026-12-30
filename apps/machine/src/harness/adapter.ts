@@ -167,6 +167,7 @@ export interface KotoMcp {
 }
 
 export interface HarnessCreateSessionInput {
+  readonly contextWindow?: string;
   readonly kotoMcp?: KotoMcp;
   readonly runtimeContext?: HarnessRuntimeContext;
   readonly sessionId: string;
@@ -181,6 +182,7 @@ export interface HarnessCreateSessionInput {
 }
 
 export interface HarnessResumeSessionInput {
+  readonly contextWindow?: string;
   readonly kotoMcp?: KotoMcp;
   readonly runtimeContext?: HarnessRuntimeContext;
   readonly sessionId: string;
@@ -239,6 +241,7 @@ export interface HarnessPromptInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: InteractionMode;
   readonly model?: string;
+  readonly contextWindow?: string;
   readonly fastMode?: boolean;
   readonly thinkingLevel?: string;
 }
@@ -343,6 +346,7 @@ export interface HarnessAdapter {
     attachments?: readonly HarnessPromptAttachment[],
   ): Promise<void>;
   unloadSession(sessionId: string): Promise<void>;
+  needsWindowReload?(sessionId: string, window: string): boolean;
   isSessionLoaded(sessionId: string): boolean;
   dispose(): Promise<void>;
 }

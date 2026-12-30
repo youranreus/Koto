@@ -2006,6 +2006,7 @@ body {
 .activityGroupHeader,
 .stepRowTrigger {
   display: inline-flex;
+  overflow: clip;
   align-items: center;
   gap: 6px;
   padding: 2px 0;
@@ -2070,13 +2071,22 @@ body {
 
 .stepLabelInline {
   display: inline-flex;
+  overflow: clip;
+  white-space: nowrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
 .stepVerb {
   color: var(--koto-text-secondary);
-  flex: none;
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thinkingTrigger > .stepVerb {
+  flex-shrink: 1;
 }
 .stepMutedTarget {
   color: var(--koto-text-tertiary);
@@ -2093,6 +2103,7 @@ body {
 }
 
 .stepChevron {
+  flex: none;
   display: inline-flex;
   opacity: 0;
   color: var(--koto-icon-tertiary);
@@ -2233,7 +2244,8 @@ body {
 }
 .stepAccordionScroll {
   max-height: var(--koto-ade-step-detail-max-height, 200px);
-  overflow: auto;
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
@@ -2806,7 +2818,7 @@ body {
 }
 
 .stepDetail {
-  overflow: auto;
+  overflow: hidden auto;
   overflow-wrap: anywhere;
   margin: 4px 0;
   padding: 8px 12px;
@@ -2905,7 +2917,8 @@ body {
 .stepPeek {
   position: relative;
   max-height: var(--koto-ade-step-peek-max-height, 144px);
-  overflow-y: auto;
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
   padding: 2px 0;
   display: flex;
   flex-direction: column;
@@ -3584,6 +3597,15 @@ body {
   height: auto;
   border-radius: var(--koto-radius-lg);
 }
+.sizedReplyImage > img,
+.sizedReplyImage > .imageFallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  justify-content: center;
+}
 .imageTrigger .tideIllustrationSvg {
   display: block;
   width: 420px;
@@ -4237,6 +4259,15 @@ body {
   overflow-y: auto;
   min-width: 132px;
 }
+.cascadePanel .contextWindowHint {
+  border-top: 1px solid var(--koto-border-tertiary);
+  color: var(--koto-text-tertiary);
+  padding: 8px 10px 4px;
+  font-size: 12px;
+  white-space: normal;
+  width: 180px;
+  max-width: 100%;
+}
 .cascadePanel.modelSubPanel {
   width: 268px;
   display: flex;
@@ -4271,8 +4302,27 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 5px;
   max-height: 300px;
+  /* The scrollbar occupies the trailing inset. Keep fades at the scrollport edges. */
+  --model-inset: 5px;
+  scrollbar-gutter: stable;
+  padding-inline-start: var(--model-inset);
+}
+.cascadeModelList::-webkit-scrollbar {
+  width: var(--model-inset);
+}
+.cascadeModelList::-webkit-scrollbar-thumb {
+  border-inline-width: 1px;
+}
+.cascadeModelList > :first-child {
+  margin-top: var(--model-inset);
+}
+.cascadeModelList > :last-child {
+  margin-bottom: var(--model-inset);
+}
+.cascadeModelList::before,
+.cascadeModelList::after {
+  margin-inline-start: calc(-1 * var(--model-inset));
 }
 .cascadeRow {
   display: flex;
@@ -4287,8 +4337,12 @@ body {
   color: var(--koto-text-primary);
   text-align: left;
 }
+.cascadeRow:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 .cascadeRow.active,
-.cascadeRow:hover {
+.cascadeRow:not(:disabled):hover {
   background: var(--koto-fill-hover);
 }
 .cascadeRowLabel {

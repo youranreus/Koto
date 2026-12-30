@@ -156,7 +156,10 @@ export function LiveWorkbenchPanel({
     return () => observer.disconnect();
   }, [activeTab?.id, tabs.length]);
   const [workspaceTick, setWorkspaceTick] = useState(0);
-  const observing = view.connected && ["files", "file", "diff"].includes(activeTab?.kind ?? "");
+  const observing =
+    layout.right.mode !== "collapsed" &&
+    view.connected &&
+    ["files", "file", "diff"].includes(activeTab?.kind ?? "");
   const { targetKey, scope, sessionId } = target;
   const files = bridge.files;
   useEffect(() => {
@@ -188,7 +191,9 @@ export function LiveWorkbenchPanel({
   }, [files, observing, targetKey, scope, sessionId]);
   const hasTabs = tabs.length > 0;
   const maximized = layout.right.mode === "maximized";
-  const terminalEnabled = Boolean(view.terminals && view.connected && bridge.terminal);
+  const terminalEnabled = Boolean(
+    (view.terminals || view.draftLaunchScope) && view.connected && bridge.terminal,
+  );
   const terminalHint = terminalEnabled
     ? undefined
     : view.connected
@@ -515,11 +520,13 @@ export function LiveWorkbenchPanel({
                   <span className="wbMenuShortcut">{terminalHint ?? "⌘J"}</span>
                 </DropdownMenu.Item>
               )}
-              <DropdownMenu.Item onSelect={onOpenSideChat}>
-                <Icon name="messages-square" size="sm" />
-                <span>侧聊</span>
-                {sideAttention && <span className="wbMenuShortcut">{sideAttention}</span>}
-              </DropdownMenu.Item>
+              {view.sessionId && (
+                <DropdownMenu.Item onSelect={onOpenSideChat}>
+                  <Icon name="messages-square" size="sm" />
+                  <span>侧聊</span>
+                  {sideAttention && <span className="wbMenuShortcut">{sideAttention}</span>}
+                </DropdownMenu.Item>
+              )}
             </DropdownMenu.Content>
           </DropdownMenu.Root>
         </div>
@@ -592,13 +599,15 @@ export function LiveWorkbenchPanel({
                   <span className="wbEmptyCardLabel">终端</span>
                 </button>
               )}
-              <button type="button" className="wbEmptyCard" onClick={onOpenSideChat}>
-                <span className="wbEmptyCardIcon">
-                  <Icon name="messages-square" size="base" />
-                </span>
-                <span className="wbEmptyCardLabel">侧聊</span>
-                {sideAttention && <span className="sideBadge">{sideAttention}</span>}
-              </button>
+              {view.sessionId && (
+                <button type="button" className="wbEmptyCard" onClick={onOpenSideChat}>
+                  <span className="wbEmptyCardIcon">
+                    <Icon name="messages-square" size="base" />
+                  </span>
+                  <span className="wbEmptyCardLabel">侧聊</span>
+                  {sideAttention && <span className="sideBadge">{sideAttention}</span>}
+                </button>
+              )}
             </section>
           </div>
         ) : activeTab.kind === "side-chat" ? (

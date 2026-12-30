@@ -19,7 +19,8 @@ extension KotoIOSModel {
             machinePanicsById: store.machinePanicsById,
             isGlobalPanicActive: store.isGlobalPanicActive,
             isHubConnected: store.isHubConnected,
-            selectedMachineId: nil
+            selectedMachineId: nil,
+            includeLiveSummaries: false
         )
     }
 
@@ -1123,6 +1124,8 @@ extension KotoIOSModel {
     func applySessionSettings(
         model: String?,
         thinkingLevel: String?,
+        contextWindow: String? = nil,
+        fastMode: Bool?,
         runtimeMode: KotoRuntimeMode?,
         interactionMode: KotoInteractionMode,
         onSuccess: @escaping () -> Void
@@ -1135,7 +1138,7 @@ extension KotoIOSModel {
         let save = store.stageStrategy(
             sessionId: session.sessionId,
             runtimeMode: clampedRuntime,
-            interactionMode: interactionMode, model: model, thinkingLevel: thinkingLevel
+            interactionMode: interactionMode, model: model, thinkingLevel: thinkingLevel, contextWindow: contextWindow, fastMode: fastMode
         )
         onSuccess()
         Task {

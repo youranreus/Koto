@@ -22,6 +22,7 @@ export type PtyCloseReason = z.infer<typeof ptyCloseReasonSchema>;
 // Legacy clients without an instance identity retain disconnect cleanup.
 export const ptySpawnParamsSchema = z.object({
   instanceId: z.uuid().optional(),
+  restore: z.literal(true).optional(),
   // Only an explicit run action supplies a command. Attachment never replays it.
   runCommand: nonEmptyString.max(32768).optional(),
   sessionId: nonEmptyString.optional(),
@@ -57,6 +58,7 @@ export const hubPtyAttachParamsSchema = ptyAttachParamsSchema.extend({
 export type HubPtyAttachParams = z.infer<typeof hubPtyAttachParamsSchema>;
 
 export const ptySpawnResultSchema = z.object({
+  history: z.literal(true).optional(),
   runStarted: z.boolean().optional(),
   ptyId: nonEmptyString,
   channel: nonEmptyString,
@@ -106,3 +108,18 @@ export const ptyExitedPayloadSchema = z.object({
   exitedAt: isoTimestamp,
 });
 export type PtyExitedPayload = z.infer<typeof ptyExitedPayloadSchema>;
+
+// History pages stay below the transport frame budget even for control-heavy text.
+export const ptyHistoryParamsSchema = ptyAttachParamsSchema.extend({
+  hubDeviceId: nonEmptyString.optional(),
+  ptyId: nonEmptyString.optional(),
+  cursor: z.uuid().optional(),
+  remove: z.literal(true).optional(),
+});
+export const ptyHistoryResultSchema = z.object({
+  data: z.string().max(512 * 1024),
+  offset: z.int().nonnegative(),
+  cols: positiveInt.max(1000),
+  rows: positiveInt.max(500),
+  cursor: z.uuid().optional(),
+});

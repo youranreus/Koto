@@ -107,6 +107,7 @@ export class DesktopWorkspace {
   private pendingName?: { bindingId: string; displayName: string } | undefined;
   private localEnrolled = false;
   private revision = 0;
+  private directoryRefresh: ReturnType<typeof setTimeout> | undefined;
   private sessionNavigationOrigin: string | undefined;
   private key = randomUUID();
   private local!: LocalClient;
@@ -182,6 +183,7 @@ export class DesktopWorkspace {
       this.mode === "remote"
         ? emptyClient()
         : new LocalClient({
+            independentDrafts: true,
             storage: new FileLocalStorage(
               join(this.root, this.profile.current.localCache ?? "local"),
             ),
@@ -197,6 +199,7 @@ export class DesktopWorkspace {
       remote: (hubId, id) => {
         if (!pairing || hubId !== pairing.hubId) throw new StatusDenied();
         return new LocalClient({
+          independentDrafts: true,
           storage: new FileLocalStorage(remoteDirectory(this.root, pairing.scope, id)),
           offlineHistory: async (input) => {
             const services = this.dual?.services();
@@ -279,6 +282,7 @@ export class DesktopWorkspace {
     this.readProgress.close();
     this.closed = true;
     this.clearRecovery();
+    clearTimeout(this.directoryRefresh);
     this.review.close();
     this.stopReading();
     this.searchController?.abort();
@@ -341,14 +345,23 @@ export class DesktopWorkspace {
       if (
         !this.closed &&
         this.key === key &&
-        (client.snapshot().session?.sessionId === sid || this.terminalScopes.has(sid))
+        (client.snapshot().session?.sessionId === sid ||
+          client.draftWorkspace?.sessionId === sid ||
+          this.terminalScopes.has(sid))
       )
         this.publish(this.view());
     });
-    const stop = client.terminals.onData((sessionId, id, data) => {
+    const stop = client.terminals.onData((sessionId, id, data, replay) => {
       const scope = this.terminalScopes.scope(sessionId, id);
       if (scope && key === this.key && !this.closed)
-        return this.io.terminalData?.({ targetKey: key, scope, sessionId, id, data });
+        return this.io.terminalData?.({
+          targetKey: key,
+          scope,
+          sessionId,
+          id,
+          data,
+          ...(replay ? { replay } : {}),
+        });
     });
     this.stopTerminal = () => {
       unsubscribe();
@@ -390,22 +403,27 @@ export class DesktopWorkspace {
   private wrap(view: View): View {
     if (this.sideView && this.sideView.parent !== view.sessionId) this.dropSide();
     let workbench: View["workbench"];
+    let layoutPreview: View["layoutPreview"];
     try {
-      workbench = this.layouts.open({ ...view, remote: this.remote }, this.layoutPairing);
+      const target = { ...view, remote: this.remote };
+      workbench = this.layouts.open(target, this.layoutPairing);
+      if (!workbench) layoutPreview = this.layouts.preview(target, this.layoutPairing);
     } catch {
       view = { ...view, error: view.error ?? "无法恢复工作台布局，请检查本机文件权限。" };
     }
+    const workspaceId = view.sessionId ?? view.draftWorkspace?.sessionId;
     this.terminalTarget =
-      view.connected && workbench && view.sessionId && !view.strategy?.settled
-        ? { scope: workbench.scope, targetKey: this.key, sessionId: view.sessionId }
+      view.connected && workbench && workspaceId && !view.strategy?.settled
+        ? { scope: workbench.scope, targetKey: this.key, sessionId: workspaceId }
         : undefined;
     const terminals = this.terminalTarget
       ? this.active.terminals.list(this.terminalTarget.sessionId)
       : undefined;
     const backgroundTerminals = this.terminalScopes.visit(
-      view.sessionId,
+      workspaceId,
       this.terminalTarget?.scope,
       (sid) => this.active.terminals.list(sid),
+      view.strategy?.settled ? undefined : layoutPreview?.scope,
     );
     const { machines, assistantName } = this.dual.snapshot();
     const assistant = this.assistant?.view();
@@ -425,6 +443,7 @@ export class DesktopWorkspace {
     return {
       ...view,
       workbench,
+      layoutPreview,
       terminals,
       backgroundTerminals,
       revision: ++this.revision,
@@ -440,6 +459,32 @@ export class DesktopWorkspace {
       assistantName: assistant?.binding?.displayName ?? assistantName,
       assistant,
       readProgress: this.readProgress.snapshot(),
+      draftLaunchScope:
+        !view.sessionId && view.activeDraftId && view.projectId && !view.draftWorkspace
+          ? createHash("sha256")
+              .update(
+                JSON.stringify([
+                  this.key,
+                  view.activeDraftId,
+                  view.projectId,
+                  view.composer?.worktreeId,
+                  view.composer?.createWorktree,
+                ]),
+              )
+              .digest("hex")
+          : undefined,
+      sessionDrafts: machines
+        .flatMap((m) =>
+          this.dual
+            .select(m.machineId)
+            .draftRows()
+            .map((row) => ({
+              ...row,
+              machineId: m.machineId,
+              machine: m.local ? "本机" : m.name,
+            })),
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt),
       directory: sessionDirectory(machines, (id) => this.dual.select(id).sessionDirectory()),
       machines,
       machineId,
@@ -788,6 +833,8 @@ export class DesktopWorkspace {
   private select(id: string, navigationOrigin?: string) {
     const device = this.dual.snapshot().machines.find((m) => m.machineId === id);
     if (!device) throw new StatusDenied();
+    const previous = this.machine ? this.dual.select(this.machine) : this.local;
+    if (previous.activeDraftId) previous.listDraft(previous.activeDraftId);
     this.bind(device.local ? undefined : id);
     this.sessionNavigationOrigin = navigationOrigin;
     this.profile.save({ ...this.profile.current, selected: this.machine });
@@ -939,9 +986,42 @@ export class DesktopWorkspace {
     }
   }
   private readonly review = new ReviewSession();
-  terminal(input: TerminalRequest, allowed = () => true) {
+  private async launchDraftTerminal(
+    client: LocalClient,
+    input: TerminalRequest,
+    allowed: () => boolean,
+  ) {
+    await client.prepareDraftWorkspace();
+    const workspace = client.draftWorkspace;
+    if (
+      this.closed ||
+      input.targetKey !== this.key ||
+      !allowed() ||
+      !workspace ||
+      client.activeDraftId !== input.sessionId
+    )
+      throw new StatusDenied();
+    const scope = this.view().workbench?.scope;
+    if (!scope) throw new StatusDenied();
+    void this.active.loadWorkspaceOptions(workspace.projectId).catch(() => {});
+    return this.terminal(
+      { kind: "open", targetKey: this.key, scope, sessionId: workspace.sessionId },
+      allowed,
+    );
+  }
+  terminal(input: TerminalRequest, allowed = () => true): ReturnType<typeof terminalAction> {
     const key = this.key;
     const client = this.machine ? this.dual.select(this.machine) : this.local;
+    if (
+      (input.kind === "open" || input.kind === "toggle") &&
+      client.activeDraftId === input.sessionId &&
+      key === input.targetKey &&
+      !this.closed &&
+      allowed() &&
+      this.view().draftLaunchScope === input.scope
+    ) {
+      return this.launchDraftTerminal(client, input, allowed);
+    }
     const current = () => {
       if (this.closed || key !== this.key || key !== input.targetKey || !allowed()) return false;
       const target = this.terminalTarget;
@@ -949,7 +1029,8 @@ export class DesktopWorkspace {
         !!target &&
         target.scope === input.scope &&
         input.sessionId === target.sessionId &&
-        client.snapshot().session?.sessionId === target.sessionId
+        (client.snapshot().session?.sessionId ?? client.draftWorkspace?.sessionId) ===
+          target.sessionId
       );
     };
     if (input.kind === "link") {
@@ -973,7 +1054,7 @@ export class DesktopWorkspace {
       if (this.closed || this.key !== input.targetKey || this.active !== active) return false;
       const view = this.currentView();
       return (
-        view.sessionId === input.sessionId &&
+        (view.sessionId ?? view.draftWorkspace?.sessionId) === input.sessionId &&
         input.scope === view.workbench?.scope &&
         !!view.connected
       );
@@ -1055,7 +1136,7 @@ export class DesktopWorkspace {
         const saved = await this.io.saveAttachment(filename, data, current);
         return { kind: saved ? "saved" : "cancelled" };
       }
-      const display = uri && (await displayAttachment(uri));
+      const display = uri && (await displayAttachment(uri, input.previewMaxPixel));
       if (!current()) throw new StatusDenied();
       return { kind: "attachmentImage", uri: display };
     } catch (error) {
@@ -1084,7 +1165,7 @@ export class DesktopWorkspace {
       if (this.closed || this.key !== input.targetKey || this.active !== active) return false;
       const view = this.currentView();
       return (
-        view.sessionId === input.sessionId &&
+        (view.sessionId ?? view.draftWorkspace?.sessionId) === input.sessionId &&
         input.scope === view.workbench?.scope &&
         !!view.connected
       );
@@ -1542,6 +1623,70 @@ export class DesktopWorkspace {
       if (!current()) throw new StatusDenied();
       return this.view();
     }
+    if (
+      action.kind === "draftAction" ||
+      action.kind === "moveDraft" ||
+      action.kind === "chooseTree"
+    ) {
+      const client = this.machine ? this.dual.select(this.machine) : this.local;
+      try {
+        if (action.kind === "draftAction") {
+          const { id, action: op } = action;
+          if (op === "prepare" || op === "reset" || op === "list") {
+            if (client.activeDraftId !== id) throw new StatusDenied();
+            if (op === "list") client.listDraft(id);
+            if (op === "reset") await client.releaseDraftWorkspace(id);
+            if (op === "prepare") {
+              await client.prepareDraftWorkspace();
+              const project = client.snapshot().project;
+              if (project) await this.active.loadWorkspaceOptions(project.projectId);
+            }
+          } else if (op === "undo") {
+            for (const m of this.dual.snapshot().machines)
+              this.dual.select(m.machineId).undoDiscard(id);
+          } else {
+            const row = this.view().sessionDrafts?.find((d) => d.id === id);
+            if (!row) throw new StatusDenied();
+            const owner = this.dual.select(row.machineId);
+            if (op === "resume") {
+              if (!owner.connected && owner !== this.local) await this.dual.open(row.machineId);
+              if (this.closed || targetKey !== this.key) throw new StatusDenied();
+              owner.startSession(row.projectId, id);
+              if (client !== owner) this.select(row.machineId, targetKey);
+              void this.active.loadCatalog().catch(() => {});
+              void this.active.loadWorkspaceOptions(row.projectId).catch(() => {});
+            } else await owner.discardDraft(id, op === "confirmDiscard");
+          }
+        } else if (action.kind === "moveDraft") {
+          const target = this.dual.select(action.machineId);
+          if (!target.connected && target !== this.local) await this.dual.open(action.machineId);
+          if (!target.connected || this.closed || this.key !== targetKey) throw new StatusDenied();
+          const projects = target.sessionDirectory().projects;
+          const current = client.snapshot().project;
+          const project = action.projectId
+            ? projects.find((p) => p.projectId === action.projectId)
+            : (projects.find((p) => p.rootPath === current?.rootPath) ??
+              projects.find((p) => p.name === current?.name) ??
+              projects[0]);
+          if (!project) return { ...this.view(), error: "该设备上还没有项目。" };
+          await client.moveDraftTo(target, project.projectId);
+          if (target !== client) this.select(action.machineId, targetKey);
+          void this.active.loadCatalog().catch(() => {});
+          void this.active.loadWorkspaceOptions(project.projectId).catch(() => {});
+        } else {
+          const project = client.snapshot().project;
+          if (!project) throw new StatusDenied();
+          if (client.snapshot().session) client.startSession(project.projectId);
+          await client.chooseDraftTree(action.branch, action.path);
+          await this.active.loadWorkspaceOptions(project.projectId);
+        }
+        return this.view();
+      } catch (error) {
+        if (error instanceof Error && error.message === "draft_workspace_unsupported")
+          return { ...this.view(), error: "请更新所选设备上的 Koto 后再使用草稿工作台。" };
+        return { ...this.view(), error: "无法更新草稿，请检查设备连接和工作目录后重试。" };
+      }
+    }
     if (action.kind === "layout") {
       this.layouts.save(
         { ...this.active.view(), remote: this.remote },
@@ -1549,6 +1694,8 @@ export class DesktopWorkspace {
         action.scope,
         action.layout,
       );
+      const client = this.machine ? this.dual.select(this.machine) : this.local;
+      client.trackDraftTabs(Boolean(action.layout.pinned.length || action.layout.selected));
       return this.view();
     }
     if (action.kind !== "connectionDetails" && action.kind !== "cacheUsage")
@@ -1759,7 +1906,14 @@ export class DesktopWorkspace {
             this.pendingStartProject = undefined;
             if (client.connected) {
               void client.refreshSession().catch(() => {});
-              void client.requestSessions().catch(() => {});
+              // Keep the foreground subscription immediate. Only the final
+              // selection in a burst needs a background directory refresh.
+              clearTimeout(this.directoryRefresh);
+              const key = this.key;
+              this.directoryRefresh = setTimeout(() => {
+                if (!this.closed && this.key === key && client.connected)
+                  void client.requestSessions().catch(() => {});
+              }, 120);
               if (switched || !this.active.view().harnesses.length)
                 void this.active.loadCatalog().catch(() => {});
             } else if (!device.local && device.presence === "online") {

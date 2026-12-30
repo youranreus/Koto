@@ -102,6 +102,18 @@ type DisplayAttachments = readonly {
 }[];
 
 export interface LocalView {
+  activeDraftId?: string | undefined;
+  draftWorkspace?: { sessionId: string; cwd: string } | undefined;
+  sessionDrafts?: {
+    id: string;
+    machineId: string;
+    machine: string;
+    project: string;
+    projectId: string;
+    text: string;
+    updatedAt: number;
+    running: boolean;
+  }[];
   sessionEpoch?: string | undefined;
   completedSeq?: number | undefined;
   maxRuntimeMode?: import("@koto/protocol").RuntimeMode | undefined;
@@ -128,8 +140,10 @@ export interface LocalView {
         projectId: string;
         path: string;
         git: boolean;
+        isLinkedWorktree?: boolean | undefined;
         currentBranch?: string | undefined;
         localBranches?: string[];
+        checkouts?: { branch: string; path: string }[];
         branches: string[];
         worktrees: { id: string; branch: string; path: string }[];
       }
@@ -141,6 +155,7 @@ export interface LocalView {
     | {
         harnessId: string;
         model?: string | undefined;
+        contextWindow?: string | undefined;
         fastMode?: boolean | undefined;
         thinkingLevel?: string | undefined;
         runtimeMode: NonNullable<LocalDraft["runtimeMode"]>;
@@ -210,6 +225,9 @@ export interface LocalView {
       id: string;
       name: string;
       custom?: boolean;
+      contextWindows?: import("@koto/protocol").ContextWindowOption[];
+      preferredContextWindow?: string;
+      defaultThinkingLevel?: string;
       supportsFastMode?: boolean;
       levels?: { value: string; label: string }[];
     }[];
@@ -237,6 +255,7 @@ export interface LocalView {
           filename: string;
           offsets?: number[];
           imageRatio?: number;
+          imageWidth?: number | undefined;
           thumbnail?: boolean;
           imageVersion?: string;
           expired?: boolean;

@@ -9,7 +9,7 @@ export type RestartPlan = {
   argument: string;
   proof: string;
   version: string;
-  originalSeal: string;
+  originalSeal: string | null;
   installedSeal: string;
   started: number;
   waitingMs: number;
@@ -38,11 +38,7 @@ export function enterWorkspace(system: string) {
 
 export function superviseRestart(plan: RestartPlan, script: Buffer) {
   return new Promise<void>((resolve, reject) => {
-    const node = join(
-      "/Applications",
-      plan.backup,
-      "KotoMac.app/Contents/Resources/koto-machine/bin/node",
-    );
+    const node = join("/Applications", "KotoMac.app/Contents/Resources/koto-machine/bin/node");
     const helper = spawn(node, ["--no-warnings", "--input-type=commonjs", "-"], {
       cwd: "/",
       detached: true,

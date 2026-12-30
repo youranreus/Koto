@@ -39,6 +39,8 @@ const request = z.discriminatedUnion("kind", [
     maxRuntimeMode: runtimeModeSchema,
     mindMaxRuntimeMode: runtimeModeSchema,
     allowRemoteTerminal: z.boolean(),
+    saveTerminalHistory: z.boolean().optional(),
+    clearTerminalHistory: z.literal(true).optional(),
   }),
   z.strictObject({ ...project, kind: z.literal("remove") }),
   z.strictObject({ ...project, kind: z.literal("instructions"), projectInstructions: z.string() }),
@@ -74,6 +76,7 @@ export interface ProjectSettingsData {
     | "effectiveAuthorizationLevel"
     | "effectiveMindMaxRuntimeMode"
     | "allowRemoteTerminal"
+    | "saveTerminalHistory"
   >;
   projects: Pick<
     Project,
@@ -157,6 +160,9 @@ export async function configureProjects(
         effectiveAuthorizationLevel,
         effectiveMindMaxRuntimeMode,
         allowRemoteTerminal,
+        ...(m.saveTerminalHistory === undefined
+          ? {}
+          : { saveTerminalHistory: m.saveTerminalHistory }),
       },
       projects: directory.projects.map(
         ({
@@ -198,13 +204,19 @@ export async function configureProjects(
         maxRuntimeMode,
         mindMaxRuntimeMode,
         allowRemoteTerminal,
+        ...(action.saveTerminalHistory === undefined
+          ? {}
+          : { saveTerminalHistory: action.saveTerminalHistory }),
+        ...(action.clearTerminalHistory ? { clearTerminalHistory: true } : {}),
       }),
     );
     check(
       config.localCeiling === localCeiling &&
         config.maxRuntimeMode === maxRuntimeMode &&
         config.mindMaxRuntimeMode === mindMaxRuntimeMode &&
-        config.allowRemoteTerminal === allowRemoteTerminal,
+        config.allowRemoteTerminal === allowRemoteTerminal &&
+        (action.saveTerminalHistory === undefined ||
+          config.saveTerminalHistory === action.saveTerminalHistory),
     );
   } else if (action.kind === "grant") {
     const { authorizationLevel, mindMaxRuntimeMode: mode } = action;

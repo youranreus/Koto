@@ -132,7 +132,16 @@ struct KotoIOSPairingFormSection: View {
 
 // MARK: - Settings Sheet (Hub Connection, Lifecycle Diagnostics, Pairing & Unpair)
 
-private struct SettingsSurface: ViewModifier {
+struct SettingsSheetPresentation: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .presentationContentInteraction(.scrolls)
+    }
+}
+
+struct SettingsSurface: ViewModifier {
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
@@ -142,7 +151,7 @@ private struct SettingsSurface: ViewModifier {
     }
 }
 
-private struct SheetCloseButton: View {
+struct SheetCloseButton: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -199,7 +208,7 @@ struct KotoIOSSettingsSheet: View {
                         setting(.network, "Hub 连接", model.hubHostLabel + " · " + hubSummary.label)
                     }
                     NavigationLink(value: SettingsPage.harnesses) {
-                        setting(.zap, "智能体", "查看各设备智能体与登录状态")
+                        setting(.zap, "智能体", "查看在线设备的可用智能体")
                     }
                     NavigationLink(value: SettingsPage.appearance) {
                         setting(.circle, "外观")
@@ -239,7 +248,7 @@ struct KotoIOSSettingsSheet: View {
                 case .pairing: replacement
                 case .notifications: notifications
                 case .assistant: assistantSettings
-                case .harnesses: harnessStatusSettings
+                case .harnesses: AvailableAgentsList(model: model)
                 case .diagnostics: diagnostics
                 case .appearance:
                     List {
@@ -271,9 +280,8 @@ struct KotoIOSSettingsSheet: View {
         .overlay(alignment: .top) { KotoTopFeedback(model: model) }
         .sheet(isPresented: $showPanic) { KotoIOSPanicStopSheet(model: model) }
         .preferredColorScheme(appearance.scheme)
-        .presentationDragIndicator(.visible)
+        .modifier(SettingsSheetPresentation())
         .interactiveDismissDisabled(model.isChangingHub)
-        .presentationContentInteraction(.scrolls)
         .onChange(of: model.settingsPath) { old, new in
             if old.last == .pairing, new.last != .pairing { model.clearPairingInput() }
         }
@@ -284,7 +292,6 @@ struct KotoIOSSettingsSheet: View {
             if let status = model.store.mindBinding {
                 assistantProfile(status)
                 if let id = status.bindingId {
-                    deviceSettings(status.grants ?? [], bindingId: id)
                     if status.capabilities.contains("context") || status.capabilities.contains("dispatch") {
                         Section {
                             Toggle("允许其他可信渠道使用工具", isOn: Binding(
@@ -298,28 +305,11 @@ struct KotoIOSSettingsSheet: View {
                             .disabled(bindingBusy)
                         } header: {
                             Text("其他设置")
-                        } footer: {
-                            Text("仅允许已核验来源的请求，仍按设备和项目授权执行")
                         }
                     }
                 }
 
                 Section("连接管理") {
-                    if status.bindingId != nil {
-                        DisclosureGroup("诊断信息") {
-                            if let adapter = status.adapter {
-                                LabeledContent("智能体类型", value: adapter)
-                            }
-                            if let last = status.lastConnectedAt {
-                                LabeledContent("上次连接", value: last).monospacedDigit()
-                            }
-                            Text("在智能体所在环境运行 koto-pa doctor 诊断连接").textSelection(.enabled)
-                        }
-                    }
-                    Text("在智能体所在环境运行一次性配对命令")
-                    if status.bindingId != nil {
-                        Text("更换后将开始新会话，沿用已有的设备和项目授权")
-                    }
                     Button(status.bindingId == nil ? "生成命令" : "更换智能体") {
                         performPairingAction { pairingCommand = try await model.store.mindPairingCommand() }
                     }
@@ -331,10 +321,7 @@ struct KotoIOSSettingsSheet: View {
                             model.showFeedback("已复制配对命令")
                         }
                     }
-                }
-
-                if let id = status.bindingId {
-                    Section {
+                    if let id = status.bindingId {
                         Button("解除配对", role: .destructive) { removingBinding = id }
                             .disabled(bindingBusy)
                             .confirmationDialog("现有授权将失效，已启动的开发会话继续运行", isPresented: Binding(
@@ -356,8 +343,6 @@ struct KotoIOSSettingsSheet: View {
             removingBinding = nil
         }
         .modifier(SettingsSurface())
-        .overlay { KotoFloatingMenuOverlay() }
-        .coordinateSpace(name: KotoFloatingMenuCoordinateSpace.name)
         .navigationTitle(model.assistantDisplayName)
     }
 
@@ -365,39 +350,46 @@ struct KotoIOSSettingsSheet: View {
         !model.store.isHubConnected || changingBinding || model.isSavingAssistantName
     }
 
+    @ViewBuilder
     private func assistantProfile(_ status: KotoMindBindingStatus) -> some View {
-        Section("基础信息") {
-            HStack {
-                AssistantAvatar(source: status.avatar, size: 54, revision: status.avatarRevision) {
+        Section {
+            VStack(spacing: 10) {
+                AssistantAvatar(source: status.avatar, size: 76, revision: status.avatarRevision) {
                     AssistantRobot()
                 }
-                Spacer()
                 if let id = status.bindingId {
-                    PhotosPicker("更换头像", selection: $selectedPhoto, matching: .images)
-                        .buttonStyle(.borderless)
-                        .onChange(of: selectedPhoto) { _, item in
-                            guard let item else { return }
-                            selectedPhoto = nil
-                            performPairingAction {
-                                guard let data = try? await item.loadTransferable(type: Data.self),
-                                      let avatar = Self.avatarURL(data) else {
-                                    model.showFeedback("无法读取照片，请换一张重试")
-                                    return
+                    HStack(spacing: 20) {
+                        PhotosPicker("更换头像", selection: $selectedPhoto, matching: .images)
+                            .buttonStyle(.borderless)
+                            .onChange(of: selectedPhoto) { _, item in
+                                guard let item else { return }
+                                selectedPhoto = nil
+                                performPairingAction {
+                                    guard let data = try? await item.loadTransferable(type: Data.self),
+                                          let avatar = Self.avatarURL(data) else {
+                                        model.showFeedback("无法读取照片，请换一张重试")
+                                        return
+                                    }
+                                    try await model.store.updateMindAccess(.init(avatar: .string(avatar), bindingId: id))
                                 }
-                                try await model.store.updateMindAccess(.init(avatar: .string(avatar), bindingId: id))
                             }
-                        }
-                    if status.avatar != nil {
-                        Button("恢复默认") {
-                            performPairingAction {
-                                try await model.store.updateMindAccess(.init(avatar: .null, bindingId: id))
+                        if status.avatar != nil || status.avatarRevision != nil {
+                            Button("恢复默认") {
+                                performPairingAction {
+                                    try await model.store.updateMindAccess(.init(avatar: .null, bindingId: id))
+                                }
                             }
+                            .buttonStyle(.borderless)
                         }
-                        .buttonStyle(.borderless)
                     }
                 }
             }
+            .frame(maxWidth: .infinity)
             .disabled(bindingBusy)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+        }
+        Section("基础信息") {
             LabeledContent("名称") {
                 TextField(KotoStore.defaultAssistantDisplayName, text: $assistantNameDraft)
                     .multilineTextAlignment(.trailing)
@@ -412,11 +404,6 @@ struct KotoIOSSettingsSheet: View {
             }
             LabeledContent("连接状态", value: !model.store.isHubConnected ? "Hub 离线" :
                 status.status == "online" ? "在线" : status.status == "offline" ? "离线" : "未接入")
-            if status.bindingId != nil {
-                DisclosureGroup("支持功能") {
-                    Text((["基础对话"] + status.capabilities.compactMap { Self.capabilityNames[$0] }).joined(separator: "、"))
-                }
-            }
         }
     }
 
@@ -440,78 +427,6 @@ struct KotoIOSSettingsSheet: View {
         return nil
     }
 
-    private func deviceSettings(_ grants: [KotoMindGrant], bindingId: String) -> some View {
-        let projects = Dictionary(grouping: grants.filter { $0.projectId != nil }, by: \.machineId)
-        return Section("设备与项目") {
-            if grants.isEmpty { Text("暂无已连接的设备") }
-            ForEach(grants.filter { $0.projectId == nil }, id: \.machineId) { machine in
-                let children = projects[machine.machineId] ?? []
-                let status = model.store.machinesById[machine.machineId]?.status ?? .offline
-                let label = KotoHubConnectionPresentation.machineStatusBadge(for: status).label
-                DisclosureGroup {
-                    Toggle("允许访问", isOn: Binding(
-                        get: { machine.enabled },
-                        set: { value in
-                            performPairingAction {
-                                try await model.store.updateMindAccess(.init(bindingId: bindingId, machineId: machine.machineId, enabled: value))
-                            }
-                        }
-                    ))
-                    .disabled(bindingBusy)
-                    grantSettings(machine).disabled(bindingBusy || status == .offline)
-                    if children.isEmpty {
-                        Text("该设备上还没有项目").foregroundStyle(.secondary)
-                    }
-                    ForEach(children, id: \.grantKey) { project in
-                        grantSettings(project).disabled(bindingBusy || status == .offline)
-                    }
-                } label: {
-                    VStack(alignment: .leading) {
-                        Text(machine.name)
-                        Text("\(label) · \(children.count) 个项目 · \(machine.effectiveAccess)")
-                            .monospacedDigit().font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-    }
-
-    private func grantSettings(_ grant: KotoMindGrant) -> some View {
-        let project = grant.projectId.flatMap { model.store.projectsById[$0] }
-        let levels: [KotoAuthorizationLevel] = [.contextOnly, .readOnly, .approveRequired, .autoDispatch]
-        let modes: [KotoRuntimeMode] = [.approvalRequired, .autoAcceptEdits, .auto, .fullAccess]
-        return VStack(alignment: .leading) {
-            if grant.projectId != nil { Text("项目 · \(grant.name)") }
-            Text("有效权限 · \(grant.effectiveAccess)").font(.footnote).foregroundStyle(.secondary)
-            LabeledContent("授权等级") {
-                KotoSelect(selection: Binding(get: { levels.firstIndex(of: project?.authorizationLevel ?? grant.authorizationLevel) ?? 0 },
-                    set: { index in savePolicy(grant, level: levels[index]) }),
-                    options: Array(levels.indices), label: { KotoSecurityCeilingPresentation.displayName(for: levels[$0]) })
-            }
-            LabeledContent("执行上限") {
-                KotoSelect(selection: Binding(get: { modes.firstIndex(of: project?.mindMaxRuntimeMode ?? grant.mindMaxRuntimeMode) ?? 0 },
-                    set: { index in savePolicy(grant, mode: modes[index]) }),
-                    options: Array(modes.indices), label: { KotoStrategyPolicy.displayName(for: modes[$0]) })
-            }
-        }
-    }
-
-    private func savePolicy(_ grant: KotoMindGrant, level: KotoAuthorizationLevel? = nil, mode: KotoRuntimeMode? = nil) {
-        performPairingAction {
-            if let projectId = grant.projectId {
-                try await model.store.updateProjectPolicy(projectId: projectId, authorizationLevel: level, mindMaxRuntimeMode: mode)
-            } else {
-                try await model.store.updateMachinePolicy(machineId: grant.machineId, authorizationLevel: level, mindMaxRuntimeMode: mode)
-            }
-            try await model.store.refreshMindBinding()
-        }
-    }
-
-    private static let capabilityNames = [
-        "streaming": "流式回复", "interrupt": "中断回复", "questions": "补充提问",
-        "kanban": "任务看板", "context": "跨设备上下文", "dispatch": "派发任务"
-    ]
-
     private func performPairingAction(_ action: @escaping @MainActor () async throws -> Void) {
         guard !changingBinding else { return }
         changingBinding = true
@@ -519,88 +434,6 @@ struct KotoIOSSettingsSheet: View {
             defer { changingBinding = false }
             do { try await action() }
             catch { model.showFeedback("操作未完成，请检查 Hub 连接后重试") }
-        }
-    }
-
-    private var harnessStatusSettings: some View {
-        List {
-            if model.store.machines.isEmpty {
-                Section {
-                    Text("暂未连接到任何设备")
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                }
-            } else {
-                ForEach(model.store.machines, id: \.machineId) { machine in
-                    let rawEntries = model.store.harnessCatalogEntries(forMachineId: machine.machineId)
-                    let visibleEntries = KotoHarnessSettingsPresentation.orderedEntries(from: rawEntries)
-                        .filter { $0.harnessId != .acp }
-                    Section {
-                        if rawEntries.isEmpty {
-                            Text(machine.status == .online ? "正在读取设备智能体目录…" : "设备离线，暂无已缓存的智能体状态")
-                                .font(.footnote)
-                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        } else {
-                            ForEach(Array(visibleEntries.enumerated()), id: \.offset) { _, entry in
-                                let probe = KotoHarnessProbePresentation.make(
-                                    harnessId: entry.harnessId,
-                                    status: entry.status,
-                                    installHint: entry.installHint,
-                                    isProbing: false
-                                )
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack(spacing: 8) {
-                                        KotoHarnessBadge(harnessId: entry.harnessId, showsLabel: false, iconSize: 18)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(entry.displayName)
-                                                .font(.system(size: 14.5, weight: .semibold))
-                                            Text(KotoHarnessSettingsPresentation.transportSubtitle(for: entry.harnessId))
-                                                .font(.caption)
-                                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                                        }
-                                        Spacer()
-                                        Text(entry.enabled ? probe.label : "已停用")
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundStyle(entry.enabled ? probe.tint : KotoDesignTokens.Colors.textTertiary)
-                                    }
-
-                                    if let authText = KotoHarnessSettingsPresentation.authStatusText(for: entry),
-                                       entry.status == .ready {
-                                        Text(authText)
-                                            .font(.caption)
-                                            .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                                    }
-
-                                    if !entry.models.isEmpty {
-                                        Text("可用模型：\(entry.models.count) 个")
-                                            .font(.caption)
-                                            .monospacedDigit()
-                                            .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-                                    }
-
-                                    if let guidance = KotoHarnessSettingsPresentation.readOnlyAuthGuidance(
-                                        for: entry,
-                                        machineName: machine.name
-                                    ) {
-                                        Text(guidance)
-                                            .font(.caption)
-                                            .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
-                                    }
-                                }
-                                .padding(.vertical, 4)
-                            }
-                        }
-                    } header: {
-                        Text(machine.name + (machine.status == .online ? "" : "（离线）"))
-                    }
-                }
-            }
-        }
-        .modifier(SettingsSurface())
-        .navigationTitle("智能体")
-        .task {
-            for machine in model.store.machines where machine.status == .online {
-                _ = try? await model.store.fetchHarnessCatalog(machineId: machine.machineId)
-            }
         }
     }
 
@@ -1352,16 +1185,101 @@ private struct HubConnectionDiagram: View {
     }
 }
 
+private struct AvailableAgentsList: View {
+    let model: KotoIOSModel
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var refreshing = true
+    @State private var failed = false
 
-private extension KotoMindGrant {
-    var effectiveAccess: String {
-        guard enabled else { return "仅上下文" }
-        let level = KotoSecurityCeilingPresentation.displayName(for: authorizationLevel)
-        guard authorizationLevel == .autoDispatch || authorizationLevel == .approveRequired else { return level }
-        return level + " · " + KotoStrategyPolicy.displayName(for: mindMaxRuntimeMode)
+    var body: some View {
+        let machines = model.store.machines.filter {
+            $0.status == .online && model.store.isMachineWritable($0.machineId)
+                && !model.store.isMachinePanicLocked($0.machineId)
+        }
+        let ids = machines.map(\.machineId)
+        let agents = Dictionary(uniqueKeysWithValues: ids.map { ($0, model.readyAgents($0)) })
+        List {
+            ForEach(machines, id: \.machineId) { machine in
+                if let entries = agents[machine.machineId], !entries.isEmpty {
+                    Section(machine.name) {
+                        ForEach(entries, id: \.settingsRowID) { entry in
+                            agentRow(entry)
+                        }
+                    }
+                }
+            }
+        }
+        .modifier(SettingsSurface())
+        .navigationTitle("智能体")
+        .overlay {
+            if agents.values.allSatisfy(\.isEmpty) {
+                if !model.store.isHubConnected {
+                    Text("未连接到 Hub")
+                } else if ids.isEmpty {
+                    Text("暂无可用设备")
+                } else if refreshing {
+                    ProgressView()
+                } else if failed {
+                    Text("未能加载智能体，请下拉刷新")
+                } else {
+                    Text("暂无可用智能体")
+                }
+            }
+        }
+        .task(id: ids) { await refresh(ids) }
+        .refreshable { await refresh(ids) }
     }
 
-    var grantKey: [String] { [machineId, projectId ?? ""] }
+    private func refresh(_ ids: [String]) async {
+        refreshing = true
+        var hadError = false
+        for id in ids {
+            guard !Task.isCancelled else { return }
+            do { _ = try await model.store.fetchHarnessCatalog(machineId: id) }
+            catch { hadError = true }
+        }
+        guard !Task.isCancelled else { return }
+        failed = hadError
+        refreshing = false
+    }
+
+    private func agentRow(_ entry: KotoHarnessCatalogEntry) -> some View {
+        let email = entry.account?.email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let detail = email.isEmpty ? (entry.authSource == .apiKey ? "API 密钥认证" : "已就绪") : email
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return HStack(spacing: 12) {
+            KotoHarnessBadge(harnessId: entry.harnessId, iconSize: 20)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            layout {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(entry.displayName).font(.body)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .truncationMode(.middle)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !entry.models.isEmpty {
+                    Text("\(entry.models.count) 个模型")
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .layoutPriority(1)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 36 }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private extension KotoHarnessCatalogEntry {
+    var settingsRowID: String { KotoHarnessSettingsPresentation.key(for: harnessId) }
 }
 
 private func linkDate(_ at: Int) -> Date { Date(timeIntervalSince1970: Double(at) / 1000) }

@@ -434,14 +434,39 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
       );
       expect(createdWt2.worktree.branch).toBe("release/v1");
 
+      const { draftWorkspaceId } = worktreeListResultSchema.parse(
+        await client.mux.request("worktree.list", {
+          projectId,
+          prepareDraft: true,
+          draftWorktreeId: createdWt2.worktree.worktreeId,
+        }),
+      );
+      if (!draftWorkspaceId) throw new Error("Missing draft workspace ID");
+      const beforeSend = projectFileChunkResultSchema.parse(
+        await client.mux.request("project.file.chunk", {
+          projectId,
+          sessionId: draftWorkspaceId,
+          expectedCwd: createdWt2.worktree.path,
+          path: "README.md",
+          offset: 0,
+        }),
+      );
+      expect(beforeSend.sessionId).toBe(draftWorkspaceId);
+
       // Same relative file in two managed worktrees must resolve through each Coding Session.
       const createdSess3 = sessionCreateResultSchema.parse(
         await client.mux.request(
           "session.create",
-          { projectId, harnessId: "codex", worktreeId: createdWt2.worktree.worktreeId },
+          {
+            projectId,
+            harnessId: "codex",
+            worktreeId: createdWt2.worktree.worktreeId,
+            draftWorkspaceId,
+          },
           { clientActionId: "sess-wt-3" },
         ),
       );
+      expect(createdSess3.session.sessionId).toBe(draftWorkspaceId);
       const readSessionFile = async (sessionId: string) =>
         projectFileReadResultSchema.parse(
           await client.mux.request("project.file.read", {

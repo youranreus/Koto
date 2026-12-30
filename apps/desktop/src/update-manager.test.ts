@@ -97,6 +97,8 @@ test("a failed replacement never discards a previously verified image", async ()
   await restored.check();
   expect(await restored.download(next.version, false)).toBe(false);
   expect(restored.state.error).toContain("验证");
+  expect(restored.state.error).not.toContain("存储空间");
+  expect(restored.state.detail).toBe("更新包不完整");
   expect(restored.state.ready).toEqual(original);
   expect(existsSync(restored.image(next))).toBe(false);
   expect(existsSync(restored.image(original))).toBe(true);
@@ -155,4 +157,18 @@ test("backgrounding during preparation revokes automatic install and relaunch re
     expect.any(AbortSignal),
     true,
   );
+});
+
+test("reports low storage when preparing the bundle runs out of space", async () => {
+  const { request, start, prepare } = fixture();
+  const updates = start();
+  const feed = release("1.0.1");
+  request
+    .mockResolvedValueOnce(Response.json(feed))
+    .mockResolvedValueOnce(new Response(feed.version));
+  prepare.mockRejectedValueOnce(Object.assign(new Error(), { code: "ENOSPC" }));
+  await updates.check();
+  expect(await updates.download(feed.version, false)).toBe(false);
+  expect(updates.state.error).toContain("存储空间不足");
+  expect(updates.state.ready).toBeNull();
 });

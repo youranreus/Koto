@@ -289,6 +289,7 @@ export {
   wireFrameSchema,
 } from "./frames.ts";
 export {
+  type ContextWindowOption,
   HARNESS_AUTH_SOURCES,
   HARNESS_AUTH_STATUSES,
   HARNESS_PROBE_STATUSES,
@@ -816,6 +817,8 @@ export {
   ptyCloseResultSchema,
   ptyEventTypeSchema,
   ptyExitedPayloadSchema,
+  ptyHistoryParamsSchema,
+  ptyHistoryResultSchema,
   ptyResizeParamsSchema,
   ptyResizeResultSchema,
   ptySpawnParamsSchema,

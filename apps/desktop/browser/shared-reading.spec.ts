@@ -393,3 +393,53 @@ test.describe("iOS 用户消息时间", () => {
     await expect(hint).toHaveCount(0);
   });
 });
+
+test("iOS 阅读页按正文位置加载归档图片，支持重试与原图预览", async ({ page }) => {
+  await page.addInitScript(() => {
+    let attempts = 0;
+    Object.assign(window, {
+      webkit: {
+        messageHandlers: {
+          reader: {
+            postMessage: (event: { action: string; value: unknown }) => {
+              if (event.action === "attachment") Reflect.set(window, "opened", event.value);
+            },
+          },
+          replyImage: {
+            postMessage: async ({ row, id }: { row: string; id: string }) => {
+              if (row !== "turn" || id !== "tenant" || ++attempts === 1) return null;
+              return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aP9sAAAAASUVORK5CYII=";
+            },
+          },
+        },
+      },
+    });
+  });
+  await page.goto(
+    pathToFileURL(resolve("../../apple/Packages/KotoDiffWeb/Reader/reader.html")).href,
+  );
+  await page.evaluate(() => {
+    const prefix = "🔍 新版效果预览：\n\n";
+    const row = {
+      id: "turn",
+      mode: "coding",
+      items: [
+        {
+          id: "reply",
+          kind: "markdown",
+          text: prefix + "![租户功能新版](hosting-maps/tenant.png)",
+          images: [{ id: "tenant", name: "tenant.png", offsets: [prefix.length] }],
+        },
+      ],
+    };
+    Reflect.get(window, "renderRows")([{ top: 0, row }], "light", 1);
+  });
+  await page.getByRole("button", { name: /重试/ }).click({ timeout: 3000 });
+  const image = page.locator('img[alt="租户功能新版"]');
+  await expect(image).toHaveJSProperty("naturalWidth", 1);
+  await image.click();
+  expect(await page.evaluate(() => Reflect.get(window, "opened"))).toEqual({
+    row: "turn",
+    id: "tenant",
+  });
+});

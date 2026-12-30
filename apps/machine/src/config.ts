@@ -26,6 +26,8 @@ export const PROTECTED_CONFIG_KEYS = new Set<string>([
   "maxRuntimeMode",
   "mindMaxRuntimeMode",
   "allowRemoteTerminal",
+  "saveTerminalHistory",
+  "clearTerminalHistory",
 ]);
 
 const ALLOWED_TOP_LEVEL_RPC_PATCH_KEYS = new Set<string>(["name", "harnesses"]);
@@ -52,6 +54,7 @@ export interface MachineConfig {
   readonly localCeiling: AuthorizationLevel;
   readonly maxRuntimeMode: RuntimeMode;
   readonly mindMaxRuntimeMode: RuntimeMode;
+  readonly saveTerminalHistory?: boolean;
   readonly allowRemoteTerminal: boolean;
   readonly loopbackPort: number;
   readonly drainTimeoutMs: number;
@@ -195,6 +198,7 @@ export function createDefaultMachineConfig(overrides?: Partial<MachineConfig>): 
     localCeiling: overrides?.localCeiling ?? "auto-dispatch",
     maxRuntimeMode: overrides?.maxRuntimeMode ?? "full-access",
     mindMaxRuntimeMode: overrides?.mindMaxRuntimeMode ?? "full-access",
+    saveTerminalHistory: overrides?.saveTerminalHistory ?? true,
     allowRemoteTerminal: overrides?.allowRemoteTerminal ?? false,
     loopbackPort: overrides?.loopbackPort ?? 0,
     drainTimeoutMs: overrides?.drainTimeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS,
@@ -208,6 +212,7 @@ export function toMachineConfigView(config: MachineConfig): MachineConfigView {
     localCeiling: config.localCeiling,
     maxRuntimeMode: config.maxRuntimeMode,
     mindMaxRuntimeMode: config.mindMaxRuntimeMode,
+    saveTerminalHistory: config.saveTerminalHistory ?? true,
     allowRemoteTerminal: config.allowRemoteTerminal,
     harnesses: HARNESS_IDS.map((id) => config.harnesses[id]),
   });
@@ -259,6 +264,7 @@ function parseMachineConfig(raw: unknown): MachineConfig {
     maxRuntimeMode,
     mindMaxRuntimeMode,
     allowRemoteTerminal,
+    saveTerminalHistory: obj.saveTerminalHistory !== false,
     loopbackPort,
     drainTimeoutMs,
     harnesses,
@@ -453,6 +459,7 @@ export function applyRpcConfigPatch(
     localCeiling: parsed.data.localCeiling ?? current.localCeiling,
     maxRuntimeMode: parsed.data.maxRuntimeMode ?? current.maxRuntimeMode,
     mindMaxRuntimeMode: parsed.data.mindMaxRuntimeMode ?? current.mindMaxRuntimeMode,
+    saveTerminalHistory: parsed.data.saveTerminalHistory ?? current.saveTerminalHistory ?? true,
     allowRemoteTerminal: parsed.data.allowRemoteTerminal ?? current.allowRemoteTerminal,
     harnesses: nextHarnesses,
   };

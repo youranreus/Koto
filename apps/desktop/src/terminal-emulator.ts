@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { type IMarker, Terminal } from "@xterm/xterm";
 import type { TerminalIntent } from "./terminal-access.ts";
+import { terminalMotion } from "./terminal-motion.ts";
 
 // Only xterm's own generated styles receive the current document's nonce.
 function terminalDocument() {
@@ -87,7 +88,7 @@ export function emulator(
     documentOverride: terminalDocument(),
     linkHandler: { activate },
     disableStdin: true,
-    scrollback: 5000,
+    scrollback: 50000,
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
@@ -129,29 +130,80 @@ export function emulator(
   term.parser.registerOscHandler(4, (text) => text.includes("?"));
   for (const id of [10, 11, 12])
     term.parser.registerOscHandler(id, (text) => text !== "?" && text.includes("?"));
+  let replaying = false;
   term.onData((data) => {
+    if (replaying) return;
     // Focus reports can be emitted on programmatic focus without a query.
     if (data === "\x1b[I" || data === "\x1b[O") return;
     if (data === "\r") mark();
     send({ kind: "input", id, data });
   });
-  term.onBinary((data) => send({ kind: "input", id, data, binary: true }));
+  term.onBinary((data) => !replaying && send({ kind: "input", id, data, binary: true }));
   let current = item;
   let shown = false;
   let timer: number | undefined;
+  let restored = false;
+  let restoreFrame = 0;
+  let hasOutput = false;
+  let fade: Animation | undefined;
+  let disposed = false;
+  let requested = "";
+  const motion = terminalMotion(term, node, () => shown && !replaying && !disposed);
+  function schedule() {
+    clearTimeout(timer);
+    if (shown && !disposed) timer = window.setTimeout(measure, 65);
+  }
+  // History is recorded at its own dimensions. Request it on the first
+  // visible frame, independently of the debounce for resizing the live PTY.
+  function requestRestore() {
+    if (restoreFrame || restored || disposed || !shown || replaying) return;
+    if (
+      !current.recoverable &&
+      !(current.history && (current.status === "live" || current.status === "expired"))
+    )
+      return;
+    restoreFrame = requestAnimationFrame(() => {
+      restoreFrame = 0;
+      if (!node.clientHeight || !node.clientWidth || node.closest('[aria-hidden="true"]')) return;
+      restored = true;
+      send({ kind: "restore", id });
+    });
+  }
   function measure() {
-    if (!shown || !node.clientHeight || !node.clientWidth || current.status !== "live") return;
+    if (disposed || !shown || replaying || !node.clientHeight || !node.clientWidth) return;
+    if (node.closest('[aria-hidden="true"]')) return;
+    const panel = node.closest("aside");
+    if (
+      panel
+        ?.getAnimations?.()
+        .some(
+          (animation) =>
+            "transitionProperty" in animation && animation.transitionProperty === "width",
+        )
+    ) {
+      schedule();
+      return;
+    }
+    if (current.status !== "live") return;
     const size = fit.proposeDimensions();
     if (!size) return;
     const cols = Math.min(1000, size.cols),
       rows = Math.min(500, size.rows);
     if (!Number.isFinite(cols) || !Number.isFinite(rows)) return;
-    if (cols !== term.cols || rows !== term.rows) term.resize(cols, rows);
-    if (cols !== current.cols || rows !== current.rows) send({ kind: "resize", id, cols, rows });
+    if (cols < 8 || rows < 2) return;
+    if (cols !== term.cols || rows !== term.rows) {
+      motion.reset();
+      term.resize(cols, rows);
+    }
+    const key = `${cols}x${rows}`;
+    if ((cols !== current.cols || rows !== current.rows) && requested !== key) {
+      requested = key;
+      send({ kind: "resize", id, cols, rows });
+    }
   }
   const resize = new ResizeObserver(() => {
-    clearTimeout(timer);
-    timer = window.setTimeout(measure, 60);
+    requestRestore();
+    schedule();
   });
   resize.observe(node);
   const appearance = new MutationObserver(() => {
@@ -163,10 +215,33 @@ export function emulator(
   });
   const pending = new Set<() => void>();
   return {
-    write(data: Uint8Array) {
+    write(data: Uint8Array, replay?: { cols: number; rows: number }) {
+      const firstReplay = replay && !hasOutput;
+      if (data.length) hasOutput = true;
+      if (replay) {
+        if (firstReplay) node.style.opacity = "0";
+        motion.reset();
+        replaying = true;
+        term.options.disableStdin = true;
+        term.reset();
+        term.resize(replay.cols, replay.rows);
+      }
       return new Promise<void>((done) => {
         pending.add(done);
         term.write(data, () => {
+          if (replay && !disposed) {
+            replaying = false;
+            term.options.disableStdin = !shown || current.status !== "live";
+            measure();
+            if (firstReplay) {
+              node.style.opacity = "";
+              if (shown && node.closest("aside[data-terminal-fade]"))
+                fade = node.animate([{ opacity: 0 }, { opacity: 1 }], {
+                  duration: 100,
+                  easing: "ease-out",
+                });
+            }
+          }
           pending.delete(done);
           done();
         });
@@ -174,15 +249,34 @@ export function emulator(
     },
     update(next: TerminalItem, visible: boolean) {
       const focus = visible && next.status === "live" && (!shown || current.status !== "live");
+      const changed =
+        next.status !== current.status ||
+        next.pid !== current.pid ||
+        next.recoverable !== current.recoverable;
+      if (changed || !visible) {
+        cancelAnimationFrame(restoreFrame);
+        restoreFrame = 0;
+        fade?.cancel();
+      }
+      if (changed) restored = false;
+      if (
+        next.cols !== current.cols ||
+        next.rows !== current.rows ||
+        next.status !== current.status
+      )
+        requested = "";
       shown = visible;
       current = next;
       // Keep parsing hidden output, but xterm must not answer queries as
       // interactive input while Main considers this instance inactive.
-      term.options.disableStdin = !visible || next.status !== "live";
+      term.options.disableStdin = replaying || !visible || next.status !== "live";
       if (visible) {
-        measure();
-        if (focus) term.focus();
-      }
+        requestRestore();
+        if (focus) {
+          schedule();
+          term.focus();
+        }
+      } else motion.reset();
     },
     jump(direction: number) {
       const top = term.buffer.active.viewportY;
@@ -202,7 +296,11 @@ export function emulator(
       return term.getSelection();
     },
     dispose() {
+      cancelAnimationFrame(restoreFrame);
+      fade?.cancel();
       clearTimeout(timer);
+      disposed = true;
+      motion.dispose();
       resize.disconnect();
       appearance.disconnect();
       for (const done of pending) done();

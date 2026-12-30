@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesktopBridge, Intent, View } from "../access.ts";
 import { editDraft } from "../editor-fixture.ts";
+import { defaultLayout } from "../layout.ts";
 import Desktop from "./desktop.tsx";
 
 const claudeHarness = {
@@ -171,6 +172,45 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
     }
   });
 
+  it("desktop draft keeps the pane mounted while preparing files and drops only tabs on a directory change", async () => {
+    const initial = makeBaseView({
+      activeDraftId: "draft-1",
+      draftLaunchScope: "a".repeat(64),
+      composer: { projectId: "p-1", prompt: "", harnessId: "claude", model: "sonnet" },
+    });
+    const app = mountWorkspace(initial);
+    try {
+      await app.render();
+      await act(async () => findButton("工作台")!.click());
+      const pane = document.querySelector("[data-workbench-shell]");
+      expect(pane).toBeTruthy();
+      const isOpen = () => findButton("工作台")?.getAttribute("aria-pressed");
+      expect(isOpen()).toBe("true");
+      app.emit({
+        ...initial,
+        revision: 2,
+        draftLaunchScope: undefined,
+        draftWorkspace: { sessionId: "draft-workspace", cwd: "/tmp/koto" },
+        workbench: {
+          scope: "b".repeat(64),
+          layout: { ...defaultLayout(), pinned: ["files"], selected: "files" },
+        },
+      });
+      expect(document.querySelector("[data-workbench-shell]")).toBe(pane);
+      expect(isOpen()).toBe("true");
+      expect(pane?.querySelector('[role="tab"]')).toBeTruthy();
+      app.emit({ ...initial, revision: 3, draftLaunchScope: "c".repeat(64) });
+      expect(document.querySelector("[data-workbench-shell]")).toBe(pane);
+      expect(isOpen()).toBe("true");
+      expect(pane?.querySelector("[data-workbench-empty]")).toBeTruthy();
+      await act(async () => findButton("工作台")!.click());
+      app.emit({ ...initial, revision: 4 });
+      expect(isOpen()).toBe("false");
+    } finally {
+      app.unmount();
+    }
+  });
+
   it("lets the reader queue and cancel a follow-up while the Hub is unavailable", async () => {
     const initial = makeBaseView({
       remote: true,
@@ -222,6 +262,55 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
       expect(app.calls).toContainEqual(
         expect.objectContaining({ kind: "returnToDraft", pendingId: "queued" }),
       );
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("desktop draft opens the workbench lazily and confirms termination in a Koto layer", async () => {
+    const app = mountWorkspace(
+      makeBaseView({
+        activeDraftId: "draft-1",
+        draftLaunchScope: "a".repeat(64),
+        sessionDrafts: [
+          {
+            id: "draft-2",
+            machineId: "m-local",
+            machine: "本机",
+            projectId: "p-1",
+            project: "Koto",
+            text: "后台服务",
+            running: true,
+            updatedAt: 1,
+          },
+        ],
+        composer: { projectId: "p-1", prompt: "", harnessId: "claude", model: "sonnet" },
+      }),
+    );
+    try {
+      await app.render();
+      const draft = document.querySelector(
+        '[data-session-group="进行中"] .sessionRow[data-draft-id]',
+      );
+      expect(draft?.querySelector(".session > span > span")?.textContent).toBe("后台服务");
+      expect(draft?.querySelector(".session > small")?.textContent).toBe("Koto · 本机");
+      expect(draft?.querySelector(".session svg")).toBeNull();
+      expect(draft?.querySelector(".sessionStatusAction")).toBe(findButton("废弃草稿"));
+      await act(async () => findButton("工作台")!.click());
+      expect(document.querySelector("[data-workbench-empty]")).toBeTruthy();
+      expect(app.calls.some((i) => i.kind === "draftAction")).toBe(false);
+      await act(async () => findButton("废弃草稿")!.click());
+      expect(document.querySelector('[role="alertdialog"][data-koto-layer]')).toBeTruthy();
+      expect(document.activeElement?.textContent).toBe("取消");
+      await act(async () => findButton("取消")!.click());
+      expect(app.calls.some((i) => i.kind === "draftAction")).toBe(false);
+      await act(async () => findButton("废弃草稿")!.click());
+      await act(async () => findButton("结束终端并废弃")!.click());
+      expect(app.calls).toContainEqual(
+        expect.objectContaining({ kind: "draftAction", id: "draft-2", action: "confirmDiscard" }),
+      );
+      await act(async () => findButton("新建会话")!.click());
+      expect(app.calls.some((i) => i.kind === "newSession")).toBe(true);
     } finally {
       app.unmount();
     }

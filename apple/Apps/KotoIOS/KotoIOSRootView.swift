@@ -115,6 +115,19 @@ struct KotoIOSRootView: View {
             prolongedInterruption = true
         }
         .environment(\.kotoCopyFeedback, { model.showFeedback("已复制") })
+        .task(id: shouldPrepareReader) {
+            guard shouldPrepareReader else {
+                if !model.codingPath.isEmpty { return }
+                ReaderPage.discardPrepared()
+                return
+            }
+            // Keep WebKit startup off the navigation animation.
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            if shouldPrepareReader { ReaderPage.prepare() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            ReaderPage.discardPrepared()
+        }
         .sensoryFeedback(.selection, trigger: model.selectedTab)
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: model.isApprovalSheetPresented)
         .sensoryFeedback(.warning, trigger: model.store.isGlobalPanicActive)
@@ -156,6 +169,11 @@ struct KotoIOSRootView: View {
         return PortraitScope(hub: credential.hubId, device: credential.deviceId, binding: id)
     }
 
+    private var shouldPrepareReader: Bool {
+        model.lifecycleController.scenePhase == .active && !model.showsUnpairedOnboarding &&
+            model.selectedTab == .sessions && model.codingPath.isEmpty
+    }
+
     private var visiblePortrait: MindPortrait? {
         guard let portrait, let credential = model.store.hubCredential,
               portrait.scope.hub == credential.hubId, portrait.scope.device == credential.deviceId else { return nil }
@@ -192,7 +210,8 @@ struct KotoIOSRootView: View {
             portrait?.cache()
             return
         }
-        guard portrait?.revision != revision, renderRequest?.revision != revision else { return }
+        guard portrait?.revision != revision || portrait?.needsRefresh == true,
+              renderRequest?.revision != revision else { return }
         let id = scope.binding
         guard let avatar = try? await model.store.mindAvatar(bindingId: id, revision: revision),
               !Task.isCancelled else { return }
@@ -202,8 +221,8 @@ struct KotoIOSRootView: View {
                   let data = Data(base64Encoded: String(payload)), let image = UIImage(data: data) else { return }
             if upload.rows == 1 {
                 portrait = MindPortrait(scope: scope, revision: revision, image: image, photo: true)
-            } else if let frame = image.cgImage?.cropping(to: CGRect(x: 0, y: 0, width: 192, height: 208)) {
-                portrait = MindPortrait(scope: scope, revision: revision, image: UIImage(cgImage: frame))
+            } else if let sheet = image.cgImage, let frame = PetMotion.idle.frame(in: sheet, index: 0) {
+                portrait = MindPortrait(scope: scope, revision: revision, image: frame, sheet: sheet, sheetData: data)
             }
             portrait?.cache()
         } else {
@@ -375,6 +394,24 @@ struct KotoIOSRootView: View {
         .frame(maxWidth: .infinity)
     }
 
+    private var petMotion: PetMotion {
+        guard visiblePortrait?.sheet != nil, model.store.isMindOnline,
+              model.selectedTab == .mind, !model.isArchivedMindSession else { return .paused }
+        let detail = model.activeMindSessionDetail
+        if detail?.pendingQuestions.isEmpty == false ||
+            model.activeMindSessionDispatchProposals.contains(where: { $0.status == .pending }) {
+            return .paused
+        }
+        if model.activeMindUnknownTurn != nil || model.activeMindSession?.status == .error { return .error }
+        guard model.isActiveMindSessionRunning || model.isMindSubmitting else { return .idle }
+        if let draft = detail?.activeDraft {
+            if let last = draft.timeline?.last, last.role == .tool, last.status == .streaming { return .work }
+            if draft.timeline == nil, draft.toolProgress.last?.status == "running" { return .work }
+            if !draft.text.isEmpty { return .speak }
+        }
+        return .think
+    }
+
     @ViewBuilder
     private func header(_ tab: KotoIOSTab) -> some View {
         if tab == .mind {
@@ -382,9 +419,13 @@ struct KotoIOSRootView: View {
                 model.isMindSessionSwitcherPresented = true
             } label: {
                 VStack(spacing: -3) {
-                    AssistantAvatar(source: model.store.mindBinding?.avatar, size: 54, customSize: 58, revision: model.store.mindBinding?.avatarRevision) {
+                    AssistantAvatar(
+                        source: model.store.mindBinding?.avatar, size: 54, customSize: 58,
+                        revision: model.store.mindBinding?.avatarRevision, motion: petMotion
+                    ) {
                         AssistantRobot()
                     }
+                    .id(model.activeMindSessionId)
                     Text(model.assistantDisplayName)
                         .font(.headline)
                         .lineLimit(1)
@@ -709,12 +750,62 @@ struct KotoTopFeedback: View {
     }
 }
 
+enum PetMotion: Int {
+    case paused = -1, idle = 0, work = 1, done = 4, error = 5, speak = 7, think = 8
+
+    var loops: Bool { self == .think || self == .speak || self == .work }
+
+    var count: Int {
+        switch self {
+        case .work, .error: 8
+        case .done: 5
+        case .think, .speak: 6
+        default: 1
+        }
+    }
+
+    func frame(in sheet: CGImage, index: Int) -> UIImage? {
+        let rect = CGRect(x: index * 192, y: max(0, rawValue) * 208, width: 192, height: 208)
+        guard let image = sheet.cropping(to: rect) else { return nil }
+        return UIImage(cgImage: image)
+    }
+}
+
+private struct PetPortrait: View {
+    let sheet: CGImage
+    let poster: UIImage
+    let motion: PetMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var frame: UIImage?
+    @State private var previous: PetMotion = .idle
+
+    var body: some View {
+        Image(uiImage: frame ?? poster).resizable().interpolation(.high).scaledToFit()
+            .task(id: reduceMotion ? .paused : motion) {
+                let next: PetMotion = reduceMotion ? .paused : motion
+                let action: PetMotion = previous.loops && next == .idle ? .done : next
+                previous = next
+                frame = nil
+                guard action.count > 1 else { return }
+                repeat {
+                    for index in 0..<action.count {
+                        guard !Task.isCancelled else { return }
+                        frame = action.frame(in: sheet, index: index)
+                        try? await Task.sleep(for: .milliseconds(145))
+                    }
+                } while action.loops && !Task.isCancelled
+                if !Task.isCancelled { frame = nil }
+            }
+    }
+}
+
 struct AssistantAvatar<Fallback: View>: View {
     let source: String?
     let size: CGFloat
     var customSize: CGFloat? = nil
     var revision: String? = nil
     var usePortrait = true
+    var motion: PetMotion = .paused
     @ViewBuilder let fallback: () -> Fallback
     @State private var image: UIImage?
     @Environment(\.mindPortrait) private var portrait
@@ -723,9 +814,16 @@ struct AssistantAvatar<Fallback: View>: View {
         Group {
             if usePortrait, let portrait, !portrait.photo {
                 let side = customSize ?? size
-                Image(uiImage: portrait.image).resizable().interpolation(.high).scaledToFit()
-                    .frame(width: side, height: side)
-                    .accessibilityHidden(true)
+                Group {
+                    if let sheet = portrait.sheet, size > 24 {
+                        PetPortrait(sheet: sheet, poster: portrait.image, motion: motion)
+                            .id(portrait.revision)
+                    } else {
+                        Image(uiImage: portrait.image).resizable().interpolation(.high).scaledToFit()
+                    }
+                }
+                .frame(width: side, height: side)
+                .accessibilityHidden(true)
             } else if let image = (usePortrait ? portrait?.image : nil) ?? image {
                 let side = customSize ?? size
                 Image(uiImage: image).resizable().scaledToFill()
@@ -753,11 +851,15 @@ private struct MindPortrait {
     let image: UIImage
     var photo = false
     var legacyJPEG: Data? = nil
+    var sheet: CGImage? = nil
+    var sheetData: Data? = nil
+    var needsRefresh = false
 
     private struct Snapshot: Codable {
         let scope: PortraitScope
         let revision: String?
         let photo: Bool
+        let isPet: Bool?
         let data: Data
     }
 
@@ -776,15 +878,21 @@ private struct MindPortrait {
         guard let bytes = try? Data(contentsOf: cacheURL),
               let record = try? PropertyListDecoder().decode(Snapshot.self, from: bytes),
               let image = UIImage(data: record.data) else { return nil }
+        if record.isPet == true {
+            guard let sheet = image.cgImage, let frame = PetMotion.idle.frame(in: sheet, index: 0) else { return nil }
+            return Self(scope: record.scope, revision: record.revision, image: frame, sheet: sheet, sheetData: record.data)
+        }
+        // Older snapshots contain only the first frame of an uploaded pet.
         return Self(scope: record.scope, revision: record.revision, image: image, photo: record.photo,
-                    legacyJPEG: record.revision == nil ? record.data : nil)
+                    legacyJPEG: record.revision == nil ? record.data : nil,
+                    needsRefresh: record.isPet == nil && !record.photo)
     }
 
     static func clear() { try? FileManager.default.removeItem(at: cacheURL) }
 
     func cache() {
-        guard let data = legacyJPEG ?? image.pngData(),
-              let bytes = try? PropertyListEncoder().encode(Snapshot(scope: scope, revision: revision, photo: photo, data: data)) else { return }
+        guard let data = sheetData ?? legacyJPEG ?? image.pngData(),
+              let bytes = try? PropertyListEncoder().encode(Snapshot(scope: scope, revision: revision, photo: photo, isPet: sheet != nil, data: data)) else { return }
         try? bytes.write(to: Self.cacheURL, options: [.atomic, .completeFileProtection])
     }
 }

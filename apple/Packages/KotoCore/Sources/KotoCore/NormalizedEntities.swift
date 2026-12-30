@@ -191,6 +191,21 @@ public enum TranscriptEntryKind: Codable, Sendable, Equatable {
     }
 }
 
+public struct ReplyImage: Codable, Sendable, Equatable {
+    public let file: KotoAttachmentMetadata
+    public let offsets: [Int]
+
+    static func resolve(_ payload: KotoSessionAssistantMessagePayload) -> [Self]? {
+        guard let refs = payload.imageRefs, !refs.isEmpty, let files = payload.attachments else { return nil }
+        let images = files.compactMap { file -> Self? in
+            guard file.kind == .image else { return nil }
+            let offsets = refs.filter { $0.attachmentId == file.attachmentId }.map(\.offset)
+            return offsets.isEmpty ? nil : Self(file: file, offsets: offsets)
+        }
+        return images.isEmpty ? nil : images
+    }
+}
+
 public struct TranscriptEntry: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public var afterSeq: Int?
@@ -199,6 +214,7 @@ public struct TranscriptEntry: Codable, Sendable, Equatable, Identifiable {
     public var turnId: String?
     public var timestamp: String
     public var kind: TranscriptEntryKind
+    public var replyImages: [ReplyImage]?
 
     public init(
         id: String,

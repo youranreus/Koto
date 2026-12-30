@@ -1,15 +1,27 @@
 import type { ToolCallStatus } from "@koto/protocol";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { resolveActivityStatus, toolActivity } from "../desktop/tool-activity.ts";
 import { extractToolData } from "../desktop/tool-data.ts";
 import type { TurnItem } from "./conversation-engine.ts";
 import { AssistantTranscriptView, CodingTurnView, UserMessageBubble } from "./message-views.tsx";
+import { ReplyImage } from "./reply-image.tsx";
 import { type RichContentCallbacks, RichMarkdown } from "./rich-content.tsx";
+
+type MobileImage = {
+  id: string;
+  name: string;
+  offsets: number[];
+  width?: number;
+  ratio?: number;
+  version?: string;
+  expired?: boolean;
+};
 
 type Item =
   | {
       id: string;
       kind: "markdown" | "thinking" | "approval" | "askQuestion";
+      images?: MobileImage[];
       status?: "skipped" | "aborted";
       text: string;
     }
@@ -70,10 +82,55 @@ export function post(action: string, value: unknown) {
     }
   ).webkit?.messageHandlers.reader?.postMessage({ action, value });
 }
-function activity(item: Item, running: boolean): TurnItem {
+function MobileReplyImage({ row, file, alt }: { row: string; file: MobileImage; alt: string }) {
+  const id = file.id;
+  const load = useCallback(() => loadImage(row, id), [row, id]);
+  const key = JSON.stringify([row, id, file.version]);
+  return (
+    <ReplyImage
+      key={key}
+      cacheKey={key}
+      width={file.width}
+      ratio={file.ratio}
+      alt={alt}
+      expired={file.expired}
+      load={load}
+      onOpen={() => post("attachment", { row, id })}
+    />
+  );
+}
+
+async function loadImage(row: string, id: string) {
+  const bridge = (
+    window as Window & {
+      webkit?: {
+        messageHandlers: {
+          replyImage?: {
+            postMessage(request: { row: string; id: string }): Promise<string | null>;
+          };
+        };
+      };
+    }
+  ).webkit?.messageHandlers.replyImage;
+  return bridge ? bridge.postMessage({ row, id }) : null;
+}
+
+function activity(item: Item, running: boolean, rowId: string): TurnItem {
   const base = { id: item.id, startMs: 0 };
   if (item.kind === "markdown")
-    return { ...base, kind: item.kind, text: item.text, streaming: running };
+    return {
+      ...base,
+      kind: item.kind,
+      text: item.text,
+      streaming: running,
+      images: item.images?.map((file) => ({
+        ...file,
+        kind: "image" as const,
+        renderPreview: (alt: string) => (
+          <MobileReplyImage key={file.id} row={rowId} file={file} alt={alt} />
+        ),
+      })),
+    };
   if (item.kind === "plan")
     return {
       ...base,
@@ -192,7 +249,7 @@ export function MobileRow({ row }: { row: ReaderRow }) {
         userText: "",
         userTimestampMs: timestampMs,
         items: items.map((item, index) =>
-          activity(item, !!row.running && index === items.length - 1),
+          activity(item, !!row.running && index === items.length - 1, row.id),
         ),
         isGenerating: !!row.running,
         isStopping: !!row.stopping,

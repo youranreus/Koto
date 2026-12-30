@@ -3,6 +3,7 @@ import { posix } from "node:path";
 import {
   type CodingSession,
   ptyCloseResultSchema,
+  ptyHistoryResultSchema,
   ptyResizeParamsSchema,
   ptyResizeResultSchema,
   ptySpawnParamsSchema,
@@ -22,6 +23,8 @@ export type TerminalItem = Size & {
   id: string;
   status: "connecting" | "live" | "offline" | "unavailable" | "expired";
   pid?: number;
+  recoverable?: true;
+  history?: true | undefined;
 };
 export interface TerminalLayout {
   dock: "right" | "bottom";
@@ -35,6 +38,7 @@ const savedEntry = z.strictObject({
   projectId: z.string().min(1),
   cwd: z.string().min(1),
   pendingSubdirectory: z.literal(true).optional(),
+  history: z.literal(true).optional(),
   cols: z.int().positive(),
   rows: z.int().positive(),
 });
@@ -58,21 +62,44 @@ export interface TerminalStorage {
 }
 type Entry = TerminalItem & z.infer<typeof savedEntry> & { stream?: PtyStream };
 type Panel = Omit<TerminalLayout, "items"> & { items: Entry[] };
-type DataListener = (sessionId: string, id: string, data: Uint8Array) => void | Promise<void>;
+type DataListener = (
+  sessionId: string,
+  id: string,
+  data: Uint8Array,
+  replay?: Size,
+) => void | Promise<void>;
 function empty(): Panel {
   return { dock: "bottom", collapsed: true, items: [] };
 }
 
 export class Terminals {
+  private readonly covered = new WeakMap<PtyStream, number>();
+  private readonly received = new WeakMap<PtyStream, number>();
+  private readonly replaying = new WeakMap<PtyStream, Promise<void>>();
   private readonly inputs = new WeakMap<PtyStream, { tail: Promise<void>; bytes: number }>();
   private readonly panels = new Map<string, Panel>();
   private readonly listeners = new Set<(sessionId: string) => void>();
   private readonly data = new Set<DataListener>();
   private connection: LocalConnection | undefined;
-  private readonly selected: (id: string) => CodingSession;
+  private readonly temporary = new Set<string>();
+  markDraft(id: string) {
+    this.temporary.add(id);
+  }
+  promoteDraft(id: string) {
+    if (!this.temporary.delete(id)) return;
+    try {
+      this.save();
+    } catch {
+      // A failed layout cache write must not invalidate the creation receipt.
+    }
+  }
+  private readonly selected: (id: string) => Pick<CodingSession, "projectId" | "cwd">;
   private readonly storage: TerminalStorage | undefined;
   private identity: Pick<Recovery, "scope" | "machineId"> | undefined;
-  constructor(selected: (id: string) => CodingSession, storage?: TerminalStorage) {
+  constructor(
+    selected: (id: string) => Pick<CodingSession, "projectId" | "cwd">,
+    storage?: TerminalStorage,
+  ) {
     this.selected = selected;
     this.storage = storage;
   }
@@ -117,6 +144,7 @@ export class Terminals {
           : error instanceof KotoTransportError && error.retryable
             ? "offline"
             : "unavailable";
+      if (item.status === "expired" && item.history) item.recoverable = true;
       this.notify(sessionId);
     }
   }
@@ -124,12 +152,26 @@ export class Terminals {
     if (!this.identity || !this.storage) return;
     this.storage.save({
       ...this.identity,
-      panels: Array.from(this.panels, ([sessionId, panel]) => ({
-        sessionId,
-        ...panel,
-        items: panel.items.map(({ stream, status, pid, ...saved }) => saved),
-      })),
+      panels: Array.from(
+        [...this.panels].filter(([id]) => !this.temporary.has(id)),
+        ([sessionId, panel]) => ({
+          sessionId,
+          ...panel,
+          items: panel.items.map(({ stream, status, pid, recoverable, ...saved }) => saved),
+        }),
+      ),
     });
+  }
+  suspend(sessionId: string) {
+    const panel = this.panels.get(sessionId);
+    if (!panel) return;
+    for (const item of panel.items) {
+      const stream = item.stream;
+      delete item.stream;
+      stream?.close();
+      item.status = "expired";
+      if (item.history) item.recoverable = true;
+    }
   }
   release(sessionId: string) {
     const panel = this.panels.get(sessionId);
@@ -279,14 +321,27 @@ export class Terminals {
       cols: result.cols,
       rows: result.rows,
     });
+    delete item.recoverable;
+    if (result.history) item.history = true;
+    else delete item.history;
     this.bind(sessionId, item, stream);
+    this.save();
     this.notify(sessionId);
   }
   private bind(sessionId: string, item: Entry, stream: PtyStream) {
     const consume = async (frame: Uint8Array) => {
       if (item.stream !== stream || !this.connection?.connected) return;
+      const begin = this.received.get(stream) ?? 0;
+      this.received.set(stream, begin + frame.length);
+      const pending = this.replaying.get(stream);
+      if (pending) await pending;
+      if (item.stream !== stream) return;
+      const skipped = Math.max(0, (this.covered.get(stream) ?? 0) - begin);
+      if (skipped >= frame.length) return;
       await Promise.allSettled(
-        Array.from(this.data, async (listener) => listener(sessionId, item.id, frame)),
+        Array.from(this.data, async (listener) =>
+          listener(sessionId, item.id, frame.subarray(skipped)),
+        ),
       );
     };
     stream.onData(consume, { bytes: 32768, delayMs: 12 });
@@ -297,6 +352,106 @@ export class Terminals {
       item.status = this.connection?.connected ? "expired" : "offline";
       this.notify(sessionId);
     });
+  }
+  async restart(sessionId: string, id: string) {
+    const session = this.selected(sessionId);
+    const item = this.require(sessionId, id);
+    const connection = this.connection;
+    if (item.status !== "expired" || !connection?.connected || session.projectId !== item.projectId)
+      return;
+    item.status = "connecting";
+    delete item.recoverable;
+    item.cwd = session.cwd;
+    item.pendingSubdirectory = true;
+    this.notify(sessionId);
+    try {
+      const raw = await connection.request(
+        "pty.spawn",
+        {
+          sessionId,
+          projectId: item.projectId,
+          instanceId: item.instanceId,
+          restore: true,
+          cols: item.cols,
+          rows: item.rows,
+        },
+        randomUUID(),
+      );
+      this.accept(connection, sessionId, item, raw, false);
+    } catch (error) {
+      if (connection === this.connection) {
+        item.status = "unavailable";
+        this.notify(sessionId);
+      }
+      throw error;
+    }
+  }
+  async restore(sessionId: string, id: string) {
+    const item = this.require(sessionId, id);
+    if (item.recoverable && item.status === "expired") return this.restart(sessionId, id);
+    if (!item.history) return;
+    if (item.status === "expired" && this.connection?.connected) {
+      const connection = this.connection;
+      try {
+        const page = await this.readHistory(connection, sessionId, item);
+        if (
+          connection === this.connection &&
+          item.status === "expired" &&
+          this.panels.get(sessionId)?.items.includes(item)
+        )
+          await this.publishHistory(sessionId, id, page);
+      } catch {
+        /* A closed tab may have no persisted snapshot. */
+      }
+      return;
+    }
+    if (!item.stream) return;
+    const { connection, stream } = this.live(sessionId, id);
+    if (this.replaying.has(stream)) return this.replaying.get(stream);
+    const replay = async () => {
+      const page = await this.readHistory(connection, sessionId, item, stream);
+      if (item.stream !== stream || connection !== this.connection) return;
+      this.covered.set(stream, page.offset);
+      await this.publishHistory(sessionId, id, page);
+    };
+    const pending = replay()
+      .catch(() => {})
+      .finally(() => this.replaying.delete(stream));
+    this.replaying.set(stream, pending);
+    return pending;
+  }
+  private publishHistory(sessionId: string, id: string, page: Size & { data: string }) {
+    const bytes = Buffer.from(page.data);
+    return Promise.allSettled(
+      Array.from(this.data, (listener) =>
+        listener(sessionId, id, bytes, { cols: page.cols, rows: page.rows }),
+      ),
+    );
+  }
+  private async readHistory(
+    connection: LocalConnection,
+    sessionId: string,
+    item: Entry,
+    stream?: PtyStream,
+  ) {
+    let data = "",
+      cursor: string | undefined;
+    for (let i = 0; i < 24; i++) {
+      const page = ptyHistoryResultSchema.parse(
+        await connection.request("pty.history", {
+          sessionId,
+          instanceId: item.instanceId,
+          ...(stream ? { ptyId: stream.ptyId } : {}),
+          ...(cursor ? { cursor } : {}),
+        }),
+      );
+      if (item.stream !== stream || connection !== this.connection) throw Error("obsolete");
+      data += page.data;
+      if (data.length > 10 * 1024 * 1024) throw Error("history_too_large");
+      cursor = page.cursor;
+      if (!cursor) return { ...page, data };
+    }
+    throw Error("history_too_large");
   }
   private live(sessionId: string, id: string) {
     this.selected(sessionId);
@@ -359,8 +514,20 @@ export class Terminals {
   }
   async close(sessionId: string, id: string) {
     const item = this.require(sessionId, id);
+    if (item.status === "expired" && item.history && this.connection?.connected) {
+      await this.connection.request(
+        "pty.history",
+        { sessionId, instanceId: item.instanceId, remove: true },
+        randomUUID(),
+      );
+    }
     if (item.status !== "expired") {
-      const { stream, connection } = this.live(sessionId, id);
+      // Discard can target a background draft. Only allow closure of the
+      // exact stream retained by this client, never input to an inactive tab.
+      const { stream } = item;
+      const connection = this.connection;
+      if (!this.temporary.has(sessionId)) this.selected(sessionId);
+      if (!connection?.connected || stream?.state !== "open") throw Error("offline");
       const response = ptyCloseResultSchema.parse(
         await connection.request("pty.close", { ptyId: stream.ptyId }, randomUUID()),
       );

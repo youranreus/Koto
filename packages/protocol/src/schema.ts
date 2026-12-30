@@ -113,6 +113,8 @@ import {
   wireFrameSchema,
 } from "./frames.ts";
 import {
+  contextCombinationSchema,
+  contextWindowOptionSchema,
   harnessAccountInfoSchema,
   harnessAuthCancelParamsSchema,
   harnessAuthCancelResultSchema,
@@ -594,6 +596,8 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(harnessAuthCancelResultSchema, { id: "HarnessAuthCancelResult" });
   registry.add(harnessAuthLogoutParamsSchema, { id: "HarnessAuthLogoutParams" });
   registry.add(harnessAuthLogoutResultSchema, { id: "HarnessAuthLogoutResult" });
+  registry.add(contextCombinationSchema, { id: "ContextCombination" });
+  registry.add(contextWindowOptionSchema, { id: "ContextWindowOption" });
   registry.add(harnessThinkingOptionSchema, { id: "HarnessThinkingOption" });
   registry.add(harnessModelInfoSchema, { id: "HarnessModelInfo" });
   registry.add(harnessAccountInfoSchema, { id: "HarnessAccountInfo" });

@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, rmdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rmdir } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import type { Release } from "./update.ts";
 import type { Feed } from "./update-feed.ts";
+import { bundleFiles, bundleFs } from "./update-fs.ts";
 import { bundleInspector, systemTool } from "./update-macos.ts";
 
 export const installed = "/Applications/KotoMac.app";
@@ -13,12 +13,12 @@ export const stagedPath = (image: string) => image + ".prepared/KotoMac.app";
 // Only reuse checks performed in this process. Directory mtimes alone miss
 // edits to nested files. ctime changes even if an edit restores the mtime.
 export async function fingerprint(root: string) {
-  if (realpathSync(root) !== root) throw Error();
+  if (bundleFs.realpathSync(root) !== root) throw Error();
   const hash = createHash("sha256");
   const pending = [root];
   let count = 0;
   for (const path of pending) {
-    const stat = lstatSync(path, { bigint: true });
+    const stat = bundleFs.lstatSync(path, { bigint: true });
     if (path === root && !stat.isDirectory()) throw Error();
     // renamex_np changes the root ctime, but preserves its inode and children.
     hash.update(
@@ -35,7 +35,7 @@ export async function fingerprint(root: string) {
       ]),
     );
     if (stat.isDirectory()) {
-      for (const name of readdirSync(path).sort()) pending.push(join(path, name));
+      for (const name of bundleFs.readdirSync(path).sort()) pending.push(join(path, name));
     }
     if (++count % 512 === 0) await setImmediate();
   }
@@ -44,10 +44,11 @@ export async function fingerprint(root: string) {
 
 export function preparedInspector(inspect = bundleInspector()) {
   const checked = new Map<string, Release>();
-  return async (path: string) => {
+  return async (path: string, cachedOnly = false) => {
     const key = await fingerprint(path);
     const hit = checked.get(key);
     if (hit) return hit;
+    if (cachedOnly) throw Error();
     const release = await inspect(path);
     if (key !== (await fingerprint(path))) throw Error("应用内容已变化");
     checked.set(key, release);
@@ -58,8 +59,8 @@ export function preparedInspector(inspect = bundleInspector()) {
 export async function copyBundle(source: string, destination: string) {
   if (
     !source.endsWith("/KotoMac.app") ||
-    (await realpath(source)) !== source ||
-    !lstatSync(source).isDirectory()
+    (await bundleFiles.realpath(source)) !== source ||
+    !bundleFs.lstatSync(source).isDirectory()
   )
     throw Error();
   await systemTool("/usr/bin/ditto", ["--noacl", source, destination]);
@@ -67,7 +68,7 @@ export async function copyBundle(source: string, destination: string) {
 
 async function expand(image: string, staged: string, signal: AbortSignal) {
   const dir = dirname(staged);
-  await rm(dir, { recursive: true, force: true });
+  await bundleFiles.rm(dir, { recursive: true, force: true });
   await mkdir(dir, { mode: 0o700 });
   const mount = await mkdtemp(join(dirname(image), "volume-"));
   // Keep the mount outside the cache tree that cancellation can remove.
@@ -107,7 +108,9 @@ export async function prepareBundles(
     signal.throwIfAborted();
     if ((await inspect(staged)).version !== feed.version) throw Error();
   }
-  const results = await Promise.allSettled([inspect(installed), next()]);
-  for (const item of results) if (item.status === "rejected") throw item.reason;
+  // Warm rollback evidence in parallel. A slow or unsigned original must not
+  // delay preparation of a valid replacement.
+  void inspect(installed).catch(() => {});
+  await next();
   return inspect;
 }

@@ -192,6 +192,7 @@ export const codingSessionSchema = z.object({
   runtimeMode: runtimeModeSchema,
   interactionMode: interactionModeSchema,
   model: nonEmptyString.optional(),
+  contextWindow: nonEmptyString.max(64).optional(),
   fastMode: z.boolean().optional(),
   thinkingLevel: nonEmptyString.optional(),
   availableThinkingLevels: z.array(harnessThinkingOptionSchema).optional(),
@@ -221,6 +222,7 @@ export const sessionTurnSchema = z.object({
   runtimeMode: runtimeModeSchema,
   interactionMode: interactionModeSchema,
   model: nonEmptyString.optional(),
+  contextWindow: nonEmptyString.max(64).optional(),
   fastMode: z.boolean().optional(),
   thinkingLevel: nonEmptyString.optional(),
   clientActionId: nonEmptyString.optional(),
@@ -588,6 +590,7 @@ export const sessionStrategyUpdatedPayloadSchema = z.object({
   runtimeMode: runtimeModeSchema,
   interactionMode: interactionModeSchema,
   model: nonEmptyString.optional(),
+  contextWindow: nonEmptyString.max(64).optional(),
   fastMode: z.boolean().optional(),
   thinkingLevel: nonEmptyString.optional(),
   availableThinkingLevels: z.array(harnessThinkingOptionSchema).optional(),
@@ -651,6 +654,7 @@ export type SessionSubscribeAckResult = z.infer<typeof sessionSubscribeAckResult
 // Coding Session RPC Params & Results (write RPCs carry clientActionId on ReqFrame)
 
 export const sessionCreateParamsSchema = z.object({
+  draftWorkspaceId: z.uuid().optional(),
   sideChat: sideChatOrigin.optional(),
   projectId: nonEmptyString,
   harnessId: harnessIdSchema.optional(),
@@ -658,6 +662,7 @@ export const sessionCreateParamsSchema = z.object({
   runtimeMode: runtimeModeSchema.optional(),
   interactionMode: interactionModeSchema.optional(),
   model: nonEmptyString.optional(),
+  contextWindow: nonEmptyString.max(64).optional(),
   fastMode: z.boolean().optional(),
   thinkingLevel: nonEmptyString.optional(),
   origin: sessionOriginSchema.optional(),
@@ -845,6 +850,7 @@ export const sessionStrategyUpdateParamsSchema = z.object({
   runtimeMode: runtimeModeSchema.optional(),
   interactionMode: interactionModeSchema.optional(),
   model: nonEmptyString.optional(),
+  contextWindow: nonEmptyString.max(64).optional(),
   fastMode: z.boolean().optional(),
   thinkingLevel: nonEmptyString.optional(),
 });

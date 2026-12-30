@@ -4512,6 +4512,7 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
     public let runtimeMode: KotoRuntimeMode
     public let interactionMode: KotoInteractionMode
     public let model: String?
+    public let contextWindow: String?
     public let fastMode: Bool?
     public let thinkingLevel: String?
     public let availableThinkingLevels: [KotoHarnessThinkingOption]?
@@ -4546,6 +4547,7 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
         runtimeMode: KotoRuntimeMode,
         interactionMode: KotoInteractionMode,
         model: String? = nil,
+        contextWindow: String? = nil,
         fastMode: Bool? = nil,
         thinkingLevel: String? = nil,
         availableThinkingLevels: [KotoHarnessThinkingOption]? = nil,
@@ -4579,6 +4581,7 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
         self.model = model
+        self.contextWindow = contextWindow
         self.fastMode = fastMode
         self.thinkingLevel = thinkingLevel
         self.availableThinkingLevels = availableThinkingLevels
@@ -4596,6 +4599,38 @@ public struct KotoCodingSession: Codable, Sendable, Equatable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.lastActivityAt = lastActivityAt
+    }
+}
+
+public struct KotoContextCombination: Codable, Sendable, Equatable {
+    public let effort: String?
+    public let fast: Bool?
+
+    public init(
+        effort: String? = nil,
+        fast: Bool? = nil
+    ) {
+        self.effort = effort
+        self.fast = fast
+    }
+}
+
+public struct KotoContextWindowOption: Codable, Sendable, Equatable {
+    public let value: String
+    public let label: String
+    public let isDefault: Bool
+    public let combinations: [KotoContextCombination]?
+
+    public init(
+        value: String,
+        label: String,
+        isDefault: Bool,
+        combinations: [KotoContextCombination]? = nil
+    ) {
+        self.value = value
+        self.label = label
+        self.isDefault = isDefault
+        self.combinations = combinations
     }
 }
 
@@ -5715,6 +5750,8 @@ public struct KotoHarnessModelInfo: Codable, Sendable, Equatable {
     public let isDefault: Bool?
     public let supportedThinkingLevels: [KotoHarnessThinkingOption]
     public let defaultThinkingLevel: String?
+    public let contextWindows: [KotoContextWindowOption]?
+    public let preferredContextWindow: String?
     public let supportsFastMode: Bool?
     public let supportsAdaptiveThinking: Bool?
 
@@ -5725,6 +5762,8 @@ public struct KotoHarnessModelInfo: Codable, Sendable, Equatable {
         isDefault: Bool? = nil,
         supportedThinkingLevels: [KotoHarnessThinkingOption],
         defaultThinkingLevel: String? = nil,
+        contextWindows: [KotoContextWindowOption]? = nil,
+        preferredContextWindow: String? = nil,
         supportsFastMode: Bool? = nil,
         supportsAdaptiveThinking: Bool? = nil
     ) {
@@ -5734,6 +5773,8 @@ public struct KotoHarnessModelInfo: Codable, Sendable, Equatable {
         self.isDefault = isDefault
         self.supportedThinkingLevels = supportedThinkingLevels
         self.defaultThinkingLevel = defaultThinkingLevel
+        self.contextWindows = contextWindows
+        self.preferredContextWindow = preferredContextWindow
         self.supportsFastMode = supportsFastMode
         self.supportsAdaptiveThinking = supportsAdaptiveThinking
     }
@@ -6275,6 +6316,7 @@ public struct KotoHubPtyAttachParams: Codable, Sendable, Equatable {
 
 public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
     public let instanceId: String?
+    public let restore: Bool?
     public let runCommand: String?
     public let sessionId: String?
     public let projectId: String?
@@ -6288,6 +6330,7 @@ public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
 
     public init(
         instanceId: String? = nil,
+        restore: Bool? = nil,
         runCommand: String? = nil,
         sessionId: String? = nil,
         projectId: String? = nil,
@@ -6300,6 +6343,7 @@ public struct KotoHubPtySpawnParams: Codable, Sendable, Equatable {
         hubPtyId: String? = nil
     ) {
         self.instanceId = instanceId
+        self.restore = restore
         self.runCommand = runCommand
         self.sessionId = sessionId
         self.projectId = projectId
@@ -7375,6 +7419,8 @@ public struct KotoMachineConfigUpdateParams: Codable, Sendable, Equatable {
     public let maxRuntimeMode: KotoRuntimeMode?
     public let mindMaxRuntimeMode: KotoRuntimeMode?
     public let allowRemoteTerminal: Bool?
+    public let saveTerminalHistory: Bool?
+    public let clearTerminalHistory: Bool?
 
     public init(
         name: String? = nil,
@@ -7382,7 +7428,9 @@ public struct KotoMachineConfigUpdateParams: Codable, Sendable, Equatable {
         localCeiling: KotoAuthorizationLevel? = nil,
         maxRuntimeMode: KotoRuntimeMode? = nil,
         mindMaxRuntimeMode: KotoRuntimeMode? = nil,
-        allowRemoteTerminal: Bool? = nil
+        allowRemoteTerminal: Bool? = nil,
+        saveTerminalHistory: Bool? = nil,
+        clearTerminalHistory: Bool? = nil
     ) {
         self.name = name
         self.harnesses = harnesses
@@ -7390,6 +7438,8 @@ public struct KotoMachineConfigUpdateParams: Codable, Sendable, Equatable {
         self.maxRuntimeMode = maxRuntimeMode
         self.mindMaxRuntimeMode = mindMaxRuntimeMode
         self.allowRemoteTerminal = allowRemoteTerminal
+        self.saveTerminalHistory = saveTerminalHistory
+        self.clearTerminalHistory = clearTerminalHistory
     }
 }
 
@@ -7411,6 +7461,7 @@ public struct KotoMachineConfigView: Codable, Sendable, Equatable {
     public let mindMaxRuntimeMode: KotoRuntimeMode
     public let effectiveMindMaxRuntimeMode: KotoRuntimeMode?
     public let allowRemoteTerminal: Bool
+    public let saveTerminalHistory: Bool?
     public let panicLocked: Bool?
     public let harnesses: [KotoHarnessConfigRecord]?
 
@@ -7422,6 +7473,7 @@ public struct KotoMachineConfigView: Codable, Sendable, Equatable {
         mindMaxRuntimeMode: KotoRuntimeMode,
         effectiveMindMaxRuntimeMode: KotoRuntimeMode? = nil,
         allowRemoteTerminal: Bool,
+        saveTerminalHistory: Bool? = nil,
         panicLocked: Bool? = nil,
         harnesses: [KotoHarnessConfigRecord]? = nil
     ) {
@@ -7432,6 +7484,7 @@ public struct KotoMachineConfigView: Codable, Sendable, Equatable {
         self.mindMaxRuntimeMode = mindMaxRuntimeMode
         self.effectiveMindMaxRuntimeMode = effectiveMindMaxRuntimeMode
         self.allowRemoteTerminal = allowRemoteTerminal
+        self.saveTerminalHistory = saveTerminalHistory
         self.panicLocked = panicLocked
         self.harnesses = harnesses
     }
@@ -7762,6 +7815,7 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
     public let mindMaxRuntimeMode: KotoRuntimeMode
     public let effectiveMindMaxRuntimeMode: KotoRuntimeMode?
     public let allowRemoteTerminal: Bool
+    public let saveTerminalHistory: Bool?
     public let panicLocked: Bool?
     public let panicReason: String?
     public let panicTriggeredAt: String?
@@ -7783,6 +7837,7 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
         mindMaxRuntimeMode: KotoRuntimeMode,
         effectiveMindMaxRuntimeMode: KotoRuntimeMode? = nil,
         allowRemoteTerminal: Bool,
+        saveTerminalHistory: Bool? = nil,
         panicLocked: Bool? = nil,
         panicReason: String? = nil,
         panicTriggeredAt: String? = nil,
@@ -7803,6 +7858,7 @@ public struct KotoMachineState: Codable, Sendable, Equatable {
         self.mindMaxRuntimeMode = mindMaxRuntimeMode
         self.effectiveMindMaxRuntimeMode = effectiveMindMaxRuntimeMode
         self.allowRemoteTerminal = allowRemoteTerminal
+        self.saveTerminalHistory = saveTerminalHistory
         self.panicLocked = panicLocked
         self.panicReason = panicReason
         self.panicTriggeredAt = panicTriggeredAt
@@ -9204,6 +9260,7 @@ public struct KotoProjectBranchesListParams: Codable, Sendable, Equatable {
 public struct KotoProjectBranchesListResult: Codable, Sendable, Equatable {
     public let projectId: String
     public let isGitRepository: Bool
+    public let isLinkedWorktree: Bool?
     public let currentBranch: String?
     public let defaultBranch: String?
     public let branches: [KotoGitBranchInfo]
@@ -9211,12 +9268,14 @@ public struct KotoProjectBranchesListResult: Codable, Sendable, Equatable {
     public init(
         projectId: String,
         isGitRepository: Bool,
+        isLinkedWorktree: Bool? = nil,
         currentBranch: String? = nil,
         defaultBranch: String? = nil,
         branches: [KotoGitBranchInfo]
     ) {
         self.projectId = projectId
         self.isGitRepository = isGitRepository
+        self.isLinkedWorktree = isLinkedWorktree
         self.currentBranch = currentBranch
         self.defaultBranch = defaultBranch
         self.branches = branches
@@ -10173,6 +10232,7 @@ public struct KotoPtyResizeResult: Codable, Sendable, Equatable {
 
 public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
     public let instanceId: String?
+    public let restore: Bool?
     public let runCommand: String?
     public let sessionId: String?
     public let projectId: String?
@@ -10184,6 +10244,7 @@ public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
 
     public init(
         instanceId: String? = nil,
+        restore: Bool? = nil,
         runCommand: String? = nil,
         sessionId: String? = nil,
         projectId: String? = nil,
@@ -10194,6 +10255,7 @@ public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
         term: String? = nil
     ) {
         self.instanceId = instanceId
+        self.restore = restore
         self.runCommand = runCommand
         self.sessionId = sessionId
         self.projectId = projectId
@@ -10206,6 +10268,7 @@ public struct KotoPtySpawnParams: Codable, Sendable, Equatable {
 }
 
 public struct KotoPtySpawnResult: Codable, Sendable, Equatable {
+    public let history: Bool?
     public let runStarted: Bool?
     public let ptyId: String
     public let channel: String
@@ -10219,6 +10282,7 @@ public struct KotoPtySpawnResult: Codable, Sendable, Equatable {
     public let startedAt: String
 
     public init(
+        history: Bool? = nil,
         runStarted: Bool? = nil,
         ptyId: String,
         channel: String,
@@ -10231,6 +10295,7 @@ public struct KotoPtySpawnResult: Codable, Sendable, Equatable {
         pid: Int,
         startedAt: String
     ) {
+        self.history = history
         self.runStarted = runStarted
         self.ptyId = ptyId
         self.channel = channel
@@ -10549,6 +10614,7 @@ public struct KotoSessionContextCompactionPayload: Codable, Sendable, Equatable 
 }
 
 public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
+    public let draftWorkspaceId: String?
     public let sideChat: KotoSideChatOrigin?
     public let projectId: String
     public let harnessId: KotoHarnessId?
@@ -10556,6 +10622,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
     public let runtimeMode: KotoRuntimeMode?
     public let interactionMode: KotoInteractionMode?
     public let model: String?
+    public let contextWindow: String?
     public let fastMode: Bool?
     public let thinkingLevel: String?
     public let origin: KotoSessionOrigin?
@@ -10569,6 +10636,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
     public let attachmentIds: [String]?
 
     public init(
+        draftWorkspaceId: String? = nil,
         sideChat: KotoSideChatOrigin? = nil,
         projectId: String,
         harnessId: KotoHarnessId? = nil,
@@ -10576,6 +10644,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
         runtimeMode: KotoRuntimeMode? = nil,
         interactionMode: KotoInteractionMode? = nil,
         model: String? = nil,
+        contextWindow: String? = nil,
         fastMode: Bool? = nil,
         thinkingLevel: String? = nil,
         origin: KotoSessionOrigin? = nil,
@@ -10588,6 +10657,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
         prompt: String? = nil,
         attachmentIds: [String]? = nil
     ) {
+        self.draftWorkspaceId = draftWorkspaceId
         self.sideChat = sideChat
         self.projectId = projectId
         self.harnessId = harnessId
@@ -10595,6 +10665,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
         self.model = model
+        self.contextWindow = contextWindow
         self.fastMode = fastMode
         self.thinkingLevel = thinkingLevel
         self.origin = origin
@@ -11924,6 +11995,7 @@ public struct KotoSessionStrategyUpdateParams: Codable, Sendable, Equatable {
     public let runtimeMode: KotoRuntimeMode?
     public let interactionMode: KotoInteractionMode?
     public let model: String?
+    public let contextWindow: String?
     public let fastMode: Bool?
     public let thinkingLevel: String?
 
@@ -11932,6 +12004,7 @@ public struct KotoSessionStrategyUpdateParams: Codable, Sendable, Equatable {
         runtimeMode: KotoRuntimeMode? = nil,
         interactionMode: KotoInteractionMode? = nil,
         model: String? = nil,
+        contextWindow: String? = nil,
         fastMode: Bool? = nil,
         thinkingLevel: String? = nil
     ) {
@@ -11939,6 +12012,7 @@ public struct KotoSessionStrategyUpdateParams: Codable, Sendable, Equatable {
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
         self.model = model
+        self.contextWindow = contextWindow
         self.fastMode = fastMode
         self.thinkingLevel = thinkingLevel
     }
@@ -11968,6 +12042,7 @@ public struct KotoSessionStrategyUpdatedPayload: Codable, Sendable, Equatable {
     public let runtimeMode: KotoRuntimeMode
     public let interactionMode: KotoInteractionMode
     public let model: String?
+    public let contextWindow: String?
     public let fastMode: Bool?
     public let thinkingLevel: String?
     public let availableThinkingLevels: [KotoHarnessThinkingOption]?
@@ -11977,6 +12052,7 @@ public struct KotoSessionStrategyUpdatedPayload: Codable, Sendable, Equatable {
         runtimeMode: KotoRuntimeMode,
         interactionMode: KotoInteractionMode,
         model: String? = nil,
+        contextWindow: String? = nil,
         fastMode: Bool? = nil,
         thinkingLevel: String? = nil,
         availableThinkingLevels: [KotoHarnessThinkingOption]? = nil
@@ -11985,6 +12061,7 @@ public struct KotoSessionStrategyUpdatedPayload: Codable, Sendable, Equatable {
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
         self.model = model
+        self.contextWindow = contextWindow
         self.fastMode = fastMode
         self.thinkingLevel = thinkingLevel
         self.availableThinkingLevels = availableThinkingLevels
@@ -12134,6 +12211,7 @@ public struct KotoSessionTurn: Codable, Sendable, Equatable {
     public let runtimeMode: KotoRuntimeMode
     public let interactionMode: KotoInteractionMode
     public let model: String?
+    public let contextWindow: String?
     public let fastMode: Bool?
     public let thinkingLevel: String?
     public let clientActionId: String?
@@ -12152,6 +12230,7 @@ public struct KotoSessionTurn: Codable, Sendable, Equatable {
         runtimeMode: KotoRuntimeMode,
         interactionMode: KotoInteractionMode,
         model: String? = nil,
+        contextWindow: String? = nil,
         fastMode: Bool? = nil,
         thinkingLevel: String? = nil,
         clientActionId: String? = nil,
@@ -12169,6 +12248,7 @@ public struct KotoSessionTurn: Codable, Sendable, Equatable {
         self.runtimeMode = runtimeMode
         self.interactionMode = interactionMode
         self.model = model
+        self.contextWindow = contextWindow
         self.fastMode = fastMode
         self.thinkingLevel = thinkingLevel
         self.clientActionId = clientActionId
@@ -12587,6 +12667,7 @@ public struct KotoUnsubFrame: Codable, Sendable, Equatable {
 public struct KotoWorktreeCreateParams: Codable, Sendable, Equatable {
     public let projectId: String
     public let branch: String
+    public let existingPath: String?
     public let createBranch: Bool?
     public let baseBranch: String?
     public let slug: String?
@@ -12595,6 +12676,7 @@ public struct KotoWorktreeCreateParams: Codable, Sendable, Equatable {
     public init(
         projectId: String,
         branch: String,
+        existingPath: String? = nil,
         createBranch: Bool? = nil,
         baseBranch: String? = nil,
         slug: String? = nil,
@@ -12602,6 +12684,7 @@ public struct KotoWorktreeCreateParams: Codable, Sendable, Equatable {
     ) {
         self.projectId = projectId
         self.branch = branch
+        self.existingPath = existingPath
         self.createBranch = createBranch
         self.baseBranch = baseBranch
         self.slug = slug
@@ -12636,28 +12719,37 @@ public struct KotoWorktreeCreatedPayload: Codable, Sendable, Equatable {
 }
 
 public struct KotoWorktreeListParams: Codable, Sendable, Equatable {
+    public let prepareDraft: Bool?
+    public let draftWorktreeId: String?
     public let projectId: String?
     public let includeDirtyStatus: Bool?
 
     public init(
+        prepareDraft: Bool? = nil,
+        draftWorktreeId: String? = nil,
         projectId: String? = nil,
         includeDirtyStatus: Bool? = nil
     ) {
+        self.prepareDraft = prepareDraft
+        self.draftWorktreeId = draftWorktreeId
         self.projectId = projectId
         self.includeDirtyStatus = includeDirtyStatus
     }
 }
 
 public struct KotoWorktreeListResult: Codable, Sendable, Equatable {
+    public let draftWorkspaceId: String?
     public let worktrees: [KotoManagedWorktree]
     public let epochId: String
     public let machineSeq: Int
 
     public init(
+        draftWorkspaceId: String? = nil,
         worktrees: [KotoManagedWorktree],
         epochId: String,
         machineSeq: Int
     ) {
+        self.draftWorkspaceId = draftWorkspaceId
         self.worktrees = worktrees
         self.epochId = epochId
         self.machineSeq = machineSeq

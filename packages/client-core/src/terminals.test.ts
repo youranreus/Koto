@@ -143,3 +143,171 @@ it("keeps a denied instance for reconnect and only expires one confirmed missing
     machine.close();
   }
 });
+
+it("joins paged snapshots to the unread tail of a live frame exactly once", async () => {
+  const { machine, connection } = fixture();
+  const stream = machine.openPty("live");
+  const gate = Promise.withResolvers<void>();
+  const id = crypto.randomUUID(),
+    instanceId = crypto.randomUUID(),
+    cursor = crypto.randomUUID();
+  const item = {
+    id,
+    instanceId,
+    cwd: "/app",
+    projectId: "project",
+    cols: 80,
+    rows: 24,
+    history: true as const,
+  };
+  const terminals = new Terminals(
+    () => ({ projectId: "project", cwd: "/app" }) as import("@koto/protocol").CodingSession,
+    {
+      load: () => ({
+        machineId: "device",
+        scope: "scope",
+        panels: [{ sessionId: "session", dock: "right", collapsed: false, items: [item] }],
+      }),
+      save() {},
+    },
+  );
+  const output: string[] = [];
+  terminals.onData((_sid, _id, bytes, replay) => {
+    output.push((replay ? "snapshot:" : "live:") + Buffer.from(bytes).toString());
+  });
+  terminals.connect({
+    ...connection,
+    request: async (method, params) => {
+      if (method === "pty.attach")
+        return {
+          ...item,
+          sessionId: "session",
+          ptyId: "live",
+          channel: ptyChannel("live"),
+          pid: 1,
+          shell: "/bin/sh",
+          startedAt: new Date().toISOString(),
+        };
+      await gate.promise;
+      return {
+        cols: 80,
+        rows: 24,
+        offset: 4,
+        ...(params?.cursor ? { data: "cd" } : { data: "ab", cursor }),
+      };
+    },
+  });
+  try {
+    await vi.waitFor(() => expect(terminals.list("session").items[0]?.status).toBe("live"));
+    const replay = terminals.restore("session", id);
+    await stream.send(Buffer.from("abcdef"));
+    gate.resolve();
+    await replay;
+    await vi.waitFor(() => expect(output).toEqual(["snapshot:abcd", "live:ef"]));
+  } finally {
+    gate.resolve();
+    machine.close();
+    connection.close();
+  }
+});
+
+it("only revives the visible missing tab, keeping its identity without replaying a command", async () => {
+  const { machine, connection } = fixture();
+  const { KotoTransportError } = await import("@koto/transport");
+  const entries = [0, 1].map(() => ({
+    id: crypto.randomUUID(),
+    instanceId: crypto.randomUUID(),
+    cwd: "/app",
+    projectId: "project",
+    cols: 80,
+    rows: 24,
+    history: true as const,
+  }));
+  const first = entries[0];
+  if (!first) throw Error("missing fixture");
+  const terminals = new Terminals(
+    () => ({ projectId: "project", cwd: "/app" }) as import("@koto/protocol").CodingSession,
+    {
+      load: () => ({
+        machineId: "device",
+        scope: "scope",
+        panels: [
+          {
+            sessionId: "session",
+            dock: "right",
+            collapsed: false,
+            activeId: first.id,
+            items: entries,
+          },
+        ],
+      }),
+      save() {},
+    },
+  );
+  const spawn = vi.fn();
+  terminals.connect({
+    ...connection,
+    request: async (method, params) => {
+      if (method === "pty.attach")
+        throw new KotoTransportError({ code: "not_found", message: "gone", retryable: false });
+      spawn(params);
+      return {
+        ...first,
+        cwd: "/app/src",
+        sessionId: "session",
+        ptyId: "live",
+        channel: ptyChannel("live"),
+        pid: 1,
+        shell: "/bin/sh",
+        startedAt: new Date().toISOString(),
+      };
+    },
+  });
+  try {
+    await vi.waitFor(() =>
+      expect(terminals.list("session").items.every((i) => i.recoverable)).toBe(true),
+    );
+    expect(spawn).not.toHaveBeenCalled();
+    await terminals.restore("session", first.id);
+    expect(spawn).toHaveBeenCalledExactlyOnceWith({
+      projectId: "project",
+      sessionId: "session",
+      instanceId: first.instanceId,
+      restore: true,
+      cols: 80,
+      rows: 24,
+    });
+    expect(terminals.list("session").items.map((i) => i.status)).toEqual(["live", "expired"]);
+    terminals.suspend("session");
+    expect(terminals.list("session").items.map((i) => i.id)).toEqual(entries.map((i) => i.id));
+  } finally {
+    machine.close();
+    connection.close();
+  }
+});
+
+it("desktop draft allows confirmed background closure without allowing background input", async () => {
+  const { machine, terminals, connection } = fixture();
+  machine.openPty("slow");
+  machine.openPty("fast");
+  terminals.markDraft("session");
+  const request = vi.fn(async (method: string, params: Record<string, unknown>) =>
+    method === "pty.close"
+      ? { ptyId: params.ptyId, closed: true }
+      : connection.request(method, params),
+  );
+  try {
+    terminals.connect({ ...connection, request });
+    await vi.waitFor(() => expect(terminals.list("session").items[0]?.status).toBe("live"));
+    const id = terminals.list("session").items[0]!.id;
+    await expect(terminals.input("session", id, new Uint8Array([1]))).rejects.toThrow(
+      "unexpected selection",
+    );
+    await terminals.close("session", id);
+    expect(terminals.list("session").items).toHaveLength(1);
+    expect(request).toHaveBeenCalledWith("pty.close", { ptyId: "slow" }, expect.any(String));
+  } finally {
+    connection.close();
+    machine.close();
+  }
+});

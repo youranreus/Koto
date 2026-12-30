@@ -456,6 +456,89 @@ describe("koto-machine local loopback PTY integration", () => {
     return { daemon, clientMux, baseDir, target };
   }
 
+  it("restores an unclosed tab across process exits and forgets it on explicit close", async () => {
+    const { clientMux, target, daemon } = await startSessionTerminalFixture();
+    const spawn = async () =>
+      ptySpawnResultSchema.parse(
+        await clientMux.request("pty.spawn", { ...target, shell: "/bin/sh", restore: true }),
+      );
+    const first = await spawn();
+    expect(first.history).toBe(true);
+    mkdirSync(join(first.cwd, "nested"));
+    const stream = clientMux.openPty(first.ptyId);
+    let output = "";
+    stream.onData((bytes) => {
+      output += textDecoder.decode(bytes);
+    });
+    await stream.send(
+      textEncoder.encode(
+        `cd nested && printf '\\033]7;file://%s\\007' "$PWD" && echo history-$(echo preserved)\n`,
+      ),
+    );
+    await waitForCondition(() => output.includes("history-preserved"));
+    const history = async (ptyId: string) => clientMux.request("pty.history", { ...target, ptyId });
+    expect(await history(first.ptyId)).toMatchObject({
+      data: expect.stringContaining("history-preserved"),
+    });
+    await expect(history("unrelated")).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
+    await stream.send(textEncoder.encode("exit\n"));
+    await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
+    const second = await spawn();
+    clientMux.openPty(second.ptyId);
+    expect(second.cwd).toBe(join(first.cwd, "nested"));
+    expect(await history(second.ptyId)).toMatchObject({
+      data: expect.stringMatching(/history-preserved[\s\S]*上次终端已结束/),
+    });
+    await clientMux.request("pty.close", { ptyId: second.ptyId });
+    await waitForCondition(() => daemon.getPtyManager().getActivePtyCount() === 0);
+    await expect(clientMux.request("pty.history", target)).rejects.toMatchObject({
+      kotoError: { code: "not_found" },
+    });
+  });
+
+  it("captures detached output, persists it across Machine restart and respects local deletion", async () => {
+    const { daemon, clientMux, baseDir, target } = await startSessionTerminalFixture();
+    const first = ptySpawnResultSchema.parse(
+      await clientMux.request("pty.spawn", { ...target, shell: "/bin/sh" }),
+    );
+    const stream = clientMux.openPty(first.ptyId);
+    let output = "";
+    stream.onData((chunk) => {
+      output += textDecoder.decode(chunk);
+    });
+    await stream.send(Buffer.from("echo ready-$$; sleep 0.25; echo detached-$$\n"));
+    await waitForCondition(() => /ready-\d+/.test(output));
+    clientMux.close();
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    const next = await reconnect(daemon);
+    const resumed = ptySpawnResultSchema.parse(await next.request("pty.attach", target));
+    next.openPty(resumed.ptyId);
+    expect(await next.request("pty.history", { ...target, ptyId: resumed.ptyId })).toMatchObject({
+      data: expect.stringMatching(/detached-\d+/),
+    });
+    await daemon.shutdown({ drainTimeoutMs: 2000 });
+    const replacement = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shell: "/bin/sh",
+      shellCapturer: async () => ({ PATH: "/usr/bin:/bin" }),
+    });
+    daemons.push(replacement);
+    await replacement.start();
+    const fresh = await reconnect(replacement);
+    expect(await fresh.request("pty.history", target)).toMatchObject({
+      data: expect.stringMatching(/detached-\d+/),
+    });
+    await fresh.request(
+      "machine.config.update",
+      { saveTerminalHistory: false, clearTerminalHistory: true },
+      { clientActionId: crypto.randomUUID() },
+    );
+    await expect(fresh.request("pty.history", target)).rejects.toMatchObject({
+      kotoError: { code: "not_found" },
+    });
+  });
+
   it("can reattach and close a detached shell after its workspace was renamed", async () => {
     const { daemon, clientMux, target } = await startSessionTerminalFixture();
     const first = ptySpawnResultSchema.parse(

@@ -7,7 +7,7 @@ export interface FileTarget {
   scope: string;
 }
 export type FileAction =
-  | { kind: "attachmentImage"; id: string; thumbnail: boolean }
+  | { kind: "attachmentImage"; id: string; thumbnail: boolean; previewMaxPixel?: number }
   | { kind: "saveAttachment"; id: string }
   | { kind: "watch" }
   | { kind: "stat"; path: string }
@@ -107,7 +107,13 @@ export function parseFileRequest(args: unknown[]): FileRequest {
         break;
       case "attachmentImage":
         if (
-          count === 6 &&
+          (count === 6 ||
+            (count === 7 &&
+              !request.thumbnail &&
+              typeof request.previewMaxPixel === "number" &&
+              Number.isInteger(request.previewMaxPixel) &&
+              request.previewMaxPixel > 0 &&
+              request.previewMaxPixel <= 4096)) &&
           text(request.id, 128) &&
           /^[a-zA-Z0-9_-]+$/.test(request.id) &&
           typeof request.thumbnail === "boolean"

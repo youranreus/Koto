@@ -47,11 +47,13 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     let controls: ConversationScrollControls
     let header: AnyView
     let footer: AnyView
+    var showsEdgeEffects = true
     var rowContext: AnyHashable? = nil
     var readTarget: VisibleReadTarget? = nil
     var cwd: String = ""
     var openReview: (() -> Void)? = nil
     var openAttachment: ((Item, String) -> Void)? = nil
+    var loadReplyImage: (@MainActor (Item, String) async -> String?)? = nil
     var pagedHistory = false
     var spacingBetween: ((Item, Item) -> CGFloat?)? = nil
     var hasNativeFooter: (Item) -> Bool = { _ in false }
@@ -64,9 +66,13 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
 
     func makeUIView(context: Context) -> ConversationScrollView<Item> {
         let scrollView = ConversationScrollView<Item>()
-        // Match the SwiftUI conversation edges under the floating header and composer.
-        scrollView.topEdgeEffect.style = .soft
-        scrollView.bottomEdgeEffect.style = .soft
+        if showsEdgeEffects {
+            scrollView.topEdgeEffect.style = .soft
+            scrollView.bottomEdgeEffect.style = .soft
+        } else {
+            scrollView.topEdgeEffect.isHidden = true
+            scrollView.bottomEdgeEffect.isHidden = true
+        }
         return scrollView
     }
 
@@ -82,7 +88,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     private var timeline = KotoIOSMessageLayout()
     private var rows: [Row] { timeline.rows }
     private let markdown = KotoBubbleMarkdownCache()
-    private let reader = ReaderPage()
+    private let reader = ReaderPage.takePrepared()
     private var selecting = false
     private var webRows: [Row: ReaderRow] = [:]
     private var source: ConversationTimeline<Item>?
@@ -148,6 +154,11 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         if reader.view.superview == nil {
             insertSubview(reader.view, at: 0)
             reader.event = { [weak self] action, value in self?.handle(action, value) }
+            reader.loadReplyImage = { [weak self] row, id in
+                guard let source = self?.source,
+                      let entry = source.entries.first(where: { $0.id == row }) else { return nil }
+                return await source.loadReplyImage?(entry, id)
+            }
         }
         contentInsetAdjustmentBehavior = .never
         let insets = UIEdgeInsets(top: next.insets.top, left: 0, bottom: next.insets.bottom, right: 0)
@@ -415,6 +426,9 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                 self.source?.controls.showsBottomButton = show
             }
         }
+        if source.pagedHistory {
+            reader.updateImageWindow(top: contentOffset.y + inset.top, height: viewport)
+        }
         // A loaded history page stays mounted. Scrolling alone must not start
         // another WebKit layout or a fresh round of estimated heights.
         if !source.pagedHistory || changed || reader.view.bounds.height < viewport ||
@@ -516,6 +530,16 @@ struct ReaderRow: Encodable, Equatable {
         var prose: Bool?
         var tool: KotoToolCallSummary?
         var status: Status?
+        struct ImageRef: Encodable, Equatable {
+            let id: String
+            let name: String
+            let offsets: [Int]
+            let width: Int?
+            let ratio: Double?
+            let version: String
+            let expired: Bool
+        }
+        var images: [ImageRef]?
         var beforeTokens: Int?
         var afterTokens: Int?
         var errorMessage: String?
@@ -628,13 +652,44 @@ struct ReaderRow: Encodable, Equatable {
         for (id, text) in zip(turn.markdownIDs, turn.markdownSegments) {
             row.items.append(Item(id: id, kind: .markdown, text: text))
         }
+        for i in row.items.indices where row.items[i].kind == .markdown {
+            guard let images = turn.replyImages[row.items[i].id] else { continue }
+            row.items[i].images = images.map { ref in
+                let file = ref.file
+                let rotated = (file.imageOrientation ?? 1) >= 5
+                let width = rotated ? file.pixelHeight : file.pixelWidth
+                let height = rotated ? file.pixelWidth : file.pixelHeight
+                let ratio = width.flatMap { w in height.map { h in Double(w) / Double(max(1, h)) } }
+                return .init(id: file.attachmentId, name: file.filename, offsets: ref.offsets,
+                             width: width, ratio: ratio, version: file.sha256, expired: file.status == .expired)
+            }
+            row.attachments += images.map { .init(id: $0.file.attachmentId, name: $0.file.filename, kind: "image") }
+        }
         return row
     }
 }
 
 // One offline page per conversation. UIKit owns the reading position and native
 // cards. Only rows in the existing layout window cross the WebKit boundary.
-final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+@MainActor
+final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+    // Only a fresh, empty document can be handed off. Never reuse conversation data.
+    private static var prepared: ReaderPage?
+
+    static func prepare() {
+        if prepared == nil { prepared = ReaderPage() }
+    }
+
+    static func discardPrepared() {
+        prepared?.detach()
+        prepared = nil
+    }
+
+    static func takePrepared() -> ReaderPage {
+        defer { prepared = nil }
+        return prepared ?? ReaderPage()
+    }
+
     struct Placement: Encodable, Equatable {
         let row: ReaderRow
         let top: CGFloat
@@ -645,9 +700,26 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     private var loaded = false
     private var placements: [Placement] = []
     private var displayed: [String: ReaderRow] = [:]
+    private var hasReplyImages = false
+    private var imageWindow = CGRect.null
+
+    func updateImageWindow(top: CGFloat, height: CGFloat) {
+        let visible = CGRect(x: 0, y: top, width: 1, height: height)
+        guard !imageWindow.contains(visible) else { return }
+        imageWindow = visible.insetBy(dx: 0, dy: -256)
+        sendImageWindow()
+    }
+
+    private func sendImageWindow() {
+        guard loaded, hasReplyImages, !imageWindow.isNull else { return }
+        view.callAsyncJavaScript("window.setImageWindow(top, bottom)",
+                                 arguments: ["top": imageWindow.minY - 256, "bottom": imageWindow.maxY + 256],
+                                 in: nil, in: .page, completionHandler: nil)
+    }
     private var theme = ""
     private var scale: CGFloat = 1
     var event: ((String, Any) -> Void)?
+    var loadReplyImage: (@MainActor (String, String) async -> String?)?
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -661,11 +733,14 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         view.scrollView.isScrollEnabled = false
         view.scrollView.contentInsetAdjustmentBehavior = .never
         config.userContentController.add(self, name: "reader")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "replyImage")
         load()
     }
 
     func detach() {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "reader")
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "replyImage", contentWorld: .page)
+        loadReplyImage = nil
         event = nil
     }
 
@@ -689,6 +764,9 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     func update(_ next: [Placement], dark: Bool, scale: CGFloat) {
         let appearance = dark ? "dark" : "light"
         guard next != placements || appearance != theme || scale != self.scale else { return }
+        hasReplyImages = next.contains { placement in
+            placement.row.items.contains { $0.images?.isEmpty == false }
+        }
         placements = next
         theme = appearance
         self.scale = scale
@@ -719,6 +797,16 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         view.callAsyncJavaScript("window.renderRows(rows, theme, scale)",
                                  arguments: ["rows": rows, "theme": theme, "scale": scale],
                                  in: nil, in: .page, completionHandler: nil)
+        sendImageWindow()
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, let request = message.body as? [String: String],
+              let row = request["row"], let id = request["id"],
+              displayed[row]?.items.contains(where: { $0.images?.contains(where: { $0.id == id }) == true }) == true,
+              let loadReplyImage else { return replyHandler(nil, nil) }
+        Task { replyHandler(await loadReplyImage(row, id), nil) }
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {

@@ -62,7 +62,7 @@ import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts
 import { firstQuestionTitle } from "./session-title.ts";
 import { migrateSubagents, projectChild, readSubagents } from "./subagents.ts";
 
-export const MACHINE_DB_SCHEMA_VERSION = 20;
+export const MACHINE_DB_SCHEMA_VERSION = 21;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
 
 export interface MachineStoreOptions {
@@ -123,6 +123,7 @@ interface CodingSessionRow {
   runtime_mode: string;
   interaction_mode: string;
   model: string | null;
+  context_window: string | null;
   fast_mode: number;
   thinking_level: string | null;
   available_thinking_levels_json: string | null;
@@ -168,6 +169,7 @@ interface SessionTurnRow {
   runtime_mode: string;
   interaction_mode: string;
   model: string | null;
+  context_window: string | null;
   fast_mode: number;
   thinking_level: string | null;
   client_action_id: string | null;
@@ -313,6 +315,7 @@ export interface CreateCodingSessionInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: InteractionMode;
   readonly model?: string;
+  readonly contextWindow?: string;
   readonly fastMode?: boolean;
   readonly thinkingLevel?: string;
   readonly availableThinkingLevels?: readonly HarnessThinkingOption[];
@@ -343,6 +346,7 @@ export interface UpdateCodingSessionPatch {
   readonly runtimeMode?: RuntimeMode;
   readonly interactionMode?: InteractionMode;
   readonly model?: string | null;
+  readonly contextWindow?: string;
   readonly fastMode?: boolean;
   readonly thinkingLevel?: string | null;
   readonly availableThinkingLevels?: readonly HarnessThinkingOption[] | null;
@@ -360,6 +364,7 @@ export interface EnqueueSessionTurnInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: InteractionMode;
   readonly model?: string;
+  readonly contextWindow?: string;
   readonly fastMode?: boolean;
   readonly thinkingLevel?: string;
   readonly queued: boolean;
@@ -495,6 +500,15 @@ function directoryIdentity(path: string) {
 }
 
 export class MachineStore {
+  lastCompletedWindow(sessionId: string, model: string | undefined): string {
+    const row = this.db
+      .prepare(`SELECT context_window FROM session_turns
+      WHERE session_id = ? AND model IS ? AND status = 'completed'
+      ORDER BY completed_at DESC LIMIT 1`)
+      .get(sessionId, model ?? null);
+    return typeof row?.context_window === "string" ? row.context_window : "default";
+  }
+
   readonly dbPath: string;
   readonly machineId: string;
 
@@ -987,6 +1001,11 @@ export class MachineStore {
           ALTER TABLE coding_sessions ADD COLUMN inherited_context TEXT;
         `);
         if (currentVersion < 20) migrateSubagents(this.db);
+        if (currentVersion < 21)
+          this.db.exec(`
+          ALTER TABLE coding_sessions ADD COLUMN context_window TEXT;
+          ALTER TABLE session_turns ADD COLUMN context_window TEXT;
+        `);
         this.db.exec(`PRAGMA user_version = ${MACHINE_DB_SCHEMA_VERSION};`);
       });
     }
@@ -1758,6 +1777,47 @@ export class MachineStore {
       >;
   }
 
+  // Only directory-scoped operations can resolve a reservation. It is never
+  // listed as a session and cannot run an agent or subscribe to a timeline.
+  private readonly draftWorkspaces = new Map<
+    string,
+    {
+      sessionId: string;
+      projectId: string;
+      machineId: string;
+      cwd: string;
+      worktreeId?: string;
+      worktreePath?: string;
+      status: "idle";
+    }
+  >();
+
+  reserveDraftWorkspace(projectId: string, worktreeId?: string) {
+    const project = this.getProject(projectId);
+    const tree = worktreeId ? this.getWorktree(worktreeId) : undefined;
+    if (
+      !project ||
+      (worktreeId && (!tree || tree.projectId !== projectId || tree.status !== "active"))
+    )
+      throw Error("invalid_draft_workspace");
+    const sessionId = randomUUID();
+    this.draftWorkspaces.set(sessionId, {
+      sessionId,
+      projectId,
+      machineId: this.machineId,
+      status: "idle",
+      cwd: tree?.path ?? project.rootPath,
+      ...(tree ? { worktreeId: tree.worktreeId, worktreePath: tree.path } : {}),
+    });
+    if (this.draftWorkspaces.size > 4096)
+      this.draftWorkspaces.delete(this.draftWorkspaces.keys().next().value!);
+    return sessionId;
+  }
+
+  draftWorkspace(id: string) {
+    return this.draftWorkspaces.get(id);
+  }
+
   getSession(sessionId: string): CodingSession | undefined {
     this.assertOpen();
     const row = this.db
@@ -1832,6 +1892,7 @@ export class MachineStore {
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       ...(input.model !== undefined ? { model: input.model } : {}),
+      ...(input.contextWindow ? { contextWindow: input.contextWindow } : {}),
       ...(input.fastMode ? { fastMode: true } : {}),
       ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
       ...(input.availableThinkingLevels !== undefined
@@ -1864,12 +1925,12 @@ export class MachineStore {
           `INSERT INTO coding_sessions (
             session_id, project_id, machine_id, harness_id, harness_session_id,
             title, cwd, worktree_id, worktree_path, branch, status, runtime_mode, interaction_mode,
-            model, fast_mode, thinking_level, available_thinking_levels_json, origin,
+            model, context_window, fast_mode, thinking_level, available_thinking_levels_json, origin,
             source_mind_session_id, source_dispatch_proposal_id,
             handoff_from_session_id, handoff_source_json, capabilities_json, latest_session_seq,
             active_turn_id, queued_turn_count, pending_runtime_request_count, harness_loaded,
             created_at, updated_at, last_activity_at, awaiting_title
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           session.sessionId,
@@ -1886,6 +1947,7 @@ export class MachineStore {
           session.runtimeMode,
           session.interactionMode,
           session.model ?? null,
+          session.contextWindow ?? null,
           Number(!!session.fastMode),
           session.thinkingLevel ?? null,
           session.availableThinkingLevels !== undefined
@@ -1943,6 +2005,7 @@ export class MachineStore {
     });
 
     this.latestSeq = event.seq;
+    this.draftWorkspaces.delete(session.sessionId);
     return {
       session,
       epochId: this.epochId,
@@ -2036,7 +2099,7 @@ export class MachineStore {
                runtime_mode = ?,
                interaction_mode = ?,
                model = ?,
-               fast_mode = ?,
+               context_window = ?, fast_mode = ?,
                thinking_level = ?,
                available_thinking_levels_json = ?,
                capabilities_json = ?,
@@ -2056,6 +2119,7 @@ export class MachineStore {
           runtimeMode,
           interactionMode,
           model,
+          patch.contextWindow ?? existing.context_window,
           patch.fastMode === undefined ? existing.fast_mode : Number(patch.fastMode),
           thinkingLevel,
           availableThinkingLevelsJson,
@@ -2201,6 +2265,7 @@ export class MachineStore {
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
         ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(input.contextWindow ? { contextWindow: input.contextWindow } : {}),
         ...(input.fastMode ? { fastMode: true } : {}),
         ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
         ...(input.clientActionId !== undefined ? { clientActionId: input.clientActionId } : {}),
@@ -2212,9 +2277,9 @@ export class MachineStore {
         .prepare(
           `INSERT INTO session_turns (
             turn_id, session_id, status, prompt, attachments_json, runtime_mode, interaction_mode,
-            model, fast_mode, thinking_level, client_action_id, stop_reason, error_message, created_at,
+            model, context_window, fast_mode, thinking_level, client_action_id, stop_reason, error_message, created_at,
             started_at, completed_at, queue_order
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           turn.turnId,
@@ -2225,6 +2290,7 @@ export class MachineStore {
           turn.runtimeMode,
           turn.interactionMode,
           turn.model ?? null,
+          turn.contextWindow ?? null,
           Number(!!turn.fastMode),
           turn.thinkingLevel ?? null,
           turn.clientActionId ?? null,
@@ -4034,6 +4100,7 @@ export class MachineStore {
       runtimeMode: row.runtime_mode,
       interactionMode: row.interaction_mode,
       ...(row.model !== null ? { model: row.model } : {}),
+      ...(row.context_window ? { contextWindow: row.context_window } : {}),
       ...(row.fast_mode ? { fastMode: true } : {}),
       ...(row.thinking_level !== null ? { thinkingLevel: row.thinking_level } : {}),
       ...(row.available_thinking_levels_json !== null
@@ -4684,6 +4751,7 @@ export class MachineStore {
       runtimeMode: row.runtime_mode,
       interactionMode: row.interaction_mode,
       ...(row.model !== null ? { model: row.model } : {}),
+      ...(row.context_window ? { contextWindow: row.context_window } : {}),
       ...(row.fast_mode ? { fastMode: true } : {}),
       ...(row.thinking_level !== null ? { thinkingLevel: row.thinking_level } : {}),
       ...(row.client_action_id !== null ? { clientActionId: row.client_action_id } : {}),

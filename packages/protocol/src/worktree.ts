@@ -58,6 +58,7 @@ export type ProjectBranchesListParams = z.infer<typeof projectBranchesListParams
 export const projectBranchesListResultSchema = z.object({
   projectId: nonEmptyString,
   isGitRepository: z.boolean(),
+  isLinkedWorktree: z.boolean().optional(),
   currentBranch: nonEmptyString.optional(),
   defaultBranch: nonEmptyString.optional(),
   branches: z.array(gitBranchInfoSchema),
@@ -65,12 +66,15 @@ export const projectBranchesListResultSchema = z.object({
 export type ProjectBranchesListResult = z.infer<typeof projectBranchesListResultSchema>;
 
 export const worktreeListParamsSchema = z.object({
+  prepareDraft: z.boolean().optional(),
+  draftWorktreeId: nonEmptyString.optional(),
   projectId: nonEmptyString.optional(),
   includeDirtyStatus: z.boolean().optional(),
 });
 export type WorktreeListParams = z.infer<typeof worktreeListParamsSchema>;
 
 export const worktreeListResultSchema = z.object({
+  draftWorkspaceId: z.uuid().optional(),
   worktrees: z.array(managedWorktreeSchema),
   epochId: nonEmptyString,
   machineSeq: nonNegativeInt,
@@ -92,6 +96,7 @@ export const worktreeCreateParamsSchema = z
     branch: nonEmptyString,
   })
   .extend({
+    existingPath: nonEmptyString.optional(),
     createBranch: sessionCreateWorktreeSpecSchema.shape.createBranch,
     baseBranch: sessionCreateWorktreeSpecSchema.shape.baseBranch,
     slug: sessionCreateWorktreeSpecSchema.shape.slug,

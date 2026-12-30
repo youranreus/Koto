@@ -159,6 +159,7 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
         itemId: "msg-model-state",
         delta: JSON.stringify({
           threadModel: threadMeta?.model ?? null,
+          contextWindow: threadMeta?.contextWindow,
           turnModel: turnState.model ?? null,
           turnEffort: turnState.effort ?? null,
           ...(promptText.includes("WITH_TIER")
@@ -954,6 +955,7 @@ rl.on("line", (line) => {
         typeof params?.model === "string" && params.model.length > 0 ? params.model : "gpt-6-luna";
       const thread = {
         id: threadId,
+        contextWindow: params.config?.model_context_window,
         servers: params.config?.["mcp_servers.koto"]?.command ? ["koto"] : [],
         cwd: params?.cwd ?? process.cwd(),
         name: null,
@@ -989,6 +991,7 @@ rl.on("line", (line) => {
         typeof params?.model === "string" && params.model.length > 0 ? params.model : "gpt-6-luna";
       const thread = {
         id: threadId,
+        contextWindow: params.config?.model_context_window,
         servers: params.config?.["mcp_servers.koto"]?.command ? ["koto"] : [],
         cwd: params?.cwd ?? process.cwd(),
         name: null,

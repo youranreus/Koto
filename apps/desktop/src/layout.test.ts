@@ -53,7 +53,25 @@ test("restores pinned tabs and split sizes only for the verified session, machin
   expect(
     store.open({ ...loading, session: { title: "工作", cwd: "/other" } }, "hub"),
   ).toBeUndefined();
-  expect(new LayoutStore(root).open(loading, "hub")).toBeUndefined();
+  const cold = new LayoutStore(root);
+  expect(cold.preview(loading, "hub")).toEqual({
+    scope: initial.scope,
+    right: layout.right,
+    sessionInfoOpen: false,
+  });
+  expect(cold.open(loading, "hub")).toBeUndefined();
+  expect(cold.preview({ ...loading, remote: true })).toBeUndefined();
+  expect(cold.preview(loading, "other")?.right.mode).toBe("collapsed");
+  expect(cold.open(target, "hub")?.layout).toEqual(layout);
+  cold.save(target, "hub", initial.scope, {
+    ...layout,
+    pinned: ["terminal:one"],
+    selected: "terminal:one",
+  });
+  const preview = new LayoutStore(root);
+  expect(preview.preview(loading, "hub")?.terminalId).toBe("one");
+  expect(preview.open(loading, "hub")).toBeUndefined();
+  cold.save(target, "hub", initial.scope, layout);
   expect(() => store.save(loading, "hub", initial.scope, layout)).toThrow();
   const offline = { ...target, connected: false };
   expect(store.open(offline, "hub")).toEqual({ scope: initial.scope, layout });

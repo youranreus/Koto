@@ -341,6 +341,16 @@ test("suggested command and Run Action stage into editable confirmation bar with
   ).toBe(1);
 });
 
+// xterm clears its selection when the initial fit changes the terminal grid.
+// Both layouts here start at 80x24 and resize to fit the browser viewport.
+async function waitForTerminalFit(page: import("@playwright/test").Page) {
+  await page.waitForFunction(() =>
+    (
+      window as unknown as { __terminalCalls: { kind: string; id?: string }[] }
+    ).__terminalCalls.some((call) => call.kind === "resize" && call.id === "term-1"),
+  );
+}
+
 test("复制终端选区保留空格，不向终端发送输入", async ({ page }) => {
   await mountTerminalWorkspace(page, makeTerminalView());
   await page.evaluate(() => {
@@ -351,6 +361,7 @@ test("复制终端选区保留空格，不向终端发送输入", async ({ page 
   await pushTerminalOutput(page, "  npm run test\r\n");
   const screen = page.locator('[data-terminal-host="term-1"] .xterm-screen');
   await expect(screen).toContainText("npm run test");
+  await waitForTerminalFit(page);
   await screen.click({ clickCount: 3, position: { x: 40, y: 8 } });
   const copy = page.getByRole("button", { name: "复制选中输出" });
   // Compare the same selection before React handles the click. A terminal resize
@@ -423,6 +434,7 @@ test("fix selected output appends to draft without overwriting and unmaximizes w
 
   // Triple-click the error line in xterm to select the line just like a user
   const screen = page.locator('[data-terminal-host="term-1"] .xterm-screen');
+  await waitForTerminalFit(page);
   await screen.click({ clickCount: 3, position: { x: 40, y: 8 } });
 
   await page.getByRole("button", { name: "请求修复选中输出" }).click();

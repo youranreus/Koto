@@ -87,8 +87,8 @@ const rows = {
   think: [8, 6],
   speak: [7, 6],
   work: [1, 8],
-  review: [3, 4],
-  ask: [6, 6],
+  review: [3, 1],
+  ask: [6, 1],
   done: [4, 5],
   error: [5, 8],
   sleep: [0, 1],
@@ -97,17 +97,17 @@ function Sprite({
   upload,
   mood,
   size,
-  paused,
 }: {
   upload: NonNullable<MindAvatar["upload"]>;
   mood: Mood;
   size: number;
-  paused: boolean;
 }) {
   const [row, count] = rows[mood];
   const width = (size * 192) / 208;
   return (
     <span
+      key={mood}
+      className="paPet"
       style={
         {
           display: "block",
@@ -117,8 +117,7 @@ function Sprite({
           backgroundImage: "url(" + upload.image + ")",
           backgroundSize: "800% " + upload.rows * 100 + "%",
           backgroundPositionY: -row * size,
-          animation:
-            paused || count === 1 ? "none" : `petFrames ${count * 145}ms steps(${count}) infinite`,
+          "--pet-animation": `petFrames ${count * 145}ms steps(${count})`,
           "--pet-distance": -width * count + "px",
         } as CSSProperties
       }
@@ -240,7 +239,7 @@ export function AssistantAvatar({
           fallback={photo}
         />
       ) : config?.mode === "upload" && config.upload && config.upload.rows !== 1 ? (
-        <Sprite upload={config.upload} size={size} paused={paused} mood={state} />
+        <Sprite upload={config.upload} size={size} mood={state} />
       ) : (
         photo
       )}

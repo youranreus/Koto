@@ -191,6 +191,10 @@ function renderHighlightedBranch(name: string, query: string) {
 export function BranchSwitcher({
   branch,
   branches,
+  checkouts = [],
+  rootPath,
+  isWorktree,
+  inSession,
   side = "bottom",
   disabled,
   busy,
@@ -200,6 +204,10 @@ export function BranchSwitcher({
 }: {
   branch: string;
   branches: readonly string[];
+  checkouts?: readonly { branch: string; path: string }[];
+  rootPath?: string;
+  isWorktree?: boolean;
+  inSession?: boolean;
   side?: "top" | "bottom";
   disabled?: boolean | undefined;
   busy?: boolean | undefined;
@@ -209,6 +217,7 @@ export function BranchSwitcher({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [loadingMore, setLoadingMore] = useState(false);
   const [visibleCount, setVisibleCount] = useState(BRANCH_PAGE_SIZE);
   const [activeIndex, setActiveIndex] = useState(0);
   const confirmCopy = useCopyFeedback();
@@ -216,10 +225,12 @@ export function BranchSwitcher({
   const [newBranchName, setNewBranchName] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const createInputRef = useRef<HTMLInputElement>(null);
-  const allBranches = useMemo(
-    () => Array.from(new Set([branch, ...branches].filter((b) => b.trim().length > 0))),
-    [branch, branches],
-  );
+  const allBranches = useMemo(() => {
+    const occupied = new Set(checkouts.map((c) => c.branch));
+    return Array.from(new Set([branch, ...branches].filter((b) => b.trim().length > 0))).sort(
+      (a, b) => Number(occupied.has(b)) - Number(occupied.has(a)),
+    );
+  }, [branch, branches, checkouts]);
 
   const normalizedQuery = query.trim().toLowerCase();
   const filteredBranches = useMemo(() => {
@@ -232,6 +243,13 @@ export function BranchSwitcher({
   const clampedIndex =
     visibleBranches.length > 0 ? Math.min(activeIndex, visibleBranches.length - 1) : -1;
 
+  useEffect(() => {
+    if (open && filteredBranches[clampedIndex])
+      searchRef.current
+        ?.closest(".branchMenu")
+        ?.querySelectorAll<HTMLElement>(".branchMenuRow")
+        [clampedIndex]?.scrollIntoView?.({ block: "nearest" });
+  }, [open, clampedIndex, filteredBranches]);
   const trimmedQuery = query.trim();
   const canQuickCreateFromQuery =
     Boolean(onCreateBranch) &&
@@ -241,6 +259,7 @@ export function BranchSwitcher({
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
+    setLoadingMore(false);
     if (next) {
       setQuery("");
       setVisibleCount(BRANCH_PAGE_SIZE);
@@ -276,13 +295,14 @@ export function BranchSwitcher({
         >
           <Icon name="git-branch" size="xs" />
           <span>{branch}</span>
+          {isWorktree && <small>工作树</small>}
           <Icon name="chevron-down" size="xs" />
         </button>
       </Popover.Trigger>
       <Popover.Content align="start" side={side} className="branchMenuPopover">
         <div className="branchMenu" data-branch-menu="true">
           <div className="branchMenuSearch">
-            <Icon name="search" size="xs" />
+            <Icon name="search" size="sm" />
             <input
               ref={searchRef}
               type="search"
@@ -291,6 +311,7 @@ export function BranchSwitcher({
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
+                setLoadingMore(false);
                 setVisibleCount(BRANCH_PAGE_SIZE);
                 setActiveIndex(0);
               }}
@@ -325,6 +346,7 @@ export function BranchSwitcher({
                 aria-label="清除分支搜索"
                 onClick={() => {
                   setQuery("");
+                  setLoadingMore(false);
                   setVisibleCount(BRANCH_PAGE_SIZE);
                   setActiveIndex(0);
                   searchRef.current?.focus();
@@ -343,53 +365,84 @@ export function BranchSwitcher({
             ) : (
               visibleBranches.map((name, idx) => {
                 const isCurrent = name === branch;
+                const tree = checkouts.find((c) => c.branch === name);
+                const newSession = tree && !isCurrent && inSession;
+                const prev = visibleBranches[idx - 1];
+                const group = tree
+                  ? idx === 0
+                    ? "已有工作目录"
+                    : undefined
+                  : idx === 0 || checkouts.some((c) => c.branch === prev)
+                    ? "其他分支"
+                    : undefined;
                 const isActive = idx === clampedIndex;
                 return (
-                  <div
-                    key={name}
-                    className={`branchMenuRow${isCurrent ? " isCurrent" : ""}${isActive ? " isActive" : ""}`}
-                  >
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={isCurrent}
-                      className="branchMenuOption"
-                      disabled={busy}
-                      title={name}
-                      onMouseEnter={() => setActiveIndex(idx)}
-                      onClick={() => {
-                        if (name !== branch) onSelectBranch(name);
-                        setOpen(false);
-                      }}
+                  <div key={name}>
+                    {group && checkouts.length > 0 && (
+                      <div className="branchMenuHeading">{group}</div>
+                    )}
+                    <div
+                      className={`branchMenuRow${isCurrent ? " isCurrent" : ""}${isActive ? " isActive" : ""}`}
                     >
-                      <span className="branchMenuName">{renderHighlightedBranch(name, query)}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="branchMenuCopyBtn"
-                      aria-label={`复制分支名 ${name}`}
-                      title="复制分支名"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCopyBranch(name);
-                      }}
-                    >
-                      <Icon name="copy" size="xs" />
-                    </button>
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={isCurrent}
+                        className="branchMenuOption"
+                        disabled={busy}
+                        title={tree?.path ?? name}
+                        onMouseEnter={() => setActiveIndex(idx)}
+                        onClick={() => {
+                          if (name !== branch) onSelectBranch(name);
+                          setOpen(false);
+                        }}
+                      >
+                        <span className="branchMenuName">
+                          {renderHighlightedBranch(name, query)}
+                        </span>
+                        {tree && (
+                          <small>
+                            {newSession ? "新建对话" : tree.path === rootPath ? "主目录" : "工作树"}
+                          </small>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="branchMenuCopyBtn"
+                        aria-label={`复制分支名 ${name}`}
+                        title="复制分支名"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCopyBranch(name);
+                        }}
+                      >
+                        <Icon name="copy" size="xs" />
+                      </button>
+                    </div>
                   </div>
                 );
               })
             )}
           </div>
 
-          {(hasMore || onCreateBranch) && (
+          {(hasMore || loadingMore || onCreateBranch) && (
             <div className="branchMenuFooter">
-              {hasMore && (
+              {(hasMore || loadingMore) && (
                 <button
                   type="button"
                   className="branchMenuFooterBtn isMuted"
-                  onClick={() => setVisibleCount((n) => n + BRANCH_PAGE_SIZE)}
+                  aria-busy={loadingMore}
+                  aria-disabled={loadingMore}
+                  onClick={() => {
+                    if (loadingMore || !hasMore) return;
+                    setLoadingMore(true);
+                    setActiveIndex(visibleBranches.length);
+                    setVisibleCount((n) => n + BRANCH_PAGE_SIZE);
+                  }}
                 >
+                  <span className="branchPageIcon" onAnimationEnd={() => setLoadingMore(false)}>
+                    <Icon name="rotate-cw" size="sm" />
+                  </span>
                   <span>加载更多</span>
                 </button>
               )}
@@ -442,7 +495,7 @@ export function BranchSwitcher({
                       }
                     }}
                   >
-                    <Icon name="plus" size="xs" />
+                    <Icon name="plus" size="base" />
                     <span>
                       {canQuickCreateFromQuery ? `创建分支 “${trimmedQuery}”` : "创建分支"}
                     </span>

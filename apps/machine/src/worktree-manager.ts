@@ -155,14 +155,13 @@ function parsePorcelainWorktrees(stdout: string): Map<string, string> {
   const branchToPath = new Map<string, string>();
   let currentPath: string | undefined;
 
-  for (const rawLine of stdout.split(/\r?\n/)) {
-    const line = rawLine.trim();
+  for (const line of stdout.split(stdout.includes("\0") ? "\0" : /\r?\n/)) {
     if (line.length === 0) {
       currentPath = undefined;
       continue;
     }
     if (line.startsWith("worktree ")) {
-      currentPath = line.slice("worktree ".length).trim();
+      currentPath = line.slice("worktree ".length);
     } else if (line.startsWith("branch ") && currentPath !== undefined) {
       const ref = line.slice("branch ".length).trim();
       const shortName = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
@@ -382,9 +381,15 @@ export class WorktreeManager {
       });
     }
 
-    const [currentBranch, worktreeListRes, localRes, remoteRes] = await Promise.all([
+    const [currentBranch, worktreeListRes, gitDirs, localRes, remoteRes] = await Promise.all([
       this.getCurrentBranch(project.rootPath),
-      this.runGit(project.rootPath, ["worktree", "list", "--porcelain"]),
+      this.runGit(project.rootPath, ["worktree", "list", "--porcelain", "-z"]),
+      this.runGit(project.rootPath, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-dir",
+        "--git-common-dir",
+      ]),
       this.runGit(project.rootPath, [
         "for-each-ref",
         "--sort=-committerdate",
@@ -437,9 +442,13 @@ export class WorktreeManager {
       }
     }
 
+    const [gitDir, commonDir] = gitDirs.stdout.trimEnd().split("\n");
     return projectBranchesListResultSchema.parse({
       projectId: project.projectId,
       isGitRepository: true,
+      ...(gitDirs.exitCode === 0 && commonDir && gitDir !== commonDir
+        ? { isLinkedWorktree: true }
+        : {}),
       ...(currentBranch !== undefined ? { currentBranch } : {}),
       ...(project.defaultBranch !== undefined
         ? { defaultBranch: project.defaultBranch }
@@ -470,6 +479,14 @@ export class WorktreeManager {
     }
 
     return worktreeListResultSchema.parse({
+      ...(params.prepareDraft && params.projectId
+        ? {
+            draftWorkspaceId: this.store.reserveDraftWorkspace(
+              params.projectId,
+              params.draftWorktreeId,
+            ),
+          }
+        : {}),
       worktrees,
       epochId: this.store.getEpochId(),
       machineSeq: this.store.getLatestSeq(),
@@ -593,6 +610,32 @@ export class WorktreeManager {
     }
 
     const branch = assertSafeGitRefInput(params.branch, "branch");
+    if (params.existingPath) {
+      const { branches } = await this.listProjectBranches(project.projectId);
+      const path = branches.find((b) => !b.isRemote && b.name === branch)?.worktreePath;
+      if (!path || path !== params.existingPath || path === project.rootPath || !existsSync(path))
+        throw new KotoTransportError(createKotoError("conflict", "Worktree changed", false));
+      const existing = this.store.getWorktreeByPath(path);
+      if (existing?.status === "active" && existing.projectId === project.projectId)
+        return {
+          result: {
+            worktree: existing,
+            epochId: this.store.getEpochId(),
+            machineSeq: this.store.getLatestSeq(),
+          },
+        };
+      const id = "external-" + randomBytes(16).toString("hex");
+      const outcome = this.store.createWorktreeRecord({
+        worktreeId: id,
+        projectId: project.projectId,
+        path,
+        branch,
+        slug: id,
+        ...(clientActionId ? { clientActionId } : {}),
+      });
+      if (outcome.event) this.onMachineEvent(outcome.event);
+      return { result: worktreeCreateResultSchema.parse(outcome) };
+    }
     const refCheck = await this.runGit(project.rootPath, ["check-ref-format", "--branch", branch]);
     if (refCheck.exitCode !== 0) {
       throw new KotoTransportError(
@@ -941,6 +984,8 @@ export class WorktreeManager {
       }
     }
 
+    if (params.worktreeId.startsWith("external-"))
+      throw new KotoTransportError(createKotoError("forbidden", "External worktree", false));
     const worktree = this.store.getWorktree(params.worktreeId);
     if (worktree === undefined) {
       throw new KotoTransportError(

@@ -182,21 +182,35 @@ struct KotoIOSCodingSessionDetailView: View {
         }
         .safeAreaBar(edge: .top, spacing: 0) {
             Color.clear.frame(height: 16)
-                .background { ConversationEdgeBackdrop().padding(.top, -44) }
-                .allowsHitTesting(false)
-        }
-        .scrollEdgeEffectHidden(false, for: .vertical)
-        .scrollEdgeEffectStyle(.soft, for: .vertical)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if isNewSessionMode {
-                NewCodingComposerInset(model: model, skills: skillNames) {
-                    newCreationSentISO = ISO8601DateFormatter().string(from: Date())
-                    scrollToBottomToken += 1
+                .background {
+                    // Cover the navigation and status bars together, including during a push.
+                    CodingEdgeBackground(edge: .top)
+                        .ignoresSafeArea(.container, edges: .top)
                 }
-            } else if !model.isCodingDiffViewActive {
-                bottomComposerInset
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isNewSessionMode || !model.isCodingDiffViewActive {
+                VStack(spacing: 0) {
+                    if isNewSessionMode {
+                        NewCodingComposerInset(model: model, skills: skillNames) {
+                            newCreationSentISO = ISO8601DateFormatter().string(from: Date())
+                            scrollToBottomToken += 1
+                        }
+                    } else {
+                        bottomComposerInset
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .background {
+                    CodingEdgeBackground(edge: .bottom)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .allowsHitTesting(false)
+                }
             }
         }
+        .scrollEdgeEffectHidden(true, for: .vertical)
         .sheet(
             isPresented: $model.isSessionSettingsSheetPresented,
             onDismiss: {
@@ -468,19 +482,48 @@ struct KotoIOSCodingSessionDetailView: View {
                         )
                     }
                 }),
+                showsEdgeEffects: false,
                 rowContext: rowContext,
                 readTarget: readTarget,
                 cwd: session?.cwd ?? "",
                 openReview: { model.toggleCodingDiffView() },
                 openAttachment: { segment, id in
-                    guard let sessionID, sessionID == model.activeCodingSessionId,
-                          case .userMessage(let entry) = segment,
+                    guard let sessionID, sessionID == model.activeCodingSessionId else { return }
+                    if case .assistantTurn(let turn) = segment {
+                        let files = ReaderRow.coding(turn).items.flatMap { turn.replyImages[$0.id] ?? [] }.map(\.file)
+                        let ids = files.map(\.attachmentId)
+                        guard ids.contains(id) else { return }
+                        selected = Preview(id: id, files: files, ids: ids,
+                            target: model.store.attachmentTarget(forSessionId: sessionID))
+                        return
+                    }
+                    guard case .userMessage(let entry) = segment,
                           case .userMessage(let text, let files, _, _, _) = entry.kind,
                           files.contains(where: { $0.attachmentId == id }) else { return }
                     let images = files.filter { $0.kind == .image }.map(\.attachmentId)
                     selected = Preview(id: id, files: files,
                         ids: messageGalleryIDs(selected: id, text: text, images: images),
                         target: model.store.attachmentTarget(forSessionId: sessionID))
+                },
+                loadReplyImage: { segment, id in
+                    guard let sessionID, sessionID == model.activeCodingSessionId,
+                          case .assistantTurn(let turn) = segment,
+                          let file = turn.replyImages.values.joined().first(where: { $0.file.attachmentId == id })?.file,
+                          file.kind == .image, file.sizeBytes <= 64 * 1024 * 1024 else { return nil }
+                    let target = model.store.attachmentTarget(forSessionId: sessionID)
+                    let result = try? await model.store.fetchAttachmentData(for: file, target: target)
+                    if result?.isExpired == true { return "expired" }
+                    let rotated = (file.imageOrientation ?? 1) >= 5
+                    let width = Double((rotated ? file.pixelHeight : file.pixelWidth) ?? 1)
+                    let height = Double((rotated ? file.pixelWidth : file.pixelHeight) ?? 1)
+                    // Keep text in tall screenshots legible without decoding an unbounded bitmap.
+                    let longEdge = Int(min(4096, 1280 * max(1, height / max(1, width))))
+                    guard case .available(let data, _) = result,
+                          let image = await scaledImage(data, maxPixel: longEdge),
+                          sessionID == model.activeCodingSessionId else { return nil }
+                    return await Task.detached(priority: .utility) {
+                        UIImage(cgImage: image).pngData().map { "data:image/png;base64," + $0.base64EncodedString() }
+                    }.value
                 },
                 pagedHistory: true,
                 hasNativeFooter: { segment in
@@ -1127,11 +1170,6 @@ struct KotoIOSCodingSessionDetailView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 30)
                 .padding(.bottom, 6)
-                .background {
-                    ConversationEdgeBackdrop(edge: .bottom)
-                        .ignoresSafeArea(.container, edges: .bottom)
-                        .allowsHitTesting(false)
-                }
             } else {
                 KotoIOSCodingFloatingComposer(model: model, skills: skillNames) {
                     scrollToBottomToken += 1
@@ -1195,6 +1233,11 @@ private struct KotoIOSCodingFloatingComposer: View {
                         readOnly: gate.isReadOnly
                     )
 
+                    if let session = model.activeCodingSession,
+                       let info = model.activeSessionModelPickerPresentation?.groups.first?.models.first(where: { $0.id == session.model }),
+                       let window = info.contextWindows?.first(where: { $0.value == session.contextWindow && !$0.isDefault }) {
+                        Text(window.label).font(.caption).foregroundStyle(.secondary)
+                    }
                     // Smart Send / Interrupt button
                     if case .interrupt = actionState {
                         smartActionButton(actionState)
@@ -1522,6 +1565,28 @@ private struct ChildSyncStatus: View {
         .task {
             try? await Task.sleep(for: .milliseconds(200))
             if !Task.isCancelled { visible = true }
+        }
+    }
+}
+
+private struct CodingEdgeBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let edge: VerticalEdge
+
+    var body: some View {
+        let canvas = KotoDesignTokens.Colors.canvasBackground
+        if reduceTransparency {
+            canvas
+        } else {
+            LinearGradient(
+                stops: [
+                    .init(color: canvas.opacity(0), location: 0),
+                    .init(color: canvas.opacity(edge == .top ? 0.68 : 0.82), location: 0.32),
+                    .init(color: canvas.opacity(0.98), location: 1)
+                ],
+                startPoint: edge == .top ? .bottom : .top,
+                endPoint: edge == .top ? .top : .bottom
+            )
         }
     }
 }

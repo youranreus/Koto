@@ -491,7 +491,10 @@ function start() {
     const input = parseTerminal(args);
     const allowed = () =>
       trusted(main?.webContents, event) &&
-      (input.kind === "resize" || input.kind === "scripts" || !!(main?.isFocused() && !panels));
+      (input.kind === "restore" ||
+        input.kind === "resize" ||
+        input.kind === "scripts" ||
+        !!(main?.isFocused() && !panels));
     try {
       return await activeWorkspace().terminal(input, allowed);
     } catch {

@@ -190,6 +190,8 @@ it("retires only the old session generation in an isolated copy", async () => {
   hubSample.exec("PRAGMA user_version=12");
   hubSample.close();
   const sample = new DatabaseSync(dbPath);
+  sample.exec("ALTER TABLE session_turns DROP COLUMN context_window");
+  sample.exec("ALTER TABLE coding_sessions DROP COLUMN context_window");
   sample.exec("DROP TABLE subagent_seen; DROP TABLE subagent_changes; DROP TABLE subagents");
   sample.exec("ALTER TABLE coding_sessions DROP COLUMN side_chat_json");
   sample.exec("ALTER TABLE coding_sessions DROP COLUMN inherited_context");

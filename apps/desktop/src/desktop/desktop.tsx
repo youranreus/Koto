@@ -18,6 +18,7 @@ import { useSkillCatalog } from "./use-skill-catalog.ts";
 import "../design/style.css";
 import "./desktop.css";
 import {
+  AlertDialog,
   Button,
   DesignProvider,
   formatKotoMentionToken,
@@ -130,6 +131,7 @@ import {
   workspaceChoiceToPatch,
 } from "./dev-env-controls.tsx";
 import { LiveWorkbenchPanel } from "./live-workbench-panel.tsx";
+import { TerminalPreview } from "./live-workbench-terminal.tsx";
 import { OnboardingModal } from "./onboarding-modal.tsx";
 import { AboutSettingsPanel, ProjectsSettingsPanel } from "./projects-settings-panel.tsx";
 import { useQuestionDrafts } from "./question-card.tsx";
@@ -318,16 +320,26 @@ export default function Desktop({
   // publish their own cached or loading view and never take the action lock.
   const navigation = useRef<{ latest?: View } | null>(null);
   const opening = useRef<Extract<Intent, { kind: "openProject" }> | null>(null);
+  const [openingId, setOpeningId] = useState<string>();
   const receive = useCallback((next: View) => {
     const route = opening.current;
-    if (route && !next.sessionId && next.detail === "idle") return;
+    // Pushes and invoke results can interleave, including when the user returns
+    // to the currently painted session before the next one has produced a frame.
+    if (
+      route &&
+      (route.sessionId !== next.sessionId ||
+        route.projectId !== next.projectId ||
+        (next.machineId && route.machineId !== next.machineId))
+    )
+      return false;
     const pending = navigation.current;
     if (pending) {
-      if (pending.latest && pending.latest.revision > next.revision) return;
+      if (pending.latest && pending.latest.revision > next.revision) return false;
       pending.latest = next;
-      return;
+      return true;
     }
     setView((last) => (last && last.revision > next.revision ? last : next));
+    return true;
   }, []);
   const targetKey = view?.targetKey;
   const executeIntents = useCallback(
@@ -345,11 +357,13 @@ export default function Desktop({
       }
       if (actions.length === 1 && route?.kind === "openProject" && route.sessionId) {
         opening.current = route;
+        setOpeningId(route.sessionId);
         setError("");
         try {
           const next = await bridge.local({ ...route, ...(targetKey ? { targetKey } : {}) });
           if (opening.current !== route) return { ok: false };
           opening.current = null;
+          setOpeningId(undefined);
           receive(next);
           if (reportErrors && next.error) pushToast({ message: next.error, tone: "danger" });
           return { ok: !next.error, last: next };
@@ -358,7 +372,10 @@ export default function Desktop({
             pushToast({ message: "无法打开会话，请稍后重试。", tone: "danger" });
           return { ok: false };
         } finally {
-          if (opening.current === route) opening.current = null;
+          if (opening.current === route) {
+            opening.current = null;
+            setOpeningId(undefined);
+          }
         }
       }
       if (
@@ -392,12 +409,18 @@ export default function Desktop({
         actions.some(
           ({ kind }) =>
             kind === "openProject" ||
+            kind === "moveDraft" ||
+            kind === "chooseTree" ||
+            (kind === "draftAction" &&
+              route?.kind === "draftAction" &&
+              route.action === "resume") ||
             kind === "newSession" ||
             kind === "startMachineSession" ||
             kind === "startSession",
         )
       ) {
         opening.current = null;
+        setOpeningId(undefined);
         navigation.current = {};
       }
       setBusy(true);
@@ -483,8 +506,8 @@ export default function Desktop({
         .then((next) => {
           if (!next.workspaceOptions && next.workspaceOptionsStatus !== "error") return;
           setView((last) => {
-            if (!last) return next;
-            if (next.revision > last.revision) return next;
+            // A workspace-options response is never a navigation intent.
+            if (!last || last.targetKey !== targetKey || next.targetKey !== targetKey) return last;
             const responseProjectId = next.workspaceOptions?.projectId ?? targetProjectId;
             if (responseProjectId !== last.projectId) return last;
             return {
@@ -561,8 +584,7 @@ export default function Desktop({
 
   useEffect(() => {
     const off = bridge.listen((next) => {
-      receive(next);
-      if (next.notice) pushToast({ message: next.notice });
+      if (receive(next) && next.notice) pushToast({ message: next.notice });
     });
     void bridge.local({ kind: "read" }).then(receive, () => setError("无法读取会话，请重试。"));
     void control?.getInfo().then(
@@ -806,6 +828,8 @@ export default function Desktop({
         <ConnectedWindow
           {...{
             view,
+            openingId,
+            opening,
             receive,
             run,
             runResult,
@@ -877,6 +901,8 @@ function ConversationDesktop({
 
 export interface ConnectedDesktop {
   readingScope: string;
+  restoringLayout?: boolean;
+  openingId?: string | undefined;
   targetKey?: string | undefined;
   activeSurface?: "coding" | "assistant" | "kanban" | undefined;
   assistantName?: string | undefined;
@@ -993,6 +1019,7 @@ export interface ConnectedDesktop {
   loading: ReactNode;
   change: (patch: Partial<Workspace>) => void;
   create: () => void;
+  draftRows?: import("../design/navigation.tsx").DraftRow[];
   draftControls: ReactNode;
   select: (id: string) => void;
   toggleSessionStatus?: ((id: string, action: "settle" | "reopen") => void) | undefined;
@@ -1146,15 +1173,12 @@ export function turns(
                 },
               }
             : {}),
-          ...(att.imageRatio &&
-          att.imageVersion &&
-          opts.files &&
-          view.targetKey &&
-          view.sessionId &&
-          view.workbench?.scope
+          ...(att.imageRatio && att.imageVersion && opts.files && view.targetKey && view.sessionId
             ? {
                 image: {
-                  online: view.connected && view.detail === "ready",
+                  online: view.connected && view.detail === "ready" && !!view.workbench,
+                  waiting: view.connected && (view.detail === "idle" || view.detail === "loading"),
+                  width: att.imageWidth,
                   thumbnail: att.thumbnail ?? true,
                   expired: !!att.expired,
                   ratio: att.imageRatio,
@@ -1163,7 +1187,7 @@ export function turns(
                   target: {
                     targetKey: view.targetKey,
                     sessionId: view.sessionId,
-                    scope: view.workbench.scope,
+                    scope: view.workbench?.scope ?? view.layoutPreview?.scope ?? "",
                   },
                 },
               }
@@ -1557,6 +1581,8 @@ function extractInlineQuoteSeqs(prompt: string): number[] {
 function ConnectedWindow({
   complete,
   view,
+  openingId,
+  opening,
   receive,
   run,
   runResult,
@@ -1589,6 +1615,8 @@ function ConnectedWindow({
   canAdd,
 }: {
   view: View;
+  openingId: string | undefined;
+  opening: React.RefObject<Extract<Intent, { kind: "openProject" }> | null>;
   receive: (next: View) => void;
   run: Run;
   runResult: (
@@ -1661,9 +1689,10 @@ function ConnectedWindow({
   })();
 
   const composerKey = !sessionId
-    ? JSON.stringify([view.targetKey, "new"])
+    ? JSON.stringify([view.targetKey, projectId, view.activeDraftId, "new"])
     : JSON.stringify([view.targetKey, projectId, sessionId]);
-  const [previousComposer, setPreviousComposer] = useState(composerKey);
+  const transientDraft = !sessionId && !view.activeDraftId;
+  const [previousComposer, setPreviousComposer] = useState({ composerKey, transientDraft });
   const [defaultHarnessId, setDefaultHarnessId] = useState<string | undefined>(
     readStoredDefaultHarness,
   );
@@ -1682,8 +1711,11 @@ function ConnectedWindow({
           : "";
     return {
       prompt: restoredPrompt,
+      ...(view.composer?.worktreeId ? { worktreeId: view.composer.worktreeId } : {}),
+      ...(view.composer?.createWorktree ? { createWorktree: view.composer.createWorktree } : {}),
       harnessId: preferredHarness?.id ?? "codex",
       ...(view.composer?.model ? { model: view.composer.model } : {}),
+      ...(view.composer?.contextWindow ? { contextWindow: view.composer.contextWindow } : {}),
       ...(view.composer?.fastMode ? { fastMode: true } : {}),
       ...(view.composer?.thinkingLevel ? { thinkingLevel: view.composer.thinkingLevel } : {}),
       ...(view.composer?.pastedTexts?.length
@@ -1731,6 +1763,9 @@ function ConnectedWindow({
       ...(dirty.draft.pastedTexts?.length ? { pastedTexts: dirty.draft.pastedTexts } : {}),
       ...(!dirty.sessionId && dirty.draft.harnessId ? { harnessId: dirty.draft.harnessId } : {}),
       ...(!dirty.sessionId && dirty.draft.model ? { model: dirty.draft.model } : {}),
+      ...(!dirty.sessionId && dirty.draft.contextWindow
+        ? { contextWindow: dirty.draft.contextWindow }
+        : {}),
       ...(!dirty.sessionId ? { fastMode: !!dirty.draft.fastMode } : {}),
       ...(!dirty.sessionId && dirty.draft.thinkingLevel
         ? { thinkingLevel: dirty.draft.thinkingLevel }
@@ -1756,14 +1791,7 @@ function ConnectedWindow({
       if (!projectId || view.pending || view.failed?.id) return;
       dirtyDraftRef.current = { projectId, sessionId, draft: nextDraft };
       if (draftTimerRef.current !== undefined) clearTimeout(draftTimerRef.current);
-      // Persist existing-session drafts eagerly (250ms debounce); new-session drafts
-      // flush on session switch, page unload, or send so target-project switching in
-      // DraftControls doesn't write premature drafts to the previous project.
-      if (sessionId) {
-        draftTimerRef.current = setTimeout(() => {
-          flushDirtyDraft();
-        }, 250);
-      }
+      draftTimerRef.current = setTimeout(flushDirtyDraft, 250);
     },
     [projectId, sessionId, view.pending, view.failed?.id, flushDirtyDraft],
   );
@@ -1806,6 +1834,7 @@ function ConnectedWindow({
         ...prev,
         harnessId: preferred.id,
         model: undefined,
+        contextWindow: undefined,
         fastMode: false,
         thinkingLevel: undefined,
       }));
@@ -1881,7 +1910,7 @@ function ConnectedWindow({
     view.requests?.length || (activeDirectoryRow?.attention && !view.turnActive),
   );
   const current: Session = {
-    id: sessionId ?? JSON.stringify([location.machineId, projectId]),
+    id: sessionId ?? JSON.stringify([location.machineId, projectId, view.activeDraftId]),
     project,
     title: view.session?.title ?? "新会话",
     tool: activeToolName,
@@ -2038,6 +2067,20 @@ function ConnectedWindow({
     target: string;
     choice: DraftWorkspaceChoice;
   }>();
+  const [discardId, setDiscardId] = useState<string>();
+  const [settleSideChats, setSettleSideChats] = useState<() => void>();
+  const discard = async (id: string, confirmed = false) => {
+    flushDirtyDraft();
+    if (
+      (await run({ kind: "draftAction", id, action: confirmed ? "confirmDiscard" : "discard" })) &&
+      !confirmed
+    )
+      pushToast({
+        message: "已废弃草稿",
+        durationMs: 4500,
+        onUndo: () => void run({ kind: "draftAction", action: "undo", id }),
+      });
+  };
   const [removingWorktree, setRemovingWorktree] = useState<{
     id: string;
     branch: string;
@@ -2134,11 +2177,14 @@ function ConnectedWindow({
   const openKanbanView = useCallback(
     (uri?: string) => {
       if (!supportsBoard) return;
+      flushDirtyDraft();
+      if (view.activeDraftId)
+        void run({ kind: "draftAction", action: "list", id: view.activeDraftId });
       setTaskDrawerOpen(false);
       setKanbanFocusUri(uri);
       setActiveSurface("kanban");
     },
-    [supportsBoard],
+    [supportsBoard, flushDirtyDraft, run, view.activeDraftId],
   );
   useEffect(() => {
     if (!supportsBoard) {
@@ -2166,8 +2212,11 @@ function ConnectedWindow({
   );
 
   const openAssistantView = useCallback(() => {
+    flushDirtyDraft();
+    if (view.activeDraftId)
+      void run({ kind: "draftAction", action: "list", id: view.activeDraftId });
     setActiveSurface("assistant");
-  }, []);
+  }, [flushDirtyDraft, run, view.activeDraftId]);
 
   const openSessionRoute = useCallback(
     (targetMachineId: string, targetProjectId: string, targetSessionId: string) => {
@@ -2222,7 +2271,13 @@ function ConnectedWindow({
     (uri: string) => resolveCollaborationSource(collaborationSources, uri)?.title,
     [collaborationSources],
   );
-  const draftTarget = JSON.stringify([view.targetKey, location.machineId, projectId, path]);
+  const draftTarget = JSON.stringify([
+    view.targetKey,
+    location.machineId,
+    projectId,
+    path,
+    view.activeDraftId,
+  ]);
   const workspaceChoice: DraftWorkspaceChoice =
     workspaceSelection?.target === draftTarget
       ? workspaceSelection.choice
@@ -2235,23 +2290,40 @@ function ConnectedWindow({
     !sessionId && workspaceChoice.kind === "existing"
       ? options?.worktrees.find((w) => w.id === workspaceChoice.worktreeId)
       : undefined;
-  const draftResolvedPath = selectedExistingWorktree?.path ?? path;
+  const draftResolvedPath = view.draftWorkspace?.cwd ?? selectedExistingWorktree?.path ?? path;
   const effectivePath = sessionId ? path : draftResolvedPath;
-  const effectiveIsWorktree = Boolean(
-    sessionId ? view.session?.worktreeId : workspaceChoice.kind !== "main",
-  );
+  const checkouts = options?.projectId === projectId ? (options.checkouts ?? []) : [];
+  const checkout = checkouts.find((c) => c.path === effectivePath);
+  const effectiveIsWorktree = sessionId
+    ? Boolean(
+        options?.isLinkedWorktree ||
+          view.session?.worktreeId ||
+          (checkout && checkout.path !== options?.path),
+      )
+    : !!options?.isLinkedWorktree || workspaceChoice.kind !== "main";
   const branch = sessionId
-    ? view.session?.worktreeId
-      ? (options?.worktrees.find((w) => w.id === view.session?.worktreeId)?.branch ??
-        view.session.branch)
-      : (options?.currentBranch ?? view.session?.branch)
+    ? (checkout?.branch ??
+      (effectiveIsWorktree
+        ? options?.checkouts
+          ? "未知分支"
+          : view.session?.branch
+        : (options?.currentBranch ?? view.session?.branch)))
     : workspaceChoice.kind === "existing"
-      ? (selectedExistingWorktree?.branch ?? options?.currentBranch)
+      ? selectedExistingWorktree
+        ? (checkout?.branch ?? (options?.checkouts ? "未知分支" : selectedExistingWorktree.branch))
+        : "工作目录不可用"
       : workspaceChoice.kind === "new"
         ? workspaceChoice.branch?.trim() || workspaceChoice.baseBranch || options?.currentBranch
         : options?.currentBranch;
 
-  const updateDraftWorkspace = (nextChoice: DraftWorkspaceChoice) => {
+  const updateDraftWorkspace = async (nextChoice: DraftWorkspaceChoice) => {
+    if (
+      view.draftWorkspace &&
+      view.activeDraftId &&
+      !(await run({ kind: "draftAction", action: "reset", id: view.activeDraftId }))
+    )
+      return;
+    dirtyDraftRef.current = null;
     setWorkspaceSelection({ target: draftTarget, choice: nextChoice });
     const patch = workspaceChoiceToPatch(nextChoice);
     const nextDraft: Draft = {
@@ -2265,9 +2337,11 @@ function ConnectedWindow({
         kind: "draft",
         projectId,
         prompt: nextDraft.prompt,
+        runtimeMode: resolvedDraftRuntimeMode,
         ...(nextDraft.pastedTexts?.length ? { pastedTexts: nextDraft.pastedTexts } : {}),
         ...(nextDraft.harnessId ? { harnessId: nextDraft.harnessId } : {}),
         ...(nextDraft.model ? { model: nextDraft.model } : {}),
+        ...(nextDraft.contextWindow ? { contextWindow: nextDraft.contextWindow } : {}),
         fastMode: !!nextDraft.fastMode,
         ...(nextDraft.thinkingLevel ? { thinkingLevel: nextDraft.thinkingLevel } : {}),
         ...(nextDraft.worktreeId ? { worktreeId: nextDraft.worktreeId } : {}),
@@ -2278,7 +2352,11 @@ function ConnectedWindow({
 
   const activeBranches =
     options?.projectId === projectId
-      ? [...(options.localBranches ?? []), ...(options.branches ?? [])]
+      ? [
+          ...checkouts.map((c) => c.branch),
+          ...(options.localBranches ?? []),
+          ...(options.branches ?? []),
+        ]
       : [];
 
   const isConnectingDraft = Boolean(
@@ -2309,13 +2387,31 @@ function ConnectedWindow({
       <BranchSwitcher
         branch={branch}
         branches={activeBranches}
+        isWorktree={effectiveIsWorktree}
+        checkouts={checkouts}
+        rootPath={options.isLinkedWorktree ? "" : options.path}
+        inSession={!!sessionId}
         side={sessionId ? "top" : "bottom"}
         busy={busy}
-        disabled={
-          blocked || !!strategy?.settled || (!sessionId && !!view.composer?.attachments?.length)
-        }
+        disabled={blocked || !!strategy?.settled}
         onRefresh={() => refreshWorkspaceOptionsQuiet(projectId)}
         onSelectBranch={(name) => {
+          const destination = checkouts.find((c) => c.branch === name);
+          if (destination && (sessionId || destination.path !== options.path)) {
+            flushDirtyDraft();
+            void runWithView({ kind: "chooseTree", branch: name, path: destination.path }).then(
+              (next) => {
+                if (!next || next.error) return;
+                setWorkspaceSelection(undefined);
+                update((prev) => ({
+                  ...prev,
+                  worktreeId: next.composer?.worktreeId,
+                  createWorktree: undefined,
+                }));
+              },
+            );
+            return;
+          }
           if (sessionId) {
             void run({ kind: "checkoutBranch", projectId, sessionId, branch: name });
             return;
@@ -2324,7 +2420,7 @@ function ConnectedWindow({
             updateDraftWorkspace({ kind: "main" });
             return;
           }
-          const matchingWt = options.worktrees.find((w) => w.branch === name);
+          const matchingWt = !options.checkouts && options.worktrees.find((w) => w.branch === name);
           if (matchingWt) {
             updateDraftWorkspace({ kind: "existing", worktreeId: matchingWt.id });
           } else {
@@ -2379,18 +2475,26 @@ function ConnectedWindow({
 
   // Reset only session-local state before rendering a new target. The shell,
   // navigation history and preferences must survive the switch.
-  if (previousComposer !== composerKey) {
+  if (previousComposer.composerKey !== composerKey) {
     const next = initialDraft();
-    // Carrying unsent text across DraftControls machine/project switches when both
-    // old and new views are empty new-session drafts.
-    const preserveNewDraft =
-      !sessionId && previousComposer.endsWith(',"new"]') && !next.prompt && Boolean(draft.prompt);
-    setPreviousComposer(composerKey);
-    const resolved = preserveNewDraft ? { ...next, prompt: draft.prompt } : next;
-    update(resolved);
+    // Before a draft has an identity, choosing a target or connecting to it
+    // must not discard text typed in the same composer.
+    if (
+      previousComposer.transientDraft &&
+      transientDraft &&
+      !next.prompt &&
+      !view.pending &&
+      !view.failed
+    ) {
+      next.prompt = draft.prompt;
+      if (draft.pastedTexts?.length) next.pastedTexts = draft.pastedTexts;
+    }
+    dirtyDraftRef.current = null;
+    setPreviousComposer({ composerKey, transientDraft });
+    update(next);
     setSelection({
-      selectionStart: resolved.prompt.length,
-      selectionEnd: resolved.prompt.length,
+      selectionStart: next.prompt.length,
+      selectionEnd: next.prompt.length,
       expanded: false,
     });
     setDeferred(false);
@@ -2622,6 +2726,10 @@ function ConnectedWindow({
     return entries;
   }, [model?.id, activeHarnessId, orderedHarnesses]);
 
+  const draftWindows = useRef(new Map<string, string>());
+  const windowKey = (harness: string | undefined, id: string) =>
+    JSON.stringify([location.machineId, projectId, view.activeDraftId, harness, id]);
+
   function changeDraftSettings(patch: Partial<Draft>) {
     update((previous) => {
       const next = { ...previous, ...patch };
@@ -2635,6 +2743,23 @@ function ConnectedWindow({
     model: model?.id ?? (isCatalogPending ? "加载智能体中…" : "暂无模型"),
     effort,
     disabled: disabled || isCatalogPending || !modelCatalog.length,
+    ...(model?.contextWindows &&
+    !tool?.unavailable &&
+    (!sessionId || model.id === (strategy?.model ?? tool?.defaultModel))
+      ? {
+          contextWindows: model.contextWindows,
+          contextWindow:
+            (sessionId
+              ? strategy?.contextWindow
+              : (draft.contextWindow ?? model.preferredContextWindow)) ?? "default",
+          defaultEffort: model.defaultThinkingLevel,
+          onChangeContextWindow: (contextWindow: string) => {
+            if (!sessionId) return changeDraftSettings({ contextWindow });
+            if (view.turnActive) setDeferred(true);
+            void run({ kind: "strategy", projectId, sessionId, contextWindow });
+          },
+        }
+      : {}),
     ...(supportsFastMode ? { fastMode } : {}),
     deferred: deferred && !!view.turnActive,
     catalog: modelCatalog,
@@ -2668,6 +2793,8 @@ function ConnectedWindow({
           ...(!keepFastMode && fastMode ? { fastMode: false } : {}),
         });
       } else {
+        if (model && draft.contextWindow)
+          draftWindows.current.set(windowKey(activeHarnessId, model.id), draft.contextWindow);
         const nextHarness = pickedHarnessId ?? draft.harnessId ?? activeHarnessId;
         if (pickedHarnessId) {
           setDefaultHarnessId(pickedHarnessId);
@@ -2687,6 +2814,9 @@ function ConnectedWindow({
           harnessId: nextHarness,
           ...(nextMode ? { runtimeMode: nextMode } : {}),
           model: nextModel,
+          contextWindow:
+            draftWindows.current.get(windowKey(nextHarness, nextModel)) ??
+            nextTool?.models.find((m) => m.id === nextModel)?.preferredContextWindow,
           fastMode: nextHarness === activeHarnessId && keepFastMode,
           thinkingLevel: undefined,
         });
@@ -2734,6 +2864,30 @@ function ConnectedWindow({
     submitting && !view.pending && !view.failed && latestUserRowId === submission.lastUserId
       ? submission.row
       : undefined;
+  const optimisticSteerRowId = preview && submission?.steered ? preview.id : undefined;
+  const codingTurns = useMemo(
+    () =>
+      turns(preview ? { ...view, rows: [...view.rows, preview] } : view, skillLabels, {
+        files: bridge.files,
+        watchedTurnIds: watchedTurnIdsRef.current,
+        isStopping,
+        startingLabel,
+        isSendingPending,
+        optimisticSteerRowId,
+        busy,
+      }),
+    [
+      view,
+      preview,
+      skillLabels,
+      bridge.files,
+      isStopping,
+      startingLabel,
+      isSendingPending,
+      optimisticSteerRowId,
+      busy,
+    ],
+  );
   const workspace: Workspace = {
     ...selection,
     draft: prompt,
@@ -2753,15 +2907,7 @@ function ConnectedWindow({
     pending: !!view.turnActive,
     model: model?.id ?? "",
     effort: draft.thinkingLevel ?? "",
-    codingTurns: turns(preview ? { ...view, rows: [...view.rows, preview] } : view, skillLabels, {
-      files: bridge.files,
-      watchedTurnIds: watchedTurnIdsRef.current,
-      isStopping,
-      startingLabel,
-      isSendingPending,
-      optimisticSteerRowId: preview && submission?.steered ? preview.id : undefined,
-      busy,
-    }),
+    codingTurns,
     assistantMessages: assistantTranscript.messages,
     assistantWaiting: assistantTranscript.waitingVariant,
     usage: composerUsage(view.tokenUsage, view.strategy?.harnessId),
@@ -2869,6 +3015,7 @@ function ConnectedWindow({
               runtimeMode: resolvedDraftRuntimeMode,
               ...worktreePatch,
               ...(pastedTexts.length ? { pastedTexts } : {}),
+              ...(draft.contextWindow ? { contextWindow: draft.contextWindow } : {}),
               ...(fastMode ? { fastMode: true } : {}),
               ...(draft.thinkingLevel ? { thinkingLevel: draft.thinkingLevel } : {}),
             },
@@ -2936,12 +3083,13 @@ function ConnectedWindow({
   // --- Live Coding Workbench (M5 / #141): per-scope layout persistence, files, diff, multi-terminal ---
   const [designModalOpen, setDesignModalOpen] = useState(false);
   const workbenchScope = view.workbench?.scope;
+  const workspaceId = sessionId ?? view.draftWorkspace?.sessionId;
   const workbenchTarget = useMemo(
     () =>
-      view.targetKey && sessionId && workbenchScope
-        ? { targetKey: view.targetKey, sessionId, scope: workbenchScope }
+      view.targetKey && workspaceId && workbenchScope
+        ? { targetKey: view.targetKey, sessionId: workspaceId, scope: workbenchScope }
         : undefined,
-    [view.targetKey, sessionId, workbenchScope],
+    [view.targetKey, workspaceId, workbenchScope],
   );
   const [layoutOverride, setLayoutOverride] = useState<{
     scope: string;
@@ -2988,10 +3136,30 @@ function ConnectedWindow({
     setLayoutOverride((prev) => (prev && prev.scope === workbenchScope ? prev : null));
   }, [workbenchScope, flushPendingLayout]);
 
+  const readMetrics = useCallback(async () => {
+    const res = await bridge.system?.({ kind: "metrics" });
+    return res?.metrics;
+  }, [bridge.system]);
+  // A draft keeps its pane geometry across directory changes. Only tabs belong to the scope.
+  const [draftPane, setDraftPane] = useState<{ id: string; right: WorkspaceLayout["right"] }>();
+  const draftId = sessionId ? undefined : view.activeDraftId;
+  const carriedPane = draftId && draftPane?.id === draftId ? draftPane.right : undefined;
+  const storedLayout = view.workbench?.layout ?? defaultLayout();
   const rawLayout: WorkspaceLayout =
     workbenchScope && layoutOverride?.scope === workbenchScope
       ? layoutOverride.layout
-      : (view.workbench?.layout ?? defaultLayout());
+      : carriedPane
+        ? { ...storedLayout, right: carriedPane }
+        : storedLayout;
+  const rememberDraftPane = useCallback(
+    (layout: WorkspaceLayout) => {
+      if (draftId) setDraftPane({ id: draftId, right: layout.right });
+    },
+    [draftId],
+  );
+  useLayoutEffect(() => {
+    if (draftId && workbenchTarget && !carriedPane) rememberDraftPane(storedLayout);
+  }, [draftId, workbenchTarget, carriedPane, rememberDraftPane, storedLayout]);
   const effectiveLayout = useMemo(
     () => syncTerminalsIntoLayout(rawLayout, view.terminals),
     [rawLayout, view.terminals],
@@ -3000,6 +3168,7 @@ function ConnectedWindow({
     ? (transientByScope[workbenchScope] ?? createEmptyTransient())
     : createEmptyTransient();
 
+  const displayedLayout = view.layoutPreview ?? effectiveLayout;
   const sides = useMemo(() => sideHistory(view), [view]);
   const resolvedTabs = useMemo(
     () => resolveLiveWorkbenchTabs(effectiveLayout, view.terminals, currentTransient, sides),
@@ -3016,6 +3185,7 @@ function ConnectedWindow({
   const persistLayout = useCallback(
     (next: WorkspaceLayout, throttle = false) => {
       if (!workbenchTarget) return;
+      rememberDraftPane(next);
       setLayoutOverride({ scope: workbenchTarget.scope, layout: next });
       if (throttle) {
         pendingLayoutRef.current = {
@@ -3042,7 +3212,7 @@ function ConnectedWindow({
         })
         .catch(() => {});
     },
-    [workbenchTarget, bridge, flushPendingLayout],
+    [workbenchTarget, bridge, flushPendingLayout, rememberDraftPane],
   );
 
   const updateCurrentTransient = useCallback(
@@ -3184,6 +3354,70 @@ function ConnectedWindow({
     ],
   );
 
+  const canPrepare = Boolean(
+    !sessionId && view.activeDraftId && view.connected && projectId && !view.pending,
+  );
+  const launchTarget =
+    canPrepare && view.targetKey && view.activeDraftId && view.draftLaunchScope
+      ? { targetKey: view.targetKey, sessionId: view.activeDraftId, scope: view.draftLaunchScope }
+      : undefined;
+  const panelTarget = workbenchTarget ?? launchTarget;
+  const changePane = workbenchTarget ? persistLayout : rememberDraftPane;
+  const closePane = () => changePane(setWorkbenchOpen(effectiveLayout, false));
+  const launchingTerminal = useRef<string | undefined>(undefined);
+
+  const launchTerminal = (source: "button" | "menu" | "keyboard") => {
+    if (!launchTarget || !bridge.terminal) return;
+    if (source === "keyboard") {
+      rememberDraftPane(setWorkbenchOpen(effectiveLayout, true));
+      return;
+    }
+    flushDirtyDraft();
+    if (launchingTerminal.current === launchTarget.sessionId) return;
+    launchingTerminal.current = launchTarget.sessionId;
+    void bridge
+      .terminal({ ...launchTarget, kind: source === "menu" ? "toggle" : "open" })
+      .catch(() => {
+        launchingTerminal.current = undefined;
+        pushToast({ message: "无法打开终端，请检查设备连接和工作目录。", tone: "danger" });
+      });
+  };
+  const syncPreparedWorkspace = useEffectEvent(() => {
+    if (!view.draftWorkspace) return;
+    if (launchingTerminal.current === view.activeDraftId) {
+      launchingTerminal.current = undefined;
+      persistLayout(setWorkbenchOpen(effectiveLayout, true));
+    }
+    setWorkspaceSelection(undefined);
+    update((prev) => ({
+      ...prev,
+      worktreeId: view.composer?.worktreeId,
+      createWorktree: undefined,
+    }));
+  });
+  const preparedId = view.draftWorkspace?.sessionId;
+  useEffect(() => {
+    if (preparedId) syncPreparedWorkspace();
+  }, [preparedId]);
+  const [openingTool, setOpeningTool] = useState<{ id: string; tool: "files" | "diff" }>();
+  function prepareTool(tool: "files" | "diff") {
+    const id = view.activeDraftId;
+    if (!id || !canPrepare || busy) return;
+    flushDirtyDraft();
+    void run({ kind: "draftAction", action: "prepare", id }).then((ok) => {
+      if (ok) {
+        setWorkspaceSelection(undefined);
+        setOpeningTool({ id, tool });
+      }
+    });
+  }
+  useEffect(() => {
+    if (!openingTool || !workbenchTarget || openingTool.id !== view.activeDraftId) return;
+    setOpeningTool(undefined);
+    if (openingTool.tool === "files") openLiveBlankFiles();
+    else openLiveDiff();
+  }, [openingTool, workbenchTarget, view.activeDraftId, openLiveBlankFiles, openLiveDiff]);
+
   const terminalCommands = useMemo<TerminalCommands>(
     () => ({
       report: (message: string) => pushToast({ message }),
@@ -3213,7 +3447,7 @@ function ConnectedWindow({
   const anyModalOpen =
     designModalOpen ||
     showOnboarding ||
-    Boolean(removingWorktree || handoffModal || crossHandoffModal);
+    Boolean(discardId || settleSideChats || removingWorktree || handoffModal || crossHandoffModal);
 
   useEffect(() => {
     const start = () => {
@@ -3256,6 +3490,7 @@ function ConnectedWindow({
       case "machine":
       case "project":
       case "session":
+        flushDirtyDraft();
         void followDesktopRoute(view, event, {
           blocked: anyModalOpen || nativePanelOpen || busy,
           run: runWithView,
@@ -3285,8 +3520,8 @@ function ConnectedWindow({
     const menuState = computeMenuState({
       connected: view.connected,
       hasTargetKey: Boolean(view.targetKey),
-      hasWorkbenchTarget: Boolean(workbenchTarget && activeSurface === "coding"),
-      hasTerminals: Boolean(view.terminals && activeSurface === "coding"),
+      hasWorkbenchTarget: Boolean((workbenchTarget || canPrepare) && activeSurface === "coding"),
+      hasTerminals: Boolean((view.terminals || canPrepare) && activeSurface === "coding"),
       hasSettings: Boolean(bridge.settings),
       hasAssistant: assistantSidebar.paired,
       busy,
@@ -3306,6 +3541,7 @@ function ConnectedWindow({
     assistantName,
     assistantSidebar.paired,
     activeSurface,
+    canPrepare,
     workbenchTarget,
   ]);
 
@@ -3387,15 +3623,17 @@ function ConnectedWindow({
       {handoffBanner}
       {currentWorktreeInfo && (
         <div className="sessionInfoWorktreeBar">
-          <span>关联 Worktree：{currentWorktreeInfo.branch || currentWorktreeInfo.id}</span>
-          <Button
-            size="sm"
-            variant="danger"
-            disabled={busy || view.turnActive}
-            onClick={() => setRemovingWorktree(currentWorktreeInfo)}
-          >
-            移除 Worktree…
-          </Button>
+          <span>工作树：{currentWorktreeInfo.branch || currentWorktreeInfo.path}</span>
+          {!currentWorktreeInfo.id.startsWith("external-") && (
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={busy || view.turnActive}
+              onClick={() => setRemovingWorktree(currentWorktreeInfo)}
+            >
+              移除工作树…
+            </Button>
+          )}
         </div>
       )}
     </>
@@ -3571,6 +3809,7 @@ function ConnectedWindow({
             harnessId: nextId,
             ...(nextMode ? { runtimeMode: nextMode } : {}),
             model: undefined,
+            contextWindow: undefined,
             fastMode: false,
             thinkingLevel: undefined,
           };
@@ -4219,13 +4458,16 @@ function ConnectedWindow({
           activeScope: JSON.stringify([
             location.machineId,
             projectId,
-            sessionId ?? "new",
+            sessionId ?? view.activeDraftId ?? "new",
             activeSurface,
           ]),
           onCommand: subscribeCommands,
           nativePanelOpen,
           externalModalOpen:
-            showOnboarding || Boolean(removingWorktree || handoffModal || crossHandoffModal),
+            showOnboarding ||
+            Boolean(
+              discardId || settleSideChats || removingWorktree || handoffModal || crossHandoffModal,
+            ),
           onboardingOpen: showOnboarding,
           onModalChange: setDesignModalOpen,
           onRefresh: () => {
@@ -4242,28 +4484,17 @@ function ConnectedWindow({
             }
           },
           workbench: {
-            available: Boolean(workbenchTarget),
-            open: effectiveLayout.right.mode !== "collapsed",
-            maximized: effectiveLayout.right.mode === "maximized",
-            width: effectiveLayout.right.size,
-            toggleOpen: () => {
-              if (!workbenchTarget) return;
-              const isOpen = effectiveLayout.right.mode !== "collapsed";
-              persistLayout(
-                isOpen
-                  ? setWorkbenchOpen(effectiveLayout, false)
-                  : setWorkbenchOpen(effectiveLayout, true),
-              );
-            },
-            close: () => {
-              if (!workbenchTarget) return;
-              persistLayout(setWorkbenchOpen(effectiveLayout, false));
-            },
-            resize: (nextWidth) => {
-              if (!workbenchTarget) return;
-              persistLayout(setWorkbenchWidth(effectiveLayout, nextWidth), true);
-            },
-            openFiles: openLiveBlankFiles,
+            available: Boolean(workbenchTarget || canPrepare),
+            open: displayedLayout.right.mode !== "collapsed",
+            maximized: displayedLayout.right.mode === "maximized",
+            width: displayedLayout.right.size,
+            toggleOpen: () =>
+              changePane(
+                setWorkbenchOpen(effectiveLayout, effectiveLayout.right.mode === "collapsed"),
+              ),
+            close: closePane,
+            resize: (nextWidth) => changePane(setWorkbenchWidth(effectiveLayout, nextWidth), true),
+            openFiles: workbenchTarget ? openLiveBlankFiles : () => prepareTool("files"),
             openFile: ({ path: rawPath, line }) => {
               const targetHref = line ? `${rawPath}:${line}` : rawPath;
               const parsed = fileLocation(targetHref, path);
@@ -4305,17 +4536,18 @@ function ConnectedWindow({
                     });
                   }
                 : undefined,
-            openDiff: openLiveDiff,
-            openTerminal: (source = "keyboard") => openLiveTerminal(source),
+            openDiff: workbenchTarget ? openLiveDiff : () => prepareTool("diff"),
+            openTerminal: (source = "keyboard") =>
+              workbenchTarget ? openLiveTerminal(source) : launchTerminal(source),
             openHtml: openLiveHtml,
             render: ({ shortcut, panelWidth, overlay, theme, onNotify, onQuoteToDraft }) =>
-              workbenchTarget ? (
+              panelTarget ? (
                 <LiveWorkbenchPanel
-                  key={workbenchTarget.scope}
+                  key={draftId ?? panelTarget.scope}
                   bridge={bridge}
                   view={view}
-                  target={workbenchTarget}
-                  directory={path}
+                  target={panelTarget}
+                  directory={effectivePath}
                   editor={view.editor ?? "system"}
                   layout={effectiveLayout}
                   transient={currentTransient}
@@ -4324,9 +4556,11 @@ function ConnectedWindow({
                   overlay={overlay}
                   theme={theme}
                   terminalCommands={terminalCommands}
-                  onChangeLayout={persistLayout}
+                  onChangeLayout={changePane}
                   onChangeTransient={updateCurrentTransient}
-                  onOpenBlankFiles={openLiveBlankFiles}
+                  onOpenBlankFiles={
+                    workbenchTarget ? openLiveBlankFiles : () => prepareTool("files")
+                  }
                   onOpenLink={(href) => {
                     if (/^https?:\/\//i.test(href)) void openLink(href).then(onNotify);
                   }}
@@ -4370,9 +4604,11 @@ function ConnectedWindow({
                       />
                     )
                   }
-                  onOpenDiff={openLiveDiff}
+                  onOpenDiff={workbenchTarget ? openLiveDiff : () => prepareTool("diff")}
                   onOpenHtmlPreview={openLiveHtml}
-                  onOpenTerminal={() => openLiveTerminal("button")}
+                  onOpenTerminal={() =>
+                    workbenchTarget ? openLiveTerminal("button") : launchTerminal("button")
+                  }
                   onSelectTab={(tabId) =>
                     applyTransition(selectLiveTab(effectiveLayout, currentTransient, tabId))
                   }
@@ -4395,11 +4631,14 @@ function ConnectedWindow({
                       closeLiveBatchTabs(effectiveLayout, currentTransient, mode, pivotId),
                     )
                   }
-                  onCloseWorkbench={() => persistLayout(setWorkbenchOpen(effectiveLayout, false))}
+                  onCloseWorkbench={closePane}
                   onQuoteToDraft={onQuoteToDraft}
                   onNotify={onNotify}
                   onError={(message) => pushToast({ message, tone: "danger" })}
                 />
+              ) : view.layoutPreview?.terminalId &&
+                !transientByScope[view.layoutPreview.scope]?.ephemeralSelectedId ? (
+                <TerminalPreview view={view} />
               ) : null,
           },
           onOpenSearch: () => {
@@ -4415,6 +4654,8 @@ function ConnectedWindow({
           onToast: pushToast,
           revision: view.revision,
           readingScope: JSON.stringify([location.machineId, projectId, sessionId]),
+          restoringLayout: Boolean(view.layoutPreview),
+          openingId,
           requestPending: busy,
           sessionId,
           // Navigation must remain usable while a send receipt is pending so users can inspect other
@@ -4466,9 +4707,9 @@ function ConnectedWindow({
           blockedPermission: !notice && view.connected ? draftPermissionBlockedReason : undefined,
           handoffBanner,
           sessionInfo: {
-            ...(workbenchTarget
+            ...(workbenchTarget || view.layoutPreview
               ? {
-                  open: Boolean(effectiveLayout.sessionInfoOpen),
+                  open: Boolean(displayedLayout.sessionInfoOpen),
                   onOpenChange: (nextOpen: boolean) => {
                     persistLayout(setSessionInfoOpen(effectiveLayout, nextOpen), false);
                   },
@@ -4513,12 +4754,7 @@ function ConnectedWindow({
                   })
               : undefined,
             usage: subscription,
-            readMetrics: bridge.system
-              ? async () => {
-                  const res = await bridge.system?.({ kind: "metrics" });
-                  return res?.metrics;
-                }
-              : undefined,
+            readMetrics: bridge.system && workbenchTarget ? readMetrics : undefined,
           },
           sessionInfoExtra,
           historyNotice,
@@ -4818,6 +5054,24 @@ function ConnectedWindow({
             const id = projectId || view.projects[0]?.id;
             if (id) void run({ kind: "newSession", projectId: id });
           },
+          draftRows: (view.sessionDrafts ?? []).map((row) => ({
+            id: row.id,
+            title: row.text,
+            project: { name: row.project, device: row.machine },
+            time: new Date(row.updatedAt).toLocaleTimeString("zh-CN", {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+            selected: row.id === view.activeDraftId && activeSurface === "coding",
+            targetKey: view.targetKey,
+            resume: () => {
+              flushDirtyDraft();
+              setActiveSurface("coding");
+              if (row.id !== view.activeDraftId)
+                void run({ kind: "draftAction", action: "resume", id: row.id });
+            },
+            discard: () => (row.running ? setDiscardId(row.id) : void discard(row.id)),
+          })),
           draftControls:
             !sessionId &&
             (projects.length > 0 || Boolean(view.remote) || Boolean(view.connectingRemote)) &&
@@ -4830,7 +5084,7 @@ function ConnectedWindow({
                 locations={locations.length ? locations : [location]}
                 location={location}
                 projectId={projectId}
-                disabled={blocked || files.length > 0}
+                disabled={blocked}
                 connecting={isConnectingDraft}
                 branch={!sessionId ? branchControl : null}
                 add={canAdd && !view.remote ? () => void run({ kind: "pick" }) : undefined}
@@ -4841,25 +5095,24 @@ function ConnectedWindow({
                 }
                 choose={(machine, root) => {
                   if (machine.machineId === location.machineId && root?.id === projectId) return;
-                  dirtyDraftRef.current = null;
-                  void run(
-                    !root
-                      ? { kind: "startMachineSession", machineId: machine.machineId }
-                      : machine.machineId
+                  flushDirtyDraft();
+                  if (!view.activeDraftId) {
+                    void run(
+                      root
                         ? {
                             kind: "startSession",
                             machineId: machine.machineId,
                             projectId: root.id,
                             projectPath: root.path,
                           }
-                        : { kind: "newSession", projectId: root.id },
-                  ).then((ok) => {
-                    if (ok && machine.machineId !== location.machineId) {
-                      update((prev) => ({
-                        prompt: prev.prompt,
-                        harnessId: defaultHarnessId ?? activeHarnessId,
-                      }));
-                    }
+                        : { kind: "startMachineSession", machineId: machine.machineId },
+                    );
+                    return;
+                  }
+                  void run({
+                    kind: "moveDraft",
+                    machineId: machine.machineId,
+                    projectId: root?.id ?? "",
                   });
                 }}
               />
@@ -4877,6 +5130,7 @@ function ConnectedWindow({
             if (!row) return;
             setActiveSurface("coding");
             if (
+              !opening.current &&
               id === sessionId &&
               row.projectId === projectId &&
               row.machineId === location.machineId &&
@@ -4894,37 +5148,39 @@ function ConnectedWindow({
           },
           pendingStatusIds,
           toggleSessionStatus: (id, action) => {
+            const changeStatus = () => {
+              const kind = action === "settle" ? "settleSession" : "reopenSession";
+              const row = view.directory?.items.find((item) => item.sessionId === id);
+              const targetProjectId = row?.projectId ?? (id === sessionId ? projectId : undefined);
+              if (!targetProjectId) return;
+
+              const sameMachine = !row?.machineId || row.machineId === location.machineId;
+              if (sameMachine) {
+                void runQuiet(id, { kind, projectId: targetProjectId, sessionId: id });
+                return;
+              }
+
+              void (async () => {
+                const opened = await run({
+                  kind: "openProject",
+                  projectId: targetProjectId,
+                  machineId: row.machineId,
+                  sessionId: id,
+                });
+                if (!opened) return;
+                await runQuiet(id, { kind, projectId: targetProjectId, sessionId: id });
+              })();
+            };
             if (
               action === "settle" &&
               activeSides(
                 view,
                 id,
                 view.directory?.items.find((r) => r.sessionId === id)?.machineId,
-              ) &&
-              !window.confirm("仍有侧聊正在运行。要一起标记完成吗？")
-            )
-              return;
-            const kind = action === "settle" ? "settleSession" : "reopenSession";
-            const row = view.directory?.items.find((item) => item.sessionId === id);
-            const targetProjectId = row?.projectId ?? (id === sessionId ? projectId : undefined);
-            if (!targetProjectId) return;
-
-            const sameMachine = !row?.machineId || row.machineId === location.machineId;
-            if (sameMachine) {
-              void runQuiet(id, { kind, projectId: targetProjectId, sessionId: id });
-              return;
-            }
-
-            void (async () => {
-              const opened = await run({
-                kind: "openProject",
-                projectId: targetProjectId,
-                machineId: row.machineId,
-                sessionId: id,
-              });
-              if (!opened) return;
-              await runQuiet(id, { kind, projectId: targetProjectId, sessionId: id });
-            })();
+              )
+            ) {
+              setSettleSideChats(() => changeStatus);
+            } else changeStatus();
           },
           renameSession: async (id, title) => {
             const row = view.directory?.items.find((item) => item.sessionId === id);
@@ -5031,6 +5287,41 @@ function ConnectedWindow({
         />
       )}
 
+      {(discardId || settleSideChats) && (
+        <AlertDialog.Root
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setDiscardId(undefined);
+              setSettleSideChats(undefined);
+            }
+          }}
+        >
+          <AlertDialog.Content className="sheet wbDiscardDialog">
+            <AlertDialog.Title>{discardId ? "废弃草稿？" : "一起标记完成？"}</AlertDialog.Title>
+            <AlertDialog.Description className="wbDiscardBody">
+              {discardId
+                ? "废弃草稿会同时结束终端中正在运行的进程。"
+                : "仍有侧聊正在运行。继续后，主对话和侧聊将一起标记完成。"}
+            </AlertDialog.Description>
+            <div className="wbDiscardActions">
+              <AlertDialog.Cancel asChild>
+                <Button variant="secondary">取消</Button>
+              </AlertDialog.Cancel>
+              <AlertDialog.Action asChild>
+                <Button
+                  data-discard-draft={discardId}
+                  data-target-key={view.targetKey}
+                  variant={discardId ? "danger" : "primary"}
+                  onClick={() => (discardId ? void discard(discardId, true) : settleSideChats?.())}
+                >
+                  {discardId ? "结束终端并废弃" : "一起标记完成"}
+                </Button>
+              </AlertDialog.Action>
+            </div>
+          </AlertDialog.Content>
+        </AlertDialog.Root>
+      )}
       {handoffModal && sessionId && handoffModal.sessionId === sessionId && (
         <HarnessSwitchHandoffModal
           sourceTitle={view.session?.title ?? current.title}

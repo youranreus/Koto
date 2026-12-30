@@ -15,6 +15,7 @@ interface Queue {
 // Machine choose a default unless the new model has its own explicit level.
 function mergePatch(previous: Patch, next: Patch): Patch {
   const merged = { ...previous, ...next };
+  if (next.model !== undefined && next.contextWindow === undefined) delete merged.contextWindow;
   if (next.model !== undefined && next.thinkingLevel === undefined) delete merged.thinkingLevel;
   return merged;
 }
@@ -30,7 +31,13 @@ export class SessionStrategies {
       ? mergePatch(queue.current.patch, queue.next.patch)
       : queue.current.patch;
     if (patch.model && patch.model !== session.model)
-      return { ...session, availableThinkingLevels: undefined, thinkingLevel: undefined, ...patch };
+      return {
+        ...session,
+        contextWindow: undefined,
+        availableThinkingLevels: undefined,
+        thinkingLevel: undefined,
+        ...patch,
+      };
     return { ...session, ...patch };
   }
 

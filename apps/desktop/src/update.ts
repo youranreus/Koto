@@ -4,6 +4,7 @@ export type Slot = "installed" | "staged";
 export interface UpdateHost {
   current(): boolean;
   inspect(slot: Slot): Promise<Release | undefined>;
+  identifyOriginal?(slot: Slot): Promise<{ version: string; id: string }>;
   confirm(version: string, changed: boolean): boolean;
   prepare(changed: boolean): Promise<ServiceReport>;
   swap(): void;
@@ -44,22 +45,37 @@ export async function installUpdate(
     host.inspect("installed").catch(() => undefined),
     host.inspect("staged").catch(() => undefined),
   ]);
-  if (!previous) return repair;
-  if (!next || !newer(next.version, previous.version)) return invalid;
-  const changed = next.payload !== previous.payload;
+  // A known installation can be replaced without trusting it as executable code.
+  // Never switch to identity-only checks after approval of a verified original.
+  const target = previous
+    ? undefined
+    : await host.identifyOriginal?.("installed").catch(() => undefined);
+  const original = previous ?? target;
+  if (!original) return repair;
+  if (!next || !newer(next.version, original.version)) return invalid;
+  const changed = !previous || next.payload !== previous.payload;
+  async function originalMatches(slot: Slot) {
+    if (previous) return same(await host.inspect(slot), previous);
+    const current = await host.identifyOriginal?.(slot);
+    return !!current && current.id === target?.id && current.version === target.version;
+  }
   if (!host.current() || !host.confirm(next.version, changed) || !host.current())
     return { ok: false, cancelled: true, message: "已取消更新。" };
   let swapped = false;
   try {
     const result = await host.prepare(changed);
     if (!result.ok) {
+      if (!previous) return result;
       // A cancelled stop may have already disabled the service. Do not pass
       // along restart advice if the original disappeared during preparation.
       if (!same(await host.inspect("installed").catch(() => undefined), previous)) return repair;
       return { ...result, originalVerified: true };
     }
-    const [active, staged] = await Promise.all([host.inspect("installed"), host.inspect("staged")]);
-    if (!same(active, previous) || !same(staged, next) || !host.current()) throw Error();
+    const [active, staged] = await Promise.all([
+      originalMatches("installed"),
+      host.inspect("staged"),
+    ]);
+    if (!active || !same(staged, next) || !host.current()) throw Error();
     try {
       host.swap();
     } catch {
@@ -68,12 +84,20 @@ export async function installUpdate(
     swapped = true;
     const [updated, backup] = await Promise.all([
       host.inspect("installed"),
-      host.inspect("staged"),
+      originalMatches("staged"),
     ]);
-    if (!same(updated, next) || !same(backup, previous) || !host.current()) throw Error();
+    if (!same(updated, next) || !backup || !host.current()) throw Error();
     await host.scheduleRestart();
     return { ok: true, installed: true, message: "更新已安装，等待重新启动。" };
   } catch {
+    if (!previous) {
+      return {
+        ok: false,
+        message: swapped
+          ? "应用已替换，但未能完成更新。旧版无法自动恢复，请手动安装新版 Koto。"
+          : "安装前检查未通过，请重新安装新版 Koto。",
+      };
+    }
     if (swapped) {
       try {
         if (!same(await host.inspect("staged"), previous)) return repair;

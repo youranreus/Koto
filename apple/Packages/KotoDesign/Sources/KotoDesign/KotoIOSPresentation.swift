@@ -605,7 +605,8 @@ public struct KotoIOSSessionsListPresentation: Sendable, Equatable {
         isGlobalPanicActive: Bool,
         isHubConnected: Bool,
         selectedMachineId: String?,
-        searchQuery: String = ""
+        searchQuery: String = "",
+        includeLiveSummaries: Bool = true
     ) -> KotoIOSSessionsListPresentation {
         let machinesById = Dictionary(uniqueKeysWithValues: machines.map { ($0.machineId, $0) })
 
@@ -680,7 +681,7 @@ public struct KotoIOSSessionsListPresentation: Sendable, Equatable {
                 let machineName = machine?.name ?? session.machineId
                 let detail = sessionDetailsById[session.sessionId]
 
-                let summary = extractLiveSummary(session: session, detail: detail)
+                let summary = includeLiveSummaries ? extractLiveSummary(session: session, detail: detail) : nil
                 let diffStats = extractDiffStats(
                     liveSummary: diffSummariesBySessionId[session.sessionId],
                     liveEvent: detail?.latestDiff,

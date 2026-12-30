@@ -154,15 +154,32 @@ function tools(catalog: Catalog) {
           ? { requiresCliPath: entry.capabilities.requiresCliPath }
           : {}),
       },
-      models: entry.models.map(({ id, name, supportedThinkingLevels, supportsFastMode }) => ({
-        id,
-        name,
-        ...(supportsFastMode ? { supportsFastMode } : {}),
-        ...(customIds.has(id) ? { custom: true } : {}),
-        ...(supportedThinkingLevels.length
-          ? { levels: supportedThinkingLevels.map(({ value, label }) => ({ value, label })) }
-          : {}),
-      })),
+      models: entry.models.map(
+        ({
+          id,
+          name,
+          supportedThinkingLevels,
+          supportsFastMode,
+          contextWindows,
+          preferredContextWindow,
+          defaultThinkingLevel,
+        }) => ({
+          id,
+          name,
+          ...(contextWindows
+            ? {
+                contextWindows,
+                ...(preferredContextWindow ? { preferredContextWindow } : {}),
+                ...(defaultThinkingLevel ? { defaultThinkingLevel } : {}),
+              }
+            : {}),
+          ...(supportsFastMode ? { supportsFastMode } : {}),
+          ...(customIds.has(id) ? { custom: true } : {}),
+          ...(supportedThinkingLevels.length
+            ? { levels: supportedThinkingLevels.map(({ value, label }) => ({ value, label })) }
+            : {}),
+        }),
+      ),
     };
   });
 }
@@ -297,17 +314,18 @@ function displayMessageFiles(files: unknown, seq: number) {
           typeof file.attachmentId === "string" && file.attachmentId
             ? file.attachmentId
             : `${seq}:att:${index}`;
+        const rotated = typeof file.imageOrientation === "number" && file.imageOrientation >= 5;
+        const width = rotated ? file.pixelHeight : file.pixelWidth;
+        const height = rotated ? file.pixelWidth : file.pixelHeight;
+        const sized =
+          typeof width === "number" && width > 0 && typeof height === "number" && height > 0;
         return {
           id,
           ...(file.kind === "image" || file.thumbnailId === id
             ? {
                 thumbnail: file.thumbnailId === id,
-                imageRatio:
-                  typeof file.pixelWidth === "number" && typeof file.pixelHeight === "number"
-                    ? typeof file.imageOrientation === "number" && file.imageOrientation >= 5
-                      ? file.pixelHeight / file.pixelWidth
-                      : file.pixelWidth / file.pixelHeight
-                    : 1,
+                imageWidth: sized ? width : undefined,
+                imageRatio: sized ? width / height : 1,
                 imageVersion: String(file.sha256 ?? id),
               }
             : {}),
@@ -945,6 +963,7 @@ function options(draft?: LocalDraft) {
 function creationOptions(draft?: LocalDraft) {
   return {
     ...options(draft),
+    ...(draft?.contextWindow ? { contextWindow: draft.contextWindow } : {}),
     ...(draft?.fastMode ? { fastMode: true } : {}),
     ...(draft?.title ? { title: draft.title } : {}),
     ...(draft?.worktreeId ? { worktreeId: draft.worktreeId } : {}),
@@ -1137,12 +1156,16 @@ export class LocalDesktop {
           projectId,
           path: projectPath,
           git: branches.isGitRepository,
+          isLinkedWorktree: branches.isLinkedWorktree,
           currentBranch: branches.currentBranch,
           localBranches: branches.branches.filter((b) => !b.isRemote).map((b) => b.name),
           branches: branches.branches.map(({ name }) => name),
+          checkouts: branches.branches.flatMap((b) =>
+            b.worktreePath ? [{ branch: b.name, path: b.worktreePath }] : [],
+          ),
           worktrees: worktrees.map(({ worktreeId, branch, path }) => ({
             id: worktreeId,
-            branch,
+            branch: branches.branches.find((b) => b.worktreePath === path)?.name ?? branch,
             path,
           })),
         };
@@ -1280,6 +1303,8 @@ export class LocalDesktop {
             ? "error"
             : undefined;
     return {
+      activeDraftId: this.client.activeDraftId,
+      draftWorkspace: this.client.draftWorkspace,
       revision: ++this.revision,
       machineId: state.machineId,
       connected: state.connected,
@@ -1312,6 +1337,7 @@ export class LocalDesktop {
           return {
             harnessId: state.session.harnessId,
             model: state.session.model,
+            contextWindow: state.session.contextWindow,
             fastMode: state.session.fastMode,
             thinkingLevel: state.session.thinkingLevel,
             runtimeMode: state.session.runtimeMode ?? "approval-required",
@@ -1435,7 +1461,13 @@ export class LocalDesktop {
     if (this.sideHarness) {
       if (input.harnessId !== this.sideHarness) throw Error("wrong_session");
       await this.client.createSession(
-        { prompt: input.prompt, ...options(draft), model: draft?.model, fastMode: draft?.fastMode },
+        {
+          prompt: input.prompt,
+          ...options(draft),
+          model: draft?.model,
+          contextWindow: draft?.contextWindow,
+          fastMode: draft?.fastMode,
+        },
         input.pastedTexts,
       );
       return;
@@ -1486,6 +1518,7 @@ export class LocalDesktop {
       },
       input.pastedTexts,
     );
+    if (draft?.contextWindow) void this.loadCatalog().catch(() => {});
   }
   private async attach(
     intent: ComposerAction & { kind: "attachFile" | "pasteAttachment" },
@@ -1707,6 +1740,7 @@ export class LocalDesktop {
           const { kind: _, projectId: __, ...patch } = intent;
           strategyTitle = state.session.title;
           await this.client.updateStrategy(patch);
+          if (intent.contextWindow) void this.loadCatalog().catch(() => {});
           break;
         }
         case "returnToDraft":

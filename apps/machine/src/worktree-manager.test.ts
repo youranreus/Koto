@@ -392,3 +392,47 @@ describe("WorktreeManager on real Git repositories", () => {
     }
   });
 });
+
+it("desktop draft uses the existing Git checkout without taking ownership of its files", async () => {
+  const base = createTempDir("koto-draft-tree-");
+  const repo = join(base, "repo");
+  initGitRepo(repo);
+  const path = join(base, "external");
+  execFileSync("git", ["worktree", "add", "-b", "feature/draft", path], {
+    cwd: repo,
+    stdio: "ignore",
+  });
+  const store = new MachineStore({ dbPath: join(base, "db"), machineId: "machine-1" });
+  try {
+    const {
+      project: { projectId },
+    } = store.registerProject({ rootPath: repo, name: "TestRepo" });
+    const manager = new WorktreeManager({
+      store,
+      worktreesDir: join(base, "managed"),
+      getEnv: () => process.env,
+      onMachineEvent: () => {},
+    });
+    const existingPath = (await manager.listProjectBranches(projectId)).branches.find(
+      (b) => b.name === "feature/draft",
+    )!.worktreePath!;
+    const { worktree } = await manager.createWorktree({
+      projectId,
+      branch: "feature/draft",
+      existingPath,
+    });
+    const { draftWorkspaceId } = await manager.listWorktrees({
+      projectId,
+      prepareDraft: true,
+      draftWorktreeId: worktree.worktreeId,
+    });
+    expect(store.draftWorkspace(draftWorkspaceId!)?.cwd).toBe(existingPath);
+    expect(store.getSession(draftWorkspaceId!)).toBeUndefined();
+    await expect(
+      manager.removeWorktree({ worktreeId: worktree.worktreeId, force: true }),
+    ).rejects.toThrow();
+    expect(existsSync(path)).toBe(true);
+  } finally {
+    store.close();
+  }
+});

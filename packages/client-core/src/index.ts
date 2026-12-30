@@ -37,6 +37,7 @@ import {
   sessionTurnUpdateResultSchema,
   sideChatActionId,
   subscriptionUsageSchema,
+  worktreeCreateResultSchema,
   worktreeListResultSchema,
   worktreeRemoveResultSchema,
 } from "@koto/protocol";
@@ -165,10 +166,11 @@ function worktreeCreationFailed(
   );
 }
 
-function otherDrafts({ drafts, project, session }: LocalRecord) {
+function otherDrafts({ drafts, project, session, activeDraftId }: LocalRecord) {
   return (
     drafts?.filter(
-      ({ value, rootPath }) =>
+      ({ value, rootPath, id }) =>
+        (!session && id !== activeDraftId) ||
         value.projectId !== project.projectId ||
         rootPath !== project.rootPath ||
         value.sessionId !== session?.sessionId,
@@ -177,6 +179,7 @@ function otherDrafts({ drafts, project, session }: LocalRecord) {
 }
 
 export interface LocalClientOptions {
+  independentDrafts?: boolean;
   storage: LocalStorage;
   now?: () => number;
   newId?: () => string;
@@ -367,7 +370,9 @@ export class LocalClient {
   }
   private stopClose: (() => void) | undefined;
   readonly terminals: Terminals;
+  private readonly independentDrafts: boolean;
   constructor(options: LocalClientOptions) {
+    this.independentDrafts = !!options.independentDrafts;
     this.storage = options.storage;
     this.terminals = new Terminals((sessionId) => {
       const [, session] = this.workspaceTarget(sessionId);
@@ -381,6 +386,11 @@ export class LocalClient {
     const record = this.storage.load();
     this.record =
       record === undefined ? undefined : restoreNextFailure(localRecordSchema.parse(record));
+    if (this.record && this.independentDrafts) {
+      this.identifyDrafts(this.record);
+      if (this.record.drafts?.some((d) => d.discarded))
+        this.persist({ ...this.record, drafts: this.record.drafts.filter((d) => !d.discarded) });
+    }
     this.sessions = this.record?.sessions ?? [];
     this.projects = this.record?.directory ?? (this.record ? [this.record.project] : []);
     if (!this.record) {
@@ -455,7 +465,8 @@ export class LocalClient {
   private readonly uploads = new DraftUploads();
   private selectedComposer() {
     return this.record?.drafts?.find(
-      ({ rootPath, value }) =>
+      ({ rootPath, value, id }) =>
+        (!!value.sessionId || id === this.record?.activeDraftId) &&
         rootPath === this.record?.project.rootPath &&
         value.projectId === this.record.project.projectId &&
         value.sessionId === this.record.session?.sessionId,
@@ -480,8 +491,8 @@ export class LocalClient {
       () => this.publish(),
     );
     const active = this.feed?.session;
-    if (active?.status === "settled" || active?.status === "archived")
-      this.terminals.release(active.sessionId);
+    if (active?.status === "settled") this.terminals.suspend(active.sessionId);
+    if (active?.status === "archived") this.terminals.release(active.sessionId);
     this.cacheFeed();
     for (const listener of this.listeners) listener(this.snapshot());
   }
@@ -498,6 +509,22 @@ export class LocalClient {
       // Cleanup cannot undo a committed write or invalidate a confirmed receipt.
     }
   }
+  private identifyDrafts(record: LocalRecord) {
+    for (const d of record.drafts ?? []) {
+      if (d.value.sessionId || d.id) continue;
+      d.id = randomUUID();
+      d.listed = true;
+      if (
+        !record.session &&
+        !record.activeDraftId &&
+        d.value.projectId === record.project.projectId &&
+        d.rootPath === record.project.rootPath
+      )
+        record.activeDraftId = d.id;
+    }
+    if (!record.session) record.activeDraftId ??= randomUUID();
+    else record.activeDraftId = undefined;
+  }
   private persist(record: LocalRecord) {
     const checked = restoreNextFailure(
       localRecordSchema.parse({
@@ -506,6 +533,7 @@ export class LocalClient {
         sessions: this.sessions,
       }),
     );
+    if (this.independentDrafts) this.identifyDrafts(checked);
     this.commit(checked);
     this.checkedPending = record.pending === this.checkedPending ? checked.pending : undefined;
     this.record = checked;
@@ -891,13 +919,310 @@ export class LocalClient {
     this.publish();
     return structuredClone(sessions);
   }
-  startSession(projectId: string) {
+  private readonly draftWorkspaces = new Map<
+    string,
+    {
+      sessionId: string;
+      machineId: string;
+      projectId: string;
+      cwd: string;
+      status: "idle";
+    }
+  >();
+  private readonly draftTabs = new Set<string>();
+  get activeDraftId() {
+    return !this.record?.session ? this.record?.activeDraftId : undefined;
+  }
+  get draftWorkspace() {
+    return this.activeDraftId ? this.draftWorkspaces.get(this.activeDraftId) : undefined;
+  }
+  draftRows() {
+    return (this.record?.drafts ?? []).flatMap(({ id, value, rootPath, listed, updatedAt }) => {
+      if (
+        !id ||
+        this.undoDrafts.has(id) ||
+        value.sessionId ||
+        (!listed && this.activeDraftId === id)
+      )
+        return [];
+      const project = this.projects.find(
+        (p) => p.projectId === value.projectId && p.rootPath === rootPath,
+      );
+      if (!project) return [];
+      const sid = this.draftWorkspaces.get(id)?.sessionId;
+      const terminals = sid ? this.terminals.list(sid).items : [];
+      const text =
+        value.prompt.trim() ||
+        value.pastedTexts?.[0]?.trim() ||
+        value.attachments?.[0]?.filename ||
+        value.references?.[0]?.text;
+      if (!text && !terminals.length && !this.draftTabs.has(id)) return [];
+      return [
+        {
+          id,
+          updatedAt: updatedAt ?? 0,
+          project: project.name,
+          projectId: project.projectId,
+          text: text?.slice(0, 180) || (terminals.length ? "终端" : "工作台"),
+          running: terminals.some((t) => t.status !== "expired"),
+        },
+      ];
+    });
+  }
+  trackDraftTabs(open: boolean) {
+    const id = this.activeDraftId;
+    if (!id) return;
+    if (open) this.draftTabs.add(id);
+    else this.draftTabs.delete(id);
+  }
+  async releaseDraftWorkspace(id: string) {
+    if (this.preparing.has(id)) throw Error("draft_in_use");
+    const workspace = this.draftWorkspaces.get(id);
+    if (!workspace) return;
+    const sid = workspace.sessionId;
+    for (const item of this.terminals.list(sid).items) await this.terminals.close(sid, item.id);
+    this.terminals.release(sid);
+    this.terminals.promoteDraft(sid);
+    this.draftWorkspaces.delete(id);
+    this.draftTabs.delete(id);
+  }
+  private readonly undoDrafts = new Map<string, ReturnType<typeof setTimeout>>();
+  undoDiscard(id: string) {
+    const timer = this.undoDrafts.get(id);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.undoDrafts.delete(id);
+    if (this.record)
+      this.save({
+        ...this.record,
+        drafts: this.record.drafts?.map((d) => (d.id === id ? { ...d, discarded: undefined } : d)),
+      });
+  }
+  async discardDraft(id: string, confirmed: boolean) {
+    if (
+      !this.record ||
+      (this.record.pending && this.activeDraftId === id) ||
+      !this.draftRows().some((row) => row.id === id && (!row.running || confirmed))
+    )
+      throw Error("wrong_draft_target");
+    if (!confirmed) {
+      const active = this.activeDraftId === id;
+      this.persist({
+        ...this.record,
+        ...(active ? { activeDraftId: randomUUID() } : {}),
+        drafts: this.record.drafts?.map((d) => (d.id === id ? { ...d, discarded: true } : d)),
+      });
+      this.undoDrafts.set(
+        id,
+        setTimeout(() => {
+          this.undoDrafts.delete(id);
+          void this.discardDraft(id, true).catch(() => this.publish());
+        }, 6000),
+      );
+      this.publish();
+      return;
+    }
+    await this.releaseDraftWorkspace(id);
+    const active = this.activeDraftId === id;
+    this.save({
+      ...this.record,
+      drafts: this.record.drafts?.filter((d) => d.id !== id),
+      ...(active ? { activeDraftId: randomUUID() } : {}),
+    });
+  }
+  listDraft(id: string) {
+    if (this.record && this.activeDraftId === id)
+      this.save({
+        ...this.record,
+        drafts: this.record.drafts?.map((d) => (d.id === id ? { ...d, listed: true } : d)),
+      });
+  }
+  async moveDraftTo(target: LocalClient, projectId: string) {
+    const id = this.activeDraftId;
+    if (
+      !id ||
+      !this.record ||
+      this.record.pending ||
+      this.record.failed ||
+      this.importing.has(this.selection) ||
+      !target.projects.some((p) => p.projectId === projectId)
+    )
+      throw Error("wrong_draft_target");
+    await this.releaseDraftWorkspace(id);
+    if (this.activeDraftId !== id) throw Error("wrong_draft_target");
+    const draft = this.selectedComposer();
+    const moved = {
+      ...draft,
+      projectId,
+      prompt: draft?.prompt ?? "",
+      worktreeId: undefined,
+      createWorktree: undefined,
+    };
+    if (this !== target && moved.attachments?.length) {
+      const vault = target.vault();
+      moved.attachments = moved.attachments.map((file) => {
+        const copy = vault.copyFrom(this.vault(), file);
+        moved.prompt = moved.prompt.replaceAll("#att-" + file.id, "#att-" + copy.id);
+        return copy;
+      });
+    }
+    const previous = this.record.drafts?.find((d) => d.id === id);
+    target.startSession(projectId, id);
+    const next = target.record!;
+    target.save({
+      ...next,
+      drafts: [
+        ...(next.drafts ?? []).filter((d) => d.id !== id),
+        {
+          id,
+          rootPath: next.project.rootPath,
+          value: moved,
+          listed: previous?.listed,
+          updatedAt: this.now(),
+        },
+      ],
+    });
+    if (target !== this)
+      this.save({
+        ...this.record,
+        activeDraftId: randomUUID(),
+        drafts: this.record.drafts?.filter((d) => d.id !== id),
+      });
+  }
+  private readonly preparing = new Map<string, Promise<void>>();
+  async prepareDraftWorkspace() {
+    const id = this.activeDraftId;
+    if (!id) throw Error("wrong_draft_target");
+    const previous = this.preparing.get(id);
+    if (previous) return previous;
+    const task = this.reserveDraft().finally(() => this.preparing.delete(id));
+    this.preparing.set(id, task);
+    return task;
+  }
+  private async reserveDraft() {
+    const id = this.activeDraftId;
+    const record = this.record;
+    if (!id || !record || record.pending || !this.listed(record)) throw Error("wrong_draft_target");
+    if (this.draftWorkspace) return;
+    const connection = this.online();
+    const { projectId, rootPath } = record.project;
+    const value = this.selectedComposer() ?? { projectId, prompt: "" };
+    const check = () => {
+      if (
+        this.activeDraftId !== id ||
+        this.online() !== connection ||
+        this.record?.project.rootPath !== rootPath
+      )
+        throw Error("wrong_draft_target");
+    };
+    if (value.createWorktree) {
+      const { worktree } = worktreeCreateResultSchema.parse(
+        await connection.request(
+          "worktree.create",
+          { projectId, ...value.createWorktree },
+          randomUUID(),
+        ),
+      );
+      check();
+      this.replaceDraft({
+        ...this.selectedComposer(),
+        projectId,
+        prompt: this.selectedComposer()?.prompt ?? "",
+        worktreeId: worktree.worktreeId,
+        createWorktree: undefined,
+      });
+    } else if (!this.selectedComposer()) this.replaceDraft(value);
+    const worktreeId = this.selectedComposer()?.worktreeId;
+    const result = worktreeListResultSchema.parse(
+      await connection.request("worktree.list", {
+        projectId,
+        includeDirtyStatus: false,
+        prepareDraft: true,
+        ...(worktreeId ? { draftWorktreeId: worktreeId } : {}),
+      }),
+    );
+    check();
+    const sessionId = result.draftWorkspaceId;
+    const cwd = worktreeId
+      ? result.worktrees.find(
+          (t) =>
+            t.worktreeId === worktreeId &&
+            t.status === "active" &&
+            t.projectId === projectId &&
+            t.machineId === connection.machineId,
+        )?.path
+      : rootPath;
+    if (!sessionId) throw Error("draft_workspace_unsupported");
+    if (
+      !cwd ||
+      result.epochId !== connection.epochId ||
+      this.selectedComposer()?.worktreeId !== worktreeId
+    )
+      throw Error("wrong_workspace");
+    this.terminals.markDraft(sessionId);
+    this.draftWorkspaces.set(id, {
+      sessionId,
+      projectId,
+      cwd,
+      machineId: connection.machineId,
+      status: "idle",
+    });
+    this.publish();
+  }
+  async chooseDraftTree(branch: string, existingPath?: string) {
+    const id = this.activeDraftId;
+    const project = this.record?.project;
+    if (!id || !project) throw Error("wrong_draft_target");
+    const { projectId, rootPath } = project;
+    const options = await this.requestWorkspaceOptions(projectId);
+    const entry = options.branches.branches.find((b) => b.name === branch && !b.isRemote);
+    if (!entry || entry.worktreePath !== existingPath) throw Error("wrong_workspace");
+    const tree =
+      existingPath && existingPath !== rootPath
+        ? (options.worktrees.find((t) => t.path === existingPath)?.worktreeId ??
+          (await this.registerExternalTree(projectId, branch, existingPath)))
+        : undefined;
+    if (this.activeDraftId !== id) throw Error("wrong_draft_target");
+    await this.releaseDraftWorkspace(id);
+    if (this.activeDraftId !== id) throw Error("wrong_draft_target");
+    this.replaceDraft({
+      projectId,
+      prompt: "",
+      ...this.selectedComposer(),
+      worktreeId: tree,
+      createWorktree: undefined,
+    });
+  }
+  private async registerExternalTree(projectId: string, branch: string, existingPath: string) {
+    const connection = this.online();
+    const result = worktreeCreateResultSchema.parse(
+      await connection.request(
+        "worktree.create",
+        { projectId, branch, existingPath, createBranch: false, runSetupCommand: false },
+        randomUUID(),
+      ),
+    );
+    if (
+      connection !== this.online() ||
+      result.worktree.path !== existingPath ||
+      result.worktree.projectId !== projectId
+    )
+      throw Error("wrong_workspace");
+    return result.worktree.worktreeId;
+  }
+  startSession(projectId: string, draftId?: string) {
     const project = this.projects.find((p) => p.projectId === projectId);
     const epochId =
       this.connection?.epochId ?? this.directoryIdentity?.epochId ?? this.record?.epochId;
     if (!project || !epochId || this.registering || (this.connection && !this.connected))
       throw Error("cannot_select");
-    this.activateProject(project, epochId, null);
+    this.activateProject(
+      project,
+      epochId,
+      null,
+      undefined,
+      draftId ?? (this.independentDrafts ? randomUUID() : undefined),
+    );
   }
   reviewCreation(projectId: string, actionId: string) {
     const record = this.record;
@@ -946,16 +1271,36 @@ export class LocalClient {
     throw Error("missing_image");
   }
   workspaceFiles(sessionId: string) {
-    return workspaceFiles(...this.workspaceTarget(sessionId));
+    const [connection, session, check] = this.workspaceTarget(sessionId);
+    return workspaceFiles(connection, session, check);
   }
   subagents(sessionId: string) {
-    return subagents(...this.workspaceTarget(sessionId));
+    const [connection, session, check] = this.workspaceTarget(sessionId);
+    return subagents(connection, session, check);
   }
   workspaceDiff(sessionId: string) {
-    return workspaceDiff(...this.workspaceTarget(sessionId));
+    const [connection, session, check] = this.workspaceTarget(sessionId);
+    return workspaceDiff(connection, session, check);
   }
   private workspaceTarget(sessionId: string) {
     const connection = this.online();
+    const draft = this.draftWorkspace;
+    if (draft && draft.sessionId === sessionId) {
+      const check = () => {
+        if (
+          this.online() !== connection ||
+          this.draftWorkspace !== draft ||
+          !this.record ||
+          !this.listed(this.record) ||
+          this.record.epochId !== connection.epochId ||
+          draft.machineId !== connection.machineId ||
+          draft.projectId !== this.record.project.projectId
+        )
+          throw Error("wrong_workspace");
+      };
+      check();
+      return [connection, draft, check] as const;
+    }
     const session = this.feed?.session;
     const generation = this.generation;
     if (!session || session.sessionId !== sessionId) throw Error("wrong_session");
@@ -1312,6 +1657,7 @@ export class LocalClient {
     epochId: string,
     target?: CodingSession | null,
     reviewId?: string,
+    draftId?: string,
   ) {
     if (
       this.sideOrigin &&
@@ -1324,7 +1670,8 @@ export class LocalClient {
     const inactive = [...(previous?.inactive ?? [])];
     if (previous) {
       const { project: old, session, pending, failed, epochId: oldEpoch } = previous;
-      if (!reviewId) inactive.push({ project: old, session, pending, failed, epochId: oldEpoch });
+      if (!reviewId && (!this.independentDrafts || session || pending || failed))
+        inactive.push({ project: old, session, pending, failed, epochId: oldEpoch });
     }
     const matches = (p: Pick<Project, "projectId" | "rootPath">) =>
       p.projectId === project.projectId && p.rootPath === project.rootPath;
@@ -1336,7 +1683,10 @@ export class LocalClient {
         );
       if (target === undefined) return true;
       // A new composer must never implicitly resume an uncertain creation.
-      if (target === null) return !item.session && (!item.pending || !!item.pending.sessionId);
+      if (target === null)
+        return (
+          !item.session && (!item.pending || !!item.pending.sessionId) && (!draftId || !item.failed)
+        );
       return (
         (item.session?.sessionId ?? item.failed?.sessionId ?? item.pending?.sessionId) ===
         target.sessionId
@@ -1357,7 +1707,10 @@ export class LocalClient {
       session: stored?.pending || stored?.failed ? stored.session : (target ?? stored?.session),
       pending: stored?.pending,
       failed: stored?.failed,
-      drafts: previous?.drafts,
+      activeDraftId: draftId,
+      drafts: previous?.drafts?.map((d) =>
+        d.id && d.id === previous.activeDraftId && d.id !== draftId ? { ...d, listed: true } : d,
+      ),
       inactive,
       otherFailures: previous?.otherFailures,
     });
@@ -1408,7 +1761,8 @@ export class LocalClient {
       throw Error("wrong_draft_target");
     return (
       record.drafts?.find(
-        ({ rootPath, value }) =>
+        ({ rootPath, value, id }) =>
+          (!!value.sessionId || id === record.activeDraftId) &&
           rootPath === record.project.rootPath &&
           value.projectId === target.projectId &&
           value.sessionId === target.sessionId,
@@ -1469,7 +1823,20 @@ export class LocalClient {
     this.draftRevision++;
     this.save({
       ...record,
-      drafts: [...otherDrafts(record), { rootPath: record.project.rootPath, value }],
+      drafts: [
+        ...otherDrafts(record),
+        {
+          ...(!record.session && record.activeDraftId
+            ? {
+                id: record.activeDraftId,
+                updatedAt: this.now(),
+                listed: record.drafts?.find((d) => d.id === record.activeDraftId)?.listed,
+              }
+            : {}),
+          rootPath: record.project.rootPath,
+          value,
+        },
+      ],
     });
   }
   saveDraft(input: LocalDraft) {
@@ -2320,7 +2687,8 @@ export class LocalClient {
       targetSessionId = session.sessionId;
     }
     const existing = base.drafts?.find(
-      ({ value, rootPath }) =>
+      ({ value, rootPath, id }) =>
+        (!!value.sessionId || id === base.activeDraftId) &&
         value.projectId === base.project.projectId &&
         rootPath === base.project.rootPath &&
         value.sessionId === targetSessionId,
@@ -2335,6 +2703,7 @@ export class LocalClient {
       throw Error("draft_in_use");
     const drafts = otherDrafts(base);
     drafts.push({
+      ...(!targetSessionId ? { id: base.activeDraftId } : {}),
       rootPath: base.project.rootPath,
       value: {
         projectId: base.project.projectId,
@@ -2372,6 +2741,7 @@ export class LocalClient {
     expectedTurnId?: string,
   ) {
     const connection = this.online();
+    if (this.activeDraftId && this.preparing.has(this.activeDraftId)) throw Error("draft_in_use");
     if (this.importing.has(this.selection)) throw Error("attachments_not_ready");
     if (input.worktreeId && input.createWorktree) throw Error("ambiguous_worktree");
     const record = this.record;
@@ -2443,6 +2813,7 @@ export class LocalClient {
         ...(input.attachmentIds ? { attachmentIds: input.attachmentIds } : {}),
         ...(input.model !== undefined ? { model: input.model } : {}),
         ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+        ...(input.contextWindow ? { contextWindow: input.contextWindow } : {}),
         ...(input.fastMode !== undefined ? { fastMode: input.fastMode } : {}),
         sideChat: this.sideOrigin,
       };
@@ -2460,6 +2831,13 @@ export class LocalClient {
       ...(attachments?.length ? { attachments } : {}),
       ...(references?.length ? { references } : {}),
     };
+    const reservation = !retry && this.draftWorkspace;
+    if (
+      reservation &&
+      (input.createWorktree ||
+        (input.worktreeId ?? undefined) !== this.selectedComposer()?.worktreeId)
+    )
+      throw Error("wrong_workspace");
     const submitted = {
       ...record,
       drafts: failed ? record.drafts : otherDrafts(record),
@@ -2544,7 +2922,11 @@ export class LocalClient {
       response = sessionCreateResultSchema.parse(
         await connection.request(
           "session.create",
-          { ...wire, projectId: record.project.projectId },
+          {
+            ...wire,
+            projectId: record.project.projectId,
+            ...(reservation ? { draftWorkspaceId: reservation.sessionId } : {}),
+          },
           pending.clientActionId,
         ),
       );
@@ -2584,6 +2966,7 @@ export class LocalClient {
     const session = response.session;
     if (
       response.epochId !== connection.epochId ||
+      (reservation && reservation.sessionId !== session.sessionId) ||
       response.turn?.sessionId !== session.sessionId ||
       !matchesCreation(session, record.project, pending.input)
     )
@@ -2609,12 +2992,19 @@ export class LocalClient {
       draft.value.projectId === record.project.projectId &&
       draft.rootPath === record.project.rootPath &&
       !draft.value.sessionId &&
+      draft.id === record.activeDraftId &&
       carryProjectDraft &&
       !hasSessionDraft &&
       !record.session
         ? { ...draft, value: { ...draft.value, sessionId: session.sessionId } }
         : draft,
     );
+    this.terminals.promoteDraft(session.sessionId);
+    for (const [id, workspace] of this.draftWorkspaces)
+      if (workspace.sessionId === session.sessionId) {
+        this.draftWorkspaces.delete(id);
+        this.draftTabs.delete(id);
+      }
     this.remember(session);
     return {
       ...record,
@@ -2780,6 +3170,7 @@ export class LocalClient {
       const drafts = otherDrafts(record);
       if (drafts.length !== (record.drafts?.length ?? 0)) throw Error("wrong_draft_target");
       drafts.push({
+        ...(!pending.sessionId ? { id: record.activeDraftId } : {}),
         rootPath: record.project.rootPath,
         value: {
           projectId,
@@ -2820,6 +3211,7 @@ export class LocalClient {
       !!(pending.sessionId && !record.session) || drafts.length !== (record.drafts?.length ?? 0);
     if (!keepSeparate)
       drafts.push({
+        ...(!pending.sessionId ? { id: record.activeDraftId } : {}),
         rootPath: record.project.rootPath,
         value: {
           projectId,

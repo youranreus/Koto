@@ -62,6 +62,9 @@ export async function terminalAction(
     case "close":
       await term.close(sid, r.id);
       return;
+    case "restore":
+      if (panel.activeId === r.id && !panel.collapsed) await term.restore(sid, r.id);
+      return;
     case "restart": {
       const targetItem = panel.items.find((item) => item.id === r.id);
       if (
@@ -71,7 +74,10 @@ export async function terminalAction(
           targetItem.status !== "unavailable")
       )
         throw Error("not_expired");
-      if (targetItem.status === "expired") await term.close(sid, r.id);
+      if (targetItem.status === "expired") {
+        await term.restart(sid, r.id);
+        return;
+      }
       if (!current()) throw Error("obsolete");
       await term.open(sid, size);
       return;

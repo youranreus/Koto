@@ -214,6 +214,26 @@ export class HarnessCatalogManager {
     return this.getCatalog();
   }
 
+  rememberContextWindow(id: HarnessId, model: string | undefined, value: string) {
+    const entry = this.entries.get(id);
+    const current = entry?.models.find((m) => m.id === model);
+    if (
+      !entry ||
+      !current?.contextWindows ||
+      (current.preferredContextWindow ?? "default") === value
+    )
+      return;
+    this.entries.set(id, {
+      ...entry,
+      models: entry.models.map((m) =>
+        m === current ? { ...m, preferredContextWindow: value } : m,
+      ),
+    });
+    this.updatedAt = new Date().toISOString();
+    this.persistCacheBestEffort();
+    this.onCatalogUpdated?.(this.getCatalog());
+  }
+
   getCatalog(harnessIds?: readonly HarnessId[]): HarnessCatalogSnapshot {
     const targetIds =
       harnessIds !== undefined && harnessIds.length > 0
@@ -583,12 +603,22 @@ export class HarnessCatalogManager {
     fromCache: boolean,
   ): HarnessCatalogEntry {
     const baseModels = this.probedModels.get(entry.harnessId) ?? entry.models;
+    const remembered = new Map(
+      (this.entries.get(entry.harnessId)?.models ?? []).map(
+        (model) => [model.id, model.preferredContextWindow] as const,
+      ),
+    );
     const next: Record<string, unknown> = {
       harnessId: entry.harnessId,
       displayName: cfg.displayName ?? HARNESS_DISPLAY_NAMES[entry.harnessId],
       enabled: cfg.enabled,
       status: entry.status,
-      models: mergeCustomModels(baseModels, cfg.customModels),
+      models: mergeCustomModels(baseModels, cfg.customModels).map((model) => {
+        const saved = remembered.get(model.id) ?? model.preferredContextWindow;
+        return saved && model.contextWindows?.some((w) => w.value === saved)
+          ? { ...model, preferredContextWindow: saved }
+          : model;
+      }),
       capabilities: entry.capabilities,
       fromCache,
     };

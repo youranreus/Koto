@@ -824,9 +824,16 @@ export class CursorHarnessAdapter implements HarnessAdapter {
     model: string | undefined,
     thinkingLevel: string | undefined,
     fastMode = false,
+    contextWindow = "default",
   ): ModelSelection {
     const modelId = model?.trim() || "default";
-    return resolveCursorModelSelection(modelId, thinkingLevel, this.lastSdkModels, fastMode);
+    return resolveCursorModelSelection(
+      modelId,
+      thinkingLevel,
+      this.lastSdkModels,
+      fastMode,
+      contextWindow,
+    );
   }
 
   getDefaultCapabilities(): HarnessCapabilities {
@@ -996,7 +1003,12 @@ export class CursorHarnessAdapter implements HarnessAdapter {
       operation === "resume" && existingAgentId !== undefined
         ? (this.knownStoreCwds.get(existingAgentId) ?? input.cwd)
         : input.cwd;
-    const modelSelection = this.resolveModel(input.model, input.thinkingLevel);
+    const modelSelection = this.resolveModel(
+      input.model,
+      input.thinkingLevel,
+      false,
+      input.contextWindow,
+    );
 
     let opened: { readonly sessionId: number; readonly agentId: string };
     try {
@@ -1426,7 +1438,12 @@ export class CursorHarnessAdapter implements HarnessAdapter {
 
     const turnModel = input.model ?? session.model;
     const turnThinking = input.thinkingLevel ?? session.thinkingLevel;
-    const modelSelection = this.resolveModel(turnModel, turnThinking, input.fastMode);
+    const modelSelection = this.resolveModel(
+      turnModel,
+      turnThinking,
+      input.fastMode,
+      input.contextWindow,
+    );
     if (
       input.fastMode &&
       !modelSelection.params?.some((p) => p.id === "fast" && p.value === "true")
