@@ -229,37 +229,57 @@ test.each([true, false])(
   },
 );
 
-test("an offline assistant message waits for the same binding after restart", async ({
-  onTestFinished,
-}) => {
-  const dir = mkdtempSync(join(tmpdir(), "koto-mind-queue-"));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-  const sends: string[] = [];
-  const hub = makeHub(async (method, params, id) => {
-    if (method === "mind.session.list")
-      return { epochId: "epoch-1", hubSeq: 1, sessions: [mindSession] };
-    if (method === "mind.session.get")
-      return { epochId: "epoch-1", hubSeq: 1, session: mindSession, messages: [] };
-    if (method === "mind.session.send") {
-      sends.push(id ?? "");
-      return { sessionId: "mind-1", status: "queued" };
+test.for([false, true])(
+  "offline assistant delivery stays pinned and is never repeated on receipt loss (lost=%s)",
+  async (lost, { onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), "koto-mind-queue-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const sends: string[] = [];
+    const hub = makeHub(async (method, params, id) => {
+      if (method === "mind.session.list")
+        return { epochId: "epoch-1", hubSeq: 1, sessions: [mindSession] };
+      if (method === "mind.session.get")
+        return { epochId: "epoch-1", hubSeq: 1, session: mindSession, messages: [] };
+      if (method === "mind.session.send") {
+        sends.push(id ?? "");
+        if (lost) throw Error("lost ack");
+        return { sessionId: "mind-1", status: "queued" };
+      }
+      if (method === "mind.session.receipt")
+        return {
+          sessionId: "mind-1",
+          clientActionId: params.clientActionId,
+          confirmed: true,
+          status: "queued",
+        };
+      throw Error(method);
+    });
+    const client = new MindClient(dir, "hub-1", "dev-1");
+    await client.connect(hub);
+    client.disconnect();
+    client.saveDraft("等你回来");
+    client.queueMessage("binding-1");
+    const id = client.snapshot().pending?.clientActionId;
+    const resumed = new MindClient(dir, "hub-1", "dev-1");
+    await resumed.connect(hub);
+    await resumed.resumeMessage("binding-2", "mind-1");
+    expect(sends).toEqual([]);
+    const sending = resumed.resumeMessage("binding-1", "mind-1");
+    if (lost) {
+      await expect(sending).rejects.toThrow("lost ack");
+      expect(resumed.snapshot().pending?.unsent).toBeUndefined();
+      resumed.disconnect();
+      const recovered = new MindClient(dir, "hub-1", "dev-1");
+      await recovered.connect(hub);
+      await recovered.resumeMessage("binding-1", "mind-1");
+      expect(recovered.snapshot().pending).toBeUndefined();
+    } else {
+      await sending;
+      expect(resumed.snapshot().pending).toBeUndefined();
     }
-    throw Error(method);
-  });
-  const client = new MindClient(dir, "hub-1", "dev-1");
-  await client.connect(hub);
-  client.disconnect();
-  client.saveDraft("等你回来");
-  client.queueMessage("binding-1");
-  const id = client.snapshot().pending?.clientActionId;
-  const resumed = new MindClient(dir, "hub-1", "dev-1");
-  await resumed.connect(hub);
-  await resumed.resumeMessage("binding-2", "mind-1");
-  expect(sends).toEqual([]);
-  await resumed.resumeMessage("binding-1", "mind-1");
-  expect(sends).toEqual([id]);
-  expect(resumed.snapshot().pending).toBeUndefined();
-});
+    expect(sends).toEqual([id]);
+  },
+);
 
 test("the selected assistant history remains readable during a Hub outage and offline restart", async ({
   onTestFinished,
@@ -297,4 +317,32 @@ test("the selected assistant history remains readable during a Hub outage and of
   await next.selectSession("mind-1");
   await next.selectSession("archive");
   expect(next.snapshot().messages[0]?.text).toBe("上周工作");
+});
+
+test("a large primary assistant transcript keeps the newest messages in the offline cache", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-mind-bounded-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const client = new MindClient(dir, "hub-1", "dev-1");
+  const messages = Array.from({ length: 18 }, (_, i) => ({
+    sessionId: "mind-1",
+    messageId: String(i),
+    role: "user",
+    text: "x".repeat(512 * 1024),
+    createdAt: now,
+  }));
+  await client.connect(
+    makeHub(async (method) => {
+      if (method === "mind.session.list")
+        return { epochId: "epoch-1", hubSeq: 1, sessions: [mindSession] };
+      if (method === "mind.session.get") return { session: mindSession, messages };
+      throw Error(method);
+    }),
+  );
+  expect(client.snapshot().messages).toHaveLength(18);
+  client.disconnect();
+  const next = new MindClient(dir, "hub-1", "dev-1");
+  expect(next.snapshot().messages.at(-1)?.messageId).toBe("17");
+  expect(next.historyBytes()).toBeLessThanOrEqual(8 * 1024 * 1024);
 });

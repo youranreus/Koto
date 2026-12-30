@@ -141,6 +141,36 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
     vi.unstubAllGlobals();
   });
 
+  it("queues an offline first message with a locally staged paste", async () => {
+    const initial = makeBaseView({
+      connected: false,
+      remote: true,
+      hubStatus: "offline",
+      catalogStatus: "ready",
+      composer: {
+        projectId: "p-1",
+        prompt: "",
+        harnessId: "codex",
+        model: "gpt-5",
+        pastedTexts: ["离线内容"],
+      },
+      attachmentUploads: {},
+    });
+    const app = mountWorkspace(initial, (_, curr) => curr);
+    try {
+      await app.render();
+      const send = findButton("等待连接后发送");
+      expect(send?.disabled).toBe(false);
+      expect(document.body.textContent).not.toContain("暂时无法发送消息");
+      await act(async () => send?.click());
+      expect(app.calls).toContainEqual(
+        expect.objectContaining({ kind: "send", pastedTexts: ["离线内容"] }),
+      );
+    } finally {
+      app.unmount();
+    }
+  });
+
   it("lets the reader queue and cancel a follow-up while the Hub is unavailable", async () => {
     const initial = makeBaseView({
       remote: true,
@@ -166,6 +196,12 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
     );
     try {
       await app.render();
+      const attach = document.querySelector<HTMLButtonElement>("[data-attach-button]");
+      expect(attach?.disabled).toBe(false);
+      await act(async () => attach?.click());
+      expect(app.calls).toContainEqual(
+        expect.objectContaining({ kind: "attachFile", sessionId: "s-1" }),
+      );
       act(() => {
         editDraft(requireEditor(), "等网络恢复");
       });

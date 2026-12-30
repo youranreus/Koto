@@ -1009,6 +1009,7 @@ type WorkspaceOptionsData = NonNullable<LocalView["workspaceOptions"]>;
 
 export interface LocalDesktopCache {
   catalog?: Catalog | undefined;
+  saveCatalog?: (catalog: Catalog) => void;
   workspaceOptions: Map<string, WorkspaceOptionsData>;
 }
 
@@ -1205,6 +1206,7 @@ export class LocalDesktop {
       if (request !== this.catalogRequest) return;
       this.catalog = catalog;
       this.cache.catalog = catalog;
+      this.cache.saveCatalog?.(catalog);
       this.catalogStatus = "ready";
     } catch (error) {
       if (request === this.catalogRequest) this.catalogStatus = "failed";

@@ -530,7 +530,32 @@ export class PythonPtyBackend implements PtyBackend {
   }
 }
 
+// Keep draining detached shells. Only output produced without a binding is retained.
+class DetachedOutput {
+  private readonly bytes = new Uint8Array(64 * 1024);
+  private end = 0;
+  private size = 0;
+
+  append(chunk: Uint8Array) {
+    const tail = chunk.subarray(-this.bytes.length);
+    const split = this.bytes.length - this.end;
+    this.bytes.set(tail.subarray(0, split), this.end);
+    this.bytes.set(tail.subarray(split));
+    this.end = (this.end + tail.length) % this.bytes.length;
+    this.size = Math.min(this.bytes.length, this.size + tail.length);
+  }
+
+  read() {
+    if (this.size < this.bytes.length) return this.bytes.subarray(0, this.size);
+    const ordered = new Uint8Array(this.size);
+    ordered.set(this.bytes.subarray(this.end));
+    ordered.set(this.bytes.subarray(0, this.end), this.size - this.end);
+    return ordered;
+  }
+}
+
 interface ManagedPtyEntry {
+  detached?: { output: DetachedOutput; unsubscribe: () => void };
   readonly instanceId: string | undefined;
   readonly local: boolean;
   readonly deviceId: string | undefined;
@@ -763,7 +788,7 @@ export class PtyManager {
     const unsubCredit = stream.onSendCredit(() => {
       if (entry.binding?.stream === stream) proc.resume();
     });
-    const unsubOutput = proc.onData((chunk) => {
+    const sendOutput = (chunk: Uint8Array) => {
       if (entry.binding?.stream !== stream || stream.state !== "open") return;
       const sending = stream.send(chunk);
       if (stream.availableSendCreditBytes <= stream.bufferedSendBytes) proc.pause();
@@ -774,7 +799,11 @@ export class PtyManager {
             isKotoTransportError(err) && err.kotoError.code === "slow_consumer",
           );
       });
-    });
+    };
+    const detached = entry.detached;
+    detached?.unsubscribe();
+    delete entry.detached;
+    const unsubOutput = proc.onData(sendOutput);
     const unsubClose = stream.onClose((ev) => {
       if (entry.binding?.stream === stream)
         this.disconnectStream(entry, ev.error?.code === "slow_consumer");
@@ -791,6 +820,8 @@ export class PtyManager {
       },
     };
     this.streams.set(ptyId, entry);
+    const output = detached?.output.read();
+    if (output?.length) sendOutput(output);
     return ptySpawnResultSchema.parse({
       ptyId,
       channel: ptyChannel(ptyId),
@@ -813,7 +844,16 @@ export class PtyManager {
     binding.unsubscribe();
     if (binding.stream.state === "open") binding.stream.close();
     // Detached processes must continue draining output without retaining old connections.
-    if (!entry.disposed) entry.process.resume();
+    if (!entry.disposed) {
+      if (entry.instanceId) {
+        const output = new DetachedOutput();
+        entry.detached = {
+          output,
+          unsubscribe: entry.process.onData((chunk) => output.append(chunk)),
+        };
+      }
+      entry.process.resume();
+    }
   }
 
   private disconnectStream(entry: ManagedPtyEntry, slow = false) {
@@ -938,6 +978,8 @@ export class PtyManager {
     }
     entry.disposed = true;
     entry.unsubExit();
+    entry.detached?.unsubscribe();
+    delete entry.detached;
     this.entries.delete(entry);
     if (entry.instanceId) this.instances.delete(entry.instanceId);
     if (!entry.binding) return;

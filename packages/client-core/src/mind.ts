@@ -600,7 +600,7 @@ export class MindClient {
       this.commit({ messages: [], sources: [], archives: [], archiveId: undefined });
       return 0;
     }
-    const { messages, sources, archives } = this.store.state;
+    const { messages, sources, archives } = this.store.file.load() ?? this.store.state;
     return messages.length || sources.length || archives?.length
       ? Buffer.byteLength(JSON.stringify({ messages, sources, archives }))
       : 0;

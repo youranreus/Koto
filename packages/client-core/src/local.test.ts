@@ -3373,3 +3373,86 @@ test("a queued message can resume after switching to another cached session", as
   reopened.selectProject("p", "s");
   expect(reopened.snapshot().pending).toBeUndefined();
 });
+
+test("an attachment-only first message uploads after an offline restart", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-first-file-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const storage = new FileLocalStorage(dir);
+  storage.save({ version: 1, project, epochId: "epoch" });
+  const client = new LocalClient({ storage });
+  client.attachBytes({ projectId: "p" }, textAttachment("甲"));
+  client.queueCreation({ harnessId: "codex", prompt: "" });
+  const writes: unknown[] = [];
+  const restarted = new LocalClient({ storage: new FileLocalStorage(dir) });
+  await restarted.connect({
+    ...connection({
+      async request(method, params) {
+        if (method === "project.list") return directory;
+        if (method === "session.create") {
+          writes.push(params);
+          return created;
+        }
+        throw Error(method);
+      },
+      async subscribe(_, __, receive) {
+        receive(snapshot);
+        return () => {};
+      },
+    }),
+    async uploadAttachment({ filename, bytes }) {
+      return uploadText(Buffer.from(bytes).toString(), filename);
+    },
+  });
+  expect(writes).toMatchObject([{ prompt: "", attachmentIds: ["attachment"] }]);
+});
+
+test("a parked follow-up with a lost receipt reconciles without resending its quote", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-park-quote-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const restart = () => new LocalClient({ storage: new FileLocalStorage(dir) });
+  const sibling = { ...session, sessionId: "other" };
+  new FileLocalStorage(dir).save({
+    version: 1,
+    project,
+    epochId: "epoch",
+    session,
+    sessions: [session, sibling],
+  });
+  const client = restart();
+  const writes: unknown[] = [];
+  const open = () =>
+    connection({
+      async request(method, params) {
+        if (method === "project.list") return directory;
+        if (method === "session.snapshot") return afterAcceptance;
+        if (method === "session.prompt") {
+          writes.push(params.prompt);
+          throw Error("lost ack");
+        }
+        if (method === "session.prompt.get") return { status: "accepted" };
+        throw Error(method);
+      },
+      async subscribe(id, _, receive) {
+        receive(id === "s" ? afterAcceptance : { ...snapshot, session: sibling });
+        return () => {};
+      },
+    });
+  await client.connect(open());
+  client.disconnect();
+  client.quoteMessage({ projectId: "p", sessionId: "s" }, accepted.seq);
+  client.queueMessage({ sessionId: "s", prompt: "later" });
+  client.selectProject("p", "other");
+  await client.connect(open());
+  expect(writes).toEqual(["> go\n\nlater"]);
+  client.disconnect();
+  const resumed = restart();
+  await resumed.connect(open());
+  resumed.disconnect();
+  resumed.selectProject("p", "s");
+  expect(resumed.snapshot().pending).toBeUndefined();
+  expect(writes).toEqual(["> go\n\nlater"]);
+});
