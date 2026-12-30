@@ -122,6 +122,10 @@ private func makeTestEndpoint(port: Int = 45678, token: String = "secret-loopbac
     let downloaded = try await client.download(attachmentId: "att-1")
     #expect(downloaded == .available(data: Data("hello world".utf8), contentType: nil))
     #expect(await transport.requestCount() == 1)
+    #expect(try await client.cacheBytes() == 11)
+    try await client.clearCachedAttachments()
+    #expect(try await client.cacheBytes() == 0)
+    #expect(await client.cachedData(for: "att-1") == nil)
 }
 
 @Test func largeAttachmentResumesOnlyMissingParts() async throws {

@@ -115,7 +115,7 @@ extension KotoIOSModel {
     func reconcileCreation() async {
         guard let action = newDraft.pendingID else { return }
         while !Task.isCancelled && newDraft.pendingID == action {
-            if !creating, store.isHubConnected, let machine = newDraft.target?.machine,
+            if !creating, lifecycleController.scenePhase == .active, !waitingForHub, let machine = newDraft.target?.machine,
                store.machinesById[machine]?.status == .online {
                 let previous = newDraft.rejection
                 let result = await newDraft.confirm(using: store)
@@ -199,7 +199,7 @@ struct NewCodingTargetSheet: View {
         )
     }
     private var online: Bool { store.isHubConnected && store.machinesById[machine]?.status == .online }
-    private var ready: Bool { online && loaded == machine && !store.isMachinePanicLocked(machine) }
+    private var ready: Bool { loaded == machine && !store.isMachinePanicLocked(machine) }
     private var target: NewCodingDraft.Target? {
         guard ready, let agent, agents.contains(where: { $0.harnessId == agent }),
               projects.contains(where: { $0.projectId == project }) else { return nil }
@@ -243,11 +243,10 @@ struct NewCodingTargetSheet: View {
                         }
                         ForEach(store.machines, id: \.machineId) { device in
                             Text(device.name + (device.status == .online ? "" : "（离线）"))
-                                .tag(device.machineId).disabled(device.status != .online)
+                                .tag(device.machineId)
                         }
                     }
-                    .disabled(!store.isHubConnected || !store.machines.contains { $0.status == .online } ||
-                              (store.machines.count == 1 && online))
+                    .disabled(store.machines.count < 2 && !machine.isEmpty)
                     Picker("项目", selection: $project) {
                         if !projects.contains(where: { $0.projectId == project }) {
                             Text("请选择").tag(project).disabled(true)
@@ -271,7 +270,8 @@ struct NewCodingTargetSheet: View {
                     }
                     .disabled(!ready || agents.isEmpty || (agents.count == 1 && agents.first?.harnessId == agent))
                 } footer: {
-                    if !store.isHubConnected { Text("连接已断开") }
+                    if !online && ready { Text("离线时使用已保存的项目和智能体，恢复连接后会再次检查") }
+                    else if !store.isHubConnected { Text("连接已断开") }
                     else if machine.isEmpty && !store.machines.contains(where: { $0.status == .online }) {
                         Text("暂无在线设备")
                     }
@@ -324,7 +324,7 @@ struct NewCodingTargetSheet: View {
             .onAppear { chooseMachine() }
             .onChange(of: store.machines) { _, _ in if machine.isEmpty { chooseMachine() } }
             .onChange(of: project) { _, _ in convergeModeForCurrentSelection() }
-            .task(id: online ? machine : "") { await load() }
+            .task(id: machine + (online ? "-online" : "-offline")) { await load() }
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
@@ -421,7 +421,7 @@ struct NewCodingTargetSheet: View {
 
     private func chooseMachine() {
         if let target = draft.target { machine = target.machine; return }
-        let devices = store.machines.filter { $0.status == .online }
+        let devices = store.machines
         machine = devices.first { $0.machineId == draft.lastMachine }?.machineId ??
             (devices.count == 1 ? devices[0].machineId : "")
     }
@@ -430,7 +430,13 @@ struct NewCodingTargetSheet: View {
         let id = machine
         loaded = nil
         failed = false
-        guard online else { return }
+        guard online else {
+            let choice = draft.suggestion(for: id, projects: projects.map(\.projectId), agents: agents.map(\.harnessId))
+            project = choice.project ?? ""
+            selectAgent(choice.harness)
+            loaded = id
+            return
+        }
         await store.refreshDirectoryNow()
         guard !Task.isCancelled, id == machine, online else { return }
         do {
@@ -475,7 +481,7 @@ enum NewCodingTimelineProjection {
         let userEntryId = KotoStore.actionEntryId(actionId)
         let attachments = draft.files.compactMap(\.metadata)
 
-        if model.creating {
+        if model.creating || draft.waitingForConnection {
             let userEntry = TranscriptEntry(
                 id: userEntryId,
                 seq: nil,
@@ -601,7 +607,19 @@ struct NewCodingComposerInset: View {
     var body: some View {
         VStack(spacing: 8) {
             Group {
-                if isComposerLocked {
+                if draft.waitingForConnection {
+                    TimelineView(.periodic(from: .now, by: 1)) { tick in
+                        HStack {
+                            if draft.requiresConfirmation(at: tick.date) {
+                                Button("确认发送") { draft.confirmWaiting() }
+                            } else {
+                                Text("等待发送")
+                            }
+                            Spacer()
+                            Button("取消发送") { model.returnPendingCreationToDraft() }
+                        }
+                    }
+                } else if isComposerLocked {
                     disabledBlankComposer
                 } else {
                     composer

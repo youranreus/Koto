@@ -794,7 +794,7 @@ extension MobileConnectionLifecycleTests {
 }
 
 extension MobileConnectionLifecycleTests {
-    @Test @MainActor func removedMachineDoesNotLeaveReadableHistoryOrPendingWrites() throws {
+    @Test @MainActor func removedMachineDoesNotLeaveReadableHistoryOrPendingWrites() async throws {
         let cache = try KotoCacheDatabase(inMemory: true)
         let server = HubSyncServerStub()
         let session = TestFixtures.makeSession(sessionId: "s", machineId: "remote")
@@ -802,10 +802,20 @@ extension MobileConnectionLifecycleTests {
         try cache.upsertSession(session)
         try cache.saveSessionDetail(SessionDetailState(sessionId: "s"), machineId: "remote")
         let (store, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let creation = NewCodingDraft(directory: directory)
+        store.registerNewDraft(creation)
+        store.projectsById["p"] = TestFixtures.makeProject(projectId: "p", machineId: "remote")
+        creation.target = .init(machine: "remote", project: "p", harness: .codex)
+        creation.text = "私有"
+        #expect(await creation.send(using: store) == .pending)
         try store.enqueueText("待发", sessionId: "s", mind: false)
         store.setComposerDraft("私有", for: "s")
         store.applyHubDirectorySnapshot(server.makeDirectorySnapshot(), markRemoteSessionDetailsStale: false)
         #expect(store.sessionDetailsById["s"] == nil)
+        #expect(!creation.hasContent)
+        #expect(NewCodingDraft(directory: directory).pendingID == nil)
         #expect(store.outbox.isEmpty)
         let (next, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
         #expect(next.sessionDetailsById["s"] == nil)
@@ -878,5 +888,69 @@ extension MobileConnectionLifecycleTests {
         #expect(next.outbox.isEmpty)
         #expect(server.deliveries == 1)
         await second.stop()
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func queuedFileSurvivesRestartAndHistoryCleanup() async throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        try cache.upsertSession(TestFixtures.makeSession(sessionId: "s", machineId: "remote"))
+        let (store, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        let original = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("abc".utf8).write(to: original)
+        let file = WaitingFile(filename: "notes.txt", mime: "text/plain", source: .upload)
+        try store.enqueueText("", sessionId: "s", mind: false, files: [(file, original)])
+        try FileManager.default.removeItem(at: original)
+        try await store.clearCachedContent()
+        let (next, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        let item = try #require(next.outbox.first)
+        #expect(item.files == [file])
+        let copy = try next.waitingFileURL(file)
+        #expect(try Data(contentsOf: copy) == Data("abc".utf8))
+        try next.cancelText(item.id)
+        #expect(next.outbox.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func offlineCreationKeepsDeadlineAndCancelsToDraft() async throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        try cache.upsertMachine(TestFixtures.makeMachineState(machineId: "remote", status: .offline), isLocal: false)
+        try cache.upsertProject(TestFixtures.makeProject(projectId: "p", machineId: "remote", name: "P"))
+        let (store, _, _, _) = makeMobileHarness(server: HubSyncServerStub(), credential: makeCredential(), cache: cache)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let draft = NewCodingDraft(directory: directory)
+        draft.target = .init(machine: "remote", project: "p", harness: .codex)
+        draft.text = "创建一次"
+        let result = await draft.send(using: store, clientActionId: "once")
+        #expect(result == .pending)
+        let restored = NewCodingDraft(directory: directory)
+        #expect(restored.pendingID == "once")
+        #expect(restored.waitingForConnection)
+        #expect(restored.requiresConfirmation(at: Date().addingTimeInterval(601)))
+        restored.returnPendingToDraft()
+        #expect(restored.pendingID == nil)
+        #expect(restored.text == "创建一次")
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func explicitMindReferenceRemainsAddressedAfterRestart() async throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        let (store, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        store.mindBinding = .init(status: "offline", displayName: "助理", bindingId: "b", sessionId: "s", adapter: "basic")
+        let ref = KotoMindContextReferenceInput(uri: "koto://kanban/t", label: "任务")
+        try store.enqueueText("继续", sessionId: "s", mind: true, references: [ref], linkedTaskId: "t")
+        let (next, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        try await next.clearCachedContent()
+        let item = try #require(next.outbox.first)
+        #expect(item.references == [ref])
+        #expect(item.linkedTaskId == "t")
+        try next.cancelText(item.id)
+        #expect(next.outbox.isEmpty)
     }
 }
