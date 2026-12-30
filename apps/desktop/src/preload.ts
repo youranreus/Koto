@@ -320,6 +320,27 @@ contextBridge.exposeInMainWorld("koto", {
     if (args.length !== 1) throw Error("拒绝访问");
     const intent = parseIntent(args[0]);
     if (intent.kind !== "read" && !intent.targetKey) throw Error("拒绝访问");
+    if (
+      intent.kind === "draftAction" &&
+      (intent.action === "discard" || intent.action === "confirmDiscard")
+    ) {
+      const current = activation?.event;
+      activation = undefined;
+      const button =
+        current?.target instanceof Element
+          ? current.target.closest<HTMLElement>("[data-discard-draft]")
+          : null;
+      if (
+        current?.type !== "click" ||
+        current.eventPhase === Event.NONE ||
+        !button ||
+        button.dataset.discardDraft !== intent.id ||
+        button.dataset.targetKey !== intent.targetKey ||
+        (intent.action === "confirmDiscard" &&
+          !button.closest('[role="alertdialog"][data-koto-layer]'))
+      )
+        throw Error("拒绝访问");
+    }
     if (intent.kind === "deleteSession") {
       const current = activation?.event;
       activation = undefined;

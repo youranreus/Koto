@@ -8796,6 +8796,9 @@
         "isGitRepository": {
           "type": "boolean"
         },
+        "isLinkedWorktree": {
+          "type": "boolean"
+        },
         "projectId": {
           "minLength": 1,
           "type": "string"
@@ -10877,6 +10880,11 @@
         },
         "createWorktree": {
           "$ref": "#/$defs/SessionCreateWorktreeSpec"
+        },
+        "draftWorkspaceId": {
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "type": "string"
         },
         "fastMode": {
           "type": "boolean"
@@ -13935,6 +13943,10 @@
         "createBranch": {
           "type": "boolean"
         },
+        "existingPath": {
+          "minLength": 1,
+          "type": "string"
+        },
         "projectId": {
           "minLength": 1,
           "type": "string"
@@ -13994,7 +14006,14 @@
       "$id": "#/$defs/WorktreeListParams",
       "additionalProperties": false,
       "properties": {
+        "draftWorktreeId": {
+          "minLength": 1,
+          "type": "string"
+        },
         "includeDirtyStatus": {
+          "type": "boolean"
+        },
+        "prepareDraft": {
           "type": "boolean"
         },
         "projectId": {
@@ -14008,6 +14027,11 @@
       "$id": "#/$defs/WorktreeListResult",
       "additionalProperties": false,
       "properties": {
+        "draftWorkspaceId": {
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "type": "string"
+        },
         "epochId": {
           "minLength": 1,
           "type": "string"

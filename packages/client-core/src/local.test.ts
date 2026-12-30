@@ -3221,3 +3221,62 @@ test("the original create response arriving during review leaves the newer proje
   client.startSession("p");
   expect(client.snapshot().composer?.prompt).toBe("new");
 });
+
+test("desktop drafts stay independent, list only after leaving and support undo", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage, independentDrafts: true });
+  await client.connect(connection());
+  client.startSession("p");
+  const first = client.activeDraftId!;
+  client.saveDraft({ projectId: "p", prompt: "one" });
+  expect(client.draftRows()).toEqual([]);
+  client.startSession("p");
+  const second = client.activeDraftId!;
+  expect(second).not.toBe(first);
+  expect(client.snapshot().composer).toBeUndefined();
+  client.saveDraft({ projectId: "p", prompt: "two" });
+  expect(client.draftRows().map((r) => r.text)).toEqual(["one"]);
+  client.startSession("p", first);
+  expect(client.snapshot().composer?.prompt).toBe("one");
+  await client.discardDraft(second, false);
+  expect(client.draftRows().map((r) => r.id)).toEqual([first]);
+  client.undoDiscard(second);
+  const restored = new LocalClient({ storage, independentDrafts: true });
+  restored.startSession("p", second);
+  expect(restored.snapshot().composer?.prompt).toBe("two");
+  restored.startSession("p");
+  restored.saveDraft({ projectId: "p", prompt: "  " });
+  restored.startSession("p");
+  expect(restored.draftRows()).toHaveLength(2);
+});
+
+test("desktop draft workspace survives navigation and becomes the first message's session", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage, independentDrafts: true });
+  const sessionId = crypto.randomUUID();
+  await client.connect(
+    connection({
+      request: async (method, params) => {
+        if (method === "project.list") return directory;
+        if (method === "worktree.list")
+          return { worktrees: [], epochId: "epoch", machineSeq: 1, draftWorkspaceId: sessionId };
+        expect(method).toBe("session.create");
+        expect(params).toMatchObject({ draftWorkspaceId: sessionId });
+        return { ...created, session: { ...session, sessionId }, turn: { ...turn, sessionId } };
+      },
+    }),
+  );
+  client.startSession("p");
+  const id = client.activeDraftId!;
+  await client.prepareDraftWorkspace();
+  client.trackDraftTabs(true);
+  client.startSession("p");
+  expect(client.draftRows()).toMatchObject([{ id, text: "工作台" }]);
+  expect(() => client.workspaceFiles(sessionId)).toThrow();
+  client.startSession("p", id);
+  expect(client.draftWorkspace?.sessionId).toBe(sessionId);
+  expect(client.workspaceFiles(sessionId)).toBeDefined();
+  await client.createSession({ prompt: "go" });
+  expect(client.snapshot().session?.sessionId).toBe(sessionId);
+  expect(client.draftRows()).toEqual([]);
+});

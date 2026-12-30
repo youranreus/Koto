@@ -160,7 +160,7 @@ export function resolveTargetDirectory(
   let cwd = project.rootPath;
   let worktreeId: string | undefined;
   if (sessionId !== undefined) {
-    const session = store.getSession(sessionId);
+    const session = store.getSession(sessionId) ?? store.draftWorkspace?.(sessionId);
     if (session === undefined) {
       throw new KotoTransportError(
         createKotoError("not_found", `Coding Session "${sessionId}" not found`, false, {

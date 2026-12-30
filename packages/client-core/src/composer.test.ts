@@ -339,3 +339,21 @@ test("retiring history keeps unsent failures and their files without replaying t
   expect(restarted.snapshot().failed).toBeUndefined();
   expect(requests.mock.calls.some(([method]) => method === "session.create")).toBe(false);
 });
+
+test("desktop draft moves attachment copies and text without leaking another project's draft", async () => {
+  const a = fixture(),
+    b = fixture();
+  const source = new LocalClient({ storage: a.storage, independentDrafts: true });
+  const destination = new LocalClient({ storage: b.storage, independentDrafts: true });
+  source.startSession("p");
+  source.attachBytes(target, paste);
+  source.saveDraft({ ...target, prompt: "move", worktreeId: "old" });
+  destination.startSession("other");
+  destination.saveDraft({ projectId: "other", prompt: "previous" });
+  await source.moveDraftTo(destination, "other");
+  expect(destination.snapshot().composer).toMatchObject({ prompt: "move", projectId: "other" });
+  expect(destination.snapshot().composer?.worktreeId).toBeUndefined();
+  expect(destination.draftRows().map((d) => d.text)).toEqual(["previous"]);
+  expect(a.files()).toEqual([]);
+  expect(b.files()).toHaveLength(1);
+});

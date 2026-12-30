@@ -1137,12 +1137,16 @@ export class LocalDesktop {
           projectId,
           path: projectPath,
           git: branches.isGitRepository,
+          isLinkedWorktree: branches.isLinkedWorktree,
           currentBranch: branches.currentBranch,
           localBranches: branches.branches.filter((b) => !b.isRemote).map((b) => b.name),
           branches: branches.branches.map(({ name }) => name),
+          checkouts: branches.branches.flatMap((b) =>
+            b.worktreePath ? [{ branch: b.name, path: b.worktreePath }] : [],
+          ),
           worktrees: worktrees.map(({ worktreeId, branch, path }) => ({
             id: worktreeId,
-            branch,
+            branch: branches.branches.find((b) => b.worktreePath === path)?.name ?? branch,
             path,
           })),
         };
@@ -1279,6 +1283,8 @@ export class LocalDesktop {
             ? "error"
             : undefined;
     return {
+      activeDraftId: this.client.activeDraftId,
+      draftWorkspace: this.client.draftWorkspace,
       revision: ++this.revision,
       machineId: state.machineId,
       connected: state.connected,

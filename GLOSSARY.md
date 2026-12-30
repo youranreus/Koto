@@ -61,6 +61,9 @@ _Avoid_: Workspace, Repo
 一次持续的对话与执行上下文；分为绑定特定 **Project** 与 **Harness** 的 **Coding Session**，以及承载 **Mind** 单一主对话流的 **Mind Session**。
 _Avoid_: Thread, Chat, Conversation
 
+**Session Draft**（新会话草稿）:
+用户为发起一条 **Coding Session** 准备的独立内容与环境选择。同一 **Project** 可以有多份草稿，每份草稿都能独立恢复或废弃。
+
 **Creation Receipt**（会话创建回执）:
 用于核对一次新建 **Coding Session** 请求的结果。会话已创建和首条消息已被接收是两个独立事实。首条消息被接收后，智能体仍可能执行失败。
 
@@ -138,7 +141,7 @@ _Avoid_: Plugin, Preset, Prompt Template
 一条 **Coding Session** 在所属 **Machine** 上实际使用的工作目录，可以是 **Project** 根目录或该会话使用的 Git Worktree。
 
 **User Terminal**:
-归属一条 **Coding Session**、供用户交互操作的终端实例。它与 **Harness** 自行执行命令的环境相互独立。
+供用户交互操作的终端实例，可归属一份 **Session Draft** 或一条 **Coding Session**。它与 **Harness** 自行执行命令的环境相互独立。
 
 **Terminal History**:
 归属一个 **User Terminal** 的近期屏幕内容与可向上回看的输出。原进程结束后，这些内容仍可供用户查看。

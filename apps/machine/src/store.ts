@@ -1758,6 +1758,47 @@ export class MachineStore {
       >;
   }
 
+  // Only directory-scoped operations can resolve a reservation. It is never
+  // listed as a session and cannot run an agent or subscribe to a timeline.
+  private readonly draftWorkspaces = new Map<
+    string,
+    {
+      sessionId: string;
+      projectId: string;
+      machineId: string;
+      cwd: string;
+      worktreeId?: string;
+      worktreePath?: string;
+      status: "idle";
+    }
+  >();
+
+  reserveDraftWorkspace(projectId: string, worktreeId?: string) {
+    const project = this.getProject(projectId);
+    const tree = worktreeId ? this.getWorktree(worktreeId) : undefined;
+    if (
+      !project ||
+      (worktreeId && (!tree || tree.projectId !== projectId || tree.status !== "active"))
+    )
+      throw Error("invalid_draft_workspace");
+    const sessionId = randomUUID();
+    this.draftWorkspaces.set(sessionId, {
+      sessionId,
+      projectId,
+      machineId: this.machineId,
+      status: "idle",
+      cwd: tree?.path ?? project.rootPath,
+      ...(tree ? { worktreeId: tree.worktreeId, worktreePath: tree.path } : {}),
+    });
+    if (this.draftWorkspaces.size > 4096)
+      this.draftWorkspaces.delete(this.draftWorkspaces.keys().next().value!);
+    return sessionId;
+  }
+
+  draftWorkspace(id: string) {
+    return this.draftWorkspaces.get(id);
+  }
+
   getSession(sessionId: string): CodingSession | undefined {
     this.assertOpen();
     const row = this.db
@@ -1943,6 +1984,7 @@ export class MachineStore {
     });
 
     this.latestSeq = event.seq;
+    this.draftWorkspaces.delete(session.sessionId);
     return {
       session,
       epochId: this.epochId,

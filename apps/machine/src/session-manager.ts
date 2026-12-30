@@ -1022,6 +1022,10 @@ export class SessionManager {
       );
     }
 
+    if (params.draftWorkspaceId && (params.sideChat || params.createWorktree))
+      throw new KotoTransportError(
+        createKotoError("invalid_request", "Incompatible draft workspace", false),
+      );
     const source = params.sideChat && this.store.getSession(params.sideChat.parentSessionId);
     if (params.sideChat) {
       if (
@@ -1125,7 +1129,21 @@ export class SessionManager {
 
     const withFirstTurn = params.prompt !== undefined || (params.attachmentIds?.length ?? 0) > 0;
     const snapshot = source && this.getSessionSnapshot(source.sessionId, -1);
+    const reservation = params.draftWorkspaceId;
+    if (reservation) {
+      const draft = this.store.draftWorkspace(reservation);
+      if (
+        !draft ||
+        draft.projectId !== project.projectId ||
+        draft.cwd !== sessionCwd ||
+        draft.worktreeId !== worktreeId ||
+        this.store.getSession(reservation) ||
+        params.sideChat
+      )
+        throw new KotoTransportError(createKotoError("conflict", "Draft workspace changed", false));
+    }
     const created = this.store.createSession({
+      ...(reservation ? { sessionId: reservation } : {}),
       ...(snapshot && params.sideChat
         ? {
             sideChat: { ...params.sideChat, forkSeq: snapshot.sessionSeq, context: "limited" },
@@ -3066,6 +3084,7 @@ export class SessionManager {
     if (
       params.removeWorktree === true &&
       session.worktreeId !== undefined &&
+      !session.worktreeId.startsWith("external-") &&
       this.worktrees !== undefined
     ) {
       const worktree = this.store.getWorktree(session.worktreeId);

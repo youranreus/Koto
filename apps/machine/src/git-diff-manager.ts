@@ -397,7 +397,7 @@ export class GitDiffManager {
     readonly sessionId: string;
     readonly cwd: string;
   } {
-    const session = this.store.getSession(sessionId);
+    const session = this.store.getSession(sessionId) ?? this.store.draftWorkspace?.(sessionId);
     if (session === undefined) {
       throw new KotoTransportError(
         createKotoError("not_found", `Coding Session "${sessionId}" not found`, false, {
@@ -494,7 +494,7 @@ export class GitDiffManager {
     requested?: string,
   ) {
     const { commits, primary } = await this.branchTips(root);
-    const session = this.store.getSession(sessionId);
+    const session = this.store.getSession(sessionId) ?? this.store.draftWorkspace?.(sessionId);
     const registered = session && this.store.getProject(session.projectId)?.defaultBranch;
     const configured = await this.runGit(root, ["config", "--get", "init.defaultBranch"], {
       allowExitCodes: [1],

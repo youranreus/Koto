@@ -285,3 +285,29 @@ it("only revives the visible missing tab, keeping its identity without replaying
     connection.close();
   }
 });
+
+it("desktop draft allows confirmed background closure without allowing background input", async () => {
+  const { machine, terminals, connection } = fixture();
+  machine.openPty("slow");
+  machine.openPty("fast");
+  terminals.markDraft("session");
+  const request = vi.fn(async (method: string, params: Record<string, unknown>) =>
+    method === "pty.close"
+      ? { ptyId: params.ptyId, closed: true }
+      : connection.request(method, params),
+  );
+  try {
+    terminals.connect({ ...connection, request });
+    await vi.waitFor(() => expect(terminals.list("session").items[0]?.status).toBe("live"));
+    const id = terminals.list("session").items[0]!.id;
+    await expect(terminals.input("session", id, new Uint8Array([1]))).rejects.toThrow(
+      "unexpected selection",
+    );
+    await terminals.close("session", id);
+    expect(terminals.list("session").items).toHaveLength(1);
+    expect(request).toHaveBeenCalledWith("pty.close", { ptyId: "slow" }, expect.any(String));
+  } finally {
+    connection.close();
+    machine.close();
+  }
+});

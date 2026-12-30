@@ -87,6 +87,17 @@ function HistoryList({ className, children }: { className: string; children: Rea
   );
 }
 
+export type DraftRow = {
+  id: string;
+  title: string;
+  project: { name: string; device: string };
+  time: string;
+  selected: boolean;
+  targetKey: string | undefined;
+  resume: () => void;
+  discard: () => void;
+};
+
 export function Navigation({
   sessions,
   active,
@@ -105,6 +116,7 @@ export function Navigation({
   connected,
 }: {
   connected?: {
+    draftRows?: DraftRow[];
     deviceFooter: ReturnType<typeof computeDeviceFooter>;
     busy: boolean;
     requestPending: boolean;
@@ -166,6 +178,7 @@ export function Navigation({
   // Sessions needing approval, answer, or intervention always belong to "需要关注"
   // even while their turn is actively waiting on user input.
   const attentionRows = sessions.filter((s) => s.group === "需要关注");
+  const drafts = connected?.draftRows ?? [];
   const activeRows = sessions.filter((s) => s.group === "进行中" && !isWorking(s));
   const workingRows = sessions.filter((s) => s.group === "进行中" && isWorking(s));
   // Keep the last displayed order across activity updates. New arrivals share first
@@ -378,24 +391,25 @@ export function Navigation({
     void onRenameSession?.(targetId, trimmed);
   };
 
-  const renderSessionRow = (s: Session, compact = false) => {
-    const isSettled = s.group === "已完成";
-    const isEditing = editingSessionId === s.id;
-    const optimistic = optimisticTitles[s.id];
+  const renderSessionRow = (s: Session | DraftRow, compact = false) => {
+    const draft = "resume" in s;
+    const isSettled = !draft && s.group === "已完成";
+    const isEditing = !draft && editingSessionId === s.id;
+    const optimistic = draft ? undefined : optimisticTitles[s.id];
     const displayTitle = optimistic && optimistic.baseline === s.title ? optimistic.title : s.title;
-    const isPendingStatus = Boolean(pendingStatusIds?.has(s.id));
+    const isPendingStatus = !draft && Boolean(pendingStatusIds?.has(s.id));
     const action: SessionStatusAction = isSettled ? "reopen" : "settle";
-    // Structural capability (controls hover swap visibility; must NOT toggle on transient
-    // `connected.busy` during session switch, otherwise the timestamp flashes on click).
-    const actionUnavailable = Boolean(
-      s.online === false || (!isSettled && (s.running || s.attention)),
-    );
+    // Keep the timestamp swap stable during transient busy states.
+    const actionUnavailable =
+      !draft && Boolean(s.online === false || (!isSettled && (s.running || s.attention)));
     const actionBlocked = Boolean(actionUnavailable || connected?.busy || isPendingStatus);
-    const actionTitle = isSettled ? "重新打开" : "标记为已完成";
-    const canTransition = Boolean(onToggleStatus);
-    const hasContextMenu = Boolean(onToggleStatus || onRenameSession || onDeleteSession);
-    const runningSince = isWorking(s) ? (runningSinceRef.current.get(s.id) ?? nowMs) : undefined;
+    const actionTitle = draft ? "废弃草稿" : isSettled ? "重新打开" : "标记为已完成";
+    const canTransition = draft || Boolean(onToggleStatus);
+    const hasContextMenu = !draft && Boolean(onToggleStatus || onRenameSession || onDeleteSession);
+    const runningSince =
+      !draft && isWorking(s) ? (runningSinceRef.current.get(s.id) ?? nowMs) : undefined;
     const isUnreadCompleted =
+      !draft &&
       !isWorking(s) &&
       !isSettled &&
       (unreadCompletedIds.has(sideUnreadKey(s.id)) ||
@@ -444,7 +458,7 @@ export function Navigation({
             {s.project.name} · {s.project.device}
           </span>
           <span className="sessionIndicators">
-            {s.attention ? (
+            {!draft && s.attention ? (
               <span
                 className="sessionAttentionDot"
                 role="img"
@@ -452,7 +466,7 @@ export function Navigation({
                 title="需要关注"
               />
             ) : null}
-            <HarnessMark tool={s.tool} size={15} />
+            {!draft && <HarnessMark tool={s.tool} size={15} />}
           </span>
         </small>
       </>
@@ -463,8 +477,9 @@ export function Navigation({
         className={`sessionRow ${compact ? "sessionRowCompact" : ""} ${
           isPendingStatus ? "sessionRowPending" : ""
         }`}
-        data-session-id={s.id}
-        data-session-status={s.group}
+        data-session-id={draft ? undefined : s.id}
+        data-draft-id={draft ? s.id : undefined}
+        data-session-status={draft ? "进行中" : s.group}
         data-unread-completed={isUnreadCompleted ? "true" : undefined}
       >
         {isEditing ? (
@@ -476,11 +491,14 @@ export function Navigation({
             type="button"
             aria-disabled={connected?.requestPending || undefined}
             className="session"
-            aria-current={active === s.id}
+            aria-current={draft ? s.selected : active === s.id}
             onClick={(event) => {
-              markSessionRead(s.id);
+              if (!draft) markSessionRead(s.id);
               if (event.detail > 0) event.currentTarget.blur();
-              if (!connected?.requestPending) select(s.id);
+              if (connected?.requestPending) return;
+              if (draft) {
+                if (!connected?.busy) s.resume();
+              } else select(s.id);
             }}
           >
             {rowBody}
@@ -492,19 +510,23 @@ export function Navigation({
             className="sessionStatusAction"
             disabled={actionUnavailable}
             aria-disabled={actionBlocked || undefined}
-            aria-label={`${actionTitle} ${displayTitle}`}
+            data-discard-draft={draft ? s.id : undefined}
+            data-target-key={draft ? s.targetKey : undefined}
+            aria-label={draft ? actionTitle : `${actionTitle} ${displayTitle}`}
             title={
-              !isSettled && s.running
+              !draft && !isSettled && s.running
                 ? "会话工作中，完成后可标记"
-                : !isSettled && s.attention
+                : !draft && !isSettled && s.attention
                   ? "请先处理待办或异常后再标记完成"
                   : actionTitle
             }
             onClick={(event) => {
-              if (!actionBlocked) handleStatusClick(event, s.id, action);
+              if (actionBlocked) return;
+              if (draft) s.discard();
+              else handleStatusClick(event, s.id, action);
             }}
           >
-            <Icon name={isSettled ? "undo-2" : "check"} size="xs" />
+            <Icon name={draft ? "x" : isSettled ? "undo-2" : "check"} size="xs" />
           </button>
         )}
       </div>
@@ -675,18 +697,19 @@ export function Navigation({
               </HistoryList>
             </section>
           )}
-          {activeRows.length > 0 && (
+          {activeRows.length + drafts.length > 0 && (
             <section data-session-group="进行中">
               <h4 className="historyGroupHead">
                 <span>进行中</span>
-                <span className="historyGroupCount">{activeRows.length}</span>
+                <span className="historyGroupCount">{activeRows.length + drafts.length}</span>
               </h4>
               <HistoryList className="historyGroupList">
+                {drafts.map((row) => renderSessionRow(row))}
                 {activeRows.map((s) => renderSessionRow(s))}
               </HistoryList>
             </section>
           )}
-          {!sessions.length && (
+          {!sessions.length && !drafts.length && (
             <div className="empty">
               <Icon name="messages" size="xl" />
               还没有会话

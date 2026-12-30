@@ -221,6 +221,12 @@ export class AttachmentVault {
     }
   }
 
+  copyFrom(source: AttachmentVault, file: AttachmentRef) {
+    const ref = attachmentRefSchema.parse(file);
+    const bytes = read(join(source.directory(), ref.id), true);
+    if (hash(bytes) !== ref.sha256) throw Error("attachment_changed");
+    return this.importBytes({ ...ref, bytes });
+  }
   importFile(absolutePath: string, mimeType?: string) {
     const path = canonical(absolutePath);
     return this.importBytes({

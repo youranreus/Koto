@@ -951,7 +951,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     if (!first) {
       if (connected) connected.add();
       else show("添加项目文件夹");
-    } else if (starting) {
+    } else if (starting && !connected) {
       requestAnimationFrame(() =>
         document
           .querySelector<HTMLElement>(".composer [role=textbox], .composer textarea")
@@ -2100,18 +2100,20 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
             ) : (
               !starting && <div className="identity">{identity}</div>
             )}
-            {current && !starting && (
-              <div className="actions">
-                <Button
-                  variant="ghost"
-                  shape="circle"
-                  aria-label="会话信息"
-                  aria-pressed={sessionInfoOpen}
-                  data-session-info-trigger="true"
-                  onClick={() => setSessionInfoOpen(!sessionInfoOpen)}
-                >
-                  <Icon name="info" />
-                </Button>
+            {current && (!starting || liveWb?.available) && (
+              <div className="actions" style={starting ? { marginInlineStart: "auto" } : undefined}>
+                {!starting && (
+                  <Button
+                    variant="ghost"
+                    shape="circle"
+                    aria-label="会话信息"
+                    aria-pressed={sessionInfoOpen}
+                    data-session-info-trigger="true"
+                    onClick={() => setSessionInfoOpen(!sessionInfoOpen)}
+                  >
+                    <Icon name="info" />
+                  </Button>
+                )}
                 <Button
                   variant="ghost"
                   shape="circle"
@@ -2627,7 +2629,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               {connected?.side?.running(deleteTarget.id) && (
                 <p>仍有侧聊正在运行，删除会话也会删除这些侧聊。</p>
               )}
-              {deleteTarget.worktreeId ? (
+              {deleteTarget.worktreeId && !deleteTarget.worktreeId.startsWith("external-") ? (
                 <label className="deleteWorktreeOption">
                   <input
                     type="checkbox"

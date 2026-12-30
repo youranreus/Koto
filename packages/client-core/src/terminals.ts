@@ -81,10 +81,25 @@ export class Terminals {
   private readonly listeners = new Set<(sessionId: string) => void>();
   private readonly data = new Set<DataListener>();
   private connection: LocalConnection | undefined;
-  private readonly selected: (id: string) => CodingSession;
+  private readonly temporary = new Set<string>();
+  markDraft(id: string) {
+    this.temporary.add(id);
+  }
+  promoteDraft(id: string) {
+    if (!this.temporary.delete(id)) return;
+    try {
+      this.save();
+    } catch {
+      // A failed layout cache write must not invalidate the creation receipt.
+    }
+  }
+  private readonly selected: (id: string) => Pick<CodingSession, "projectId" | "cwd">;
   private readonly storage: TerminalStorage | undefined;
   private identity: Pick<Recovery, "scope" | "machineId"> | undefined;
-  constructor(selected: (id: string) => CodingSession, storage?: TerminalStorage) {
+  constructor(
+    selected: (id: string) => Pick<CodingSession, "projectId" | "cwd">,
+    storage?: TerminalStorage,
+  ) {
     this.selected = selected;
     this.storage = storage;
   }
@@ -137,11 +152,14 @@ export class Terminals {
     if (!this.identity || !this.storage) return;
     this.storage.save({
       ...this.identity,
-      panels: Array.from(this.panels, ([sessionId, panel]) => ({
-        sessionId,
-        ...panel,
-        items: panel.items.map(({ stream, status, pid, recoverable, ...saved }) => saved),
-      })),
+      panels: Array.from(
+        [...this.panels].filter(([id]) => !this.temporary.has(id)),
+        ([sessionId, panel]) => ({
+          sessionId,
+          ...panel,
+          items: panel.items.map(({ stream, status, pid, recoverable, ...saved }) => saved),
+        }),
+      ),
     });
   }
   suspend(sessionId: string) {
@@ -504,7 +522,12 @@ export class Terminals {
       );
     }
     if (item.status !== "expired") {
-      const { stream, connection } = this.live(sessionId, id);
+      // Discard can target a background draft. Only allow closure of the
+      // exact stream retained by this client, never input to an inactive tab.
+      const { stream } = item;
+      const connection = this.connection;
+      if (!this.temporary.has(sessionId)) this.selected(sessionId);
+      if (!connection?.connected || stream?.state !== "open") throw Error("offline");
       const response = ptyCloseResultSchema.parse(
         await connection.request("pty.close", { ptyId: stream.ptyId }, randomUUID()),
       );

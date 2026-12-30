@@ -651,6 +651,7 @@ export type SessionSubscribeAckResult = z.infer<typeof sessionSubscribeAckResult
 // Coding Session RPC Params & Results (write RPCs carry clientActionId on ReqFrame)
 
 export const sessionCreateParamsSchema = z.object({
+  draftWorkspaceId: z.uuid().optional(),
   sideChat: sideChatOrigin.optional(),
   projectId: nonEmptyString,
   harnessId: harnessIdSchema.optional(),

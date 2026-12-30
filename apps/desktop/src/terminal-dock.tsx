@@ -54,7 +54,7 @@ type Props = {
 
 function createTerminalApi({ view, bridge, commands }: Props) {
   const targetKey = view.targetKey,
-    sessionId = view.sessionId,
+    sessionId = view.sessionId ?? view.draftWorkspace?.sessionId,
     scope = view.workbench?.scope;
   if (!targetKey || !sessionId || !scope || !bridge.terminal || !view.terminals) return;
   const target = { targetKey, sessionId, scope };

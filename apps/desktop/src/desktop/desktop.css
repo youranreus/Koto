@@ -975,7 +975,43 @@
   flex-direction: column;
   gap: 2px;
   max-height: 292px;
-  padding: 6px;
+  --koto-scrollbar-size-overlay: 6px;
+  padding: 6px 0 6px 6px;
+  overflow-y: scroll;
+  overflow-x: hidden;
+}
+
+.branchMenuList > div {
+  flex: none;
+  min-width: 0;
+}
+
+.branchMenuHeading,
+.branchMenuOption small,
+.branchPicker small {
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-sm);
+  white-space: nowrap;
+}
+
+.branchMenuHeading {
+  padding: 8px 10px 4px;
+}
+
+.branchMenuOption small {
+  margin-left: auto;
+}
+
+.sessionRow[data-draft-id] .session {
+  background: var(--koto-status-attention-tint);
+}
+
+.sessionRow[data-draft-id] .session:is(:hover, [aria-current="true"]) {
+  background: color-mix(
+    in srgb,
+    var(--koto-status-attention) 8%,
+    var(--koto-status-attention-tint)
+  );
 }
 
 .branchMenuEmpty {
@@ -1078,13 +1114,26 @@
   border-radius: var(--koto-radius-base);
   font-size: var(--koto-font-size-base);
   line-height: var(--koto-line-height-base);
-  font-weight: 500;
+  font-weight: 400;
   color: var(--koto-text-primary);
 }
 
 .branchMenuFooterBtn.isMuted {
   color: var(--koto-text-secondary);
-  font-weight: 400;
+}
+
+.branchPageIcon {
+  display: inline-flex;
+}
+
+.branchMenuFooterBtn[aria-busy="true"] .branchPageIcon {
+  animation: tool-spin 0.9s ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .branchMenuFooterBtn[aria-busy="true"] .branchPageIcon {
+    animation-duration: 1ms;
+  }
 }
 
 .branchMenuFooterBtn:hover:not(:disabled) {

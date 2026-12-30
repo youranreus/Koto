@@ -9219,6 +9219,7 @@ public struct KotoProjectBranchesListParams: Codable, Sendable, Equatable {
 public struct KotoProjectBranchesListResult: Codable, Sendable, Equatable {
     public let projectId: String
     public let isGitRepository: Bool
+    public let isLinkedWorktree: Bool?
     public let currentBranch: String?
     public let defaultBranch: String?
     public let branches: [KotoGitBranchInfo]
@@ -9226,12 +9227,14 @@ public struct KotoProjectBranchesListResult: Codable, Sendable, Equatable {
     public init(
         projectId: String,
         isGitRepository: Bool,
+        isLinkedWorktree: Bool? = nil,
         currentBranch: String? = nil,
         defaultBranch: String? = nil,
         branches: [KotoGitBranchInfo]
     ) {
         self.projectId = projectId
         self.isGitRepository = isGitRepository
+        self.isLinkedWorktree = isLinkedWorktree
         self.currentBranch = currentBranch
         self.defaultBranch = defaultBranch
         self.branches = branches
@@ -10561,6 +10564,7 @@ public struct KotoSessionContextCompactionPayload: Codable, Sendable, Equatable 
 }
 
 public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
+    public let draftWorkspaceId: String?
     public let sideChat: KotoSideChatOrigin?
     public let projectId: String
     public let harnessId: KotoHarnessId?
@@ -10581,6 +10585,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
     public let attachmentIds: [String]?
 
     public init(
+        draftWorkspaceId: String? = nil,
         sideChat: KotoSideChatOrigin? = nil,
         projectId: String,
         harnessId: KotoHarnessId? = nil,
@@ -10600,6 +10605,7 @@ public struct KotoSessionCreateParams: Codable, Sendable, Equatable {
         prompt: String? = nil,
         attachmentIds: [String]? = nil
     ) {
+        self.draftWorkspaceId = draftWorkspaceId
         self.sideChat = sideChat
         self.projectId = projectId
         self.harnessId = harnessId
@@ -12599,6 +12605,7 @@ public struct KotoUnsubFrame: Codable, Sendable, Equatable {
 public struct KotoWorktreeCreateParams: Codable, Sendable, Equatable {
     public let projectId: String
     public let branch: String
+    public let existingPath: String?
     public let createBranch: Bool?
     public let baseBranch: String?
     public let slug: String?
@@ -12607,6 +12614,7 @@ public struct KotoWorktreeCreateParams: Codable, Sendable, Equatable {
     public init(
         projectId: String,
         branch: String,
+        existingPath: String? = nil,
         createBranch: Bool? = nil,
         baseBranch: String? = nil,
         slug: String? = nil,
@@ -12614,6 +12622,7 @@ public struct KotoWorktreeCreateParams: Codable, Sendable, Equatable {
     ) {
         self.projectId = projectId
         self.branch = branch
+        self.existingPath = existingPath
         self.createBranch = createBranch
         self.baseBranch = baseBranch
         self.slug = slug
@@ -12648,28 +12657,37 @@ public struct KotoWorktreeCreatedPayload: Codable, Sendable, Equatable {
 }
 
 public struct KotoWorktreeListParams: Codable, Sendable, Equatable {
+    public let prepareDraft: Bool?
+    public let draftWorktreeId: String?
     public let projectId: String?
     public let includeDirtyStatus: Bool?
 
     public init(
+        prepareDraft: Bool? = nil,
+        draftWorktreeId: String? = nil,
         projectId: String? = nil,
         includeDirtyStatus: Bool? = nil
     ) {
+        self.prepareDraft = prepareDraft
+        self.draftWorktreeId = draftWorktreeId
         self.projectId = projectId
         self.includeDirtyStatus = includeDirtyStatus
     }
 }
 
 public struct KotoWorktreeListResult: Codable, Sendable, Equatable {
+    public let draftWorkspaceId: String?
     public let worktrees: [KotoManagedWorktree]
     public let epochId: String
     public let machineSeq: Int
 
     public init(
+        draftWorkspaceId: String? = nil,
         worktrees: [KotoManagedWorktree],
         epochId: String,
         machineSeq: Int
     ) {
+        self.draftWorkspaceId = draftWorkspaceId
         self.worktrees = worktrees
         self.epochId = epochId
         self.machineSeq = machineSeq

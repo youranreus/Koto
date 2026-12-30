@@ -1010,7 +1010,10 @@ export class PtyManager {
 
   private disconnectStream(entry: ManagedPtyEntry, slow = false) {
     if (!slow) this.detach(entry);
-    if (!entry.closeReason && (slow || !entry.instanceId)) {
+    // Draft tabs are never restored after the desktop exits. Detached
+    // processes only belong to sessions that can reconnect to them.
+    const temporary = entry.sessionId && this.store.draftWorkspace?.(entry.sessionId);
+    if (!entry.closeReason && (slow || !entry.instanceId || temporary)) {
       entry.closeReason = slow ? "slow_consumer" : "disconnected";
       entry.process.kill("SIGHUP");
     }
@@ -1181,7 +1184,7 @@ export class PtyManager {
   }
 
   private requireActiveSession(sessionId: string, projectId: string | undefined) {
-    const session = this.store.getSession(sessionId);
+    const session = this.store.getSession(sessionId) ?? this.store.draftWorkspace?.(sessionId);
     if (session === undefined) {
       throw new KotoTransportError(
         createKotoError("not_found", `Session "${sessionId}" not found`, false, { sessionId }),
