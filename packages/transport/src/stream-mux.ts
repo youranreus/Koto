@@ -1061,6 +1061,8 @@ export class StreamMux implements PtyStreamHost {
     const timeoutMs = options?.timeoutMs ?? defaultTimeoutMs;
 
     const target = params?.machineId;
+    const observedMethod =
+      method === "hub.machine.proxy" && typeof params?.method === "string" ? params.method : method;
     return this.awaitResponse(
       id,
       method,
@@ -1072,7 +1074,7 @@ export class StreamMux implements PtyStreamHost {
         const machineId = response.targetMachineId ?? target;
         const timing: RequestTiming = {
           id,
-          method,
+          method: observedMethod,
           at: Date.now(),
           totalMs: performance.now() - start,
           ...(typeof machineId === "string" ? { machineId } : {}),
