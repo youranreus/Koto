@@ -762,7 +762,9 @@ export class LocalClient {
         }
       }
       this.publish();
-      const parked = this.record?.inactive?.filter((item) => item.pending?.unsent) ?? [];
+      const parked =
+        this.record?.inactive?.filter((item) => item.pending?.unsent || item.pending?.sessionId) ??
+        [];
       if (this.record?.pending?.unsent) await this.resumeMessage().catch(() => {});
       else if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId))
         await this.refreshSession();
@@ -1969,6 +1971,8 @@ export class LocalClient {
         close() {},
         onSessionUpdate: () => () => {},
         subscribe: async (sessionId, _, receive) => {
+          // Reading a receipt never needs a second snapshot of a parked session.
+          if (!item.pending?.unsent) return () => {};
           receive(
             sessionSnapshotSchema.parse(
               await connection.request("session.snapshot", { sessionId }),

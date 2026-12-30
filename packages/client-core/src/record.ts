@@ -71,7 +71,10 @@ const pendingCreateSchema = z
     errorCode: z.string().min(1).optional(),
   })
   .refine(
-    ({ input, references }) => !!references?.length || localCreateSchema.safeParse(input).success,
+    ({ input, references, unsent, attachments, pastedTexts }) =>
+      !!references?.length ||
+      Boolean(unsent && (attachments?.length || pastedTexts?.length)) ||
+      localCreateSchema.safeParse(input).success,
   );
 export type PendingCreate = z.infer<typeof pendingCreateSchema>;
 export function wireAttachmentLinks(

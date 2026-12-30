@@ -52,6 +52,19 @@ function copies(state: MindRecord) {
     (input) => input?.attachments ?? [],
   );
 }
+// Keep live messages intact. Only the on-disk copy of the primary conversation
+// is trimmed, independently of the archive budget and outstanding operations.
+function cachedPrimary(state: MindRecord) {
+  let remaining =
+    8 * 1024 * 1024 - Buffer.byteLength(JSON.stringify({ messages: [], sources: state.sources }));
+  let start = state.messages.length;
+  while (start > 0) {
+    remaining -= Buffer.byteLength(JSON.stringify(state.messages[start - 1])) + 1;
+    if (remaining < 0) break;
+    start--;
+  }
+  return start ? { ...state, messages: state.messages.slice(start) } : state;
+}
 export class MindStore {
   readonly attachments: AttachmentVault;
   readonly file: PrivateJsonFile<MindRecord>;
@@ -69,7 +82,7 @@ export class MindStore {
   update(patch: Partial<MindRecord>) {
     const before = this.state;
     const next = record.parse({ ...before, ...patch });
-    this.file.save(next);
+    this.file.save(cachedPrimary(next));
     this.state = next;
     this.attachments.releaseUnused(copies(before), copies(next));
   }

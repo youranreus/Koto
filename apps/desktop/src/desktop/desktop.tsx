@@ -706,7 +706,9 @@ export default function Desktop({
       <div className="composerNotice" role="status">
         <span>
           {view?.remote ? "暂时无法访问远程设备" : "未连接本机后台服务"}
-          {view?.sessionId ? "，消息可等待连接后发送" : "，暂时无法发送消息"}
+          {view?.sessionId || (view?.projectId && readyHarnesses.length)
+            ? "，消息可等待连接后发送"
+            : "，暂时无法发送消息"}
         </span>
         <Button
           size="sm"
@@ -2583,7 +2585,9 @@ function ConnectedWindow({
   );
   const failedFiles = uploadItems.filter((file) => view.attachmentUploads?.[file.id] === "failed");
   const pendingUploadCount = waitingFiles.length + (view.importingAttachments ?? 0);
-  const uploadsBlocked = pendingPastes > 0 || pendingUploadCount > 0 || failedFiles.length > 0;
+  const staging = pendingPastes > 0 || (view.importingAttachments ?? 0) > 0;
+  const uploadsBlocked =
+    staging || (view.connected && (pendingUploadCount > 0 || failedFiles.length > 0));
   const selected = {
     ...(files.length ? { attachmentIds: files.map((file) => file.id) } : {}),
     ...(pastedTexts.length ? { pastedTexts } : {}),
@@ -2766,6 +2770,7 @@ function ConnectedWindow({
 
   const canWaitForConnection =
     !view.connected &&
+    !staging &&
     Boolean(
       sessionId ||
         (projectId &&
@@ -4708,7 +4713,7 @@ function ConnectedWindow({
                   (sessionId && view.detail !== "ready")
                 ? false
                 : undefined,
-            disableAttachments: isConnectingDraft || !view.connected,
+            disableAttachments: !projectId,
             sendButtonLabel: canWaitForConnection
               ? "等待连接后发送"
               : !view.connected && !isConnectingDraft
