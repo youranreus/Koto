@@ -3884,6 +3884,12 @@ export class SessionManager {
     >,
   ): Promise<CodingSession> {
     const adapter = this.getAdapterOrThrow(session.harnessId);
+    // Codex starts persisting its rollout with the first prompt. The current
+    // turn is already stored. Snapshot before awaiting MCP startup or a later
+    // queued turn could make this look like a thread with existing history.
+    const turnCount = this.store.countTurnsForSession(session.sessionId);
+    const firstCodexTurn =
+      session.harnessId === "codex" && session.sideChat?.context !== "native" && turnCount === 1;
     if (adapter.needsWindowReload?.(session.sessionId, strategy.contextWindow ?? "default")) {
       await adapter.unloadSession(session.sessionId);
     }
@@ -3906,12 +3912,6 @@ export class SessionManager {
       ...callbacks,
     };
     let handle: Awaited<ReturnType<HarnessAdapter["resumeSession"]>>;
-    // Codex starts persisting its rollout with the first prompt. The current
-    // turn is already stored here, so a count of one proves no earlier turn.
-    const firstCodexTurn =
-      session.harnessId === "codex" &&
-      session.sideChat?.context !== "native" &&
-      this.store.countTurnsForSession(session.sessionId) === 1;
     if (session.harnessSessionId !== undefined && !firstCodexTurn) {
       try {
         handle = await adapter.resumeSession({
@@ -3941,7 +3941,7 @@ export class SessionManager {
         );
       }
     } else {
-      if (this.store.countTurnsForSession(session.sessionId) > 1) {
+      if (turnCount > 1) {
         throw new HarnessUnresumableContextError(
           session.harnessId,
           session.sessionId,
