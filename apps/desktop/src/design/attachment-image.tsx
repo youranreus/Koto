@@ -9,6 +9,7 @@ export interface BubbleAttachment {
   name: string;
   kind: "file" | "image";
   open?: () => void;
+  renderPreview?: (alt: string) => React.ReactNode;
   download?: { files: FileBridge; target: FileTarget };
   image?: {
     online?: boolean;

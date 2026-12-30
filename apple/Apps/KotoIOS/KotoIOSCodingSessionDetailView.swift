@@ -473,14 +473,37 @@ struct KotoIOSCodingSessionDetailView: View {
                 cwd: session?.cwd ?? "",
                 openReview: { model.toggleCodingDiffView() },
                 openAttachment: { segment, id in
-                    guard let sessionID, sessionID == model.activeCodingSessionId,
-                          case .userMessage(let entry) = segment,
+                    guard let sessionID, sessionID == model.activeCodingSessionId else { return }
+                    if case .assistantTurn(let turn) = segment {
+                        let files = ReaderRow.coding(turn).items.flatMap { turn.replyImages[$0.id] ?? [] }.map(\.file)
+                        let ids = files.map(\.attachmentId)
+                        guard ids.contains(id) else { return }
+                        selected = Preview(id: id, files: files, ids: ids,
+                            target: model.store.attachmentTarget(forSessionId: sessionID))
+                        return
+                    }
+                    guard case .userMessage(let entry) = segment,
                           case .userMessage(let text, let files, _, _, _) = entry.kind,
                           files.contains(where: { $0.attachmentId == id }) else { return }
                     let images = files.filter { $0.kind == .image }.map(\.attachmentId)
                     selected = Preview(id: id, files: files,
                         ids: messageGalleryIDs(selected: id, text: text, images: images),
                         target: model.store.attachmentTarget(forSessionId: sessionID))
+                },
+                loadReplyImage: { segment, id in
+                    guard let sessionID, sessionID == model.activeCodingSessionId,
+                          case .assistantTurn(let turn) = segment,
+                          let file = turn.replyImages.values.joined().first(where: { $0.file.attachmentId == id })?.file,
+                          file.kind == .image, file.sizeBytes <= 64 * 1024 * 1024 else { return nil }
+                    let target = model.store.attachmentTarget(forSessionId: sessionID)
+                    let result = try? await model.store.fetchAttachmentData(for: file, target: target)
+                    if result?.isExpired == true { return "expired" }
+                    guard case .available(let data, _) = result,
+                          let image = await scaledImage(data, maxPixel: 1280),
+                          sessionID == model.activeCodingSessionId else { return nil }
+                    return await Task.detached(priority: .utility) {
+                        UIImage(cgImage: image).pngData().map { "data:image/png;base64," + $0.base64EncodedString() }
+                    }.value
                 },
                 pagedHistory: true,
                 hasNativeFooter: { segment in

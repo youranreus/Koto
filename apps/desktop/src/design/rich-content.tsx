@@ -673,6 +673,7 @@ export function RichMarkdown({
       renderImage={(src, alt, offset) => {
         const file =
           offset === undefined ? undefined : images?.find((item) => item.offsets?.includes(offset));
+        if (file?.renderPreview) return file.renderPreview(alt);
         if (file?.image && images)
           return <AttachmentImage attachment={file} gallery={images} alt={alt} />;
         if (!src && streaming) return <span className="imageFallback">{alt}</span>;

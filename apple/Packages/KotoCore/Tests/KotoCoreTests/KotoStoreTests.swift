@@ -6,6 +6,33 @@ import Testing
 @Suite("KotoStore Layered Seq & Reducers")
 @MainActor
 struct KotoStoreTests {
+    @Test func replyImagesSurviveLiveEventsAndLegacyCache() throws {
+        let store = KotoStore()
+        let file = KotoAttachmentMetadata(
+            attachmentId: "tenant", filename: "tenant.png", mimeType: "image/png", kind: .image,
+            sizeBytes: 1200, sha256: String(repeating: "a", count: 64), status: .available,
+            createdAt: "2026-12-29T10:00:00Z", expiresAt: "2027-01-05T10:00:00Z"
+        )
+        for itemId in [nil, "reply"] as [String?] {
+            let payload = KotoSessionAssistantMessagePayload(
+                attachments: [file],
+                imageRefs: [.init(offset: 4, attachmentId: "tenant"), .init(offset: 0, attachmentId: "unknown")],
+                itemId: itemId, sessionId: "session", turnId: "turn", text: "🔍\n\n![租户功能新版](hosting-maps/tenant.png)"
+            )
+            let event = KotoEventFrame(channel: "session:session", event: "session.assistant_message",
+                seq: 175, epochId: "epoch", timestamp: file.createdAt, payload: try KotoJSONCodec.encodeToObject(payload))
+            var detail = SessionDetailState(sessionId: "session")
+            store.reduceSessionEvent(event, into: &detail)
+            let images = try #require(detail.transcript.first?.replyImages)
+            #expect(images.count == 1)
+            #expect(images.first?.offsets == [4])
+            #expect(images.first?.file == file)
+            detail.transcript[0].replyImages = nil
+            let legacy = try JSONDecoder().decode(SessionDetailState.self, from: JSONEncoder().encode(detail))
+            #expect(KotoStore.restoreReplyImages(legacy).transcript.first?.replyImages == images)
+        }
+    }
+
     @Test func reducesIncrementalMachineSeqEventsAndDeduplicatesOldSeqs() throws {
         let store = KotoStore()
         let project1 = TestFixtures.makeProject(projectId: "proj-1", name: "Alpha")
