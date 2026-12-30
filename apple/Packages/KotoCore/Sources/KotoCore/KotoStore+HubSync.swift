@@ -699,6 +699,9 @@ extension KotoStore {
                     harnessCatalogsByMachineId[id] = nil
                     try? cache?.pruneSessionDetails(keeping: [], forMachineId: id)
                 }
+                if let draft = newCodingDraft, let machine = draft.target?.machine, removed.contains(machine) {
+                    draft.reset()
+                }
                 outbox.removeAll { !$0.mind && removed.contains($0.target) }
                 try? cache?.saveOutbox(outbox)
                 diffPatchCache = DiffPatchCache()
@@ -1741,6 +1744,7 @@ extension KotoStore {
         mindSessionsById.removeAll()
         mindSessionDetailsById.removeAll()
         mindBinding = nil
+        newCodingDraft?.reset()
         outbox.removeAll()
         diffPatchCache = DiffPatchCache()
         if localId == nil { composerDrafts.removeAll() }

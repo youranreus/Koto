@@ -42,6 +42,8 @@ public final class NewCodingDraft {
         var fastMode: Bool?
         var files: [File] = []
         var action: String?
+        var queued: Date?
+        var pairing: [String]?
         var lastMachine: String?
         var choices: [String: Target] = [:]
         var retries: [String: [File]] = [:]
@@ -54,6 +56,7 @@ public final class NewCodingDraft {
     public private(set) var rejection: String?
     private var photoImports = Set<UUID>()
     private var targetRevision = 0
+    private var recovering = false
     public var importingPhoto: Bool { !photoImports.isEmpty }
 
     public func beginPhotoImport() -> UUID? {
@@ -197,7 +200,7 @@ extension NewCodingDraft {
     public var nextExpiration: Date? { files.compactMap(\.expiration).min() }
 
     public func upload(using store: KotoStore) async throws {
-        guard let machine = target?.machine, state.action == nil else { return }
+        guard let machine = target?.machine, (state.action == nil || waitingForConnection) else { return }
         let revision = targetRevision
         let pending = files.filter { !$0.ready }
         for index in files.indices where files[index].metadata != nil && !files[index].ready {
@@ -207,7 +210,7 @@ extension NewCodingDraft {
         await withTaskGroup(of: (UUID, Swift.Result<KotoAttachmentMetadata, any Error>).self) { group in
             var remaining = pending.makeIterator()
             var inFlight = 0
-            while !Task.isCancelled, targetRevision == revision, target?.machine == machine, state.action == nil {
+            while !Task.isCancelled, targetRevision == revision, target?.machine == machine, (state.action == nil || waitingForConnection) {
                 while inFlight < 3, let file = remaining.next() {
                     guard files.contains(where: { $0.id == file.id }) else { continue }
                     let path = directory.appendingPathComponent(file.id.uuidString)
@@ -224,7 +227,7 @@ extension NewCodingDraft {
                 }
                 guard let (id, result) = await group.next() else { return }
                 inFlight -= 1
-                guard !Task.isCancelled, targetRevision == revision, target?.machine == machine, state.action == nil,
+                guard !Task.isCancelled, targetRevision == revision, target?.machine == machine, (state.action == nil || waitingForConnection),
                       let index = files.firstIndex(where: { $0.id == id }) else { continue }
                 // Completion order must not change the order chosen in the composer.
                 switch result {
@@ -264,7 +267,8 @@ extension NewCodingDraft {
         guard let target else { return "点按标题选择设备和项目" }
         if importingPhoto { return "正在导入附件…" }
         if saveFailed { return "无法保存草稿，请检查手机存储空间" }
-        if !store.isHubConnected { return "连接已断开，恢复后请手动发送" }
+        if canWait(store) { return "离线时可先发送，恢复连接后将自动新建会话" }
+        if !store.isHubConnected { return "连接已断开" }
         guard let machine = store.machinesById[target.machine] else { return "设备已失效，点按标题重新选择" }
         if machine.status != .online { return "设备离线，点按标题可更换设备" }
         if store.isMachinePanicLocked(target.machine) { return "紧急停止已生效，暂时无法发送" }
@@ -294,9 +298,36 @@ extension NewCodingDraft {
         return nil
     }
 
+    public var waitingForConnection: Bool { state.queued != nil }
+
+    public func requiresConfirmation(at now: Date) -> Bool {
+        guard let queued = state.queued else { return false }
+        return !(0...600).contains(now.timeIntervalSince(queued))
+    }
+
+    public func confirmWaiting() {
+        if waitingForConnection { state.queued = .now }
+    }
+
+    private func pairing(_ store: KotoStore) -> [String]? {
+        store.hubCredential.map { [$0.hubUrl, $0.hubId, $0.deviceId, $0.enrolledAt] }
+    }
+
+    func checkPairing(using store: KotoStore) {
+        if let owner = state.pairing, owner != pairing(store) { reset() }
+    }
+
+    private func canWait(_ store: KotoStore) -> Bool {
+        guard let target, pairing(store) != nil, !store.isGlobalPanicActive,
+              !store.isMachinePanicLocked(target.machine),
+              store.projectsById[target.project]?.machineId == target.machine,
+              let machine = store.machinesById[target.machine] else { return false }
+        return !store.isHubConnected || machine.status == .offline
+    }
+
     public func canSend(using store: KotoStore) -> Bool {
-        pendingID == nil && hasContent && notice(using: store) == nil &&
-            files.allSatisfy(\.ready)
+        guard pendingID == nil, hasContent, !saveFailed, !importingPhoto else { return false }
+        return canWait(store) || (notice(using: store) == nil && files.allSatisfy(\.ready))
     }
 
     public func send(using store: KotoStore, clientActionId: String? = nil) async -> Result {
@@ -304,11 +335,20 @@ extension NewCodingDraft {
         rejection = nil
         guard canSend(using: store), let target else { return .rejected }
         let id = clientActionId ?? UUID().uuidString
-        state.action = id
+        var next = state
+        next.action = id
+        next.pairing = pairing(store)
+        next.queued = canWait(store) ? .now : nil
+        state = next
         guard !saveFailed else {
-            state.action = nil
+            returnPendingToDraft()
             return .rejected
         }
+        guard !waitingForConnection else { return .pending }
+        return await create(id, target: target, using: store)
+    }
+
+    private func create(_ id: String, target: Target, using store: KotoStore) async -> Result {
         let params = KotoSessionCreateParams(
             projectId: target.project, harnessId: target.harness, runtimeMode: mode,
             model: model, fastMode: state.fastMode, thinkingLevel: thinking, prompt: prompt,
@@ -355,7 +395,34 @@ extension NewCodingDraft {
     /// A directory entry alone is not proof that the first message was accepted.
     /// Only read the durable receipt on reconnect, never queue another write.
     public func confirm(using store: KotoStore) async -> Result {
-        await confirm(using: store, knownSession: nil)
+        guard state.pairing == nil || state.pairing == pairing(store) else { return .pending }
+        guard waitingForConnection else { return await confirm(using: store, knownSession: nil) }
+        guard !recovering, let id = pendingID, let target,
+              !requiresConfirmation(at: .now), !store.isSyncingDirectory,
+              store.isHubConnected, store.machinesById[target.machine]?.status == .online,
+              !store.isMachinePanicLocked(target.machine), !store.isGlobalPanicActive,
+              store.projectsById[target.project]?.machineId == target.machine else { return .pending }
+        recovering = true
+        defer { recovering = false }
+        do {
+            _ = try await store.fetchHarnessCatalog(machineId: target.machine)
+            guard pendingID == id, state.pairing == pairing(store), !Task.isCancelled else { return .pending }
+            if let reason = notice(using: store) {
+                guard store.isMachineWritable(target.machine) else { return .pending }
+                returnPendingToDraft()
+                rejection = reason
+                return .rejected
+            }
+            try await upload(using: store)
+            guard pendingID == id, !Task.isCancelled, state.pairing == pairing(store),
+                  !store.isSyncingDirectory, !store.isGlobalPanicActive,
+                  !requiresConfirmation(at: .now), notice(using: store) == nil,
+                  files.allSatisfy(\.ready) else { return .pending }
+            let waiting = state
+            state.queued = nil
+            guard !saveFailed else { state = waiting; return .pending }
+            return await create(id, target: target, using: store)
+        } catch { return .pending }
     }
 
     private func confirm(using store: KotoStore, knownSession: String?) async -> Result {
@@ -499,11 +566,16 @@ extension NewCodingDraft {
     public func returnPendingToDraft() {
         rejection = nil
         if state.action != nil {
-            state.action = nil
+            targetRevision += 1
+            var next = state
+            next.queued = nil
+            next.action = nil
+            state = next
         }
     }
 
     public func reset() {
+        targetRevision += 1
         photoImports.removeAll()
         state = Manifest()
         try? FileManager.default.removeItem(at: directory)

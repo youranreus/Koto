@@ -41,6 +41,13 @@ public final class KotoStore {
     public internal(set) var pendingRuntimeRequestsById: [String: KotoRuntimeRequest] = [:]
     public internal(set) var sessionFilePanes: [String: KotoSessionFilePane] = [:]
     public internal(set) var outbox: [WaitingText] = []
+    @ObservationIgnored weak var newCodingDraft: NewCodingDraft?
+
+    public func registerNewDraft(_ draft: NewCodingDraft) {
+        newCodingDraft = draft
+        draft.checkPairing(using: self)
+    }
+
     @ObservationIgnored var checkingOutbox = false
     @ObservationIgnored var submittingActions = Set<String>()
     public internal(set) var composerDrafts: [String: String] = [:]
@@ -595,7 +602,10 @@ public final class KotoStore {
             if let credential, let cache, (try? cache.selectPairing(credential)) != nil {
                 hydrated = try? cache.loadHydrationState()
                 self.mindBinding = try? cache.cachedBinding()
-                self.outbox = (try? cache.cachedOutbox()) ?? []
+                if let restored = try? cache.cachedOutbox() {
+                    self.outbox = restored
+                    cache.pruneWaitingFiles(keeping: restored)
+                }
             } else {
                 hydrated = nil
             }

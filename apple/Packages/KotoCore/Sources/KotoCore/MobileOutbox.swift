@@ -1,6 +1,21 @@
 import Foundation
 import KotoProtocol
 
+public struct WaitingFile: Codable, Sendable, Equatable {
+    public let id: UUID
+    public let filename: String
+    public let mime: String
+    public let source: KotoAttachmentSource
+    var receipt: KotoAttachmentMetadata?
+
+    public init(id: UUID = UUID(), filename: String, mime: String, source: KotoAttachmentSource) {
+        self.id = id
+        self.filename = filename
+        self.mime = mime
+        self.source = source
+    }
+}
+
 public struct WaitingText: Codable, Sendable, Identifiable, Equatable {
     public let id: String
     public let sessionId: String
@@ -12,6 +27,11 @@ public struct WaitingText: Codable, Sendable, Identifiable, Equatable {
     public internal(set) var checking = false
     public internal(set) var retainForEditing = false
     var confirmed: Date?
+    public internal(set) var files: [WaitingFile]?
+    public internal(set) var attachments: [KotoAttachmentMetadata]?
+    public internal(set) var references: [KotoMindContextReferenceInput]?
+    var linkedTaskId: String?
+    public internal(set) var tokens: [UUID: String]?
 
     public func requiresConfirmation(at now: Date) -> Bool {
         let age = now.timeIntervalSince(confirmed ?? created)
@@ -20,19 +40,35 @@ public struct WaitingText: Codable, Sendable, Identifiable, Equatable {
 }
 
 extension KotoStore {
-    public func enqueueText(_ text: String, sessionId: String, mind: Bool, draft: String? = nil, now: Date = .now) throws {
+    public func enqueueText(_ text: String, sessionId: String, mind: Bool, draft: String? = nil, now: Date = .now,
+                            files: [(WaitingFile, URL)] = [], attachments: [KotoAttachmentMetadata] = [],
+                            tokens: [UUID: String] = [:], references: [KotoMindContextReferenceInput] = [], linkedTaskId: String? = nil) throws {
         let session = sessionsById[sessionId]
         guard let cache, hubCredential != nil,
               let target = mind ? mindBinding?.bindingId : session?.machineId,
               !mind || mindBinding?.sessionId == sessionId,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty || !attachments.isEmpty || !references.isEmpty
         else { throw KotoCoreError.readOnlyDisconnected }
         let turn = mind ? nil : sessionDetailsById[sessionId]?.activeTurn?.turnId ?? session?.activeTurnId
         let next = outbox + [WaitingText(id: UUID().uuidString, sessionId: sessionId, mind: mind,
-                                         text: text, target: target, created: now, turnId: turn)]
-        try cache.saveOutbox(next, clearing: draft)
+                                         text: text, target: target, created: now, turnId: turn,
+                                         files: files.map { $0.0 }, attachments: attachments, references: references, linkedTaskId: linkedTaskId, tokens: tokens)]
+        do {
+            try cache.stageWaitingFiles(files)
+            try cache.saveOutbox(next, clearing: draft)
+        } catch {
+            cache.pruneWaitingFiles(keeping: outbox)
+            throw error
+        }
         outbox = next
         if let draft { composerDrafts[draft] = nil }
+    }
+
+    public func waitingFileURL(_ file: WaitingFile) throws -> URL {
+        guard let cache, outbox.contains(where: { $0.files?.contains(file) == true }) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return cache.waitingFileURL(file)
     }
 
     public func returnToDraft(_ id: String, key: String) throws {
@@ -145,8 +181,38 @@ extension KotoStore {
 
     private func submit(_ item: WaitingText, via hub: HubConnectionRouter) async throws {
         guard !isGlobalPanicActive else { return }
+        var item = item
+        var ids = item.attachments?.map(\.attachmentId) ?? []
+        var tokens = item.tokens ?? [:]
         if item.mind {
             try await refreshMindBinding()
+            guard isMindOnline, mindBinding?.bindingId == item.target, mindBinding?.sessionId == item.sessionId else { return }
+        } else {
+            guard machinesById[item.target]?.status == .online, !isMachinePanicLocked(item.target),
+                  sessionsById[item.sessionId]?.machineId == item.target else { return }
+        }
+        for (index, file) in (item.files ?? []).enumerated() {
+            try Task.checkCancellation()
+            guard outbox.contains(item), isHubConnected, !item.requiresConfirmation(at: .now),
+                  item.mind ? mindBinding?.bindingId == item.target : !isMachinePanicLocked(item.target) else { return }
+            let receipt: KotoAttachmentMetadata
+            if let uploaded = file.receipt, uploaded.status == .available,
+               let expiry = (try? Date(uploaded.expiresAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
+                    ?? (try? Date(uploaded.expiresAt, strategy: .iso8601)), expiry > Date() {
+                receipt = uploaded
+            } else {
+                receipt = try await uploadAttachment(file: waitingFileURL(file), filename: file.filename, mimeType: file.mime,
+                    source: file.source, target: item.mind ? .mindSession : .codingSession(machineId: item.target))
+                var updated = item
+                updated.files?[index].receipt = receipt
+                try replace(item, with: updated)
+                item = updated
+            }
+            ids.append(receipt.attachmentId)
+            tokens[file.id] = receipt.attachmentId
+        }
+        let prompt = DraftAttachmentToken.resolved(item.text, receipts: tokens)
+        if item.mind {
             guard isMindOnline, mindBinding?.bindingId == item.target, mindBinding?.sessionId == item.sessionId else { return }
             let result = try await hub.getMindSession(.init(sessionId: item.sessionId))
             guard result.session.sessionId == item.sessionId, result.unknownTurn == nil,
@@ -173,11 +239,15 @@ extension KotoStore {
         try replace(item, with: sent)
         do {
             if item.mind {
-                _ = try await hub.sendMindMessage(.init(sessionId: item.sessionId, text: item.text), clientActionId: item.id)
+                let references = item.references ?? []
+                _ = try await hub.sendMindMessage(.init(sessionId: item.sessionId, text: prompt,
+                    attachmentIds: ids.isEmpty ? nil : ids, linkedTaskId: item.linkedTaskId,
+                    references: references.isEmpty ? nil : references), clientActionId: item.id)
             } else {
                 let _: KotoSessionPromptResult = try await hub.proxyMachineRequest(
                     machineId: item.target, method: item.turnId == nil ? "session.prompt" : "session.steer",
-                    params: KotoSessionPromptParams(sessionId: item.sessionId, prompt: item.text,
+                    params: KotoSessionPromptParams(sessionId: item.sessionId, prompt: prompt.isEmpty ? "请查看附件。" : prompt,
+                        attachmentIds: ids.isEmpty ? nil : ids,
                         deliveryMode: item.turnId == nil ? .queue : .steer, expectedTurnId: item.turnId),
                     clientActionId: item.id)
             }

@@ -168,8 +168,9 @@ extension KotoIOSModel {
         }
         if waitingForHub || activeCodingMachine?.status == .offline {
             let allowed = !store.isMachinePanicLocked(session.machineId) && !isCodingSubmitting
-                && !activeCodingDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && activeCodingPendingAttachments.isEmpty && codingPendingUploadCount == 0
+                && activeCodingUploads.allSatisfy { $0.staged }
+                && (!activeCodingDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !activeCodingPendingAttachments.isEmpty || codingPendingUploadCount > 0)
             return KotoComposerGateState(canSend: allowed, isReadOnly: false,
                 offlineNotice: nil, placeholder: "恢复连接后发送")
         }
@@ -194,10 +195,10 @@ extension KotoIOSModel {
         KotoIOSCodingComposerActionButtonState.evaluate(
             isRunningTurn: isActiveCodingTurnRunning,
             draftText: activeCodingDraftText,
-            pendingAttachmentCount: activeCodingPendingAttachments.count,
+            pendingAttachmentCount: activeCodingPendingAttachments.count + codingPendingUploadCount,
             isWritable: isActiveCodingSessionWritable || activeCodingComposerGate.canSend,
             isSubmitting: isCodingSubmitting,
-            isUploadingAttachments: codingPendingUploadCount > 0,
+            isUploadingAttachments: codingPendingUploadCount > 0 && !activeCodingComposerGate.canSend,
             supportsSteerTurn: activeCodingSession?.capabilities.steerTurn ?? false
         )
     }
@@ -604,7 +605,11 @@ extension KotoIOSModel {
                     }
                     pendingUploads[index].task = nil
                     pendingUploads[index].staged = true
-                    retryUpload(id)
+                    if !waitingForHub && (mind ? store.isMindOnline : store.machine(forSessionId: key)?.status == .online) {
+                        retryUpload(id)
+                    } else {
+                        pendingUploads[index].failed = true
+                    }
                 } catch {
                     try? FileManager.default.removeItem(at: file)
                     guard let index = pendingUploads.firstIndex(where: { $0.id == id }) else { return }
@@ -677,6 +682,58 @@ extension KotoIOSModel {
         newDraft.removeRetryAttachment(attachmentId, for: sessionId)
     }
 
+    func queueMessage(_ text: String, session: String, mind: Bool, linkedTaskId: String? = nil) throws {
+        let uploads = mind ? activeMindUploads : activeCodingUploads
+        let attachments = mind ? currentMindPendingAttachments : activeCodingPendingAttachments
+        var tokens: [UUID: String] = [:]
+        for file in attachments {
+            if let id = draftIDs[file.attachmentId] { tokens[id] = file.attachmentId }
+        }
+        var ready = attachments
+        var files: [(WaitingFile, URL)] = []
+        for upload in uploads {
+            if let receipt = upload.receipt {
+                tokens[upload.id] = receipt.attachmentId
+                ready.append(receipt)
+            } else {
+                files.append((WaitingFile(id: upload.id, filename: upload.filename, mime: upload.mimeType,
+                    source: upload.source), upload.file))
+            }
+        }
+        try store.enqueueText(text, sessionId: session, mind: mind, draft: mind ? activeMindDraftKey : session,
+            files: files, attachments: ready, tokens: tokens,
+            references: mind ? currentMindStagedReferences : [], linkedTaskId: linkedTaskId)
+        for upload in uploads { cancelUpload(upload.id) }
+        if mind {
+            currentMindPendingAttachments = []
+            currentMindStagedReferences = []
+        } else { activeCodingPendingAttachments = [] }
+    }
+
+    func editWaiting(_ item: WaitingText) throws {
+        let key = item.mind ? activeMindDraftKey : item.sessionId
+        var restored: [PendingUpload] = []
+        do {
+            for file in item.files ?? [] {
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                try FileManager.default.copyItem(at: store.waitingFileURL(file), to: url)
+                restored.append(PendingUpload(mind: item.mind, id: file.id, sessionId: key, file: url,
+                    filename: file.filename, mimeType: file.mime, source: file.source, feedback: nil, staged: true))
+            }
+            try store.returnToDraft(item.id, key: key)
+        } catch {
+            for upload in restored { try? FileManager.default.removeItem(at: upload.file) }
+            throw error
+        }
+        for (token, id) in item.tokens ?? [:] { draftIDs[id] = token }
+        if item.mind {
+            currentMindPendingAttachments += item.attachments ?? []
+            currentMindStagedReferences += item.references ?? []
+        } else { activeCodingPendingAttachments += item.attachments ?? [] }
+        pendingUploads += restored
+        for upload in restored { retryUpload(upload.id) }
+    }
+
     func sendCodingPrompt() {
         guard let sessionId = activeCodingSessionId,
               activeCodingComposerGate.canSend else {
@@ -685,7 +742,7 @@ extension KotoIOSModel {
 
         let rawText = store.composerDraft(for: sessionId)
         if waitingForHub || activeCodingMachine?.status == .offline {
-            do { try store.enqueueText(rawText, sessionId: sessionId, mind: false, draft: sessionId) }
+            do { try queueMessage(rawText, session: sessionId, mind: false) }
             catch { showFeedback("未能保存待发消息，草稿已保留") }
             return
         }

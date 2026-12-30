@@ -812,15 +812,17 @@ struct KotoIOSSettingsSheet: View {
                 }
                 Section {
                     if let cachedBytes {
-                        LabeledContent("历史消息缓存", value: ByteCountFormatter.string(fromByteCount: Int64(cachedBytes), countStyle: .file))
-                        Button("清理历史消息缓存", role: .destructive) { confirmClearCache = true }
+                        LabeledContent("消息与附件缓存", value: ByteCountFormatter.string(fromByteCount: Int64(cachedBytes), countStyle: .file))
+                        Button("清理消息与附件缓存", role: .destructive) { confirmClearCache = true }
                             .disabled(cachedBytes == 0)
-                            .confirmationDialog("清理后，离线时可能无法查看历史消息。草稿和待发消息会保留。", isPresented: $confirmClearCache, titleVisibility: .visible) {
+                            .confirmationDialog("清理后，离线时可能无法查看历史消息和附件。草稿和待发消息会保留。", isPresented: $confirmClearCache, titleVisibility: .visible) {
                                 Button("清理缓存", role: .destructive) {
-                                    do {
-                                        try model.store.clearHistoryCache()
-                                        self.cachedBytes = try model.store.cachedHistoryBytes()
-                                    } catch { model.showFeedback("未能清理缓存，请重试") }
+                                    Task {
+                                        do {
+                                            try await model.store.clearCachedContent()
+                                            self.cachedBytes = try await model.store.cachedContentBytes()
+                                        } catch { model.showFeedback("未能清理缓存，请重试") }
+                                    }
                                 }
                             }
                     }
@@ -846,7 +848,7 @@ struct KotoIOSSettingsSheet: View {
         .disabled(model.isChangingHub)
         .navigationBarBackButtonHidden(model.isUnpairingHub)
         .navigationTitle("Hub 连接")
-        .task { cachedBytes = try? model.store.cachedHistoryBytes() }
+        .task { cachedBytes = try? await model.store.cachedContentBytes() }
         .navigationBarTitleDisplayMode(.inline)
         .alert("解除 Hub 配对", isPresented: $model.isConfirmingUnpair) {
             Button("取消", role: .cancel) {}

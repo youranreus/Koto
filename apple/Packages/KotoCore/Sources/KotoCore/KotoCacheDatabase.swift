@@ -11,9 +11,11 @@ import KotoProtocol
 /// - Composer drafts (preserved across disconnects and restarts)
 public final class KotoCacheDatabase: Sendable {
     private let dbQueue: DatabaseQueue
+    private let waitingDirectory: URL
 
     public init(path: String) throws {
         let url = URL(fileURLWithPath: path)
+        waitingDirectory = url.appendingPathExtension("pending")
         let parentDir = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
 
@@ -28,6 +30,7 @@ public final class KotoCacheDatabase: Sendable {
 
     public init(inMemory: Bool = true) throws {
         precondition(inMemory, "Use init(path:) for on-disk databases")
+        waitingDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         self.dbQueue = try DatabaseQueue()
         try migrate()
     }
@@ -194,6 +197,38 @@ public final class KotoCacheDatabase: Sendable {
         }
     }
 
+    func waitingFileURL(_ file: WaitingFile) -> URL {
+        waitingDirectory.appendingPathComponent(file.id.uuidString)
+    }
+
+    // Copy before committing the manifest. Never store a caller-supplied path.
+    func stageWaitingFiles(_ files: [(WaitingFile, URL)]) throws {
+        guard !files.isEmpty else { return }
+        let manager = FileManager.default
+        try manager.createDirectory(at: waitingDirectory, withIntermediateDirectories: true,
+                                    attributes: [.posixPermissions: 0o700])
+        var directory = waitingDirectory
+        var options = URLResourceValues()
+        options.isExcludedFromBackup = true
+        try directory.setResourceValues(options)
+        for (file, source) in files {
+            let destination = waitingFileURL(file)
+            try manager.copyItem(at: source, to: destination)
+            #if os(iOS)
+            try manager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: destination.path)
+            #endif
+        }
+    }
+
+    func pruneWaitingFiles(keeping messages: [WaitingText]) {
+        let manager = FileManager.default
+        let keep = Set(messages.flatMap { $0.files ?? [] }.map { $0.id.uuidString })
+        let files = try? manager.contentsOfDirectory(at: waitingDirectory, includingPropertiesForKeys: nil)
+        for file in files ?? [] where !keep.contains(file.lastPathComponent) {
+            try? manager.removeItem(at: file)
+        }
+    }
+
     func saveOutbox(_ messages: [WaitingText], clearing draft: String? = nil) throws {
         let data = try JSONEncoder().encode(messages)
         try dbQueue.write { db in
@@ -203,6 +238,7 @@ public final class KotoCacheDatabase: Sendable {
                 try db.execute(sql: "DELETE FROM composer_drafts WHERE sessionId = ?", arguments: [draft])
             }
         }
+        pruneWaitingFiles(keeping: messages)
     }
 
     func cachedOutbox() throws -> [WaitingText] {
@@ -984,6 +1020,7 @@ public final class KotoCacheDatabase: Sendable {
                 try db.execute(sql: "DELETE FROM cached_machine_harness_catalogs")
             }
         }
+        if localMachineId == nil { try? FileManager.default.removeItem(at: waitingDirectory) }
     }
 
     public func saveComposerDraft(sessionId: String, text: String) throws {

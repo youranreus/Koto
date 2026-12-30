@@ -1198,7 +1198,7 @@ private struct KotoIOSCodingFloatingComposer: View {
                     // Smart Send / Interrupt button
                     if case .interrupt = actionState {
                         smartActionButton(actionState)
-                    } else if !model.activeCodingDraftText.isEmpty || !pendingAttachments.isEmpty {
+                    } else if !model.activeCodingDraftText.isEmpty || !pendingAttachments.isEmpty || !model.activeCodingUploads.isEmpty {
                         smartActionButton(actionState)
                     } else {
                         Button { selection.startFileSearch() } label: {

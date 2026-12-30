@@ -986,7 +986,10 @@ struct PendingTexts: View {
                     ForEach(messages) { item in
                         let expired = item.requiresConfirmation(at: tick.date)
                         VStack(alignment: .leading) {
-                            Text(item.text).textSelection(.enabled)
+                            Text(DraftAttachmentToken.resolved(item.text, receipts: [:])).textSelection(.enabled)
+                            let names = (item.files ?? []).map(\.filename) + (item.attachments ?? []).map(\.filename)
+                            if !names.isEmpty { Text(names.joined(separator: "、")).font(.caption) }
+                            if let count = item.references?.count, count > 0 { Text("已引用 \(count) 项").font(.caption) }
                             HStack {
                                 if item.checking {
                                     Text("正在核对发送结果")
@@ -994,7 +997,7 @@ struct PendingTexts: View {
                                     if item.retainForEditing {
                                         Text("消息未发送")
                                         Button("退回编辑") {
-                                            change { try model.store.returnToDraft(item.id, key: mind ? model.activeMindDraftKey : item.sessionId) }
+                                            change { try model.editWaiting(item) }
                                         }
                                     } else if expired {
                                         Button("确认发送") { change { try model.store.confirmText(item.id) } }

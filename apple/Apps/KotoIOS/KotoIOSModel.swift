@@ -273,6 +273,7 @@ final class KotoIOSModel {
         self.lifecycleController = lifecycleController
         self.apnsCoordinator = apnsCoordinator
         self.selectedMindSessionId = store.mindSessions.first?.sessionId
+        store.registerNewDraft(newDraft)
         lifecycleController.onRecoveryChange = { [weak self] in self?.updateRecoveryPresentation($0) }
         configureApnsCoordinatorCallbacks()
     }
@@ -570,7 +571,7 @@ final class KotoIOSModel {
     }
 
     var activeMindSessionId: String? {
-        activeMindSession?.sessionId
+        activeMindSession?.sessionId ?? store.mindBinding?.sessionId
     }
 
     var activeMindSessionDetail: MindSessionDetailState? {
@@ -643,9 +644,10 @@ final class KotoIOSModel {
     var mindComposerGate: KotoMindComposerGateState {
         if waitingForHub || !store.isMindOnline, activeMindSessionId != nil, !isArchivedMindSession,
            store.mindBinding?.bindingId != nil, activeMindUnknownTurn == nil {
-            let allowed = !store.isGlobalPanicActive && !isMindSubmitting && currentMindPendingAttachments.isEmpty
-                && activeMindUploads.isEmpty && currentMindStagedReferences.isEmpty
-                && !currentMindDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let allowed = !store.isGlobalPanicActive && !isMindSubmitting
+                && activeMindUploads.allSatisfy { $0.staged }
+                && (!currentMindPendingAttachments.isEmpty || !activeMindUploads.isEmpty || !currentMindStagedReferences.isEmpty
+                    || !currentMindDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             return KotoMindComposerGateState(canSend: allowed, isReadOnly: false, isBlockedByUnknownTurn: false,
                 offlineNotice: nil, placeholder: "恢复连接后发送")
         }
@@ -1215,11 +1217,6 @@ final class KotoIOSModel {
 
     func sendMindMessage() {
         guard mindComposerGate.canSend else { return }
-        if waitingForHub || !store.isMindOnline, let session = activeMindSessionId {
-            do { try store.enqueueText(currentMindDraftText, sessionId: session, mind: true, draft: activeMindDraftKey) }
-            catch { showFeedback("未能保存待发消息，草稿已保留") }
-            return
-        }
         let draftKey = activeMindDraftKey
         let draftText = store.composerDraft(for: draftKey)
         let stagedRefs = mindStagedReferencesByKey[draftKey] ?? []
@@ -1227,7 +1224,7 @@ final class KotoIOSModel {
 
         guard let outboundText = KotoMindComposerGateState.resolvedOutboundText(
             draftText: draftText,
-            attachmentCount: pendingAttachments.count,
+            attachmentCount: pendingAttachments.count + activeMindUploads.count,
             referenceCount: stagedRefs.count
         ) else {
             return
@@ -1243,6 +1240,11 @@ final class KotoIOSModel {
             return nil
         }.first
 
+        if waitingForHub || !store.isMindOnline, let session = activeMindSessionId {
+            do { try queueMessage(outboundText, session: session, mind: true, linkedTaskId: linkedTaskId) }
+            catch { showFeedback("未能保存待发消息，草稿已保留") }
+            return
+        }
         let payload = MindSubmissionPayload(
             entryId: entryId,
             clientActionId: clientActionId,

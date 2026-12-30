@@ -127,11 +127,11 @@ struct IOSCodingSessionAndApprovalStoreTests {
         }
     }
 
-    enum FirstReply: CaseIterable, Sendable { case accepted, rejected, lostAccepted, lostRejected, deleted, unsupported, expired }
+    enum FirstReply: CaseIterable, Sendable { case accepted, rejected, lostAccepted, queuedLostAccepted, lostRejected, deleted, unsupported, expired }
 
     @Test(arguments: FirstReply.allCases, [true, false])
     func firstSendReconcilesThroughHubAfterRelaunch(reply: FirstReply, attachmentOnly: Bool) async throws {
-        let accepted = reply == .accepted || reply == .lostAccepted
+        let accepted = reply == .accepted || reply == .lostAccepted || reply == .queuedLostAccepted
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let recorder = HubProxyRecorder()
@@ -141,6 +141,11 @@ struct IOSCodingSessionAndApprovalStoreTests {
             hubUrl: "https://hub.koto.test", wsUrl: "wss://hub.koto.test/ws",
             epochId: "epoch", enrolledAt: "2026-12-12T06:00:00.000Z"
         )
+        let catalog = KotoHarnessCatalogSnapshot(harnesses: [
+            .init(harnessId: .codex, displayName: "Codex", enabled: true, status: .ready, models: [
+                .init(id: "m", name: "M", supportedThinkingLevels: [.init(value: "high", label: "High")])
+            ], capabilities: TestFixtures.makeCapabilities())
+        ], updatedAt: "2026-12-12T06:00:00.000Z")
         let dialer = MockLoopbackDialer { _, _, _ in
             MockLoopbackConnection { frame, conn in
                 switch frame {
@@ -153,6 +158,13 @@ struct IOSCodingSessionAndApprovalStoreTests {
                           case .string(let method) = req.params?["method"],
                           case .object(let params) = req.params?["params"] else {
                         conn.pushServerFrame(.res(.init(id: req.id, ok: true, result: .object([:]))))
+                        return
+                    }
+                    if method == "harness.catalog.get" {
+                        let result = KotoHarnessCatalogGetResult(catalog: catalog, epochId: "epoch", machineSeq: 1)
+                        if let object = try? KotoJSONCodec.encodeToObject(result) {
+                            conn.pushServerFrame(.res(.init(id: req.id, ok: true, result: .object(object))))
+                        }
                         return
                     }
                     recorder.recordProxy(machineId: machine, method: method)
@@ -228,11 +240,7 @@ struct IOSCodingSessionAndApprovalStoreTests {
         await waitUntil { store.isHubConnected }
         store.machinesById["b"] = Self.makeMachine(id: "b", name: "Mac", status: .online)
         store.projectsById["q"] = TestFixtures.makeProject(projectId: "q", machineId: "b")
-        store.harnessCatalogsByMachineId["b"] = .init(harnesses: [
-            .init(harnessId: .codex, displayName: "Codex", enabled: true, status: .ready, models: [
-                .init(id: "m", name: "M", supportedThinkingLevels: [.init(value: "high", label: "High")])
-            ], capabilities: TestFixtures.makeCapabilities())
-        ], updatedAt: "2026-12-12T06:00:00.000Z")
+        store.harnessCatalogsByMachineId["b"] = catalog
         let draft = NewCodingDraft(directory: directory)
         draft.target = .init(machine: "a", project: "p", harness: .codex)
         if attachmentOnly || reply == .expired {
@@ -268,6 +276,16 @@ struct IOSCodingSessionAndApprovalStoreTests {
             #expect(await transport.requestCount() == 2)
             await store.stop()
             return
+        }
+        if reply == .queuedLostAccepted {
+            store.hubCredential = credential
+            store.machinesById["b"] = Self.makeMachine(id: "b", name: "Mac", status: .offline)
+            #expect(await draft.send(using: store) == .pending)
+            #expect(recorder.proxiedMethods.isEmpty)
+            store.machinesById["b"] = Self.makeMachine(id: "b", name: "Mac", status: .online)
+            let queued = NewCodingDraft(directory: directory)
+            #expect(await queued.confirm(using: store) == .pending)
+            #expect(!queued.waitingForConnection)
         }
         let outcome = await draft.send(using: store)
         if reply == .accepted || reply == .rejected {

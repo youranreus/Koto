@@ -752,3 +752,31 @@ extension KotoStore {
         try await attachmentClient.download(attachmentId: id, target: .mindSession, version: "mind")
     }
 }
+
+extension KotoAttachmentClient {
+    private func cachedFiles() throws -> [URL] {
+        guard let cacheDirectory, FileManager.default.fileExists(atPath: cacheDirectory.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: [.fileSizeKey])
+            .filter { $0.pathExtension == "blob" }
+    }
+
+    func cacheBytes() throws -> Int {
+        try cachedFiles().reduce(0) { try $0 + ($1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) }
+    }
+
+    func clearCachedAttachments() throws {
+        memoryCache.removeAll()
+        for file in try cachedFiles() { try FileManager.default.removeItem(at: file) }
+    }
+}
+
+extension KotoStore {
+    public func cachedContentBytes() async throws -> Int {
+        try await attachmentClient.cacheBytes() + cachedHistoryBytes()
+    }
+
+    public func clearCachedContent() async throws {
+        try clearHistoryCache()
+        try await attachmentClient.clearCachedAttachments()
+    }
+}
