@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import Charts
 import KotoCore
 import KotoDesign
 import KotoProtocol
@@ -786,10 +787,7 @@ struct KotoIOSSettingsSheet: View {
         List {
             if let credential = model.store.hubCredential {
                 Section {
-                    if model.store.hubConnectionState.isConnected, !model.store.machines.isEmpty {
-                        HubConnectionDiagram(machines: model.machinePostureItems)
-                            .listRowSeparator(.hidden)
-                    }
+                    LinkPanel(model: model)
                     HStack {
                         setting(.network, URL(string: credential.hubUrl)?.host ?? "Hub")
                         Spacer()
@@ -1262,6 +1260,9 @@ private struct KotoIOSCameraQRPreview: UIViewControllerRepresentable {
 }
 
 private struct HubConnectionDiagram: View {
+    let report: HubLinkReport?
+    let reachable: Bool
+    @Binding var selected: String?
     let machines: [KotoMindMachinePostureItem]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let online = KotoDesignTokens.Colors.statusOnline
@@ -1281,7 +1282,7 @@ private struct HubConnectionDiagram: View {
                 beams.frame(height: 64)
                 HStack(alignment: .top, spacing: 0) {
                     ForEach(machines, id: \.machineId) { machine in
-                        let active = machine.status == .online
+                        let active = reachable && machine.status == .online
                         let tint = active ? online : KotoDesignTokens.Colors.textTertiary
                         VStack(spacing: 5) {
                             KotoIcon(machine.deviceIcon, size: 20, color: tint)
@@ -1289,7 +1290,10 @@ private struct HubConnectionDiagram: View {
                                 .background(KotoDesignTokens.Colors.surfaceElevated, in: Circle())
                                 .overlay(Circle().strokeBorder(active ? online : border))
                             Text(machine.name).font(.caption).foregroundStyle(active ? Color.primary : tint)
-                            Text(machine.statusLabel).font(.caption2).foregroundStyle(tint)
+                            Text(reachable ? machine.statusLabel : "暂时无法访问").font(.caption2).foregroundStyle(tint)
+                            Button(linkLatency(report?.machines[machine.machineId])) {
+                                selected = machine.machineId
+                            }.font(.caption2).buttonStyle(.borderless)
                         }
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
@@ -1313,7 +1317,7 @@ private struct HubConnectionDiagram: View {
                     var path = Path()
                     path.move(to: start)
                     path.addCurve(to: end, control1: CGPoint(x: start.x, y: 36), control2: CGPoint(x: end.x, y: 28))
-                    let active = machine.status == .online
+                    let active = reachable && machine.status == .online
                     context.stroke(path, with: .color(active ? online.opacity(0.38) : border), lineWidth: 1.5)
                     guard active else { continue }
                     let head = phase * 1.2
@@ -1337,4 +1341,106 @@ private extension KotoMindGrant {
     }
 
     var grantKey: [String] { [machineId, projectId ?? ""] }
+}
+
+private func linkDate(_ at: Int) -> Date { Date(timeIntervalSince1970: Double(at) / 1000) }
+
+private func linkLatency(_ data: LinkDiagnostics?) -> String {
+    guard let sample = data?.latest else { return "暂无数据" }
+    let stale = Date.now.timeIntervalSince(linkDate(sample.at)) >= 60 || data?.disconnectedAt != nil
+    return (stale ? "上次 " : "") + "\(Int(sample.ms.rounded())) 毫秒"
+}
+
+private struct LinkPanel: View {
+    let model: KotoIOSModel
+    @Environment(\.scenePhase) private var phase
+    @State private var local: LinkDiagnostics?
+    @State private var report: HubLinkReport?
+    @State private var selected: String?
+
+    var body: some View {
+        let connected = model.store.isHubConnected
+        let remote = connected ? report : nil
+        let machines = model.machinePostureItems
+        Group {
+            if !machines.isEmpty {
+                HubConnectionDiagram(report: remote, reachable: connected, selected: $selected, machines: machines)
+                    .listRowSeparator(.hidden)
+            }
+            row("本机 → Hub", "local", local)
+            ForEach(machines, id: \.machineId) { machine in
+                row("Hub → " + machine.name, machine.machineId, remote?.machines[machine.machineId])
+            }
+            if model.store.mindBinding?.bindingId != nil {
+                row("Hub → " + model.assistantDisplayName, "mind", remote?.mind)
+            }
+            if let local {
+                let links = machines.compactMap { remote?.machines[$0.machineId] }
+                // Only the ordered, typed metrics leave the process. No machine keys or labels.
+                let data = try? JSONEncoder().encode([local] + links + [remote?.mind].compactMap { $0 })
+                if let data { ShareLink("导出脱敏日志", item: String(decoding: data, as: UTF8.self)) }
+            }
+        }
+        .task(id: "\(phase)-\(connected)-\(model.store.hubCredential?.deviceId ?? "")") {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                let sample = await model.store.localLink()
+                guard !Task.isCancelled else { return }
+                local = sample
+                let next = await model.store.remoteLinks()
+                guard !Task.isCancelled else { return }
+                report = next
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            }
+        }
+    }
+
+    private func row(_ title: String, _ id: String, _ data: LinkDiagnostics?) -> some View {
+        DisclosureGroup(isExpanded: Binding(get: { selected == id }, set: { selected = $0 ? id : nil })) {
+            if let data {
+                LinkDetail(data: data)
+            } else {
+                Text("暂无数据")
+            }
+        } label: {
+            LabeledContent(title, value: linkLatency(data))
+        }
+    }
+}
+
+private struct LinkDetail: View {
+    let data: LinkDiagnostics
+
+    var body: some View {
+        let quality: String = switch data.quality {
+        case .excellent: "优秀"
+        case .good: "良好"
+        case .fair: "一般"
+        case .poor: "较差"
+        case nil: "暂无数据"
+        }
+        LabeledContent("连接质量", value: data.disconnectedAt == nil ? quality : "已断开")
+        if let sample = data.latest { LabeledContent("采样时间", value: linkDate(sample.at).formatted()) }
+        if let at = data.lastCommunicationAt { LabeledContent("最后通信", value: linkDate(at).formatted()) }
+        if let at = data.connectedAt {
+            let until = data.disconnectedAt.map(linkDate) ?? Date.now
+            LabeledContent("连接时长", value: Duration.seconds(max(0, until.timeIntervalSince(linkDate(at)))).formatted())
+        }
+        if let average = data.averageMs, let peak = data.peakMs {
+            LabeledContent("近一分钟平均 / 最高", value: "\(Int(average.rounded())) / \(Int(peak.rounded())) 毫秒")
+            Chart(data.samples, id: \.at) { item in
+                LineMark(x: .value("时间", linkDate(item.at)), y: .value("毫秒", item.ms))
+            }.frame(height: 100)
+        }
+        LabeledContent("近一分钟超时", value: "\(data.timeouts) 次")
+        LabeledContent("近一小时重连", value: "\(data.reconnects1h) 次")
+        LabeledContent("近 24 小时中断", value: "\(data.disconnects24h) 次")
+        if let event = data.events.last(where: { $0.kind == .disconnected }) {
+            LabeledContent("上次中断", value: linkDate(event.at).formatted())
+            LabeledContent("中断原因", value: event.reason == .heartbeat_timeout ? "心跳超时" : "未知")
+        }
+        if let ms = data.events.last(where: { $0.kind == .recovered })?.durationMs {
+            LabeledContent("上次恢复用时", value: "\(ms) 毫秒")
+        }
+    }
 }

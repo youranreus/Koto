@@ -159,12 +159,14 @@ public actor HubConnectionRouter {
     }
     private var codingResumes: [String: CodingResume] = [:]
     private var pendingResponses: [String: PendingResponseEntry] = [:]
+    private var lastInbound = ContinuousClock.now
     private var history = LinkHistory()
     public func diagnostics() -> LinkDiagnostics { history.read() }
     func networkChanged() { if !history.key.isEmpty { history.record(.network) } }
 
     private func pong(_ elapsed: Duration) {
-        guard !backgrounded else { return }
+        guard !backgrounded, !Task.isCancelled else { return }
+        lastInbound = .now
         let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
         let now = LinkHistory.now
         history.prune(now)
@@ -1090,6 +1092,7 @@ public actor HubConnectionRouter {
             await connection.close(code: 1000, reason: "stale_generation")
             return
         }
+        lastInbound = .now
         history.record(.connected)
         activeConnection = connection
         lastKnownEpochId = info.epochId
@@ -1125,6 +1128,7 @@ public actor HubConnectionRouter {
 
     private func handleIncomingMessage(_ message: LoopbackTransportMessage, generation: UInt64) {
         guard isCurrentGeneration(generation) else { return }
+        lastInbound = .now
         history.snapshot.lastCommunicationAt = LinkHistory.now
         switch message {
         case .text(let jsonString):
@@ -1314,32 +1318,45 @@ public actor HubConnectionRouter {
 
         heartbeatTask = Task { [weak self] in
             while !Task.isCancelled {
-                do {
-                    try await Task.sleep(for: .milliseconds(intervalMs))
-                    try Task.checkCancellation()
-                    let start = ContinuousClock.now
-                    try await connection.sendPing()
-                    try Task.checkCancellation()
-                    await self?.pong(start.duration(to: .now))
-                } catch is CancellationError {
-                    return
-                } catch {
-                    if Task.isCancelled {
-                        return
-                    }
-                    await self?.handleHeartbeatFailure(connection: connection, generation: generation)
-                    return
-                }
+                do { try await Task.sleep(for: .milliseconds(intervalMs)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                await self.probe(connection, interval: .milliseconds(intervalMs), generation: generation)
             }
         }
     }
 
-    private func handleHeartbeatFailure(
-        connection: any LoopbackWebSocketConnection,
-        generation: UInt64
-    ) async {
-        guard isCurrentGeneration(generation) else { return }
-        await connection.close(code: 1001, reason: "heartbeat_timeout")
+    // A WebSocket ping can wait forever for a callback. Keep a separate deadline
+    // and explicitly cancel it on lifecycle changes, even when the callback stalls.
+    private func probe(_ connection: any LoopbackWebSocketConnection, interval: Duration, generation: UInt64) async {
+        guard !backgrounded, !Task.isCancelled else { return }
+        let start = ContinuousClock.now
+        let watchdog = Task {
+            let period = min(interval, .seconds(5))
+            var misses = 0
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: period) } catch { return }
+                guard !Task.isCancelled, isCurrentGeneration(generation), activeConnection != nil else { return }
+                if backgrounded { misses = 0; continue }
+                history.missed.append(LinkHistory.now)
+                misses = lastInbound.duration(to: .now) < period ? 0 : misses + 1
+                if misses >= 2 {
+                    history.timeout = true
+                    await connection.close(code: 1001, reason: "heartbeat_timeout")
+                    return
+                }
+            }
+        }
+        defer { watchdog.cancel() }
+        await withTaskCancellationHandler {
+            do {
+                try await connection.sendPing()
+                pong(start.duration(to: .now))
+            } catch {
+                guard !Task.isCancelled else { return }
+                watchdog.cancel()
+                await connection.close(code: 1001, reason: "ping_failed")
+            }
+        } onCancel: { watchdog.cancel() }
     }
 
     // MARK: - Helpers

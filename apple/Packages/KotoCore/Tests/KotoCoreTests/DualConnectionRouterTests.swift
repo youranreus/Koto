@@ -655,3 +655,30 @@ extension DualConnectionRouterTests {
         #expect(snapshot.peakMs != nil)
     }
 }
+
+extension DualConnectionRouterTests {
+    @Test func hubExitsStalledPingAndCountsOneRecovery() async throws {
+        let dialer = MockLoopbackDialer { _, _, attempt in
+            let connection = MockLoopbackConnection { frame, conn in
+                if case .hello(let hello) = frame {
+                    conn.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: hello.protocolVersion, role: .hub, capabilities: [],
+                        epochId: "hub", heartbeatIntervalMs: 20)))
+                }
+            }
+            if attempt <= 1 { connection.pingDelay = .seconds(10) }
+            return connection
+        }
+        let router = HubConnectionRouter(
+            credentialStore: InMemoryHubCredentialStore(initialCredential: makeHubCredential(deviceId: UUID().uuidString)),
+            dialer: dialer)
+        await router.start()
+        let measured = await waitUntil { await router.diagnostics().reconnects1h == 1 }
+        #expect(measured)
+        await router.stop()
+        let snapshot = await router.diagnostics()
+        #expect(snapshot.reconnects1h == 1)
+        #expect(snapshot.disconnects24h == 1)
+        #expect(snapshot.events.contains { $0.reason == .heartbeat_timeout })
+    }
+}

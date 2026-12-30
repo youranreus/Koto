@@ -321,6 +321,9 @@ public final class MobileConnectionLifecycleController {
     public func handleNetworkPathChange(_ newPath: NetworkPathSnapshot) {
         let previousPath = networkPath
         networkPath = newPath
+        if let previousPath, previousPath != newPath, let router = store.hubRouter {
+            Task { await router.networkChanged() }
+        }
 
         guard store.isHubConfigured else {
             phase = .unpaired

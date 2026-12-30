@@ -100,9 +100,12 @@ struct KotoIOSRootView: View {
         }
         .task(id: needsRecoveryTip) {
             showRecoveryTip = false
+            prolongedInterruption = false
             guard needsRecoveryTip else { return }
-            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
             showRecoveryTip = true
+            do { try await Task.sleep(for: .seconds(25)) } catch { return }
+            prolongedInterruption = true
         }
         .environment(\.kotoCopyFeedback, { model.showFeedback("已复制") })
         .sensoryFeedback(.selection, trigger: model.selectedTab)
@@ -214,6 +217,7 @@ struct KotoIOSRootView: View {
 
     // MARK: - Main Tab Shell
 
+    @State private var prolongedInterruption = false
     @State private var showRecoveryTip = false
     private var needsRecoveryTip: Bool {
         model.lifecycleController.scenePhase == .active && !model.showsUnpairedOnboarding &&
@@ -531,9 +535,21 @@ struct KotoIOSRootView: View {
 
     private var connectionTip: some View {
         let state = model.store.hubConnectionState
+        let recovering: Bool = switch state {
+        case .connecting, .reconnecting, .disconnected: true
+        default: false
+        }
         let summary = KotoHubConnectionPresentation.summary(for: state)
         return HStack(spacing: 7) {
-            if let message = mindConnectionTip {
+            if recovering && model.store.isHubConfigured {
+                if prolongedInterruption {
+                    Text("无法连接 Hub")
+                    Button("重试") { model.lifecycleController.triggerManualReconnect() }
+                } else {
+                    ProgressView().controlSize(.small)
+                    Text("正在恢复连接…")
+                }
+            } else if let message = mindConnectionTip {
                 if model.store.mindBinding == nil { ProgressView().controlSize(.small) }
                 Text(message).lineLimit(1)
                 if model.store.mindBinding?.status == "unpaired" {

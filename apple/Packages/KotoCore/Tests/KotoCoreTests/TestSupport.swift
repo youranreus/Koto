@@ -214,7 +214,10 @@ final class MockLoopbackConnection: LoopbackWebSocketConnection, @unchecked Send
         }
     }
 
+    var pingDelay: Duration = .zero
+
     func sendPing() async throws {
+        if pingDelay > .zero { try await Task.sleep(for: pingDelay) }
         if isClosed {
             throw KotoCoreError.transportClosed("Mock connection closed")
         }
