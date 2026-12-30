@@ -1642,6 +1642,29 @@ test("optimistic machine switching caches catalog and branches and ignores stale
   expect(remoteCached.harnesses.length).toBeGreaterThan(0);
   expect(remoteCached.workspaceOptions?.branches).toEqual(["main"]);
   expect(remoteCached.workspaceOptionsStatus).toBe("ready");
+  app.close();
+  const offline = new DesktopWorkspace(dir, open(), services(), vi.fn());
+  onTestFinished(() => offline.close());
+  offline.start();
+  const restored = offline.currentView();
+  expect(restored.machineId).toBe("other");
+  expect(restored.connected).toBe(false);
+  const first = await offline.run({
+    kind: "send",
+    targetKey: restored.targetKey ?? "",
+    projectId: "p",
+    harnessId: "codex",
+    model: "m",
+    prompt: "离线创建",
+  });
+  expect(first.unsentId).toBeTruthy();
+  const cancelled = await offline.run({
+    kind: "returnToDraft",
+    targetKey: first.targetKey ?? "",
+    projectId: "p",
+    pendingId: first.unsentId ?? "",
+  });
+  expect(cancelled.composer?.prompt).toBe("离线创建");
 });
 
 async function navigationFixture(after: Parameters<typeof profile>[0]) {
@@ -2342,36 +2365,46 @@ test("unselected online computers become accessible after startup and reconnect"
   await vi.waitFor(() => expect(online()).toEqual(["mac", "other"]));
 });
 
-test("clearing downloaded history preserves offline drafts across restart", async ({
-  onTestFinished,
-}) => {
-  const { dir, open } = profile(onTestFinished);
-  const p = open();
-  p.save({ ...p.current, mode: "remote" });
-  p.pair(auth);
-  const io = services();
-  io.open.mockResolvedValueOnce(hub());
-  const app = new DesktopWorkspace(dir, p, io, vi.fn());
-  onTestFinished(() => app.close());
-  await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
-  const targetKey = app.currentView().targetKey ?? "";
-  await app.run({ kind: "select", projectId: "p", targetKey });
-  await app.run({ kind: "draft", projectId: "p", prompt: "do not erase", targetKey });
-  const key = createHash("sha256")
-    .update(JSON.stringify([p.current.pairing?.scope, "mac"]))
-    .digest("hex");
-  writeFileSync(join(dir, "remote-" + key, "timeline-" + "a".repeat(64) + ".json"), "cached", {
-    mode: 0o600,
-  });
-  expect(
-    (await app.run(parseIntent({ kind: "cacheUsage", targetKey }))).cacheBytes,
-  ).toBeGreaterThan(0);
-  expect((await app.run(parseIntent({ kind: "clearCache", targetKey }))).cacheBytes).toBe(0);
-  app.close();
-  const next = new DesktopWorkspace(dir, open(), io, vi.fn());
-  onTestFinished(() => next.close());
-  expect(next.currentView().composer?.prompt).toBe("do not erase");
-});
+test.for(["clearCache", "unpair"])(
+  "%s clears downloaded history but preserves offline drafts across restart",
+  async (operation, { onTestFinished }) => {
+    const { dir, open } = profile(onTestFinished);
+    const p = open();
+    p.save({ ...p.current, mode: "remote" });
+    p.pair(auth);
+    const io = services();
+    io.open.mockResolvedValueOnce(hub());
+    const app = new DesktopWorkspace(dir, p, io, vi.fn());
+    onTestFinished(() => app.close());
+    await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
+    const targetKey = app.currentView().targetKey ?? "";
+    await app.run({ kind: "select", projectId: "p", targetKey });
+    await app.run({ kind: "draft", projectId: "p", prompt: "do not erase", targetKey });
+    const key = createHash("sha256")
+      .update(JSON.stringify([p.current.pairing?.scope, "mac"]))
+      .digest("hex");
+    writeFileSync(join(dir, "remote-" + key, "timeline-" + "a".repeat(64) + ".json"), "cached", {
+      mode: 0o600,
+    });
+    expect(
+      (await app.run(parseIntent({ kind: "cacheUsage", targetKey }))).cacheBytes,
+    ).toBeGreaterThan(0);
+    if (operation === "unpair") {
+      await app.projects({ kind: "unpair", targetKey });
+      p.pair(auth);
+      p.save({ ...p.current, machines: [{ machineId: "mac", name: "mac" }], selected: "mac" });
+    } else
+      expect((await app.run(parseIntent({ kind: "clearCache", targetKey }))).cacheBytes).toBe(0);
+    app.close();
+    const next = new DesktopWorkspace(dir, open(), io, vi.fn());
+    onTestFinished(() => next.close());
+    expect(
+      (await next.run(parseIntent({ kind: "cacheUsage", targetKey: next.currentView().targetKey })))
+        .cacheBytes,
+    ).toBe(0);
+    expect(next.currentView().composer?.prompt).toBe("do not erase");
+  },
+);
 
 test("an explicit Hub revocation removes remote content without erasing local projects", async ({
   onTestFinished,

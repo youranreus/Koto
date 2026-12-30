@@ -10,11 +10,16 @@ import {
   type HubCredentials,
   LocalClient,
   type LocalConnection,
+  PrivateJsonFile,
   parseDispatchAction,
   parseProjectRequest,
   parseTaskAction,
 } from "@koto/client-core";
-import { hubEnrollIssueMachineResultSchema, parseKotoUri } from "@koto/protocol";
+import {
+  harnessCatalogEntrySchema,
+  hubEnrollIssueMachineResultSchema,
+  parseKotoUri,
+} from "@koto/protocol";
 import { type HubStatus, type Intent, type Mode, StatusDenied, type View } from "./access.ts";
 import { AssistantDesktop, assistantFailure } from "./assistant.ts";
 import { displayAttachment } from "./attachment-display.ts";
@@ -38,6 +43,24 @@ import { parseDesktopLink } from "./system-routing.ts";
 import type { TerminalFrame, TerminalRequest } from "./terminal-access.ts";
 import { terminalAction } from "./terminal-actions.ts";
 import { TerminalScreens } from "./terminal-screens.ts";
+
+// Only the fields needed to compose a first message. Never retain CLI arguments or account data.
+const offlineCatalog = harnessCatalogEntrySchema
+  .pick({
+    harnessId: true,
+    displayName: true,
+    customDisplayName: true,
+    enabled: true,
+    status: true,
+    models: true,
+    capabilities: true,
+    defaultModel: true,
+    defaultThinkingLevel: true,
+    hiddenModels: true,
+    detectedDefaultModel: true,
+    detectedDefaultThinkingLevel: true,
+  })
+  .array();
 
 interface Operations extends AttachmentServices {
   saveAttachment?(name: string, data: Buffer, current: () => boolean): Promise<boolean>;
@@ -273,6 +296,27 @@ export class DesktopWorkspace {
     let entry = this.machineCaches.get(key);
     if (!entry) {
       entry = { workspaceOptions: new Map() };
+      const { pairing, localCache } = this.profile.current;
+      const directory = id
+        ? pairing && remoteDirectory(this.root, pairing.scope, id)
+        : join(this.root, localCache ?? "local");
+      if (directory) {
+        const file = new PrivateJsonFile(directory, "composer-models.json", (value) =>
+          offlineCatalog.parse(value),
+        );
+        entry.saveCatalog = (catalog) => {
+          try {
+            file.save(catalog);
+          } catch {
+            /* Cache failure must not block online sends. */
+          }
+        };
+        try {
+          entry.catalog = file.load();
+        } catch {
+          /* Reload on connection. */
+        }
+      }
       this.machineCaches.set(key, entry);
     }
     return entry;
@@ -762,8 +806,19 @@ export class DesktopWorkspace {
     if (this.closed || targetKey !== this.key || this.pairing || !this.profile.current.pairing)
       throw new StatusDenied();
     if (kind === "unpair") {
+      const { scope } = this.profile.current.pairing;
+      const directories = this.profile.current.machines.map(({ machineId }) =>
+        remoteDirectory(this.root, scope, machineId),
+      );
+      const previous = this.assistant;
       this.profile.unpair();
       this.reset();
+      try {
+        historyBytes(directories, true);
+        previous?.historyBytes(true);
+      } catch {
+        this.failure = "已解除配对，无法清除部分离线记录，请检查文件权限。";
+      }
       this.start();
       this.publish(this.view());
       return;

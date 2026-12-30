@@ -18,7 +18,8 @@ export function historyBytes(directories: string[], clear: boolean) {
     if (!root?.isDirectory() || root.uid !== process.getuid?.() || (root.mode & 0o077) !== 0)
       continue;
     for (const name of readdirSync(dir)) {
-      if (!/^(?:timeline-[a-f0-9]{64}|session-directory-v2)\.json$/.test(name)) continue;
+      if (!/^(?:timeline-[a-f0-9]{64}|session-directory-v2|composer-models)\.json$/.test(name))
+        continue;
       const file = join(dir, name);
       const stat = lstatSync(file, { throwIfNoEntry: false });
       if (!stat?.isFile() || stat.uid !== root.uid || stat.nlink !== 1) continue;

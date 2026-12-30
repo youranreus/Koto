@@ -572,10 +572,16 @@ describe("koto-machine local loopback PTY integration", () => {
     stream.onData((chunk) => {
       before += Buffer.from(chunk).toString();
     });
-    await stream.send(Buffer.from("KOTO_TEST=alive; echo before-$$\n"));
+    await stream.send(
+      Buffer.from(
+        "KOTO_TEST=alive; echo before-$$; while [ ! -f start ]; do sleep 0.02; done; echo detached-$$; touch done\n",
+      ),
+    );
     await waitForCondition(() => /before-\d+/.test(before));
     const shellPid = before.match(/before-(\d+)/)?.[1];
     clientMux.close();
+    writeFileSync(join(first.cwd, "start"), "");
+    await waitForCondition(() => existsSync(join(first.cwd, "done")));
     for (let round = 0; round < 2; round++) {
       const next = await reconnect(daemon);
       await expect(
@@ -591,6 +597,7 @@ describe("koto-machine local loopback PTY integration", () => {
       });
       await active.send(Buffer.from("echo after-$$-$KOTO_TEST\n"));
       await waitForCondition(() => output.includes(`after-${shellPid}-alive`));
+      expect(output.split(`detached-${shellPid}`).length - 1).toBe(round === 0 ? 1 : 0);
       if (round === 1) {
         await next.request("pty.close", { ptyId: resumed.ptyId });
         await waitForCondition(() => active.state === "closed");

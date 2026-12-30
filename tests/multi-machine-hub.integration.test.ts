@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createConnection, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -16,7 +18,11 @@ import type {
   HarnessResumeSessionInput,
   HarnessSessionHandle,
 } from "../apps/machine/src/harness/adapter.ts";
-import { enrollMachineWithHub } from "../apps/machine/src/hub-credentials.ts";
+import {
+  enrollMachineWithHub,
+  loadHubCredentials,
+  saveHubCredentials,
+} from "../apps/machine/src/hub-credentials.ts";
 import { resolveMachinePaths } from "../apps/machine/src/paths.ts";
 import type {
   EventFrame,
@@ -165,6 +171,53 @@ async function waitForCondition(
   throw new Error(`Condition not met within ${timeoutMs}ms`);
 }
 
+// Route only the test Machine's WebSocket through an interruptible TCP link.
+async function interruptibleLink(path: string) {
+  const credentials = loadHubCredentials(path);
+  if (!credentials) throw new Error("Missing test enrollment");
+  const url = new URL(credentials.wsUrl);
+  const port = Number(url.port);
+  let offline = false;
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    if (offline) {
+      socket.destroy();
+      return;
+    }
+    const upstream = createConnection(port, "127.0.0.1");
+    sockets.add(socket);
+    const close = () => {
+      sockets.delete(socket);
+      socket.destroy();
+      upstream.destroy();
+    };
+    socket.on("error", close).on("close", close);
+    upstream.on("error", close).on("close", close);
+    socket.pipe(upstream).pipe(socket);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP address");
+  url.port = String(address.port);
+  saveHubCredentials(path, { ...credentials, wsUrl: url.href }, { force: true });
+  return {
+    drop() {
+      offline = true;
+      for (const socket of sockets) socket.destroy();
+    },
+    restore() {
+      offline = false;
+    },
+    close() {
+      server.close();
+      for (const socket of sockets) socket.destroy();
+    },
+  };
+}
+
+const measureRecovery = process.env.KOTO_MEASURE_RECOVERY === "1";
+
 describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
   const tempDirs: string[] = [];
   const cleanupFns: Array<() => Promise<void> | void> = [];
@@ -189,7 +242,7 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
   });
 
   it("runs dual-Machine enroll, outbound WSS sync, repoIdentity soft-aggregation, FTS5 offline search, online deep-read proxy, PTY hard block, mid-request disconnect, and chunked backfill", {
-    timeout: 30_000,
+    timeout: measureRecovery ? 75_000 : 30_000,
   }, async () => {
     // 1. Start HubDaemon
     const hubDir = makeTempDir("koto-e2e-hub-");
@@ -715,13 +768,15 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
 
     // Shut down old Machine B instance and start a fresh Machine B instance to auto-reconnect & backfill
     await machineB.shutdown({ drainTimeoutMs: 500 });
+    const link = measureRecovery ? await interruptibleLink(pathsB.hubCredentialsPath) : undefined;
+    if (link) cleanupFns.push(link.close);
     const machineBReconnected = new MachineDaemon({
       baseDir: machineBDir,
       port: 0,
       shellCapturer: async () => ({ PATH: process.env.PATH ?? "/usr/bin:/bin" }),
       autoProbeHarnessesOnStart: false,
       harnessAdapters: new Map([["antigravity", createFakeHarnessAdapter()]]),
-      hubBackoff: { initialDelayMs: 30, maxDelayMs: 100, jitterRatio: 0 },
+      ...(link ? {} : { hubBackoff: { initialDelayMs: 30, maxDelayMs: 100, jitterRatio: 0 } }),
       hubBackfillYieldMs: 0,
     });
     await machineBReconnected.start();
@@ -750,6 +805,57 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
     })) as unknown as HubSearchResult;
     expect(backfillSearch.totalCount).toBe(1);
     expect(backfillSearch.hits[0]?.sessionId).toBe(sessionIdB);
+
+    if (link) {
+      const read = () => clientAllMux.request("hub.machine.proxy", receipt);
+      const samples: number[] = [];
+      for (let i = 0; i < 100; i++) {
+        const start = performance.now();
+        const result = await read();
+        samples.push(performance.now() - start);
+        expect(result).toEqual({ status: "accepted" });
+      }
+      samples.sort((a, b) => a - b);
+      console.info("session.prompt.get (ms)", {
+        n: samples.length,
+        median: samples[49],
+        p95: samples[94],
+        max: samples[99],
+      });
+      link.drop();
+      machineBReconnected.getStore().appendSessionEvent(sessionIdB, "session.assistant_message", {
+        sessionId: sessionIdB,
+        turnId: "interruption",
+        text: "message during interruption",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20_000));
+      await expect(read()).rejects.toSatisfy(
+        (err: unknown) =>
+          isKotoTransportError(err) && err.kotoError.code === "machine_disconnected",
+      );
+      const restored = performance.now();
+      link.restore();
+      await waitForCondition(async () => {
+        try {
+          expect(await read()).toEqual({ status: "accepted" });
+          return true;
+        } catch (err) {
+          if (isKotoTransportError(err) && err.kotoError.code === "machine_disconnected")
+            return false;
+          throw err;
+        }
+      });
+      console.info("recovery (ms)", performance.now() - restored);
+      await waitForCondition(async () => {
+        const transcript = (await clientAllMux.request("hub.session.transcript", {
+          sessionId: sessionIdB,
+          limit: 200,
+        })) as unknown as HubSessionTranscriptResult;
+        return (
+          transcript.entries.filter((e) => e.text === "message during interruption").length === 1
+        );
+      });
+    }
 
     // iOS sends one combined request. A lost response can be checked without
     // writing to either Machine, even before the Hub directory catches up.
