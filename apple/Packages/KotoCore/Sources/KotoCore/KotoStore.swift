@@ -626,6 +626,7 @@ public final class KotoStore {
         } else if let resolvedCredentialStore {
             self.attachmentClient = KotoAttachmentClient(
                 hubEndpointProvider: HubCredentialAttachmentEndpointProvider(credentialStore: resolvedCredentialStore),
+                mobilePairing: mobile ? credential : nil,
                 localMachineId: initialLocalMachineId
             )
         } else {

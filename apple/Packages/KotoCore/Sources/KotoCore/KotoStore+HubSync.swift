@@ -57,6 +57,7 @@ extension KotoStore {
         }
         hubCredential = credential
         hubIncompatibleError = nil
+        if router == nil { await attachmentClient.selectMobilePairing(credential) }
         await attachmentClient.setHubEndpoint(credential.attachmentEndpoint)
         if let hubRouter {
             startHubEventConsumerIfNeeded()
@@ -93,6 +94,7 @@ extension KotoStore {
         for machineId in Array(machinePanicsById.keys) where machineId != localId {
             machinePanicsById.removeValue(forKey: machineId)
         }
+        if router == nil { await attachmentClient.clearMobileFiles() }
         await attachmentClient.setHubEndpoint(nil)
 
         clearHubOnlyStatePreservingLocal()
@@ -684,6 +686,26 @@ extension KotoStore {
         // Authoritative Hub directory snapshot supersedes Phase-1 1-RTT machine availability overrides
         phase1MachineOnlineByMachineId.removeAll()
 
+        // Offline machines remain in an authoritative snapshot. Only absence removes access.
+        if router == nil {
+            let allowed = Set(snapshot.machines.map(\.machineId))
+            let removed = Set(machinesById.keys).subtracting(allowed)
+            if !removed.isEmpty {
+                for session in sessionsById.values where removed.contains(session.machineId) {
+                    remoteIndexedDiffSummariesBySessionId[session.sessionId] = nil
+                    removeSessionLocally(sessionId: session.sessionId)
+                }
+                for id in removed {
+                    harnessCatalogsByMachineId[id] = nil
+                    try? cache?.pruneSessionDetails(keeping: [], forMachineId: id)
+                }
+                outbox.removeAll { !$0.mind && removed.contains($0.target) }
+                try? cache?.saveOutbox(outbox)
+                diffPatchCache = DiffPatchCache()
+                Task { await attachmentClient.clearMobileFiles() }
+            }
+        }
+
         // Replace ONLY remote (non-local) machines
         for machineId in Array(machinesById.keys) where machineId != localId {
             machinesById.removeValue(forKey: machineId)
@@ -1077,6 +1099,7 @@ extension KotoStore {
                 markAllMindSubscriptionsInactive()
             case .unauthorized(let err):
                 clearHubOnlyStatePreservingLocal()
+                if router == nil { await attachmentClient.clearMobileFiles() }
                 hubEpochId = nil
                 lastHubSeq = 0
                 hubState = nil
@@ -1719,6 +1742,7 @@ extension KotoStore {
         mindSessionDetailsById.removeAll()
         mindBinding = nil
         outbox.removeAll()
+        diffPatchCache = DiffPatchCache()
         if localId == nil { composerDrafts.removeAll() }
 
         kanbanBoard = nil

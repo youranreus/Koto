@@ -784,3 +784,24 @@ extension MobileConnectionLifecycleTests {
         #expect(next.outbox.first?.text == "待发")
     }
 }
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func removedMachineDoesNotLeaveReadableHistoryOrPendingWrites() throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        let session = TestFixtures.makeSession(sessionId: "s", machineId: "remote")
+        try cache.upsertMachine(TestFixtures.makeMachineState(machineId: "remote"), isLocal: false)
+        try cache.upsertSession(session)
+        try cache.saveSessionDetail(SessionDetailState(sessionId: "s"), machineId: "remote")
+        let (store, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        try store.enqueueText("待发", sessionId: "s", mind: false)
+        store.setComposerDraft("私有", for: "s")
+        store.applyHubDirectorySnapshot(server.makeDirectorySnapshot(), markRemoteSessionDetailsStale: false)
+        #expect(store.sessionDetailsById["s"] == nil)
+        #expect(store.outbox.isEmpty)
+        let (next, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        #expect(next.sessionDetailsById["s"] == nil)
+        #expect(next.composerDraft(for: "s").isEmpty)
+        #expect(next.outbox.isEmpty)
+    }
+}

@@ -157,7 +157,27 @@ public actor KotoAttachmentClient {
     private let discoveryReader: any DaemonDiscoveryReader
     private let hubEndpointProvider: (any KotoHubAttachmentEndpointProvider)?
     private let transport: any KotoAttachmentHTTPTransport
-    private let cacheDirectory: URL?
+    private var cacheDirectory: URL?
+    private var mobileGeneration: UUID?
+
+    private static func mobileDirectory(_ credential: HubCredential) -> URL? {
+        let owner = [credential.hubUrl, credential.hubId, credential.deviceId, credential.enrolledAt].joined(separator: "\u{0}")
+        let slug = SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
+        return defaultCacheDirectory()?.appendingPathComponent(slug, isDirectory: true)
+    }
+
+    func selectMobilePairing(_ credential: HubCredential) {
+        clearMobileFiles()
+        mobileGeneration = UUID()
+        cacheDirectory = Self.mobileDirectory(credential)
+    }
+
+    func clearMobileFiles() {
+        guard mobileGeneration != nil else { return }
+        mobileGeneration = UUID()
+        memoryCache.removeAll()
+        if let cacheDirectory { try? FileManager.default.removeItem(at: cacheDirectory) }
+    }
     private var configuredHubEndpoint: KotoHubAttachmentEndpoint?
     private var hasExplicitHubEndpointOverride = false
     private var configuredLocalMachineId: String?
@@ -168,6 +188,7 @@ public actor KotoAttachmentClient {
     public init(
         discoveryReader: any DaemonDiscoveryReader = FileDaemonDiscoveryReader(),
         hubEndpointProvider: (any KotoHubAttachmentEndpointProvider)? = nil,
+        mobilePairing: HubCredential? = nil,
         localMachineId: String? = nil,
         transport: any KotoAttachmentHTTPTransport = URLSessionAttachmentHTTPTransport(),
         cacheDirectory: URL? = KotoAttachmentClient.defaultCacheDirectory(),
@@ -179,7 +200,8 @@ public actor KotoAttachmentClient {
         self.configuredLocalMachineId = normalizedLocalId
         self.lastKnownLocalMachineId = normalizedLocalId
         self.transport = transport
-        self.cacheDirectory = cacheDirectory
+        self.cacheDirectory = mobilePairing.flatMap(Self.mobileDirectory) ?? cacheDirectory
+        if mobilePairing != nil { mobileGeneration = UUID() }
         self.maxMemoryEntries = max(1, maxMemoryEntries)
     }
 
@@ -334,6 +356,7 @@ public actor KotoAttachmentClient {
         target: KotoAttachmentTarget = .localMachine,
         attachmentId: String? = nil
     ) async throws -> KotoAttachmentMetadata {
+        let generation = mobileGeneration
         guard (file != nil) != (data != nil), data?.isEmpty != true else {
             throw KotoCoreError.wire(
                 KotoError(
@@ -397,6 +420,7 @@ public actor KotoAttachmentClient {
         let (responseData, httpResponse) = try await transport.send(request)
         if (200...299).contains(httpResponse.statusCode) {
             let decoded = try JSONDecoder().decode(KotoAttachmentUploadResponse.self, from: responseData)
+            guard generation == mobileGeneration else { throw CancellationError() }
             cacheBlob(payload, for: decoded.attachment.attachmentId)
             return decoded.attachment
         }
@@ -415,6 +439,7 @@ public actor KotoAttachmentClient {
         version: String? = nil,
         originalSize: Int? = nil
     ) async throws -> AttachmentDownloadResult {
+        let generation = mobileGeneration
         try Self.validateAttachmentId(attachmentId)
 
         if !thumbnail, version == nil, let cached = cachedData(for: attachmentId) {
@@ -461,6 +486,7 @@ public actor KotoAttachmentClient {
             if thumbnail && responseData.count > 1024 * 1024 {
                 throw KotoCoreError.decodingFailed("图片预览不可用")
             }
+            guard generation == mobileGeneration else { throw CancellationError() }
             cacheBlob(responseData, for: key)
             return .available(
                 data: responseData,
