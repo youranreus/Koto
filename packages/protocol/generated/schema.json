@@ -10412,15 +10412,27 @@
         "error": {
           "$ref": "#/$defs/KotoError"
         },
+        "hubMs": {
+          "minimum": 0,
+          "type": "number"
+        },
         "id": {
           "minLength": 1,
           "type": "string"
+        },
+        "machineMs": {
+          "minimum": 0,
+          "type": "number"
         },
         "ok": {
           "type": "boolean"
         },
         "result": {
           "$ref": "#/$defs/JsonValue"
+        },
+        "targetMachineId": {
+          "minLength": 1,
+          "type": "string"
         },
         "type": {
           "const": "res",
