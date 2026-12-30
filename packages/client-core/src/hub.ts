@@ -41,6 +41,7 @@ export interface HubOptions extends PairOptions {
   refreshMs?: number;
 }
 export interface HubClient {
+  onRevoked?(listener: () => void): void;
   monitor?(monitor: import("./connection-monitor.ts").ConnectionMonitor): void;
   readonly services?: HubServices;
   onAssistantName?(listener: (name: string | undefined) => void): void;
@@ -262,6 +263,18 @@ export async function connectHub(
     };
     if (latest > snapshot.hubSeq) void refresh(true);
     return {
+      onRevoked: (listener) => {
+        connection.onClose((event) => {
+          if (
+            event.initiatedBy === "remote" &&
+            event.code === 4001 &&
+            event.reason === "device_revoked"
+          ) {
+            baselines.delete(input);
+            listener();
+          }
+        });
+      },
       monitor: (monitor) => monitor.attach(mux),
       services: hubServices(
         mux,

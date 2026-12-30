@@ -1196,6 +1196,75 @@ export function MachinePermissionsSection({
   );
 }
 
+function HistorySettings({ bridge, view }: { bridge: DesktopBridge; view: View }) {
+  const [size, setSize] = useState<number>();
+  const [error, setError] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const targetKey = view.targetKey;
+  useEffect(() => {
+    if (!targetKey || !bridge.local) return;
+    let stale = false;
+    setConfirm(false);
+    void bridge
+      .local({ kind: "cacheUsage", targetKey })
+      .then((value) => {
+        if (!stale) setSize(value.cacheBytes);
+      })
+      .catch(() => {
+        if (!stale) setError(true);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [bridge, targetKey]);
+  return (
+    <div className="row dailySettingsStack">
+      <span className="dailySettingsRowText">
+        <strong>
+          离线历史 ·{" "}
+          {size === undefined
+            ? "正在统计"
+            : size < 1024
+              ? `${size} 字节`
+              : `${Math.ceil(size / 1024)} KB`}
+        </strong>
+        <small>
+          {error
+            ? "无法访问缓存，请检查本机文件权限"
+            : confirm
+              ? "将移除已下载的会话和助理历史。已打开的会话可能重新缓存。"
+              : "清理后保留草稿、待发消息和未确认的消息"}
+        </small>
+      </span>
+      {confirm && (
+        <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+          取消
+        </Button>
+      )}
+      <Button
+        size="sm"
+        variant={confirm ? "danger" : "ghost"}
+        disabled={!size || !targetKey}
+        onClick={async () => {
+          if (!confirm || !targetKey) {
+            setConfirm(true);
+            return;
+          }
+          setConfirm(false);
+          try {
+            setSize((await bridge.local({ kind: "clearCache", targetKey })).cacheBytes);
+            setError(false);
+          } catch {
+            setError(true);
+          }
+        }}
+      >
+        {confirm ? "确认清理" : "清理缓存"}
+      </Button>
+    </div>
+  );
+}
+
 function HubConnections({ view, bridge }: { view: View; bridge: DesktopBridge }) {
   const diagnostics = useDiagnostics(bridge, view);
   const [selected, select] = useState<string>();
@@ -1426,6 +1495,7 @@ export function HubAndDevicesSettingsPanel({
     <div className="dailyServicePanel" data-settings-service="true">
       <h3>服务连接</h3>
 
+      <HistorySettings view={view} bridge={bridge} />
       <h4>Hub 与多机</h4>
       <div className="formGroup" data-setting-id="service-address">
         <HubConnections view={view} bridge={bridge} />

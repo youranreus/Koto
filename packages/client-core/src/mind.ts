@@ -568,6 +568,17 @@ export class MindClient {
       if (this.hub === hub) await this.refresh().catch(() => {});
     }
   }
+  historyBytes(clear = false) {
+    if (clear) {
+      this.archive = undefined;
+      this.commit({ messages: [], sources: [] });
+      return 0;
+    }
+    const { messages, sources } = this.store.state;
+    return messages.length || sources.length
+      ? Buffer.byteLength(JSON.stringify({ messages, sources }))
+      : 0;
+  }
   queueMessage(bindingId: string) {
     const { draft, pending, failed, session } = this.store.state;
     if (

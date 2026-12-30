@@ -267,6 +267,14 @@ export class DualClient {
     if (this.hub !== hub || !connection.connected) throw Error("offline");
     return client;
   }
+  forgetHub() {
+    this.disconnectHub();
+    this.hubId = undefined;
+    this.clients.clear();
+    this.names.clear();
+    this.presence.clear();
+    this.publish();
+  }
   disconnectHub() {
     this.generation++;
     this.waiting = undefined;

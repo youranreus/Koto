@@ -289,6 +289,9 @@ export class AssistantDesktop {
     current();
     return { filename, uri };
   }
+  historyBytes(clear: boolean) {
+    return this.mind.historyBytes(clear);
+  }
   invalidate() {
     this.mind.invalidateUploads();
   }

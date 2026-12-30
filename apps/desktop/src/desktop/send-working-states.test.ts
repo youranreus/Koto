@@ -141,6 +141,51 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
     vi.unstubAllGlobals();
   });
 
+  it("lets the reader queue and cancel a follow-up while the Hub is unavailable", async () => {
+    const initial = makeBaseView({
+      remote: true,
+      connected: false,
+      hubStatus: "offline",
+      detail: "idle",
+      sessionId: "s-1",
+      turnActive: false,
+      harnesses: [],
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+        capabilities: { steerTurn: true },
+      },
+      session: { title: "旧会话", cwd: "/tmp/koto", harnessLoaded: false },
+      rows: [{ id: "1", kind: "user", text: "上一条", seq: 1, timestamp: 1000 }],
+    });
+    const app = mountWorkspace(initial, (intent, curr) =>
+      intent.kind === "prompt" ? { ...curr, pending: true, unsentId: "queued", revision: 2 } : curr,
+    );
+    try {
+      await app.render();
+      act(() => {
+        editDraft(requireEditor(), "等网络恢复");
+      });
+      const send = findButton("等待连接后发送");
+      expect(send?.disabled).toBe(false);
+      await act(async () => {
+        send?.click();
+      });
+      expect(app.calls).toContainEqual(
+        expect.objectContaining({ kind: "prompt", prompt: "等网络恢复" }),
+      );
+      await act(async () => findButton("取消待发并编辑")?.click());
+      expect(app.calls).toContainEqual(
+        expect.objectContaining({ kind: "returnToDraft", pendingId: "queued" }),
+      );
+    } finally {
+      app.unmount();
+    }
+  });
+
   it("shows 正在启动 <Harness> from the exact click instant on new Coding session without flashing 正在规划下一步", async () => {
     const sendGate = Promise.withResolvers<View>();
     const initial = makeBaseView({

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   ConnectionMonitor,
@@ -21,6 +22,7 @@ import type { AttachmentServices } from "./attachment-input.ts";
 import { avatarSettings } from "./avatar-main.ts";
 import type { DiffRequest } from "./diff-access.ts";
 import type { FileRequest, FileResult } from "./file-access.ts";
+import { historyBytes, remoteDirectory } from "./history-cache.ts";
 import { LayoutStore } from "./layout-store.ts";
 import { LocalDesktop, type LocalDesktopCache } from "./local.ts";
 import { PreviewStore } from "./preview-store.ts";
@@ -171,11 +173,8 @@ export class DesktopWorkspace {
       knownRemotes: machines,
       remote: (hubId, id) => {
         if (!pairing || hubId !== pairing.hubId) throw new StatusDenied();
-        const cache = createHash("sha256")
-          .update(JSON.stringify([pairing.scope, id]))
-          .digest("hex");
         return new LocalClient({
-          storage: new FileLocalStorage(join(this.root, `remote-${cache}`)),
+          storage: new FileLocalStorage(remoteDirectory(this.root, pairing.scope, id)),
           offlineHistory: async (input) => {
             const services = this.dual?.services();
             if (!services?.connected) return undefined;
@@ -494,12 +493,15 @@ export class DesktopWorkspace {
       !this.hubTimer &&
       !this.linking
     ) {
-      this.hubTimer = setTimeout(() => {
-        this.hubTimer = undefined;
-        if (this.hubStatus() === "offline") this.monitor?.record("retry");
-        void this.link();
-      }, this.hubDelay);
-      this.hubDelay = Math.min(30000, this.hubDelay * 2);
+      this.hubTimer = setTimeout(
+        () => {
+          this.hubTimer = undefined;
+          if (this.hubStatus() === "offline") this.monitor?.record("retry");
+          void this.link();
+        },
+        this.hubDelay * (0.75 + Math.random() * 0.25),
+      );
+      this.hubDelay = Math.min(2000, this.hubDelay * 2);
     }
   }
   private direct(action: "connect" | "enable" | "takeover") {
@@ -583,6 +585,15 @@ export class DesktopWorkspace {
       if (!dual.snapshot().hubConnected)
         await dual.connectHub(auth.hubId, async (exclude) => {
           const hub = await this.io.open(auth, exclude);
+          hub.onRevoked?.(() => {
+            if (
+              dual === this.dual &&
+              !this.closed &&
+              this.profile.credentials === auth &&
+              hub.directory().hub.hubId === auth.hubId
+            )
+              this.revoke();
+          });
           if (
             this.monitor &&
             dual === this.dual &&
@@ -720,6 +731,31 @@ export class DesktopWorkspace {
     this.bind(device.local ? undefined : id);
     this.sessionNavigationOrigin = navigationOrigin;
     this.profile.save({ ...this.profile.current, selected: this.machine });
+    this.publish(this.view());
+  }
+  private revoke() {
+    const { pairing, machines } = this.profile.current;
+    if (!pairing || !this.profile.credentials) return;
+    this.profile.unpair();
+    this.assistant?.close();
+    this.assistant = undefined;
+    this.monitor = undefined;
+    this.readProgress.close();
+    this.bind();
+    this.dual.forgetHub();
+    clearTimeout(this.hubTimer);
+    this.hubTimer = undefined;
+    this.machineCaches.clear();
+    for (const directory of [
+      join(this.root, `assistant-${pairing.scope}`),
+      ...machines.map((m) => remoteDirectory(this.root, pairing.scope, m.machineId)),
+    ]) {
+      try {
+        rmSync(directory, { recursive: true, force: true });
+      } catch {
+        this.failure = "访问权限已撤销，无法清除部分离线记录，请检查文件权限。";
+      }
+    }
     this.publish(this.view());
   }
   private async pairingAction(kind: "copyLink" | "unpair" | "enrollLocal", targetKey: string) {
@@ -1461,6 +1497,18 @@ export class DesktopWorkspace {
         return this.view();
       case "pair":
         return this.pair();
+      case "cacheUsage":
+      case "clearCache": {
+        const { localCache, pairing, machines } = this.profile.current;
+        const directories = [join(this.root, localCache ?? "local")];
+        if (pairing)
+          for (const machine of machines)
+            directories.push(remoteDirectory(this.root, pairing.scope, machine.machineId));
+        const clear = action.kind === "clearCache";
+        const cacheBytes =
+          historyBytes(directories, clear) + (this.assistant?.historyBytes(clear) ?? 0);
+        return { ...this.view(), cacheBytes };
+      }
       case "connectionDetails": {
         const monitor = this.monitor;
         if (!monitor) return this.view();

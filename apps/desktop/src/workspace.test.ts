@@ -2341,3 +2341,90 @@ test("unselected online computers become accessible after startup and reconnect"
   await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
   await vi.waitFor(() => expect(online()).toEqual(["mac", "other"]));
 });
+
+test("clearing downloaded history preserves offline drafts across restart", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services();
+  io.open.mockResolvedValueOnce(hub());
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  await app.run({ kind: "reconnectHub", targetKey: app.currentView().targetKey ?? "" });
+  const targetKey = app.currentView().targetKey ?? "";
+  await app.run({ kind: "select", projectId: "p", targetKey });
+  await app.run({ kind: "draft", projectId: "p", prompt: "do not erase", targetKey });
+  const key = createHash("sha256")
+    .update(JSON.stringify([p.current.pairing?.scope, "mac"]))
+    .digest("hex");
+  writeFileSync(join(dir, "remote-" + key, "timeline-" + "a".repeat(64) + ".json"), "cached", {
+    mode: 0o600,
+  });
+  expect(
+    (await app.run(parseIntent({ kind: "cacheUsage", targetKey }))).cacheBytes,
+  ).toBeGreaterThan(0);
+  expect((await app.run(parseIntent({ kind: "clearCache", targetKey }))).cacheBytes).toBe(0);
+  app.close();
+  const next = new DesktopWorkspace(dir, open(), io, vi.fn());
+  onTestFinished(() => next.close());
+  expect(next.currentView().composer?.prompt).toBe("do not erase");
+});
+
+test("an explicit Hub revocation removes remote content without erasing local projects", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "cli", localId: "mac" });
+  p.pair(auth);
+  const io = services();
+  const service = hub();
+  let revoke = () => {};
+  io.open.mockResolvedValueOnce({
+    ...service,
+    onRevoked: (fn) => {
+      revoke = fn;
+    },
+  });
+  io.connect.mockImplementation(async () => machine("mac"));
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  app.start();
+  await vi.waitFor(() =>
+    expect(app.currentView().machines?.find((m) => m.machineId === "other")?.connected).toBe(true),
+  );
+  revoke();
+  expect(app.currentView().projects[0]?.name).toBe("mac");
+  expect(app.currentView().machines?.map((m) => m.machineId)).toEqual(["mac"]);
+  expect(open().credentials).toBeUndefined();
+});
+
+test("network changes interrupt backoff and ordinary retries can recover within three seconds", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+  const io = services();
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  app.start();
+  await vi.advanceTimersByTimeAsync(20000);
+  const restored = hub();
+  io.open.mockResolvedValueOnce(restored);
+  await vi.advanceTimersByTimeAsync(2900);
+  expect(app.currentView().connected).toBe(true);
+  restored.close();
+  io.open.mockResolvedValueOnce(hub());
+  app.connectionEvent("network");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(app.currentView().connected).toBe(true);
+});
