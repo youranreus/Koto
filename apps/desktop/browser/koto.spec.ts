@@ -197,7 +197,7 @@ test("组词不发送，失败保留输入，已建会话只刷新详情并按�
   await page.goto(`${server.url}/app?desktop=koto`);
   const input = page.getByRole("textbox", { name: "消息" });
   await expect(page.locator("nav .mind")).toHaveCount(0);
-  await expect(page.locator("nav footer")).toContainText("本机");
+  await expect(page.locator("nav footer")).toContainText("2 台设备在线");
   await expect(page.locator(".navTools [aria-label=搜索会话]")).toBeEnabled();
   await expect(page.locator(".chatBar .actions")).toHaveCount(0);
   await expect(page.locator(".composerPlusBtn")).toBeEnabled();
@@ -1419,7 +1419,9 @@ test("跨设备正文未返回时立即切换并编辑，掉线后可切回且�
   const input = page.getByRole("textbox", { name: "消息" });
   await input.fill("本地草稿");
   await page.evaluate(() => (window as unknown as { disconnect(): void }).disconnect());
-  await expect(page.locator(".composerNotice").filter({ hasText: "远程设备已离线" })).toBeVisible();
+  await expect(
+    page.locator(".composerNotice").filter({ hasText: "暂时无法访问远程设备" }),
+  ).toBeVisible();
   await expect(input).toBeEditable();
   await page.locator('[data-session-id="a"] .session').click();
   await expect(page.getByText("原会话内容")).toBeVisible();
@@ -1655,7 +1657,7 @@ async function openRunningTools(page: Page) {
   return calls;
 }
 
-test("选中离线远程会话后侧栏仍显示已连接的本机", async ({ page }) => {
+test("选中离线远程会话后侧栏仍只计入在线的本机", async ({ page }) => {
   await openRunningTools(page);
   const footer = page.locator("[data-sidebar-devices]");
   await expect(footer).toBeVisible();
@@ -1670,13 +1672,13 @@ test("选中离线远程会话后侧栏仍显示已连接的本机", async ({ pa
       { machineId: "remote", name: "MacMini", local: false, connected: false },
     ],
   });
-  await expect(footer).toHaveText("本机");
+  await expect(footer).toHaveText("1 台设备在线");
   await update({ machineId: "remote", remote: true, connected: false });
-  await expect(page.locator(".composerNotice")).toContainText("远程设备已离线");
-  await expect(footer).toHaveText("本机");
+  await expect(page.locator(".composerNotice")).toContainText("暂时无法访问远程设备");
+  await expect(footer).toHaveText("1 台设备在线");
   await update({ machines: [], connectingLocal: true });
   await expect(footer.getByRole("status")).toHaveText("正在连接本机");
-  await expect(page.locator(".composerNotice")).toContainText("远程设备已离线");
+  await expect(page.locator(".composerNotice")).toContainText("暂时无法访问远程设备");
 });
 
 test("本机启动时只在侧栏底部显示连接进度，失败时保留重试入口", async ({ page }) => {
@@ -1702,7 +1704,7 @@ test("本机启动时只在侧栏底部显示连接进度，失败时保留重�
   await expect(warning.getByRole("button", { name: "重新连接" })).toBeVisible();
   const editor = page.getByRole("textbox", { name: "消息" });
   await editor.fill("离线草稿");
-  await expect(page.locator("[data-send-button]")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "等待连接后发送" })).toBeEnabled();
   await expect(page.locator(".chat > .warning")).toHaveCount(0);
   await update(true, false);
   await expect(warning).toHaveCount(0);
@@ -4650,7 +4652,8 @@ test("M4 精修：Grok Bot 侧栏圆钮、精简底栏与 Grok Build 规格设�
   await expect(graph.locator(".hubBeam")).toHaveCount(1);
   await graph.screenshot({ path: test.info().outputPath("hub.png") });
   await page.evaluate(() => window.dispatchEvent(new Event("disconnectHub")));
-  await expect(graph).toHaveCount(0);
+  await expect(graph).toContainText("Laptop状态未知");
+  await expect(graph.locator(".hubBeam")).toHaveCount(0);
   await expect(dialog.getByText("Hub 已断开", { exact: true })).toBeVisible();
   // 8. 版本和诊断操作同页，设备与工具统计只在诊断内容里。
   await dialog.locator("#settings-关于").click();
@@ -6449,7 +6452,7 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   }
   await page.keyboard.press("Escape");
   await expect(mindBtn).toContainText("1");
-  await expect(page.locator("[data-sidebar-devices='true']")).toContainText("2 台设备已连接");
+  await expect(page.locator("[data-sidebar-devices='true']")).toContainText("2 台设备在线");
 
   // Menu state includes assistant & kanban when paired
   await expect
@@ -6953,7 +6956,7 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
   await expect(page.locator(".desktop[data-connected]")).toBeVisible();
 
   // Remote-only footer label & dispatched session lineage banner
-  await expect(page.locator("[data-sidebar-devices='true']")).toContainText("Mac Studio");
+  await expect(page.locator("[data-sidebar-devices='true']")).toContainText("1 台设备在线");
   await expect(page.locator("[data-dispatched-origin='true']")).toContainText("小琴派发");
   await expect(page.locator("[data-handoff-lineage='true']")).toContainText("本机原始排查");
 
