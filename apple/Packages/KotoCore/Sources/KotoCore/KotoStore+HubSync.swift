@@ -51,6 +51,10 @@ extension KotoStore {
 
     private func completeHubEnrollment(_ credential: HubCredential) async -> HubCredential {
         invalidateRemoteSkills(clear: true)
+        if router == nil {
+            if hubCredential != nil && hubCredential != credential { clearHubOnlyStatePreservingLocal() }
+            try? cache?.selectPairing(credential)
+        }
         hubCredential = credential
         hubIncompatibleError = nil
         await attachmentClient.setHubEndpoint(credential.attachmentEndpoint)
@@ -1072,6 +1076,10 @@ extension KotoStore {
                 lastNotice = .hubProtocolIncompatible(err)
                 markAllMindSubscriptionsInactive()
             case .unauthorized(let err):
+                clearHubOnlyStatePreservingLocal()
+                hubEpochId = nil
+                lastHubSeq = 0
+                hubState = nil
                 cancelAllRemoteSessionRefreshTasks()
                 lastNotice = .hubUnauthorized(err)
                 markAllMindSubscriptionsInactive()
@@ -1710,6 +1718,7 @@ extension KotoStore {
         mindSessionsById.removeAll()
         mindSessionDetailsById.removeAll()
         mindBinding = nil
+        if localId == nil { composerDrafts.removeAll() }
 
         kanbanBoard = nil
         kanbanTasksById.removeAll()

@@ -686,3 +686,22 @@ struct MobileConnectionLifecycleTests {
         #expect(published == ["Title 13"])
     }
 }
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func coldStartDoesNotExposeAnotherClientsDraftOrDirectory() throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub(epochId: "hub-epoch-1")
+        let (first, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        first.setComposerDraft("private", for: "shared-id")
+        try cache.upsertMachine(TestFixtures.makeMachineState(machineId: "remote"), isLocal: false)
+        let (same, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        #expect(same.composerDraft(for: "shared-id") == "private")
+        let other = HubCredential(
+            hubId: "hub-ios-1", deviceId: "another", role: .client, credential: "test",
+            hubUrl: "https://hub.example.com", wsUrl: "wss://hub.example.com/ws",
+            epochId: "hub-epoch-1", enrolledAt: "2026-12-12T00:00:00Z")
+        let (next, _, _, _) = makeMobileHarness(server: server, credential: other, cache: cache)
+        #expect(next.composerDraft(for: "shared-id").isEmpty)
+        #expect(next.machines.isEmpty)
+    }
+}

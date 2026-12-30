@@ -66,7 +66,9 @@ public final class KotoStore {
 
     public internal(set) var mindSessionsById: [String: KotoMindSession] = [:]
     public internal(set) var mindSessionDetailsById: [String: MindSessionDetailState] = [:]
-    public internal(set) var mindBinding: KotoMindBindingStatus?
+    public internal(set) var mindBinding: KotoMindBindingStatus? {
+        didSet { try? cache?.saveBinding(mindBinding) }
+    }
     public var isMindOnline: Bool { isHubConnected && mindBinding?.status == "online" }
     nonisolated public static let defaultAssistantDisplayName = "助理"
 
@@ -583,7 +585,19 @@ public final class KotoStore {
         self.remoteSessionRefreshDebounce = remoteSessionRefreshDebounce
 
         // Hydrate immediately from GRDB cache for zero-latency cold start
-        let hydrated = try? cache?.loadHydrationState()
+        let mobile = resolvedLocalRouter == nil && resolvedHubRouter != nil && resolvedCredentialStore != nil
+        let credential = try? resolvedCredentialStore?.loadCredential()
+        let hydrated: CachedHydrationState?
+        if mobile {
+            if let credential, let cache, (try? cache.selectPairing(credential)) != nil {
+                hydrated = try? cache.loadHydrationState()
+                self.mindBinding = try? cache.cachedBinding()
+            } else {
+                hydrated = nil
+            }
+        } else {
+            hydrated = try? cache?.loadHydrationState()
+        }
         let hydratedLocalMachineId = hydrated?.machine?.machineId
         let initialLocalMachineId = hydratedLocalMachineId
             ?? dualRouter?.initialResolvedLocalMachineId
@@ -615,7 +629,7 @@ public final class KotoStore {
             self.attachmentClient = KotoAttachmentClient(localMachineId: initialLocalMachineId)
         }
 
-        if let loadedCredential = try? resolvedCredentialStore?.loadCredential() {
+        if let loadedCredential = credential {
             self.hubCredential = loadedCredential
             self.hubConnectionState = .disconnected
         }

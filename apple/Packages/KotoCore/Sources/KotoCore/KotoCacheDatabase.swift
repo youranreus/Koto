@@ -173,7 +173,40 @@ public final class KotoCacheDatabase: Sendable {
                 DELETE FROM hub_sync_metadata;
                 """)
         }
+        migrator.registerMigration("v7_mobile_pairing") { db in
+            try db.execute(sql: "CREATE TABLE mobile_pairing (id INTEGER PRIMARY KEY, owner BLOB NOT NULL, binding BLOB)")
+        }
         try migrator.migrate(dbQueue)
+    }
+
+    func selectPairing(_ credential: HubCredential) throws {
+        let owner = try JSONEncoder().encode([credential.hubUrl, credential.hubId, credential.deviceId, credential.enrolledAt])
+        let (previous, hub) = try dbQueue.read { db in
+            (try Data.fetchOne(db, sql: "SELECT owner FROM mobile_pairing"),
+             try String.fetchOne(db, sql: "SELECT hubId FROM hub_sync_metadata"))
+        }
+        if previous == owner { return }
+        if previous != nil || (hub != nil && hub != credential.hubId) {
+            try clearHubCachedState(preservingLocalMachineId: nil)
+        }
+        try dbQueue.write { db in
+            _ = try db.execute(sql: "INSERT OR REPLACE INTO mobile_pairing(id, owner) VALUES(1, ?)", arguments: [owner])
+        }
+    }
+
+    func saveBinding(_ value: KotoMindBindingStatus?) throws {
+        let data = try value.map { try JSONEncoder().encode($0) }
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE mobile_pairing SET binding = ?", arguments: [data])
+        }
+    }
+
+    func cachedBinding() throws -> KotoMindBindingStatus? {
+        try dbQueue.read { db in
+            try Data.fetchOne(db, sql: "SELECT binding FROM mobile_pairing").map {
+                try JSONDecoder().decode(KotoMindBindingStatus.self, from: $0)
+            }
+        }
     }
 
     // MARK: - Cold-Start Hydration
@@ -449,7 +482,9 @@ public final class KotoCacheDatabase: Sendable {
                     try db.execute(sql: "DELETE FROM cached_projects WHERE machineId != ?", arguments: [localMachineId])
                     try db.execute(sql: "DELETE FROM cached_sessions WHERE machineId != ?", arguments: [localMachineId])
                 } else {
-                    try db.execute(sql: "DELETE FROM cached_machines WHERE isLocal = 0")
+                    try db.execute(sql: "DELETE FROM composer_drafts")
+                try db.execute(sql: "DELETE FROM mobile_pairing")
+                try db.execute(sql: "DELETE FROM cached_machines WHERE isLocal = 0")
                     try db.execute(sql: "DELETE FROM cached_projects")
                     try db.execute(sql: "DELETE FROM cached_sessions")
                 }
@@ -920,6 +955,8 @@ public final class KotoCacheDatabase: Sendable {
                     arguments: [localMachineId]
                 )
             } else {
+                try db.execute(sql: "DELETE FROM composer_drafts")
+                try db.execute(sql: "DELETE FROM mobile_pairing")
                 try db.execute(sql: "DELETE FROM cached_machines WHERE isLocal = 0")
                 try db.execute(sql: "DELETE FROM cached_projects")
                 try db.execute(sql: "DELETE FROM cached_sessions")
