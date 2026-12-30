@@ -645,23 +645,6 @@ struct KotoIOSSettingsSheet: View {
                     connectionValue("设备 ID", credential.deviceId)
                 }
                 Section {
-                    if let cachedBytes {
-                        LabeledContent("消息与附件缓存", value: ByteCountFormatter.string(fromByteCount: Int64(cachedBytes), countStyle: .file))
-                        Button("清理消息与附件缓存", role: .destructive) { confirmClearCache = true }
-                            .disabled(cachedBytes == 0)
-                            .confirmationDialog("清理后，离线时可能无法查看历史消息和附件。草稿和待发消息会保留。", isPresented: $confirmClearCache, titleVisibility: .visible) {
-                                Button("清理缓存", role: .destructive) {
-                                    Task {
-                                        do {
-                                            try await model.store.clearCachedContent()
-                                            self.cachedBytes = try await model.store.cachedContentBytes()
-                                        } catch { model.showFeedback("未能清理缓存，请重试") }
-                                    }
-                                }
-                            }
-                    }
-                }
-                Section {
                     NavigationLink(value: SettingsPage.pairing) { setting(.link, "重新配对") }
                     Button(role: .destructive) { model.isConfirmingUnpair = true } label: {
                         if model.isUnpairingHub {
@@ -675,6 +658,34 @@ struct KotoIOSSettingsSheet: View {
                 }
             }
             NavigationLink("连接详情", value: SettingsPage.diagnostics)
+            if model.store.hubCredential != nil, let cachedBytes {
+                Section("高级") {
+                    HStack(spacing: 16) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("离线历史")
+                            Text("消息与附件占用 \(ByteCountFormatter.string(fromByteCount: Int64(cachedBytes), countStyle: .file))，清理后保留草稿和待发消息")
+                                .font(.footnote)
+                                .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                .monospacedDigit()
+                        }
+                        Spacer(minLength: 0)
+                        Button("清理缓存") { confirmClearCache = true }
+                            .buttonStyle(.borderless)
+                            .fixedSize()
+                            .disabled(cachedBytes == 0)
+                            .confirmationDialog("清理后，离线时可能无法查看历史消息和附件。草稿和待发消息会保留。", isPresented: $confirmClearCache, titleVisibility: .visible) {
+                                Button("清理缓存", role: .destructive) {
+                                    Task {
+                                        do {
+                                            try await model.store.clearCachedContent()
+                                            self.cachedBytes = try await model.store.cachedContentBytes()
+                                        } catch { model.showFeedback("未能清理缓存，请重试") }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
         }
         .contentMargins(.top, 18, for: .scrollContent)
         .listSectionSpacing(24)
@@ -1113,10 +1124,17 @@ private struct KotoIOSCameraQRPreview: UIViewControllerRepresentable {
     }
 }
 
+private enum LinkTarget: Hashable, Identifiable {
+    case client, assistant, machine(String)
+    var id: Self { self }
+}
+
 private struct HubConnectionDiagram: View {
     let report: HubLinkReport?
     let reachable: Bool
-    @Binding var selected: String?
+    let local: LinkDiagnostics?
+    let assistantName: String?
+    @Binding var selected: LinkTarget?
     let machines: [KotoMindMachinePostureItem]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let online = KotoDesignTokens.Colors.statusOnline
@@ -1125,35 +1143,52 @@ private struct HubConnectionDiagram: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    KotoIcon(.serverRack, size: 18, color: KotoDesignTokens.accentColor)
-                    Text("Hub").font(.subheadline.bold())
+                Button { selected = .client } label: {
+                    HStack(spacing: 6) {
+                        KotoIcon(.serverRack, size: 18, color: KotoDesignTokens.accentColor)
+                        Text("Hub").font(.subheadline.bold())
+                        Text(linkLatency(local)).font(.caption.monospacedDigit())
+                    }
+                    .foregroundStyle(KotoDesignTokens.accentColor)
+                    .padding(.horizontal, 14).frame(minHeight: 44)
+                    .background(KotoDesignTokens.Colors.surfaceElevated, in: Capsule())
+                    .overlay(Capsule().strokeBorder(border))
                 }
-                .foregroundStyle(KotoDesignTokens.accentColor)
-                .padding(.horizontal, 14).frame(height: 40)
-                .background(KotoDesignTokens.Colors.surfaceElevated, in: Capsule())
-                .overlay(Capsule().strokeBorder(border))
-                beams.frame(height: 64)
-                HStack(alignment: .top, spacing: 0) {
-                    ForEach(machines, id: \.machineId) { machine in
-                        let active = reachable && machine.status == .online
-                        let tint = active ? online : KotoDesignTokens.Colors.textTertiary
-                        VStack(spacing: 5) {
-                            KotoIcon(machine.deviceIcon, size: 20, color: tint)
-                                .frame(width: 40, height: 40)
-                                .background(KotoDesignTokens.Colors.surfaceElevated, in: Circle())
-                                .overlay(Circle().strokeBorder(active ? online : border))
-                            Text(machine.name).font(.caption).foregroundStyle(active ? Color.primary : tint)
-                            Text(reachable ? machine.statusLabel : "暂时无法访问").font(.caption2).foregroundStyle(tint)
-                            Button(linkLatency(report?.machines[machine.machineId])) {
-                                selected = machine.machineId
-                            }.font(.caption2).buttonStyle(.borderless)
+                if let assistantName {
+                    Button { selected = .assistant } label: {
+                        HStack(spacing: 6) {
+                            Text(assistantName).lineLimit(1)
+                            Text(linkLatency(report?.mind)).foregroundStyle(.secondary)
+                        }.font(.subheadline.monospacedDigit()).frame(minHeight: 44)
+                    }
+                }
+                if !machines.isEmpty {
+                    beams.frame(height: 52)
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(machines, id: \.machineId) { machine in
+                            let active = reachable && machine.status == .online
+                            let tint = active ? online : KotoDesignTokens.Colors.textTertiary
+                            Button { selected = .machine(machine.machineId) } label: {
+                                VStack(spacing: 5) {
+                                    KotoIcon(machine.deviceIcon, size: 20, color: tint)
+                                        .frame(width: 40, height: 40)
+                                        .background(KotoDesignTokens.Colors.surfaceElevated, in: Circle())
+                                        .overlay(Circle().strokeBorder(active ? online : border))
+                                    Text(machine.name).font(.caption).lineLimit(2)
+                                    Text(reachable ? machine.statusLabel : "暂时无法访问").font(.caption2).foregroundStyle(tint)
+                                    Text(linkLatency(report?.machines[machine.machineId]))
+                                        .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                                }
+                                .multilineTextAlignment(.center)
+                                .padding(4)
+                                .frame(maxWidth: .infinity)
+                                .contentShape(Rectangle())
+                            }
                         }
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
                     }
                 }
             }
+            .buttonStyle(.plain)
             .containerRelativeFrame(.horizontal) { width, _ in max(width, CGFloat(machines.count) * 96) }
             .padding(.vertical, 16)
         }
@@ -1284,6 +1319,11 @@ private extension KotoHarnessCatalogEntry {
 
 private func linkDate(_ at: Int) -> Date { Date(timeIntervalSince1970: Double(at) / 1000) }
 
+private func linkTimestamp(_ at: Int) -> String {
+    let date = linkDate(at)
+    return date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .numeric, time: .standard)
+}
+
 private func milliseconds(_ ms: Double) -> String {
     ms.formatted(.number.precision(.fractionLength(0...1))) + " 毫秒"
 }
@@ -1300,85 +1340,91 @@ private struct LinkPanel: View {
     @State private var local: LinkDiagnostics?
     @State private var report: HubLinkReport?
     @State private var refreshFailed = false
-    @State private var selected: String?
+    @State private var selected: LinkTarget?
 
     var body: some View {
         let connected = model.store.isHubConnected
-        let remote = report
-        let machines = model.machinePostureItems
-        Group {
-            if !connected {
-                Text(report == nil ? "Hub 已断开" : "Hub 已断开，显示上次数据")
-            } else if refreshFailed {
-                Text(report == nil ? "无法读取连接详情，正在重试" : "刷新失败，显示上次数据")
-            } else if report == nil {
-                Text("正在读取连接详情")
-            }
-            if !machines.isEmpty {
-                HubConnectionDiagram(report: remote, reachable: connected, selected: $selected, machines: machines)
-                    .listRowSeparator(.hidden)
-            }
-            row("本机 → Hub", "local", local)
-            ForEach(machines, id: \.machineId) { machine in
-                row("Hub → " + machine.name, machine.machineId, remote?.machines[machine.machineId])
-            }
-            if model.store.mindBinding?.bindingId != nil {
-                row("Hub → " + model.assistantDisplayName, "mind", remote?.mind)
-            }
-            if let local {
-                let links = machines.compactMap { remote?.machines[$0.machineId] }
-                let data = export(local, links, model.store.mindBinding?.bindingId == nil ? nil : remote?.mind)
-                if let data { ShareLink("导出脱敏日志", item: String(decoding: data, as: UTF8.self)) }
-            }
-        }
-        .task(id: "\(phase)-\(connected)-\(model.store.hubCredential?.deviceId ?? "")") {
-            guard phase == .active else { return }
-            while !Task.isCancelled {
-                let sample = await model.store.localLink()
-                guard !Task.isCancelled else { return }
-                local = sample
-                let next = await model.store.remoteLinks()
-                guard !Task.isCancelled else { return }
-                refreshFailed = next == nil
-                if let next { report = next }
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-            }
-        }
-    }
-
-    private func export(_ local: LinkDiagnostics, _ links: [LinkDiagnostics], _ mind: LinkDiagnostics?) -> Data? {
-        var report = ["client-hub": local]
-        report["hub-assistant"] = mind
-        for (index, link) in links.enumerated() {
-            report["hub-device-\(index + 1)"] = link
-        }
-        return try? JSONEncoder().encode(report)
-    }
-
-    private func row(_ title: String, _ id: String, _ data: LinkDiagnostics?) -> some View {
-        DisclosureGroup(isExpanded: Binding(get: { selected == id }, set: { selected = $0 ? id : nil })) {
-            if let data {
-                if let request = data.request {
-                    LabeledContent("最近请求", value: linkDate(request.at).formatted())
-                    LabeledContent("实际往返", value: milliseconds(request.totalMs))
-                    if let hub = request.hubMs { LabeledContent("Hub 转发等待", value: milliseconds(hub)) }
-                    if let machine = request.machineMs { LabeledContent("设备处理", value: milliseconds(machine)) }
-                    if let sample = local?.latest {
-                        LabeledContent("本机到 Hub", value: milliseconds(sample.ms) + " · " + linkDate(sample.at).formatted())
+        HubConnectionDiagram(report: report, reachable: connected, local: local,
+                             assistantName: model.store.mindBinding?.bindingId == nil ? nil : model.assistantDisplayName,
+                             selected: $selected, machines: model.machinePostureItems)
+            .listRowSeparator(.hidden)
+            .sheet(item: $selected) { target in
+                NavigationStack {
+                    List {
+                        if !connected {
+                            Text(report == nil ? "Hub 已断开" : "Hub 已断开，显示上次数据")
+                        } else if refreshFailed && target != .client {
+                            Text(report == nil ? "无法读取连接详情，正在重试" : "刷新失败，显示上次数据")
+                        }
+                        switch target {
+                        case .client:
+                            detail("本机 → Hub", local)
+                        case .assistant:
+                            detail("Hub → " + model.assistantDisplayName, report?.mind)
+                        case .machine(let id):
+                            if let machine = model.machinePostureItems.first(where: { $0.machineId == id }) {
+                                detail(machine.name + " → Hub", report?.machines[id])
+                            } else {
+                                Text("设备已移除")
+                            }
+                        }
                     }
+                    .monospacedDigit()
+                    .modifier(SettingsSurface())
+                    .navigationTitle("连接详情")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { SheetCloseButton() } }
                 }
-                LinkDetail(data: data)
-            } else {
-                Text(report != nil ? "暂无数据" : !model.store.isHubConnected ? "Hub 已断开" : refreshFailed ? "读取失败" : "正在读取")
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
             }
-        } label: {
-            LabeledContent(title, value: data == nil && report == nil ? "—" : linkLatency(data))
-        }.monospacedDigit()
+            .task(id: "\(phase)-\(connected)-\(model.store.hubCredential?.deviceId ?? "")") {
+                guard phase == .active else { return }
+                while !Task.isCancelled {
+                    let sample = await model.store.localLink()
+                    guard !Task.isCancelled else { return }
+                    local = sample
+                    let next = await model.store.remoteLinks()
+                    guard !Task.isCancelled else { return }
+                    refreshFailed = next == nil
+                    if let next { report = next }
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func detail(_ title: String, _ data: LinkDiagnostics?) -> some View {
+        Section(title) {
+            if let data {
+                LinkDetail(data: data)
+            } else if model.store.isHubConnected && !refreshFailed && report == nil {
+                ProgressView("正在读取连接详情")
+            } else {
+                Text("暂无数据").foregroundStyle(.secondary)
+            }
+        }
+        if let request = data?.request {
+            Section("最近会话请求") {
+                LabeledContent("请求时间", value: linkTimestamp(request.at))
+                LabeledContent("实际往返", value: milliseconds(request.totalMs))
+                if let hub = request.hubMs { LabeledContent("Hub 转发等待", value: milliseconds(hub)) }
+                if let machine = request.machineMs { LabeledContent("设备处理", value: milliseconds(machine)) }
+            }
+        }
     }
 }
 
 private struct LinkDetail: View {
     let data: LinkDiagnostics
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private func metric(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.subheadline.weight(.medium))
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
 
     var body: some View {
         let quality: String = switch data.quality {
@@ -1388,28 +1434,41 @@ private struct LinkDetail: View {
         case .poor: "较差"
         case nil: "暂无数据"
         }
-        LabeledContent("连接质量", value: data.disconnectedAt == nil ? quality : "已断开")
-        if let sample = data.latest { LabeledContent("采样时间", value: linkDate(sample.at).formatted()) }
-        if let at = data.lastCommunicationAt { LabeledContent("最后通信", value: linkDate(at).formatted()) }
-        if let at = data.connectedAt {
-            let until = data.disconnectedAt.map(linkDate) ?? Date.now
-            LabeledContent("连接时长", value: Duration.seconds(max(0, until.timeIntervalSince(linkDate(at)))).formatted())
-        }
-        if let average = data.averageMs, let peak = data.peakMs {
-            LabeledContent("近一分钟平均 / 最高", value: milliseconds(average) + " / " + milliseconds(peak))
-            Chart(data.samples, id: \.at) { item in
-                LineMark(x: .value("时间", linkDate(item.at)), y: .value("毫秒", item.ms))
-            }.frame(height: 100)
-        }
-        LabeledContent("近一分钟超时", value: "\(data.timeouts) 次")
-        LabeledContent("近一小时重连", value: "\(data.reconnects1h) 次")
-        LabeledContent("近 24 小时中断", value: "\(data.disconnects24h) 次")
-        if let event = data.events.last(where: { $0.kind == .disconnected }) {
-            LabeledContent("上次中断", value: linkDate(event.at).formatted())
-            LabeledContent("中断原因", value: event.reason == .heartbeat_timeout ? "心跳超时" : "未知")
-        }
-        if let ms = data.events.last(where: { $0.kind == .recovered })?.durationMs {
-            LabeledContent("上次恢复用时", value: "\(ms) 毫秒")
-        }
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text(linkLatency(data)).font(.title3.bold())
+                Spacer()
+                Text(data.disconnectedAt == nil ? quality : "已断开").font(.subheadline).foregroundStyle(.secondary)
+            }
+            if data.samples.count > 1 {
+                Chart(data.samples, id: \.at) { item in
+                    LineMark(x: .value("时间", linkDate(item.at)), y: .value("毫秒", item.ms))
+                }
+                .chartXAxis(.hidden)
+                .frame(height: 64)
+                .accessibilityLabel("近一分钟延迟趋势")
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .topLeading),
+                                     count: typeSize.isAccessibilitySize ? 1 : 3), alignment: .leading, spacing: 14) {
+                metric("近 1 分钟平均", data.averageMs.map(milliseconds) ?? "—")
+                metric("最高延迟", data.peakMs.map(milliseconds) ?? "—")
+                metric("超时次数", "\(data.timeouts) 次")
+                let until = data.disconnectedAt.map(linkDate) ?? Date.now
+                metric("连接时长", data.connectedAt.map { Duration.seconds(max(0, until.timeIntervalSince(linkDate($0)))).formatted() } ?? "—")
+                metric("近 1 小时重连", "\(data.reconnects1h) 次")
+                metric("近 24 小时中断", "\(data.disconnects24h) 次")
+            }
+            VStack(spacing: 6) {
+                if let sample = data.latest { LabeledContent("采样时间", value: linkTimestamp(sample.at)) }
+                if let at = data.lastCommunicationAt { LabeledContent("最近通信", value: linkTimestamp(at)) }
+                if let event = data.events.last(where: { $0.kind == .disconnected }) {
+                    LabeledContent("上次中断", value: linkTimestamp(event.at))
+                    LabeledContent("中断原因", value: event.reason == .heartbeat_timeout ? "心跳超时" : "未知")
+                }
+                if let ms = data.events.last(where: { $0.kind == .recovered })?.durationMs {
+                    LabeledContent("上次恢复用时", value: "\(ms) 毫秒")
+                }
+            }.font(.footnote).foregroundStyle(.secondary)
+        }.padding(.vertical, 4)
     }
 }

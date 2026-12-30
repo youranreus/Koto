@@ -1,5 +1,5 @@
 import type { ProjectSettingsData } from "@koto/client-core";
-import { Button, Icon, Input, Popover, Select, Switch } from "@koto/design";
+import { Button, Dialog, Icon, Input, Popover, Select, Switch } from "@koto/design";
 import {
   type AuthorizationLevel,
   minAuthorizationLevel,
@@ -1246,6 +1246,13 @@ export function MachinePermissionsSection({
   );
 }
 
+function formatCacheSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} 字节`;
+  if (bytes < 1024 ** 2) return `${Math.ceil(bytes / 1024)} KB`;
+  const unit = bytes >= 1024 ** 3 ? "GB" : "MB";
+  return `${(bytes / (unit === "GB" ? 1024 ** 3 : 1024 ** 2)).toFixed(1)} ${unit}`;
+}
+
 function HistorySettings({ bridge, view }: { bridge: DesktopBridge; view: View }) {
   const [size, setSize] = useState<number>();
   const [clearing, setClearing] = useState(false);
@@ -1272,19 +1279,12 @@ function HistorySettings({ bridge, view }: { bridge: DesktopBridge; view: View }
     };
   }, [bridge, targetKey]);
   return (
-    <div className="row dailySettingsStack">
+    <div className="row dailySettingsRow">
       <span className="dailySettingsRowText">
-        <strong>
-          离线历史 ·{" "}
-          {size === undefined
-            ? error
-              ? "统计失败"
-              : "正在统计"
-            : size < 1024
-              ? `${size} 字节`
-              : `${Math.ceil(size / 1024)} KB`}
-        </strong>
+        <strong>离线历史</strong>
         <small>
+          {size !== undefined && !error && !confirm && `占用 ${formatCacheSize(size)}，`}
+          {size === undefined && !error && "正在统计，"}
           {error
             ? "无法访问缓存，请检查本机文件权限"
             : confirm
@@ -1299,7 +1299,7 @@ function HistorySettings({ bridge, view }: { bridge: DesktopBridge; view: View }
       )}
       <Button
         size="sm"
-        variant={confirm ? "danger" : "ghost"}
+        variant={confirm ? "danger" : "secondary"}
         disabled={clearing || !size || !targetKey}
         onClick={async () => {
           if (!confirm || !targetKey) {
@@ -1337,6 +1337,11 @@ function HubConnections({
   const reading = (value: Parameters<typeof latency>[0]) =>
     status && !value ? "—" : latency(value);
   const [selected, select] = useState<string>();
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  function showDetails(id: string, button: HTMLButtonElement) {
+    trigger.current = button;
+    select(id);
+  }
   const beamId = useId();
   const paired = view.machines?.filter(
     (m) => !m.local || view.localEnrolled || (m.hubPresence && m.hubPresence !== "unknown"),
@@ -1345,12 +1350,13 @@ function HubConnections({
   const presence = (item: Device) => item.hubPresence ?? (!item.local ? item.presence : undefined);
   return (
     <fieldset aria-label="Hub 连接图" className="hubConnections">
-      {status && <p role="status">{status}</p>}
       <div className="hubTree" style={{ minWidth: paired.length * 112 }}>
         <button
           type="button"
-          onClick={() => select(selected === "client" ? undefined : "client")}
+          onClick={(event) => showDetails("client", event.currentTarget)}
           className="hubRoot"
+          aria-haspopup="dialog"
+          aria-expanded={selected === "client"}
         >
           <Icon name="server-rack" size="lg" />
           Hub · 本机客户端 {reading(diagnostics?.client)}
@@ -1359,7 +1365,9 @@ function HubConnections({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => select(selected === "mind" ? undefined : "mind")}
+            aria-haspopup="dialog"
+            aria-expanded={selected === "mind"}
+            onClick={(event) => showDetails("mind", event.currentTarget)}
           >
             {view.assistantName || "助理"} · {reading(diagnostics?.mind)}
           </Button>
@@ -1413,9 +1421,11 @@ function HubConnections({
             return (
               <button
                 type="button"
-                onClick={() => select(selected === item.machineId ? undefined : item.machineId)}
+                onClick={(event) => showDetails(item.machineId, event.currentTarget)}
                 key={item.machineId}
                 className="hubBranch"
+                aria-haspopup="dialog"
+                aria-expanded={selected === item.machineId}
                 data-online={status === "online"}
               >
                 <div className="hubNode">
@@ -1430,15 +1440,34 @@ function HubConnections({
           })}
         </div>
       </div>
-      {selected && diagnostics && (
-        <LinkDetails
-          onToast={onToast}
-          key={selected}
-          view={view}
-          id={selected}
-          data={diagnostics}
-        />
-      )}
+      <Dialog.Root
+        open={!!selected}
+        onOpenChange={(open) => {
+          if (!open) select(undefined);
+        }}
+      >
+        <Dialog.Content
+          className="connectionDialog"
+          aria-describedby={undefined}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            trigger.current?.focus({ preventScroll: true });
+          }}
+        >
+          <div className="connectionHeading">
+            <Dialog.Title>连接详情</Dialog.Title>
+            <Dialog.Close asChild>
+              <Button size="sm" variant="ghost" shape="square" aria-label="关闭连接详情">
+                <Icon name="x" size="sm" />
+              </Button>
+            </Dialog.Close>
+          </div>
+          {status && <div role="status">{status}</div>}
+          {selected && (
+            <LinkDetails onToast={onToast} view={view} id={selected} data={diagnostics} />
+          )}
+        </Dialog.Content>
+      </Dialog.Root>
     </fieldset>
   );
 }
@@ -1573,7 +1602,6 @@ export function HubAndDevicesSettingsPanel({
     <div className="dailyServicePanel" data-settings-service="true">
       <h3>服务连接</h3>
 
-      <HistorySettings key={view.targetKey} view={view} bridge={bridge} />
       <h4>Hub 与多机</h4>
       <div className="formGroup" data-setting-id="service-address">
         <HubConnections onToast={onToast} view={view} bridge={bridge} />
@@ -1763,101 +1791,107 @@ export function HubAndDevicesSettingsPanel({
         </div>
       </div>
 
-      <h4 className="dailyNumeric">设备列表（{devices.length}）</h4>
-      <div className="formGroup" data-setting-id="devices-list">
-        {devices.length === 0 ? (
-          <div className="settingsEmptyRow">尚未发现可用设备，请连接本机后台服务或配对 Hub</div>
-        ) : (
-          devices.map((item) => {
-            const duplicateName =
-              !item.local &&
-              devices.filter((other) => !other.local && other.name === item.name).length > 1;
-            const serverName = item.local ? localDeviceBaseName(item) : deviceLabel(item);
-            const displayName =
-              item.local &&
-              optimisticName &&
-              optimisticName.machineId === item.machineId &&
-              optimisticName.baseline === serverName
-                ? optimisticName.name
-                : serverName;
-            const isEditing = item.local && editingMachineId === item.machineId;
-            const canRename = Boolean(
-              item.local && item.connected && targetKey && bridge.projects && !busy,
-            );
-            return (
-              <div key={item.machineId} className="row dailySettingsRow">
-                <span className="dailySettingsRowText">
-                  <strong className="dailyDeviceNameRow">
-                    <Icon name={machineIcon(item.formFactor)} size="sm" />
-                    {isEditing ? (
-                      <input
-                        ref={renameInputRef}
-                        type="text"
-                        className="dailyDeviceNameInput"
-                        aria-label="本机设备名称"
-                        data-projects-action={JSON.stringify({
-                          targetKey,
-                          machineId: item.machineId,
-                          kind: "renameMachine",
-                          name: nameDraft.trim(),
-                        })}
-                        value={nameDraft}
-                        maxLength={256}
-                        size={Math.max(1, nameDraft.length)}
-                        onChange={(e) => setNameDraft(e.target.value)}
-                        onBlur={() => void commitRename(item, serverName)}
-                        onKeyDown={(e) => {
-                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            void commitRename(item, serverName);
-                          } else if (e.key === "Escape") {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            cancelRename();
-                          }
-                        }}
-                      />
-                    ) : (
-                      <span className="dailyDeviceNameText">
-                        {displayName}
-                        {duplicateName ? `（${item.machineId.slice(0, 8)}）` : ""}
-                      </span>
-                    )}
-                    {item.local &&
-                      (isEditing || !canRename ? (
-                        <span className="dailyDeviceLocalTag is-static">
-                          <span className="dailyDeviceLocalTagLabel">本机</span>
-                        </span>
+      <details className="serviceDeviceList" open={view.hubStatus === "unpaired" || undefined}>
+        <summary className="dailyNumeric">设备列表（{devices.length}）</summary>
+        <div className="formGroup" data-setting-id="devices-list">
+          {devices.length === 0 ? (
+            <div className="settingsEmptyRow">尚未发现可用设备，请连接本机后台服务或配对 Hub</div>
+          ) : (
+            devices.map((item) => {
+              const duplicateName =
+                !item.local &&
+                devices.filter((other) => !other.local && other.name === item.name).length > 1;
+              const serverName = item.local ? localDeviceBaseName(item) : deviceLabel(item);
+              const displayName =
+                item.local &&
+                optimisticName &&
+                optimisticName.machineId === item.machineId &&
+                optimisticName.baseline === serverName
+                  ? optimisticName.name
+                  : serverName;
+              const isEditing = item.local && editingMachineId === item.machineId;
+              const canRename = Boolean(
+                item.local && item.connected && targetKey && bridge.projects && !busy,
+              );
+              return (
+                <div key={item.machineId} className="row dailySettingsRow">
+                  <span className="dailySettingsRowText">
+                    <strong className="dailyDeviceNameRow">
+                      <Icon name={machineIcon(item.formFactor)} size="sm" />
+                      {isEditing ? (
+                        <input
+                          ref={renameInputRef}
+                          type="text"
+                          className="dailyDeviceNameInput"
+                          aria-label="本机设备名称"
+                          data-projects-action={JSON.stringify({
+                            targetKey,
+                            machineId: item.machineId,
+                            kind: "renameMachine",
+                            name: nameDraft.trim(),
+                          })}
+                          value={nameDraft}
+                          maxLength={256}
+                          size={Math.max(1, nameDraft.length)}
+                          onChange={(e) => setNameDraft(e.target.value)}
+                          onBlur={() => void commitRename(item, serverName)}
+                          onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void commitRename(item, serverName);
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              cancelRename();
+                            }
+                          }}
+                        />
                       ) : (
-                        <button
-                          type="button"
-                          className="dailyDeviceLocalTag"
-                          aria-label="编辑本机名称"
-                          title="编辑本机名称"
-                          onClick={() => startRename(item, displayName)}
-                        >
-                          <span className="dailyDeviceLocalTagLabel">本机</span>
-                          <span className="dailyDeviceLocalTagIcon" aria-hidden="true">
-                            <Icon name="pencil" size="sm" />
+                        <span className="dailyDeviceNameText">
+                          {displayName}
+                          {duplicateName ? `（${item.machineId.slice(0, 8)}）` : ""}
+                        </span>
+                      )}
+                      {item.local &&
+                        (isEditing || !canRename ? (
+                          <span className="dailyDeviceLocalTag is-static">
+                            <span className="dailyDeviceLocalTagLabel">本机</span>
                           </span>
-                        </button>
-                      ))}
-                  </strong>
-                  <small>
-                    {item.connected
-                      ? "已连接"
-                      : item.presence === "online"
-                        ? "在线，暂时无法访问"
-                        : item.presence === "offline"
-                          ? "离线"
-                          : "暂时无法访问"}
-                  </small>
-                </span>
-              </div>
-            );
-          })
-        )}
+                        ) : (
+                          <button
+                            type="button"
+                            className="dailyDeviceLocalTag"
+                            aria-label="编辑本机名称"
+                            title="编辑本机名称"
+                            onClick={() => startRename(item, displayName)}
+                          >
+                            <span className="dailyDeviceLocalTagLabel">本机</span>
+                            <span className="dailyDeviceLocalTagIcon" aria-hidden="true">
+                              <Icon name="pencil" size="sm" />
+                            </span>
+                          </button>
+                        ))}
+                    </strong>
+                    <small>
+                      {item.connected
+                        ? "已连接"
+                        : item.presence === "online"
+                          ? "在线，暂时无法访问"
+                          : item.presence === "offline"
+                            ? "离线"
+                            : "暂时无法访问"}
+                    </small>
+                  </span>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </details>
+      <h4>高级</h4>
+      <div className="formGroup">
+        <HistorySettings key={view.targetKey} view={view} bridge={bridge} />
       </div>
     </div>
   );

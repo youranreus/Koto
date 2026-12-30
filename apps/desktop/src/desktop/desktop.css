@@ -3808,7 +3808,8 @@
   overflow-x: auto;
 }
 .hubTree {
-  padding: 18px 0;
+  padding: 16px 8px 8px;
+  font-variant-numeric: tabular-nums;
 }
 .hubRoot,
 .hubNode {
@@ -3868,6 +3869,9 @@
   display: flex;
 }
 .hubBranch {
+  margin: 4px;
+  padding: 8px 4px;
+  border-radius: var(--koto-radius-base);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3876,6 +3880,9 @@
   min-width: 0;
   color: var(--koto-text-tertiary);
   overflow-wrap: anywhere;
+}
+.hubBranch[aria-expanded="true"] {
+  background: var(--koto-fill-hover);
 }
 .hubNode {
   margin: 0 0 3px;
@@ -4124,15 +4131,78 @@
   padding: 4px;
   border-radius: var(--koto-radius-base);
 }
-.connectionReport {
-  text-align: left;
-  padding: 12px 16px;
+.serviceDeviceList > summary {
+  margin: 20px 0 8px;
+  cursor: pointer;
+  font-size: var(--koto-font-size-sm);
+  font-weight: 500;
   color: var(--koto-text-secondary);
 }
-.connectionReport section {
-  border-top: 1px solid var(--koto-border-secondary);
-  padding: 10px 0;
+.connectionDialog > .connectionHeading {
+  margin-bottom: 12px;
 }
-.connectionReport p {
-  margin: 5px 0;
+.connectionReport {
+  text-align: left;
+  color: var(--koto-text-secondary);
+  font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+.connectionSegment {
+  display: grid;
+  gap: 12px;
+  padding: 16px 0;
+  border-top: 1px solid var(--koto-border-secondary);
+}
+.connectionHeading,
+.connectionTrend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.connectionHeading strong,
+.connectionTrend strong,
+.connectionMetrics dd {
+  color: var(--koto-text-primary);
+  font-size: var(--koto-font-size-sm);
+  font-weight: 500;
+}
+.connectionHeading span {
+  flex: none;
+}
+.connectionHeading :is([data-quality="excellent"], [data-quality="good"]) {
+  color: var(--koto-status-online-text);
+}
+.connectionHeading [data-quality="fair"] {
+  color: var(--koto-status-attention-text);
+}
+.connectionHeading [data-quality="poor"] {
+  color: var(--koto-status-danger-text);
+}
+.connectionTrend strong {
+  display: block;
+  font-size: var(--koto-font-size-xl);
+  white-space: nowrap;
+}
+.connectionTrend svg {
+  width: 66.67%;
+  height: 36px;
+}
+.connectionMetrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.connectionMetrics dd {
+  margin: 2px 0 0;
+}
+.connectionTimes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.connectionReport > button {
+  display: flex;
+  margin-left: auto;
 }

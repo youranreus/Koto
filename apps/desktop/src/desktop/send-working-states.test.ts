@@ -848,13 +848,22 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
         document.querySelector<HTMLButtonElement>("[data-sidebar-devices]")?.click(),
       );
       const machine = document.querySelector<HTMLButtonElement>(".hubBranch");
+      expect(document.querySelector(".connectionReport")).toBeNull();
       expect(machine?.textContent).toContain("456 ms");
       act(() => machine?.click());
       const details = document.querySelector(".connectionReport")?.textContent;
-      expect(details).toContain("123 ms");
+      expect(details).not.toContain("123 ms");
       expect(details).toContain("456 ms");
       expect(details).toContain("892 ms");
       expect(details).toContain("复制脱敏日志");
+      await act(async () =>
+        document.querySelector<HTMLButtonElement>('[aria-label="关闭连接详情"]')?.click(),
+      );
+      expect(document.querySelector(".connectionReport")).toBeNull();
+      await act(async () => document.querySelector<HTMLButtonElement>(".hubRoot")?.click());
+      const client = document.querySelector(".connectionReport")?.textContent;
+      expect(client).toContain("123 ms");
+      expect(client).not.toContain("456 ms");
     } finally {
       app.unmount();
     }
