@@ -44,6 +44,7 @@ private final class ControlledNetworkPathMonitor: NetworkPathMonitoring, @unchec
 private final class HubSyncServerStub: @unchecked Sendable {
     private let lock = NSLock()
     private weak var connection: MockLoopbackConnection?
+    var currentTurn: KotoSessionTurn?
     private var sends = 0
     var deliveries: Int { lock.withLock { sends } }
     private var _checks = 0
@@ -196,9 +197,14 @@ private final class HubSyncServerStub: @unchecked Sendable {
                 switch req.params?["method"] {
                 case .string("session.snapshot"):
                     let snapshot = KotoSessionSnapshot(epochId: "remote", sessionSeq: 0,
-                        session: TestFixtures.makeSession(sessionId: "s", machineId: "remote"),
+                        session: TestFixtures.makeSession(sessionId: "s", machineId: "remote", turn: currentTurn?.turnId),
+                        activeTurn: currentTurn,
                         queuedTurns: [], pendingRuntimeRequests: [], recentEvents: [], generatedAt: "now")
                     value = try? KotoJSONCodec.encodeToValue(snapshot)
+                case .string("session.steer"):
+                    conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: false,
+                        error: KotoError(code: .conflict, message: "turn ended", retryable: false))))
+                    return
                 case .string("session.prompt"):
                     lock.withLock { sends += 1 }
                     value = nil // lost result
@@ -803,5 +809,28 @@ extension MobileConnectionLifecycleTests {
         #expect(next.sessionDetailsById["s"] == nil)
         #expect(next.composerDraft(for: "s").isEmpty)
         #expect(next.outbox.isEmpty)
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func rejectedSteerStaysEditableAndNeverStartsAnotherTurn() async throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        let session = TestFixtures.makeSession(sessionId: "s", machineId: "remote", turn: "original")
+        server.currentTurn = KotoSessionTurn(turnId: "original", sessionId: "s", status: .running, prompt: "test",
+            runtimeMode: .approvalRequired, interactionMode: .default, createdAt: "now")
+        try cache.upsertSession(session)
+        server.setSubscribeBehavior(.resyncRequired(reason: .epochMismatch, snapshot: server.makeDirectorySnapshot(
+            machines: [TestFixtures.makeMachineState(machineId: "remote", status: .online)], sessions: [session])))
+        let (store, controller, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        defer { Task { await controller.stop() } }
+        try store.enqueueText("仅本轮", sessionId: "s", mind: false)
+        controller.start()
+        let ready = await waitForInitialHubSyncIdle(store: store, server: server)
+        #expect(ready)
+        await store.resumeOutbox()
+        await store.resumeOutbox()
+        #expect(store.outbox.first?.retainForEditing == true)
+        #expect(server.deliveries == 0)
     }
 }

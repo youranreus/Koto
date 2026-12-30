@@ -985,8 +985,10 @@ struct PendingTexts: View {
                                     Text("正在核对发送结果")
                                 } else {
                                     if item.retainForEditing {
-                                        Text("原回合已变化，消息未发送")
-                                        Button("复制") { UIPasteboard.general.string = item.text }
+                                        Text("消息未发送")
+                                        Button("退回编辑") {
+                                            change { try model.store.returnToDraft(item.id, key: mind ? model.activeMindDraftKey : item.sessionId) }
+                                        }
                                     } else if expired {
                                         Button("确认发送") { change { try model.store.confirmText(item.id) } }
                                     } else {

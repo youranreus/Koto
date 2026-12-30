@@ -35,6 +35,15 @@ extension KotoStore {
         if let draft { composerDrafts[draft] = nil }
     }
 
+    public func returnToDraft(_ id: String, key: String) throws {
+        guard let item = outbox.first(where: { $0.id == id }), !item.checking, let cache else { return }
+        let existing = composerDraft(for: key)
+        let text = existing.isEmpty ? item.text : existing + "\n" + item.text
+        try cache.saveComposerDraft(sessionId: key, text: text)
+        composerDrafts[key] = text
+        try cancelText(id)
+    }
+
     public func cancelText(_ id: String) throws {
         guard let item = outbox.first(where: { $0.id == id }), !item.checking else { return }
         try replace(item, with: nil)
@@ -134,14 +143,27 @@ extension KotoStore {
         var sent = item
         sent.checking = true
         try replace(item, with: sent)
-        if item.mind {
-            _ = try await hub.sendMindMessage(.init(sessionId: item.sessionId, text: item.text), clientActionId: item.id)
-        } else {
-            let _: KotoSessionPromptResult = try await hub.proxyMachineRequest(
-                machineId: item.target, method: item.turnId == nil ? "session.prompt" : "session.steer",
-                params: KotoSessionPromptParams(sessionId: item.sessionId, prompt: item.text,
-                    deliveryMode: item.turnId == nil ? .queue : .steer, expectedTurnId: item.turnId),
-                clientActionId: item.id)
+        do {
+            if item.mind {
+                _ = try await hub.sendMindMessage(.init(sessionId: item.sessionId, text: item.text), clientActionId: item.id)
+            } else {
+                let _: KotoSessionPromptResult = try await hub.proxyMachineRequest(
+                    machineId: item.target, method: item.turnId == nil ? "session.prompt" : "session.steer",
+                    params: KotoSessionPromptParams(sessionId: item.sessionId, prompt: item.text,
+                        deliveryMode: item.turnId == nil ? .queue : .steer, expectedTurnId: item.turnId),
+                    clientActionId: item.id)
+            }
+        } catch KotoCoreError.wire(let error) {
+            switch error.code {
+            case .invalidRequest, .conflict, .notFound, .forbidden, .unauthorized, .rateLimited:
+                // Explicit rejection, including an older peer with no session.steer.
+                var held = item
+                held.retainForEditing = true
+                try replace(sent, with: held)
+            default:
+                throw KotoCoreError.wire(error)
+            }
+            return
         }
         try replace(sent, with: nil)
         await updateHistory(item, via: hub)
