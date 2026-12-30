@@ -29,6 +29,7 @@ import { groupMindMessages, mindBubble } from "./mind-messages.ts";
 import { emptyDraft, type MindDraft, type MindRecord, MindStore, outbound } from "./mind-record.ts";
 import { wireAttachmentLinks } from "./record.ts";
 import { answerSchema, prepareAnswer, type RuntimeAnswer, runtimeQuestions } from "./runtime.ts";
+import { requiresConfirmation } from "./waiting.ts";
 
 export { groupMindMessages, type MindBubble } from "./mind-messages.ts";
 // Binding changes have no session event when a connector simply goes offline.
@@ -641,8 +642,7 @@ export class MindClient {
       this.session.status === "running"
     )
       return;
-    const age = Date.now() - pending.unsent.at;
-    if (age < 0 || age > 600000) return;
+    if (requiresConfirmation(pending.unsent.at, Date.now())) return;
     await this.submit(pending.input, true, pending.clientActionId);
   }
   async send() {
@@ -737,12 +737,14 @@ export class MindClient {
         input,
         sessionId: this.session?.sessionId,
       };
+      const waiting = queuedId ? this.store.state.pending?.unsent : undefined;
       this.checked = false;
-      this.commit({
-        pending: operation,
-        failed: undefined,
-        ...(retry ? {} : { draft: emptyDraft() }),
-      });
+      if (!waiting)
+        this.commit({
+          pending: operation,
+          failed: undefined,
+          ...(retry ? {} : { draft: emptyDraft() }),
+        });
       let sent = false;
       try {
         const sessionId = await this.ensureSession(hub);
@@ -766,13 +768,20 @@ export class MindClient {
             createdAt: new Date().toISOString(),
           },
         };
-        this.commit({ pending: operation });
+        if (!waiting) this.commit({ pending: operation });
         const valid = () =>
           this.hub === hub &&
           this.generation === generation &&
           this.session?.sessionId === sessionId;
         const ids = await this.store.attachments.upload(hub, input.attachments, valid);
         if (!valid()) throw Error("invalid_upload_target");
+        if (waiting) {
+          if (requiresConfirmation(waiting.at, Date.now())) {
+            this.optimisticUser = undefined;
+            return;
+          }
+          this.commit({ pending: operation });
+        }
         sent = true;
         const result = mindSessionSendResultSchema.parse(
           await hub.request(
@@ -791,6 +800,7 @@ export class MindClient {
         this.settle(operation, result, priorMessageIds);
       } catch (error) {
         this.optimisticUser = undefined;
+        if (waiting && !sent) throw error;
         if (
           this.hub === hub &&
           (!sent ||

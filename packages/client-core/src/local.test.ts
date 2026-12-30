@@ -812,7 +812,7 @@ test("a rejected steer records failed delivery without auto-refilling composer u
       request: async (method, params) => {
         if (method === "project.list") return directory;
         if (method === "session.create") return created;
-        if (method === "session.steer") {
+        if (method === "session.prompt") {
           requests.push(params);
           throw new KotoTransportError(createKotoError("conflict", "expired", false));
         }
@@ -3374,39 +3374,47 @@ test("a queued message can resume after switching to another cached session", as
   expect(reopened.snapshot().pending).toBeUndefined();
 });
 
-test("an attachment-only first message uploads after an offline restart", async ({
-  onTestFinished,
-}) => {
-  const dir = mkdtempSync(join(tmpdir(), "koto-first-file-"));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-  const storage = new FileLocalStorage(dir);
-  storage.save({ version: 1, project, epochId: "epoch" });
-  const client = new LocalClient({ storage });
-  client.attachBytes({ projectId: "p" }, textAttachment("甲"));
-  client.queueCreation({ harnessId: "codex", prompt: "" });
-  const writes: unknown[] = [];
-  const restarted = new LocalClient({ storage: new FileLocalStorage(dir) });
-  await restarted.connect({
-    ...connection({
-      async request(method, params) {
-        if (method === "project.list") return directory;
-        if (method === "session.create") {
-          writes.push(params);
-          return created;
-        }
-        throw Error(method);
+test.for([0, 600001])(
+  "an attachment-only first message checks age after upload (%s ms)",
+  async (delay, { onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), "koto-first-file-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const storage = new FileLocalStorage(dir);
+    storage.save({ version: 1, project, epochId: "epoch" });
+    const client = new LocalClient({ storage });
+    client.attachBytes({ projectId: "p" }, textAttachment("甲"));
+    client.queueCreation({ harnessId: "codex", prompt: "" });
+    const writes: unknown[] = [];
+    let now = Date.now();
+    const restarted = new LocalClient({ storage: new FileLocalStorage(dir), now: () => now });
+    await restarted.connect({
+      ...connection({
+        async request(method, params) {
+          if (method === "project.list") return directory;
+          if (method === "session.create") {
+            writes.push(params);
+            return created;
+          }
+          throw Error(method);
+        },
+        async subscribe(_, __, receive) {
+          receive(snapshot);
+          return () => {};
+        },
+      }),
+      async uploadAttachment({ filename, bytes }) {
+        now += delay;
+        return uploadText(Buffer.from(bytes).toString(), filename);
       },
-      async subscribe(_, __, receive) {
-        receive(snapshot);
-        return () => {};
-      },
-    }),
-    async uploadAttachment({ filename, bytes }) {
-      return uploadText(Buffer.from(bytes).toString(), filename);
-    },
-  });
-  expect(writes).toMatchObject([{ prompt: "", attachmentIds: ["attachment"] }]);
-});
+    });
+    if (delay) {
+      expect(writes).toEqual([]);
+      expect(restarted.snapshot().pending?.unsent).toBeDefined();
+      return;
+    }
+    expect(writes).toMatchObject([{ prompt: "", attachmentIds: ["attachment"] }]);
+  },
+);
 
 test("a parked follow-up with a lost receipt reconciles without resending its quote", async ({
   onTestFinished,

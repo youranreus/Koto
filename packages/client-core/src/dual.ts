@@ -32,6 +32,7 @@ export class DualClient {
   private generation = 0;
   private closed = false;
   private readonly formFactors = new Map<string, MachineFormFactor>();
+  private readonly remoteListeners = new Map<string, () => void>();
   private readonly names = new Map<string, string>();
   private readonly presence = new Map<string, MachineState["status"]>();
   private readonly online = new Map<string, MachineState>();
@@ -204,6 +205,18 @@ export class DualClient {
         );
       }
     }
+    // Directory snapshots include offline peers. Only absence from a complete
+    // snapshot revokes a route. Transport closure never runs this reconciliation.
+    for (const id of this.names.keys()) {
+      if (this.presence.has(id)) continue;
+      this.remoteListeners.get(id)?.();
+      this.remoteListeners.delete(id);
+      this.names.delete(id);
+      this.formFactors.delete(id);
+      this.opening.delete(id);
+      this.clients.get(id)?.disconnect();
+      this.clients.delete(id);
+    }
     for (const [id, before] of previous) {
       const after = this.online.get(id);
       if (after !== before) {
@@ -228,7 +241,10 @@ export class DualClient {
       )
         throw Error("wrong_machine_cache");
       this.clients.set(machineId, client);
-      this.unlisten.add(client.subscribe(() => this.publish(machineId)));
+      this.remoteListeners.set(
+        machineId,
+        client.subscribe(() => this.publish(machineId)),
+      );
     }
     return client;
   }
@@ -270,6 +286,8 @@ export class DualClient {
   forgetHub() {
     this.disconnectHub();
     this.hubId = undefined;
+    for (const off of this.remoteListeners.values()) off();
+    this.remoteListeners.clear();
     this.clients.clear();
     this.names.clear();
     this.presence.clear();
@@ -290,6 +308,8 @@ export class DualClient {
   }
   disconnect() {
     this.closed = true;
+    for (const off of this.remoteListeners.values()) off();
+    this.remoteListeners.clear();
     for (const off of this.unlisten) off();
     this.unlisten.clear();
     this.listeners.clear();

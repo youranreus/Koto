@@ -44,6 +44,7 @@ import { KotoTransportError } from "@koto/transport";
 import type { AttachmentInput, AttachmentRef } from "./attachments.ts";
 import { DraftUploads } from "./draft-uploads.ts";
 import { pasteUploadId } from "./paste-upload-id.ts";
+import { requiresConfirmation } from "./waiting.ts";
 
 export * from "./attachments.ts";
 
@@ -2069,10 +2070,8 @@ export class LocalClient {
     )
       return;
     if (!pending.sessionId) {
-      const age = this.now() - Date.parse(pending.createdAt);
       if (
-        age < 0 ||
-        age > 600000 ||
+        requiresConfirmation(Date.parse(pending.createdAt), this.now()) ||
         record.session ||
         pending.input.createWorktree ||
         pending.input.sideChat
@@ -2083,7 +2082,7 @@ export class LocalClient {
     }
     await this.subscribeSession(true);
     const session = this.feed?.session;
-    const age = this.now() - Date.parse(pending.createdAt);
+
     const turn = pending.unsent.expectedTurnId;
     if (
       !session ||
@@ -2095,8 +2094,7 @@ export class LocalClient {
       session.cwd !== record.session?.cwd ||
       session.worktreeId !== record.session.worktreeId ||
       session.harnessId !== record.session.harnessId ||
-      age < 0 ||
-      age > 600000 ||
+      requiresConfirmation(Date.parse(pending.createdAt), this.now()) ||
       (turn && (!session.capabilities.steerTurn || session.activeTurnId !== turn))
     )
       return;
@@ -2427,6 +2425,7 @@ export class LocalClient {
       if (!current()) throw new Error("invalid_upload_target");
       input = { ...input, attachmentIds };
     }
+    if (failed?.unsent && requiresConfirmation(Date.parse(failed.createdAt), this.now())) return;
     if (!retry && this.sideOrigin)
       input = {
         prompt: input.prompt,
@@ -2445,7 +2444,7 @@ export class LocalClient {
         : !retry && input.sideChat
           ? sideChatActionId(input.sideChat)
           : this.newId(),
-      createdAt: new Date(this.now()).toISOString(),
+      createdAt: failed?.unsent ? failed.createdAt : new Date(this.now()).toISOString(),
       input: createFields.parse(input),
       ...(attachments?.length ? { attachments } : {}),
       ...(references?.length ? { references } : {}),
@@ -2517,7 +2516,7 @@ export class LocalClient {
         });
         const result = sessionPromptResultSchema.parse(
           await connection.request(
-            expectedTurnId ? "session.steer" : "session.prompt",
+            failed?.unsent && expectedTurnId ? "session.steer" : "session.prompt",
             params,
             pending.clientActionId,
           ),
