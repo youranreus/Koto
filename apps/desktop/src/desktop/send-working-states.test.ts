@@ -207,13 +207,18 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
       });
       const send = findButton("等待连接后发送");
       expect(send?.disabled).toBe(false);
+      const start = performance.now();
       await act(async () => {
         send?.click();
       });
+      const cancel = findButton("取消待发并编辑");
+      const elapsed = performance.now() - start;
+      expect(cancel).toBeDefined();
+      if (process.env.KOTO_MEASURE_FEEDBACK === "1") process.stdout.write(`dom ${elapsed}\n`);
       expect(app.calls).toContainEqual(
         expect.objectContaining({ kind: "prompt", prompt: "等网络恢复" }),
       );
-      await act(async () => findButton("取消待发并编辑")?.click());
+      await act(async () => cancel?.click());
       expect(app.calls).toContainEqual(
         expect.objectContaining({ kind: "returnToDraft", pendingId: "queued" }),
       );
@@ -327,14 +332,17 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
       act(() => {
         editDraft(input, "继续排查");
       });
+      const send = findButton("发送");
+      const start = performance.now();
       act(() => {
-        findButton("发送")?.click();
+        send?.click();
       });
 
       // Immediately shows starting label while harnessLoaded === false
-      expect(document.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe(
-        "正在启动 Codex",
-      );
+      const status = document.querySelector(".tailStatusRow .shimmerText")?.textContent;
+      const elapsed = performance.now() - start;
+      expect(status).toBe("正在启动 Codex");
+      if (process.env.KOTO_MEASURE_FEEDBACK === "1") process.stdout.write(`online ${elapsed}\n`);
 
       // Still unloaded after turn starts
       await act(async () => {
