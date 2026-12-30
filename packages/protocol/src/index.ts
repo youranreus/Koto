@@ -284,6 +284,7 @@ export {
   wireFrameSchema,
 } from "./frames.ts";
 export {
+  type ContextWindowOption,
   HARNESS_AUTH_SOURCES,
   HARNESS_AUTH_STATUSES,
   HARNESS_PROBE_STATUSES,
@@ -315,7 +316,6 @@ export {
   type HarnessSkillScope,
   type HarnessSkillsListParams,
   type HarnessSkillsListResult,
-  type ContextWindowOption,
   type HarnessThinkingOption,
   harnessAccountInfoSchema,
   harnessAuthCancelParamsSchema,

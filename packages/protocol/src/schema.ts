@@ -113,6 +113,8 @@ import {
   wireFrameSchema,
 } from "./frames.ts";
 import {
+  contextCombinationSchema,
+  contextWindowOptionSchema,
   harnessAccountInfoSchema,
   harnessAuthCancelParamsSchema,
   harnessAuthCancelResultSchema,
@@ -142,8 +144,6 @@ import {
   harnessSkillScopeSchema,
   harnessSkillsListParamsSchema,
   harnessSkillsListResultSchema,
-  contextCombinationSchema,
-  contextWindowOptionSchema,
   harnessThinkingOptionSchema,
   subscriptionUsageParamsSchema,
   subscriptionUsageSchema,
