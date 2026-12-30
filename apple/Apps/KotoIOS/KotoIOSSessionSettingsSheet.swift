@@ -80,6 +80,7 @@ struct KotoIOSSessionSettingsSheet: View {
     @Bindable var model: KotoIOSModel
     @Environment(\.dismiss) private var dismiss
 
+    @State private var fastMode = false
     @State private var selectedModelId: String = ""
     @State private var selectedThinkingLevel: String = ""
     @State private var selectedRuntimeMode: KotoRuntimeMode = .approvalRequired
@@ -97,6 +98,10 @@ struct KotoIOSSessionSettingsSheet: View {
 
     private var availableModels: [KotoHarnessModelInfo] {
         pickerPresentation?.groups.first?.models ?? []
+    }
+
+    private var supportsFastMode: Bool {
+        availableModels.first { $0.id == selectedModelId }?.supportsFastMode == true
     }
 
     private var availableThinkingLevels: [KotoHarnessThinkingOption] {
@@ -219,6 +224,7 @@ struct KotoIOSSessionSettingsSheet: View {
                                 set: { newModelId in
                                     hasUserModifiedModel = true
                                     selectedModelId = newModelId
+                                    if !supportsFastMode { fastMode = false }
                                     syncThinkingSelection(forModelId: newModelId)
                                 }
                             )
@@ -244,6 +250,10 @@ struct KotoIOSSessionSettingsSheet: View {
                                 }
                             }
                             .disabled(isReadOnly)
+                        }
+                        if supportsFastMode {
+                            Toggle("快速模式", isOn: $fastMode)
+                                .disabled(isReadOnly)
                         }
                     }
 
@@ -338,6 +348,7 @@ struct KotoIOSSessionSettingsSheet: View {
     private func initializeFromActiveSession() {
         guard !didInitialize, let session else { return }
         didInitialize = true
+        fastMode = session.fastMode == true
         let pres = pickerPresentation
         selectedModelId = pres?.activeModelId ?? session.model ?? availableModels.first?.id ?? ""
         selectedThinkingLevel = pres?.activeThinkingLevel ?? session.thinkingLevel ?? availableThinkingLevels.first?.value ?? ""
@@ -406,6 +417,7 @@ struct KotoIOSSessionSettingsSheet: View {
         model.applySessionSettings(
             model: modelValue.isEmpty ? nil : modelValue,
             thinkingLevel: thinkingValue.isEmpty ? nil : thinkingValue,
+            fastMode: supportsFastMode ? fastMode : nil,
             runtimeMode: canSwitchRuntimeMode ? selectedRuntimeMode : nil,
             interactionMode: .default
         ) {

@@ -1055,6 +1055,7 @@ extension KotoIOSModel {
     func applySessionSettings(
         model: String?,
         thinkingLevel: String?,
+        fastMode: Bool?,
         runtimeMode: KotoRuntimeMode?,
         interactionMode: KotoInteractionMode,
         onSuccess: @escaping () -> Void
@@ -1067,7 +1068,7 @@ extension KotoIOSModel {
         let save = store.stageStrategy(
             sessionId: session.sessionId,
             runtimeMode: clampedRuntime,
-            interactionMode: interactionMode, model: model, thinkingLevel: thinkingLevel
+            interactionMode: interactionMode, model: model, thinkingLevel: thinkingLevel, fastMode: fastMode
         )
         onSuccess()
         Task {

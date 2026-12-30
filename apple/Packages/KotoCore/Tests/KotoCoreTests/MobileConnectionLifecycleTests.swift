@@ -360,6 +360,56 @@ struct MobileConnectionLifecycleTests {
         #expect(server.subscribeRequests.count == 1)
     }
 
+    @Test @MainActor func progressingDirectoryCanTakeLongerThanOneSecond() async throws {
+        let server = HubSyncServerStub(epochId: "hub-epoch-1", hubSeq: 10)
+        let (store, controller, dialer, _) = makeMobileHarness(server: server, credential: makeCredential())
+        defer { Task { await controller.stop() } }
+        controller.start()
+        let ready = await waitForInitialHubSyncIdle(store: store, server: server)
+        try #require(ready)
+        controller.handleScenePhaseChange(.background)
+        server.currentHubSeq = 12
+        controller.handleScenePhaseChange(.active)
+        let checked = await waitUntilMain { server.checks == 1 }
+        try #require(checked)
+        for seq in [11, 12] {
+            try await Task.sleep(for: .milliseconds(600))
+            #expect(controller.isRecovering)
+            store.applyHubEvent(try directoryFrame(seq))
+        }
+        let recovered = await waitUntilMain { !controller.isRecovering }
+        #expect(recovered)
+        #expect(store.sessionsById["s"]?.title == "Title 12")
+        #expect(server.subscribeRequests.count == 1)
+        #expect(dialer.attempts.count == 1)
+    }
+
+    private func directoryFrame(_ seq: Int) throws -> KotoEventFrame {
+        let session = TestFixtures.makeSession(sessionId: "s", projectId: "p", machineId: "m", title: "Title \(seq)")
+        let payload = try KotoJSONCodec.encodeToObject(KotoSessionUpdatedPayload(session: session))
+        return KotoEventFrame(channel: "events", event: "session.updated", seq: seq,
+                              epochId: "hub-epoch-1", timestamp: "2026-12-28T00:00:00Z", payload: payload)
+    }
+
+    @Test @MainActor func stalledDirectoryResubscribesWithoutRedialing() async throws {
+        let server = HubSyncServerStub(epochId: "hub-epoch-1", hubSeq: 10)
+        let (store, controller, dialer, _) = makeMobileHarness(server: server, credential: makeCredential())
+        defer { Task { await controller.stop() } }
+        controller.start()
+        let ready = await waitForInitialHubSyncIdle(store: store, server: server)
+        try #require(ready)
+        controller.handleScenePhaseChange(.background)
+        server.currentHubSeq = 11
+        server.setSubscribeBehavior(.incremental(events: [try directoryFrame(11)]))
+        controller.handleScenePhaseChange(.active)
+        let recovered = await waitUntilMain { !controller.isRecovering && store.lastHubSeq == 11 }
+        #expect(recovered)
+        #expect(store.sessionsById["s"]?.title == "Title 11")
+        #expect(server.subscribeRequests.count == 2)
+        #expect(server.subscribeRequests.last?.afterSeq == 10)
+        #expect(dialer.attempts.count == 1)
+    }
+
     @Test @MainActor func backgroundRPCCompletionKeepsSocketOpen() async throws {
         let server = HubSyncServerStub(epochId: "hub-epoch-1", hubSeq: 12)
         let (store, controller, dialer, monitor) = makeMobileHarness(
@@ -675,12 +725,7 @@ struct MobileConnectionLifecycleTests {
         store.isSyncingDirectory = true
         store.directoryReplay = (through: 15, remaining: 2)
         for seq in [11, 13] {
-            let session = TestFixtures.makeSession(sessionId: "s", projectId: "p", machineId: "m", title: "Title \(seq)")
-            let payload = try KotoJSONCodec.encodeToObject(KotoSessionUpdatedPayload(session: session))
-            let frame = KotoEventFrame(channel: "events", event: "session.updated", seq: seq,
-                                       epochId: "hub-epoch-1", timestamp: "2026-12-28T00:00:00Z",
-                                       payload: payload)
-            await store.handleHubRouterIncoming(.event(frame))
+            await store.handleHubRouterIncoming(.event(try directoryFrame(seq)))
             if seq == 11 { #expect(published.isEmpty) }
         }
         #expect(published == ["Title 13"])

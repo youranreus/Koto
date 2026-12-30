@@ -356,7 +356,7 @@ struct ProjectCompletions: View {
     let selection: ComposerSelection
 
     let commands: KotoSessionCommands
-    let run: (KotoSessionCommands.Action, String) -> Void
+    let run: (KotoSessionCommands.Action) -> Void
     @State private var highlight: String?
 
     private struct PickerContent: Equatable {
@@ -401,7 +401,7 @@ struct ProjectCompletions: View {
         guard selection.trigger == trigger else { return }
         if case .command = item {
             guard let action = commands.action(for: item), selection.insert(item.insertionToken) else { return }
-            run(action, trigger.query)
+            run(action)
         } else {
             _ = selection.insert(item.insertionToken + " ")
         }
@@ -417,7 +417,7 @@ struct ProjectCompletions: View {
         case .keyboardEscape:
             _ = selection.insert("")
         case .keyboardRightArrow:
-            guard case .command("model", _, _) = choices[index] else { return false }
+            guard commands.action(for: choices[index]) == .sessionSettings else { return false }
             choose(choices[index])
         case .keyboardReturnOrEnter, .keypadEnter: choose(choices[index])
         default: return false
@@ -435,12 +435,6 @@ struct ProjectCompletions: View {
             loading: key.fileQuery != nil && matches == nil,
             emptyLabel: key.fileQuery != nil ? "没有找到文件" : (matches == nil ? nil : "没有匹配项"),
             highlighted: selected?.id,
-            section: { item in
-                guard trigger.kind == .slash else { return nil }
-                if item.id == choices.first?.id, case .command = item { return "命令" }
-                if case .skill = item, item.id == matches?.first?.id { return "技能" }
-                return nil
-            },
             disabled: { item in
                 if case .command = item { return commands.action(for: item) == nil }
                 return false
@@ -482,15 +476,13 @@ struct ComposerSuggestions<Item: Identifiable, Row: View>: View {
     var loading = false
     var emptyLabel: String? = nil
     var highlighted: Item.ID? = nil
-    var section: (Item) -> String? = { _ in nil }
     var disabled: (Item) -> Bool = { _ in false }
     let select: (Item) -> Void
     @ViewBuilder let row: (Item) -> Row
 
     var body: some View {
         let panelInset: CGFloat = 8
-        let headingHeight: CGFloat = items.first.flatMap(section) == nil ? 0 : 20
-        let panelHeight = min(242, CGFloat(max(1, items.count)) * 56 + headingHeight)
+        let panelHeight = min(242, CGFloat(max(1, items.count)) * 56)
         // Keep a stable container while the asynchronous search has no rows.
         VStack(spacing: 0) {
             if loading || !items.isEmpty || emptyLabel != nil {
@@ -506,11 +498,6 @@ struct ComposerSuggestions<Item: Identifiable, Row: View>: View {
                             ScrollView {
                                 LazyVStack(spacing: 0) {
                                     ForEach(items) { item in
-                                        if let title = section(item) {
-                                            Text(title).font(.caption).foregroundStyle(.secondary)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .padding(.horizontal, 9)
-                                        }
                                         Button { select(item) } label: {
                                             HStack(spacing: 12) { row(item) }
                                                 .padding(9)

@@ -2,6 +2,7 @@ import Foundation
 import KotoProtocol
 import Network
 import Observation
+import OSLog
 
 /// Platform-agnostic mobile scene phase mirror (maps SwiftUI `ScenePhase` without requiring SwiftUI in `KotoCore`).
 public enum MobileScenePhase: String, Sendable, Equatable {
@@ -183,6 +184,7 @@ public final class NWPathMonitorAdapter: NetworkPathMonitoring, @unchecked Senda
 @MainActor
 @Observable
 public final class MobileConnectionLifecycleController {
+    private static let log = Logger(subsystem: "dev.koto.ios", category: "HubRecovery")
     public let store: KotoStore
     @ObservationIgnored public var onRecoveryChange: ((Bool) -> Void)?
     public private(set) var isRecovering = false
@@ -403,17 +405,37 @@ public final class MobileConnectionLifecycleController {
             // A response can overtake the main-actor consumer of queued events.
             // iOS subscribes to the entire directory, without Machine exclusions.
             if let hub = result?.hub, hub.epochId == self.store.hubEpochId {
-                let deadline = ContinuousClock.now + .seconds(1)
-                while self.store.lastHubSeq < hub.hubSeq && self.store.isHubConnected && ContinuousClock.now < deadline {
-                    do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                // Measure inactivity, not total replay time. Repair a stalled
+                // directory subscription on the live socket before redialing.
+                var cursor = self.store.lastHubSeq
+                var repaired = false
+                var deadline = ContinuousClock.now + .seconds(1)
+                while cursor < hub.hubSeq && self.store.isHubConnected && self.store.hubEpochId == hub.epochId {
+                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    if self.store.lastHubSeq > cursor {
+                        cursor = self.store.lastHubSeq
+                        deadline = .now + .seconds(repaired ? 5 : 1)
+                    } else if ContinuousClock.now >= deadline {
+                        guard !repaired else { break }
+                        Self.log.notice("Directory stalled, resubscribing on existing socket")
+                        self.store.triggerHubResubscribeWithUpdatedExclusions()
+                        repaired = true
+                        deadline = .now + .seconds(5)
+                    }
                 }
                 if self.store.isHubConnected && self.store.hubEpochId == hub.epochId && self.store.lastHubSeq >= hub.hubSeq {
+                    Self.log.info("Reused healthy Hub connection")
                     self.probe = nil
                     self.phase = .foregroundConnected
                     self.updateRecovery()
                     return
                 }
             }
+            guard !Task.isCancelled else { return }
+            let failure = result == nil ? "status failed" :
+                (result?.hub.epochId != self.store.hubEpochId ? "epoch changed" : "directory unavailable")
+            Self.log.notice("Hub verification failed: \(failure, privacy: .public)")
             self.probe = nil
             if self.scenePhase == .inactive {
                 self.awaitingForeground = true
@@ -431,6 +453,7 @@ public final class MobileConnectionLifecycleController {
         if case .unauthorized = store.hubConnectionState { return }
         cancelProbe()
         guard activeTransitionTask == nil else { return }
+        Self.log.notice("Reconnecting Hub: \(String(describing: reason), privacy: .public)")
         lastReconnectReason = reason
         reconnectTriggerCount += 1
         phase = .foregroundConnecting

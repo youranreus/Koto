@@ -8,7 +8,7 @@ import AppKit
 @Suite("Composer Mentions, Skills & File-Type Icons")
 struct KotoComposerMentionsTests {
     @Test func sessionCommandsPrecedeSkillsAndRespectAvailability() {
-        let panel = KotoSessionCommands(compact: true, busy: true, context: true, usage: true, fast: false)
+        let panel = KotoSessionCommands(compact: true, busy: true, context: true, usage: true, supportsFastMode: true)
         let skill = KotoComposerPickerItem.skill(name: "audit", description: "", scope: .project, userInvocationOnly: false)
         #expect(panel.items(.slash, query: "", skills: [skill]).map(\.id) ==
             ["command:compact", "command:context", "command:usage", "command:model", "command:fast", skill.id])
@@ -31,12 +31,12 @@ struct KotoComposerMentionsTests {
     }
 
     @Test func confirmingACommandUsesCurrentCapabilitiesAndRoutesToTheRightPanel() {
-        let idle = KotoSessionCommands(compact: true, context: true, usage: true, fast: false)
-        let busy = KotoSessionCommands(compact: true, busy: true, context: true, usage: true, fast: true)
+        let idle = KotoSessionCommands(compact: true, context: true, usage: true, supportsFastMode: true)
+        let busy = KotoSessionCommands(compact: true, busy: true, context: true, usage: true, supportsFastMode: true)
         let choices = idle.items(.slash, query: "")
-        #expect(choices.compactMap { idle.action(for: $0) } == [.compact, .context, .usage, .model, .fast(true)])
-        #expect(choices.compactMap { busy.action(for: $0) } == [.context, .usage, .model, .fast(false)])
-        #expect(choices.compactMap { KotoSessionCommands().action(for: $0) } == [.model])
+        #expect(choices.compactMap { idle.action(for: $0) } == [.compact, .context, .usage, .sessionSettings, .sessionSettings])
+        #expect(choices.compactMap { busy.action(for: $0) } == [.context, .usage, .sessionSettings, .sessionSettings])
+        #expect(choices.compactMap { KotoSessionCommands().action(for: $0) } == [.sessionSettings])
     }
 
     @Test func confirmingUsageCommandsRestoresProjectedChipsAndCaret() throws {

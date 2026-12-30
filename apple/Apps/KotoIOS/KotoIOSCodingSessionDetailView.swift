@@ -184,7 +184,7 @@ struct KotoIOSCodingSessionDetailView: View {
             Color.clear.frame(height: 16)
                 .background {
                     // Cover the navigation and status bars together, including during a push.
-                    ConversationEdgeBackdrop()
+                    CodingEdgeBackground(edge: .top)
                         .ignoresSafeArea(.container, edges: .top)
                 }
                 .allowsHitTesting(false)
@@ -204,14 +204,13 @@ struct KotoIOSCodingSessionDetailView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .background {
-                    ConversationEdgeBackdrop(edge: .bottom)
+                    CodingEdgeBackground(edge: .bottom)
                         .ignoresSafeArea(.container, edges: .bottom)
                         .allowsHitTesting(false)
                 }
             }
         }
-        .scrollEdgeEffectHidden(false, for: .vertical)
-        .scrollEdgeEffectStyle(.soft, for: .vertical)
+        .scrollEdgeEffectHidden(true, for: .vertical)
         .sheet(
             isPresented: $model.isSessionSettingsSheetPresented,
             onDismiss: {
@@ -483,6 +482,7 @@ struct KotoIOSCodingSessionDetailView: View {
                         )
                     }
                 }),
+                showsEdgeEffects: false,
                 rowContext: rowContext,
                 readTarget: readTarget,
                 cwd: session?.cwd ?? "",
@@ -1559,6 +1559,28 @@ private struct ChildSyncStatus: View {
         .task {
             try? await Task.sleep(for: .milliseconds(200))
             if !Task.isCancelled { visible = true }
+        }
+    }
+}
+
+private struct CodingEdgeBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let edge: VerticalEdge
+
+    var body: some View {
+        let canvas = KotoDesignTokens.Colors.canvasBackground
+        if reduceTransparency {
+            canvas
+        } else {
+            LinearGradient(
+                stops: [
+                    .init(color: canvas.opacity(0), location: 0),
+                    .init(color: canvas.opacity(edge == .top ? 0.68 : 0.82), location: 0.32),
+                    .init(color: canvas.opacity(0.98), location: 1)
+                ],
+                startPoint: edge == .top ? .bottom : .top,
+                endPoint: edge == .top ? .top : .bottom
+            )
         }
     }
 }

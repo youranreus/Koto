@@ -27,7 +27,7 @@ final class ComposerTests: XCTestCase {
         store.harnessCatalogsByMachineId[session.machineId] = .init(harnesses: [
             .init(harnessId: session.harnessId, displayName: "Antigravity", enabled: true,
                   status: .ready, defaultModel: "current",
-                  models: [.init(id: "current", name: "当前", supportedThinkingLevels: [])],
+                  models: [.init(id: "current", name: "当前", supportedThinkingLevels: [], supportsFastMode: true)],
                   capabilities: session.capabilities, probedAt: session.createdAt)
         ], updatedAt: session.createdAt)
         return model
@@ -58,23 +58,18 @@ final class ComposerTests: XCTestCase {
         XCTAssertTrue(ready, file: file, line: line)
     }
 
-    // Use SwiftUI's public button activation API in the hosted editor. The
-    // context popover has one button, while suggestion rows use their own style.
-    private struct ActivateButton: PrimitiveButtonStyle {
-        let ready: (@escaping () -> Void) -> Void
-
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.onAppear { ready { configuration.trigger() } }
+    func testModelAndFastOpenSettingsWithoutChangingStrategy() async throws {
+        for command in ["/model", "/fast"] {
+            try await checkSettingsCommand(command)
         }
     }
 
-    func testReturnOpensContextAndKeepsCaretInEditor() async throws {
+    private func checkSettingsCommand(_ command: String) async throws {
         let model = try makeModel()
         let session = try XCTUnwrap(model.activeCodingSession)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let selection = ComposerSelection()
-        var close: (() -> Void)?
         let editor = KotoIOSComposerEditor(
             draft: Binding(get: { model.activeCodingDraftText }, set: { model.activeCodingDraftText = $0 }),
             focus: .constant(true), selection: selection, skills: nil, mindReferences: nil,
@@ -83,7 +78,6 @@ final class ComposerTests: XCTestCase {
             SessionCommandOverlay(model: model, machine: session.machineId, harness: session.harnessId,
                                   cwd: session.cwd, session: session, selection: selection)
         }
-        .buttonStyle(ActivateButton { close = $0 })
         window.rootViewController = UIHostingController(rootView: editor)
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
@@ -92,14 +86,12 @@ final class ComposerTests: XCTestCase {
         XCTAssertTrue(input.becomeFirstResponder())
         input.insertText("前 后")
         input.selectedRange = NSRange(location: 2, length: 0)
-        input.insertText("/context")
+        input.insertText(command)
         try await waitUntil { input.handlePickerKey != nil }
         input.insertText("\n")
         try await waitUntil { model.activeCodingDraftText == "前 后" }
-        try await waitUntil { close != nil }
-        try XCTUnwrap(close)()
-        XCTAssertTrue(input.isFirstResponder)
-        input.insertText("续")
-        XCTAssertEqual(model.activeCodingDraftText, "前 续后")
+        try await waitUntil { model.isSessionSettingsSheetPresented }
+        XCTAssertEqual(model.activeCodingSession?.fastMode, session.fastMode)
+        XCTAssertEqual(input.selectedRange.location, 2)
     }
 }

@@ -178,6 +178,7 @@ struct NewCodingTargetSheet: View {
     @State private var agent: KotoHarnessId?
     @State private var modelID: String?
     @State private var thinking: String?
+    @State private var fastMode = false
     @State private var mode = KotoRuntimeMode.approvalRequired
     @State private var loaded: String?
     @State private var failed = false
@@ -297,7 +298,7 @@ struct NewCodingTargetSheet: View {
                     Button("丢弃草稿", role: .destructive) { confirmDiscard = true }
                 }
             }
-            .navigationTitle("新建会话")
+            .navigationTitle(model.codingPath.isEmpty ? "新建会话" : "会话设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 SessionFormToolbar(
@@ -336,7 +337,11 @@ struct NewCodingTargetSheet: View {
         Section("模型与思考深度") {
             Picker("模型", selection: Binding(
                 get: { picker?.activeModelId ?? "" },
-                set: { modelID = $0; thinking = nil }
+                set: { id in
+                    modelID = id
+                    thinking = nil
+                    if models.first(where: { $0.id == id })?.supportsFastMode != true { fastMode = false }
+                }
             )) {
                 if models.isEmpty || !modelIsValid {
                     Text(models.isEmpty && picker != nil ? "默认模型" : "请选择")
@@ -354,6 +359,9 @@ struct NewCodingTargetSheet: View {
                 ForEach(levels, id: \.value) { Text($0.label).tag($0.value) }
             }
             .disabled(levels.count <= 1)
+            if picker?.supportsFastMode == true {
+                Toggle("快速模式", isOn: $fastMode)
+            }
         }
         Section {
             let options = modes
@@ -392,6 +400,7 @@ struct NewCodingTargetSheet: View {
         let restoring = draft.target?.machine == machine && draft.target?.harness == id
         modelID = restoring ? draft.model : nil
         thinking = restoring ? draft.thinking : nil
+        fastMode = restoring && draft.fastMode
         let preferred = restoring ? draft.mode : .approvalRequired
         let entry = agents.first { $0.harnessId == id }
         if let resolved = KotoStrategyPolicy.defaultRuntimeMode(
@@ -448,6 +457,7 @@ struct NewCodingTargetSheet: View {
         draft.target = target
         draft.model = picker.activeModelId
         draft.thinking = picker.activeThinkingLevel
+        if picker.supportsFastMode { draft.fastMode = fastMode }
         draft.mode = mode
         model.draftError = nil
         dismiss()

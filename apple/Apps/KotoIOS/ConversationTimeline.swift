@@ -47,6 +47,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     let controls: ConversationScrollControls
     let header: AnyView
     let footer: AnyView
+    var showsEdgeEffects = true
     var rowContext: AnyHashable? = nil
     var readTarget: VisibleReadTarget? = nil
     var cwd: String = ""
@@ -65,9 +66,13 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
 
     func makeUIView(context: Context) -> ConversationScrollView<Item> {
         let scrollView = ConversationScrollView<Item>()
-        // Match the SwiftUI conversation edges under the floating header and composer.
-        scrollView.topEdgeEffect.style = .soft
-        scrollView.bottomEdgeEffect.style = .soft
+        if showsEdgeEffects {
+            scrollView.topEdgeEffect.style = .soft
+            scrollView.bottomEdgeEffect.style = .soft
+        } else {
+            scrollView.topEdgeEffect.isHidden = true
+            scrollView.bottomEdgeEffect.isHidden = true
+        }
         return scrollView
     }
 

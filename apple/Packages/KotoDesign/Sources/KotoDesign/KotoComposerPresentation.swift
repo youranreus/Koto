@@ -77,6 +77,11 @@ public struct KotoComposerModelPickerPresentation: Sendable, Equatable {
     public let availableThinkingLevels: [KotoHarnessThinkingOption]
     public let groups: [KotoComposerHarnessGroup]
 
+    public var supportsFastMode: Bool {
+        groups.first { $0.harnessId == activeHarnessId }?
+            .models.first { $0.id == activeModelId }?.supportsFastMode == true
+    }
+
     public var showsThinkingPicker: Bool {
         !availableThinkingLevels.isEmpty
     }
