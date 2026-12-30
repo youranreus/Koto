@@ -155,6 +155,8 @@ struct KotoIOSSettingsSheet: View {
     @Bindable var model: KotoIOSModel
     @State private var pairingCommand: String?
     @State private var changingBinding = false
+    @State private var cachedBytes: Int?
+    @State private var confirmClearCache = false
     @State private var removingBinding: String?
     @State private var selectedPhoto: PhotosPickerItem?
     @FocusState private var editingName: Bool
@@ -809,6 +811,21 @@ struct KotoIOSSettingsSheet: View {
                     connectionValue("设备 ID", credential.deviceId)
                 }
                 Section {
+                    if let cachedBytes {
+                        LabeledContent("历史消息缓存", value: ByteCountFormatter.string(fromByteCount: Int64(cachedBytes), countStyle: .file))
+                        Button("清理历史消息缓存", role: .destructive) { confirmClearCache = true }
+                            .disabled(cachedBytes == 0)
+                            .confirmationDialog("清理后，离线时可能无法查看历史消息。草稿和待发消息会保留。", isPresented: $confirmClearCache, titleVisibility: .visible) {
+                                Button("清理缓存", role: .destructive) {
+                                    do {
+                                        try model.store.clearHistoryCache()
+                                        self.cachedBytes = try model.store.cachedHistoryBytes()
+                                    } catch { model.showFeedback("未能清理缓存，请重试") }
+                                }
+                            }
+                    }
+                }
+                Section {
                     NavigationLink(value: SettingsPage.pairing) { setting(.link, "重新配对") }
                     Button(role: .destructive) { model.isConfirmingUnpair = true } label: {
                         if model.isUnpairingHub {
@@ -829,6 +846,7 @@ struct KotoIOSSettingsSheet: View {
         .disabled(model.isChangingHub)
         .navigationBarBackButtonHidden(model.isUnpairingHub)
         .navigationTitle("Hub 连接")
+        .task { cachedBytes = try? model.store.cachedHistoryBytes() }
         .navigationBarTitleDisplayMode(.inline)
         .alert("解除 Hub 配对", isPresented: $model.isConfirmingUnpair) {
             Button("取消", role: .cancel) {}

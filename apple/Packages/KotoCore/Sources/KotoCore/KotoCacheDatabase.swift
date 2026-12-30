@@ -676,6 +676,7 @@ public final class KotoCacheDatabase: Sendable {
                     machineId,
                 ]
             )
+            try Self.trimMobileHistory(db)
         }
     }
 
@@ -866,6 +867,7 @@ public final class KotoCacheDatabase: Sendable {
                 """,
                 arguments: [detail.sessionId, detail.isStale, data, now]
             )
+            try Self.trimMobileHistory(db)
         }
     }
 
@@ -1230,5 +1232,54 @@ public final class KotoCacheDatabase: Sendable {
                 proposal.updatedAt,
             ]
         )
+    }
+}
+
+extension KotoCacheDatabase {
+    private static let historySize = """
+        SELECT COALESCE((SELECT SUM(length(detailJson)) FROM cached_session_details),0)
+             + COALESCE((SELECT SUM(length(detailJson)) FROM cached_mind_session_details),0)
+        """
+
+    private static func trimMobileHistory(_ db: Database) throws {
+        guard try Int.fetchOne(db, sql: "SELECT id FROM mobile_pairing") != nil else { return }
+        let budget = 64 * 1024 * 1024
+        var bytes = try Int.fetchOne(db, sql: historySize) ?? 0
+        guard bytes > budget else { return }
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT 0 AS mind, sessionId, length(detailJson) AS bytes, updatedAt FROM cached_session_details
+            UNION ALL
+            SELECT 1, sessionId, length(detailJson), updatedAt FROM cached_mind_session_details
+            ORDER BY updatedAt
+            """)
+        for row in rows {
+            let mind: Bool = row["mind"]
+            let id: String = row["sessionId"]
+            let size: Int = row["bytes"]
+            let table = mind ? "cached_mind_session_details" : "cached_session_details"
+            try db.execute(sql: "DELETE FROM \(table) WHERE sessionId = ?", arguments: [id])
+            bytes -= size
+            if bytes <= budget { break }
+        }
+    }
+
+    func historyBytes() throws -> Int {
+        try dbQueue.read { try Int.fetchOne($0, sql: Self.historySize) ?? 0 }
+    }
+
+    func clearHistory() throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM cached_session_details")
+            try db.execute(sql: "DELETE FROM cached_mind_session_details")
+        }
+    }
+}
+
+extension KotoStore {
+    public func cachedHistoryBytes() throws -> Int { try cache?.historyBytes() ?? 0 }
+
+    public func clearHistoryCache() throws {
+        try cache?.clearHistory()
+        diffPatchCache = DiffPatchCache()
     }
 }

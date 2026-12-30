@@ -764,3 +764,23 @@ extension MobileConnectionLifecycleTests {
         #expect(server.deliveries == 1)
     }
 }
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func clearingHistoryPreservesDraftAndUnsubmittedMessages() async throws {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        let session = TestFixtures.makeSession(sessionId: "s", machineId: "remote")
+        try cache.upsertSession(session)
+        try cache.saveSessionDetail(SessionDetailState(sessionId: "s"), machineId: "remote")
+        let (store, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        try store.enqueueText("待发", sessionId: "s", mind: false)
+        store.setComposerDraft("草稿", for: "s")
+        #expect(try store.cachedHistoryBytes() > 0)
+        try store.clearHistoryCache()
+        #expect(try store.cachedHistoryBytes() == 0)
+        let (next, _, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        #expect(next.sessionDetailsById["s"] == nil)
+        #expect(next.composerDraft(for: "s") == "草稿")
+        #expect(next.outbox.first?.text == "待发")
+    }
+}
