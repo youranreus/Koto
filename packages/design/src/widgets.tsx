@@ -74,6 +74,15 @@ export function Switch({
   );
 }
 
+export function PickerTrigger({ className = "", children, ...props }: ComponentProps<"button">) {
+  return (
+    <button type="button" {...props} className={`${styles.select} ${className}`}>
+      {children}
+      <Icon name="chevron-down" size="xs" />
+    </button>
+  );
+}
+
 export const Select = {
   Root: Options.Root,
   Value: Options.Value,

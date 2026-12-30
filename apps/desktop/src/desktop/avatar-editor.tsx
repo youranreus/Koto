@@ -5,6 +5,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import type { DesktopBridge } from "../access.ts";
 import { settingsGesture } from "../settings-access.ts";
 import { AssistantAvatar, AVATAR_COLOR_OPTIONS, loadColor } from "./assistant-avatar.tsx";
+import { AvatarColorPicker } from "./avatar-color-picker.tsx";
 import { center, poster, prepareUpload, readUpload } from "./avatar-image.ts";
 import { AvatarContext, type Mood, moods } from "./avatar-state.tsx";
 
@@ -216,7 +217,7 @@ function Editor({
             size="sm"
             disabled={busy}
             aria-pressed={id === mode}
-            variant={id === mode ? "primary" : "secondary"}
+            variant="ghost"
             onClick={() => setDraft({ ...draft, mode: id })}
           >
             {modes[id]}
@@ -257,12 +258,7 @@ function Editor({
             >
               随机外观
             </Button>
-            <input
-              type="color"
-              aria-label="自定义颜色"
-              value={design.color}
-              onChange={(e) => patch({ color: e.target.value })}
-            />
+            <AvatarColorPicker value={design.color} onChange={(color) => patch({ color })} />
           </div>
         </>
       )}
@@ -306,11 +302,13 @@ function Editor({
               e.target.value = "";
             }}
           />
-          <div className="paModes">
+          <div className="paImports">
             <Button size="sm" disabled={busy} onClick={() => picker.current?.click()}>
+              <Icon name="image" size="lg" />
               图片或 ZIP
             </Button>
             <Button size="sm" disabled={busy} onClick={() => folder.current?.click()}>
+              <Icon name="folder" size="lg" />
               宠物文件夹
             </Button>
             <Button
@@ -326,6 +324,7 @@ function Editor({
                 }
               }}
             >
+              <Icon name="monitor" size="lg" />
               本机宠物
             </Button>
           </div>
@@ -377,6 +376,8 @@ function Editor({
           {draft.upload && (
             <Button
               size="sm"
+              variant="ghost"
+              className="paRemove"
               disabled={busy}
               onClick={() => {
                 setSource(undefined);
@@ -391,6 +392,7 @@ function Editor({
       {error && <small role="alert">{error}</small>}
       <div className="paActions">
         <Button
+          variant="ghost"
           size="sm"
           disabled={busy}
           onClick={() => {

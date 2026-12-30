@@ -136,6 +136,7 @@ export {
   Icon,
   type IconName,
   Keycap,
+  PickerTrigger,
   Select,
   Switch,
   Tabs,

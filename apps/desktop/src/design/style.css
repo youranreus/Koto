@@ -4271,8 +4271,27 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 5px;
   max-height: 300px;
+  /* The scrollbar occupies the trailing inset. Keep fades at the scrollport edges. */
+  --model-inset: 5px;
+  scrollbar-gutter: stable;
+  padding-inline-start: var(--model-inset);
+}
+.cascadeModelList::-webkit-scrollbar {
+  width: var(--model-inset);
+}
+.cascadeModelList::-webkit-scrollbar-thumb {
+  border-inline-width: 1px;
+}
+.cascadeModelList > :first-child {
+  margin-top: var(--model-inset);
+}
+.cascadeModelList > :last-child {
+  margin-bottom: var(--model-inset);
+}
+.cascadeModelList::before,
+.cascadeModelList::after {
+  margin-inline-start: calc(-1 * var(--model-inset));
 }
 .cascadeRow {
   display: flex;
