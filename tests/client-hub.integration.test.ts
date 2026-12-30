@@ -1276,8 +1276,24 @@ it.each(["loopback", "hub"])(
     expect(readFileSync(join(target.project, "runs"), "utf8")).toBe("start\nstart\n");
     await restored.close(sessionId, second);
     expect(restored.list(sessionId).items).toHaveLength(1);
+    const snapshots: string[] = [];
+    restored.onData((_sid, id, data, replay) => {
+      if (id === first && replay) snapshots.push(Buffer.from(data).toString());
+    });
+    await restored.restore(sessionId, first);
+    expect(snapshots[0]).toContain("done");
     await next.settleSession(sessionId);
-    await vi.waitFor(() => expect(restored.list(sessionId).items).toHaveLength(0));
+    await vi.waitFor(() =>
+      expect(restored.list(sessionId).items).toMatchObject([
+        { id: first, status: "expired", recoverable: true },
+      ]),
+    );
+    await next.reopenSession(sessionId);
+    await restored.restore(sessionId, first);
+    await restored.restore(sessionId, first);
+    expect(snapshots[1]).toContain("上次终端已结束");
+    expect(snapshots[1]).toContain("done");
+    expect(readFileSync(join(target.project, "runs"), "utf8")).toBe("start\nstart\n");
   },
   20000,
 );
