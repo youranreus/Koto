@@ -434,6 +434,7 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
       return res.sessions.some((s) => s.sessionId === sessionIdB);
     });
 
+    const sentActionId = randomUUID();
     // Transparent proxy routing by sessionId (no machineId needed!)
     await clientAllMux.request(
       "session.prompt",
@@ -441,9 +442,37 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
         sessionId: sessionIdB,
         prompt: "Refactor quantum_flux_capacitor module",
       },
-      { clientActionId: randomUUID() },
+      { clientActionId: sentActionId },
     );
 
+    const proxyTimings: unknown[] = [];
+    const unsubscribe = clientAllMux.onRequestTiming((t) => proxyTimings.push(t));
+    const receipt = {
+      machineId: enrolledB.machineId,
+      method: "session.prompt.get",
+      params: { sessionId: sessionIdB, clientActionId: sentActionId },
+    };
+    expect(await clientAllMux.request("hub.machine.proxy", receipt)).toEqual({
+      status: "accepted",
+    });
+    expect(
+      await clientAllMux.request("hub.machine.proxy", {
+        ...receipt,
+        params: { ...receipt.params, sessionId: "another-session" },
+      }),
+    ).toEqual({ status: "unknown" });
+    expect(
+      await clientAllMux.request("hub.machine.proxy", {
+        ...receipt,
+        params: { ...receipt.params, clientActionId: randomUUID() },
+      }),
+    ).toEqual({ status: "unknown" });
+
+    unsubscribe();
+    expect(proxyTimings[0]).toMatchObject({
+      method: "session.prompt.get",
+      machineId: enrolledB.machineId,
+    });
     // Wait until real-time transcript + compact diff summary sync to Hub FTS5
     await waitForCondition(async () => {
       const search = (await clientAllMux.request("hub.search", {
@@ -464,12 +493,24 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
     expect(diffOnline.summary?.files[0]?.path).toBe("src/synced-feature.ts");
 
     // 6. Online read-only deep-read RPCs via Hub proxy + path/symlink escape protection
+    const measured: unknown[] = [];
+    const stopMeasuring = clientAllMux.onRequestTiming((timing) => measured.push(timing));
     const fileSnippet = (await clientAllMux.request("project.file.read", {
       projectId: regProjB.project.projectId,
       path: "src/synced-feature.ts",
       startLine: 1,
       endLine: 1,
     })) as unknown as ProjectFileReadResult;
+    stopMeasuring();
+    expect(measured).toEqual([
+      expect.objectContaining({
+        method: "project.file.read",
+        machineId: enrolledB.machineId,
+        hubMs: expect.any(Number),
+        machineMs: expect.any(Number),
+        totalMs: expect.any(Number),
+      }),
+    ]);
     expect(fileSnippet.content).toContain("hello from remote machine");
     expect(fileSnippet.machineId).toBe(enrolledB.machineId);
 
@@ -600,6 +641,17 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
       ),
     );
 
+    const observations = await clientAllMux.request("hub.connection.diagnostics");
+    expect(observations).toMatchObject({
+      machines: {
+        [enrolledA.machineId]: { disconnects24h: 0 },
+        [enrolledB.machineId]: {
+          disconnects24h: 1,
+          events: [{ kind: "connected" }, { kind: "disconnected", reason: "unknown" }],
+        },
+      },
+    });
+    expect(JSON.stringify(observations)).not.toContain("quantum_flux_capacitor");
     // 9. While Machine B is offline:
     // (a) Offline FTS5 search, paginated transcript & diff summary STILL succeed from hub.db!
     const offlineSearch = (await clientAllMux.request("hub.search", {

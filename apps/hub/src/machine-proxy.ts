@@ -9,6 +9,7 @@ import {
   createKotoError,
   isKotoTransportError,
   KotoTransportError,
+  type ResponseTiming,
   type StreamMux,
   type TransportConnection,
 } from "@koto/transport";
@@ -59,6 +60,8 @@ export const PROXIABLE_MACHINE_RPC_METHODS = new Set<string>([
   "session.list",
   "session.get",
   "session.prompt",
+  "session.steer",
+  "session.prompt.get",
   "session.compact",
   "session.cancel",
   "session.snapshot",
@@ -256,6 +259,7 @@ export class MachineProxyRouter {
   }
 
   async forwardRpc(options: {
+    readonly timing?: ResponseTiming;
     readonly store: HubStore;
     readonly machineId: string;
     readonly method: string;
@@ -403,6 +407,12 @@ export class MachineProxyRouter {
 
       void handle.mux
         .request(method, params, {
+          onTiming: ({ totalMs, machineMs }) => {
+            if (!options.timing) return;
+            options.timing.targetMachineId = machineId;
+            options.timing.hubMs = totalMs;
+            if (machineMs !== undefined) options.timing.machineMs = machineMs;
+          },
           timeoutMs,
           ...(clientActionId !== undefined ? { clientActionId } : {}),
         })

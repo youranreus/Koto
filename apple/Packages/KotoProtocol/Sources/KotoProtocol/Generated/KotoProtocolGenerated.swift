@@ -10287,6 +10287,9 @@ public struct KotoResFrame: Codable, Sendable, Equatable {
     public let type: String
     public let id: String
     public let ok: Bool
+    public let hubMs: Double?
+    public let machineMs: Double?
+    public let targetMachineId: String?
     public let result: KotoJSONValue?
     public let error: KotoError?
 
@@ -10294,12 +10297,18 @@ public struct KotoResFrame: Codable, Sendable, Equatable {
         type: String = "res",
         id: String,
         ok: Bool,
+        hubMs: Double? = nil,
+        machineMs: Double? = nil,
+        targetMachineId: String? = nil,
         result: KotoJSONValue? = nil,
         error: KotoError? = nil
     ) {
         self.type = type
         self.id = id
         self.ok = ok
+        self.hubMs = hubMs
+        self.machineMs = machineMs
+        self.targetMachineId = targetMachineId
         self.result = result
         self.error = error
     }

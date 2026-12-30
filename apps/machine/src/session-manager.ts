@@ -1931,6 +1931,20 @@ export class SessionManager {
   // Preserve receipt order across asynchronous attachment fetches. Only prompt
   // admission is serialized; stop, approval and unrelated sessions stay available.
   private readonly promptTails = new Map<string, Promise<SessionPromptResult>>();
+  private readonly pendingPrompts = new Map<string, string>();
+
+  getPromptReceipt(
+    sessionId: string,
+    clientActionId: string,
+  ): { status: "pending" | "accepted" | "unknown" } {
+    if (this.pendingPrompts.get(clientActionId) === sessionId) return { status: "pending" };
+    const cached = this.store.getCachedClientAction(clientActionId, "session.prompt");
+    const receipt = sessionPromptResultSchema.safeParse(cached);
+    return {
+      status: receipt.success && receipt.data.sessionId === sessionId ? "accepted" : "unknown",
+    };
+  }
+
   private admitPrompt(params: SessionPromptParams, clientActionId?: string) {
     const previous = this.promptTails.get(params.sessionId);
     const targetTurnId =
@@ -1941,7 +1955,9 @@ export class SessionManager {
         : undefined;
     const start = () =>
       this.executePromptSession(params, clientActionId, "session.prompt", targetTurnId);
+    if (clientActionId) this.pendingPrompts.set(clientActionId, params.sessionId);
     const pending = (previous ? previous.then(start, start) : start()).finally(() => {
+      if (clientActionId) this.pendingPrompts.delete(clientActionId);
       if (this.promptTails.get(params.sessionId) === pending)
         this.promptTails.delete(params.sessionId);
     });

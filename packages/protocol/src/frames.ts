@@ -49,6 +49,9 @@ export const resFrameSchema = z
     type: z.literal("res"),
     id: nonEmptyString,
     ok: z.boolean(),
+    hubMs: z.number().nonnegative().optional(),
+    machineMs: z.number().nonnegative().optional(),
+    targetMachineId: nonEmptyString.optional(),
     result: jsonValueSchema.optional(),
     error: kotoErrorSchema.optional(),
   })

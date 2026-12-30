@@ -103,6 +103,11 @@ export {
   stableJsonForHash,
 } from "./audit.ts";
 export {
+  type ConnectionDiagnostics,
+  connectionEventSchema,
+  hubConnectionDiagnosticsResultSchema,
+} from "./diagnostics.ts";
+export {
   DIFF_CHUNK_BYTES,
   DIFF_VIEW_MODES,
   type DiffViewMode,

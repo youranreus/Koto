@@ -37,6 +37,7 @@ import {
   ptyChannel,
   type SessionChannelName,
 } from "./channels.ts";
+import { ConnectionHistory } from "./diagnostics.ts";
 import { createKotoError, isKotoTransportError, KotoTransportError } from "./errors.ts";
 import {
   type FrameChannel,
@@ -51,8 +52,8 @@ import { unrefTimer } from "./timers.ts";
 export const MAX_TEXT_FRAME_BYTES = 4 * 1024 * 1024; // 4 MiB per ADR-0008
 export const DEFAULT_MAX_AUTHORITATIVE_BUFFER_BYTES = 8 * 1024 * 1024; // 8 MiB per ADR-0008
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
-export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 5_000;
-export const DEFAULT_HEARTBEAT_MAX_MISSED = 1;
+export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 2_500;
+export const DEFAULT_HEARTBEAT_MAX_MISSED = 2;
 export const DEFAULT_RPC_TIMEOUT_MS = 15_000;
 /** Extended 60s RPC timeout window for Worktree initialization & session creation per spec §4.1 */
 export const WORKTREE_RPC_TIMEOUT_MS = 60_000;
@@ -112,7 +113,24 @@ export interface StreamMuxOptions {
   readonly pty?: StreamMuxPtyOptions;
 }
 
+export interface ResponseTiming {
+  hubMs?: number;
+  machineMs?: number;
+  targetMachineId?: string;
+}
+
+export interface RequestTiming {
+  id: string;
+  method: string;
+  machineId?: string;
+  totalMs: number;
+  hubMs?: number;
+  machineMs?: number;
+  at: number;
+}
+
 export interface RequestOptions {
+  readonly onTiming?: (timing: RequestTiming) => void;
   readonly id?: string;
   readonly channel?: LogicalChannelName;
   readonly clientActionId?: string;
@@ -236,6 +254,7 @@ interface OutboundEphemeralItem {
 }
 
 interface PendingRpc {
+  readonly observe?: (response: ResFrame) => void;
   readonly resolve: (result: JsonValue | undefined) => void;
   readonly reject: (err: unknown) => void;
   readonly timer: ReturnType<typeof setTimeout> | null;
@@ -797,11 +816,34 @@ export class StreamMux implements PtyStreamHost {
 
   // RPC tracking
   private requestCounter = 0;
+  private readonly timingListeners = new Set<(timing: RequestTiming) => void>();
+  onRequestTiming(listener: (timing: RequestTiming) => void) {
+    this.timingListeners.add(listener);
+    return () => {
+      this.timingListeners.delete(listener);
+    };
+  }
   private readonly pendingRequests = new Map<string, PendingRpc>();
   private requestHandler:
-    | ((req: ReqFrame) => Promise<JsonValue | undefined> | JsonValue | undefined)
+    | ((
+        req: ReqFrame,
+        timing: ResponseTiming,
+      ) => Promise<JsonValue | undefined> | JsonValue | undefined)
     | null = null;
 
+  private history = new ConnectionHistory();
+  private localClose = false;
+  private heartbeatExpired = false;
+  observeConnection(history: ConnectionHistory) {
+    const original = this.history;
+    this.history = history;
+    return () => {
+      if (this.history === history) this.history = original;
+    };
+  }
+  diagnostics() {
+    return this.history.snapshot();
+  }
   // Heartbeat tracking
   private pingCounter = 0;
   private heartbeatIntervalTimer: ReturnType<typeof setTimeout> | null = null;
@@ -814,6 +856,8 @@ export class StreamMux implements PtyStreamHost {
   } | null = null;
   private lastPongAt: number | null = null;
   private missedHeartbeats = 0;
+  private inboundSinceProbe = false;
+  private probeStartedAt = 0;
 
   // Listeners
   private readonly controlListeners = new Set<(frame: ControlWireFrame) => void>();
@@ -905,6 +949,7 @@ export class StreamMux implements PtyStreamHost {
       creditTimeoutMs: ptyCreditTimeoutMs,
     };
 
+    this.history.record("connected");
     this.unsubChannelFrame = this.channel.onFrame((raw) => this.handleInboundFrame(raw));
     this.unsubChannelClose = this.channel.onClose((ev) => this.handleChannelClose(ev));
 
@@ -986,6 +1031,7 @@ export class StreamMux implements PtyStreamHost {
     if (this._state !== "open") {
       return this.rejectClosed();
     }
+    const start = performance.now();
     const id = options?.id ?? `req-${++this.requestCounter}`;
     const channel = options?.channel ?? CONTROL_CHANNEL;
     parseLogicalChannel(channel);
@@ -1014,7 +1060,31 @@ export class StreamMux implements PtyStreamHost {
           : this.defaultRpcTimeoutMs;
     const timeoutMs = options?.timeoutMs ?? defaultTimeoutMs;
 
-    return this.awaitResponse(id, method, serialized, timeoutMs, rpcLane(method, params));
+    const target = params?.machineId;
+    const observedMethod =
+      method === "hub.machine.proxy" && typeof params?.method === "string" ? params.method : method;
+    return this.awaitResponse(
+      id,
+      method,
+      serialized,
+      timeoutMs,
+      rpcLane(method, params),
+      undefined,
+      (response) => {
+        const machineId = response.targetMachineId ?? target;
+        const timing: RequestTiming = {
+          id,
+          method: observedMethod,
+          at: Date.now(),
+          totalMs: performance.now() - start,
+          ...(typeof machineId === "string" ? { machineId } : {}),
+          ...(response.hubMs !== undefined ? { hubMs: response.hubMs } : {}),
+          ...(response.machineMs !== undefined ? { machineMs: response.machineMs } : {}),
+        };
+        options?.onTiming?.(timing);
+        for (const listener of this.timingListeners) listener(timing);
+      },
+    );
   }
 
   private awaitResponse(
@@ -1024,6 +1094,7 @@ export class StreamMux implements PtyStreamHost {
     timeoutMs: number,
     lane: RpcLane,
     signal?: AbortSignal,
+    observe?: (response: ResFrame) => void,
   ): Promise<JsonValue | undefined> {
     if (signal?.aborted) return Promise.reject(signal.reason);
     if (id.startsWith(INTERNAL_PING_ID_PREFIX) || this.pendingRequests.has(id)) {
@@ -1069,7 +1140,7 @@ export class StreamMux implements PtyStreamHost {
         unrefTimer(timer);
       }
 
-      registration = { resolve, reject, timer };
+      registration = { resolve, reject, timer, ...(observe ? { observe } : {}) };
       this.pendingRequests.set(id, registration);
 
       signal?.addEventListener("abort", abort, { once: true });
@@ -1119,7 +1190,10 @@ export class StreamMux implements PtyStreamHost {
   }
 
   onRequest(
-    handler: (req: ReqFrame) => Promise<JsonValue | undefined> | JsonValue | undefined,
+    handler: (
+      req: ReqFrame,
+      timing: ResponseTiming,
+    ) => Promise<JsonValue | undefined> | JsonValue | undefined,
   ): () => void {
     this.requestHandler = handler;
     return () => {
@@ -1458,6 +1532,7 @@ export class StreamMux implements PtyStreamHost {
     if (this._state === "closed") {
       return;
     }
+    this.localClose = true;
     this.channel.close(options);
   }
 
@@ -1694,6 +1769,8 @@ export class StreamMux implements PtyStreamHost {
   // ---- Inbound dispatch ----
 
   private handleInboundFrame(raw: RawFrame): void {
+    this.inboundSinceProbe = true;
+    this.history.communication();
     if (this._state !== "open") {
       return;
     }
@@ -1881,6 +1958,11 @@ export class StreamMux implements PtyStreamHost {
           if (pending.timer !== null) {
             clearTimeout(pending.timer);
           }
+          try {
+            pending.observe?.(frame);
+          } catch {
+            // Diagnostics cannot change the fate of a completed RPC.
+          }
           if (frame.ok) {
             pending.resolve(frame.result);
           } else {
@@ -1952,14 +2034,16 @@ export class StreamMux implements PtyStreamHost {
       return;
     }
 
+    const timing: ResponseTiming = {};
     try {
-      const result = await this.requestHandler(req);
+      const result = await this.requestHandler(req, timing);
       if (this._state !== "open") {
         return;
       }
       const resFrame: ResFrame = resFrameSchema.parse({
         type: "res",
         id: req.id,
+        ...timing,
         ok: true,
         ...(result !== undefined ? { result } : {}),
       });
@@ -1986,6 +2070,7 @@ export class StreamMux implements PtyStreamHost {
       const resFrame: ResFrame = {
         type: "res",
         id: req.id,
+        ...timing,
         ok: false,
         error: kotoErr,
       };
@@ -2033,9 +2118,11 @@ export class StreamMux implements PtyStreamHost {
 
     const id = `${INTERNAL_PING_ID_PREFIX}${++this.pingCounter}`;
     const sentAt = Date.now();
+    this.inboundSinceProbe = false;
+    this.probeStartedAt = sentAt;
     this.activePing = {
       id,
-      sentAt,
+      sentAt: performance.now(),
       ...(callbacks !== undefined ? callbacks : {}),
     };
 
@@ -2066,7 +2153,9 @@ export class StreamMux implements PtyStreamHost {
     this.lastPongAt = now;
     this.missedHeartbeats = 0;
     if (active !== null) {
-      active.resolve?.(Math.max(0, now - active.sentAt));
+      const ms = Math.max(0, performance.now() - active.sentAt);
+      this.history.sample(ms);
+      active.resolve?.(ms);
     }
     if (this.heartbeatEnabled && this._state === "open") {
       this.scheduleNextHeartbeat();
@@ -2079,6 +2168,7 @@ export class StreamMux implements PtyStreamHost {
     }
     const active = this.activePing;
     this.activePing = null;
+    this.history.timeout();
     this.missedHeartbeats += 1;
 
     const timeoutError = createKotoError(
@@ -2096,7 +2186,15 @@ export class StreamMux implements PtyStreamHost {
       active.reject?.(new KotoTransportError(timeoutError));
     }
 
-    if (this.missedHeartbeats >= this.heartbeatMaxMissed) {
+    // A late frame or a timer that fired after sleep deserves one fresh
+    // probe. Cap this grace so one-way traffic cannot mask a broken uplink.
+    const delayedTimer = Date.now() - this.probeStartedAt >= 2 * this.heartbeatTimeoutMs;
+    const confirm =
+      this.heartbeatEnabled &&
+      this.missedHeartbeats === this.heartbeatMaxMissed &&
+      (this.inboundSinceProbe || delayedTimer);
+    if (this.missedHeartbeats >= this.heartbeatMaxMissed && !confirm) {
+      this.heartbeatExpired = true;
       for (const listener of [...this.heartbeatTimeoutListeners]) {
         listener(timeoutError);
       }
@@ -2139,6 +2237,12 @@ export class StreamMux implements PtyStreamHost {
       return;
     }
     this._state = "closed";
+    const normalShutdown =
+      event.initiatedBy === "local" && !event.error && (event.code === 1000 || event.code === 1001);
+    if ((this.localClose || normalShutdown) && !this.heartbeatExpired)
+      this.history.record("closed", "manual");
+    else
+      this.history.record("disconnected", this.heartbeatExpired ? "heartbeat_timeout" : "unknown");
     this.unsubChannelFrame();
     this.unsubChannelClose();
     this.clearHeartbeatIntervalTimer();

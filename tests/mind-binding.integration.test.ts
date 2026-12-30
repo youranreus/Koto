@@ -459,7 +459,18 @@ it.each(["restart", "restore"])(
     );
     pa.ws.close();
     await pa.closed;
+    await vi.waitFor(async () =>
+      expect(await c.request("hub.connection.diagnostics", {})).toMatchObject({
+        mind: { disconnects24h: 1 },
+      }),
+    );
     const after = await restart(mode);
+    expect(await after.request("hub.connection.diagnostics", {})).toMatchObject({
+      mind: {
+        disconnects24h: 1,
+        events: [{ kind: "connected" }, { kind: "disconnected", reason: "unknown" }],
+      },
+    });
     expect(await after.request("mind.binding.get", {})).toMatchObject({ avatar });
     expect(await after.request("mind.session.get", { sessionId })).toMatchObject({
       messages: [{ text: expect.stringContaining(attachment.attachmentId) }],
@@ -467,6 +478,7 @@ it.each(["restart", "restore"])(
     });
     expect(await after.readMindAttachment?.(attachment.attachmentId, true)).toBeTruthy();
     await after.request("mind.binding.disconnect", { bindingId: pa.reply.bindingId });
+    expect(await after.request("hub.connection.diagnostics", {})).not.toHaveProperty("mind");
     expect(await after.request("mind.binding.get", {})).not.toHaveProperty("avatar");
     expect(await after.request("mind.session.list", {})).toMatchObject({
       sessions: [{ sessionId, status: "idle" }],
