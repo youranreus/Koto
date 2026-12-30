@@ -31,10 +31,10 @@ _Avoid_: Node, Host, Worker
 本机 **Machine** 的运行周期由桌面 **Client** 管理的模式。关闭窗口仍可继续工作，退出应用后本机服务停止。
 
 **Machine Presence**（设备在线状态）:
-**Hub** 向 **Client** 报告的远端 **Machine** 状态。新建会话时，客户端可按需连接在线设备。客户端尚未建立到设备的连接时，设备仍可能在线。客户端与 Hub 断开后，无法确认远端设备当前是否在线。
+**Hub** 向 **Client** 报告的远端 **Machine** 在线或离线的状态。**Client** 与 **Hub** 失联期间，远端设备的当前状态未知。
 
 **Machine Connection**（设备连接）:
-当前 **Client** 与一台 **Machine** 之间实际建立的连接。已连接设备包括本机和远程设备，按客户端汇总，与当前选中的 **Project** 或 **Coding Session** 无关。
+**Client** 与一台本机或远程 **Machine** 之间由客户端自动管理的通信通道。在线的远程设备可以在某个客户端暂时无法访问。
 
 **Client**:
 面向用户交互的终端应用（v1 涵盖 macOS 桌面端与 iOS 移动端），用于访问 **Hub**（及本机 **Machine**）。
