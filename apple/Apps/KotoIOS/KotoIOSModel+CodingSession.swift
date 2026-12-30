@@ -710,7 +710,7 @@ extension KotoIOSModel {
         } else { activeCodingPendingAttachments = [] }
     }
 
-    func editWaiting(_ item: WaitingText) throws {
+    func editWaiting(_ item: WaitingText, confirmUnknown: Bool = false) throws {
         let key = item.mind ? activeMindDraftKey : item.sessionId
         var restored: [PendingUpload] = []
         do {
@@ -720,7 +720,7 @@ extension KotoIOSModel {
                 restored.append(PendingUpload(mind: item.mind, id: file.id, sessionId: key, file: url,
                     filename: file.filename, mimeType: file.mime, source: file.source, feedback: nil, staged: true))
             }
-            try store.returnToDraft(item.id, key: key)
+            try store.returnToDraft(item.id, key: key, confirmUnknown: confirmUnknown)
         } catch {
             for upload in restored { try? FileManager.default.removeItem(at: upload.file) }
             throw error

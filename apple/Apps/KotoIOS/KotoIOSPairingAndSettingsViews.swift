@@ -790,6 +790,7 @@ struct KotoIOSSettingsSheet: View {
             if let credential = model.store.hubCredential {
                 Section {
                     LinkPanel(model: model)
+                        .id([model.store.hubCredential?.deviceId, model.store.mindBinding?.bindingId])
                     HStack {
                         setting(.network, URL(string: credential.hubUrl)?.host ?? "Hub")
                         Spacer()
@@ -1380,13 +1381,21 @@ private struct LinkPanel: View {
     @Environment(\.scenePhase) private var phase
     @State private var local: LinkDiagnostics?
     @State private var report: HubLinkReport?
+    @State private var refreshFailed = false
     @State private var selected: String?
 
     var body: some View {
         let connected = model.store.isHubConnected
-        let remote = connected ? report : nil
+        let remote = report
         let machines = model.machinePostureItems
         Group {
+            if !connected {
+                Text(report == nil ? "Hub 已断开" : "Hub 已断开，显示上次数据")
+            } else if refreshFailed {
+                Text(report == nil ? "无法读取连接详情，正在重试" : "刷新失败，显示上次数据")
+            } else if report == nil {
+                Text("正在读取连接详情")
+            }
             if !machines.isEmpty {
                 HubConnectionDiagram(report: remote, reachable: connected, selected: $selected, machines: machines)
                     .listRowSeparator(.hidden)
@@ -1412,7 +1421,8 @@ private struct LinkPanel: View {
                 local = sample
                 let next = await model.store.remoteLinks()
                 guard !Task.isCancelled else { return }
-                report = next
+                refreshFailed = next == nil
+                if let next { report = next }
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
             }
         }
@@ -1441,11 +1451,11 @@ private struct LinkPanel: View {
                 }
                 LinkDetail(data: data)
             } else {
-                Text("暂无数据")
+                Text(report != nil ? "暂无数据" : !model.store.isHubConnected ? "Hub 已断开" : refreshFailed ? "读取失败" : "正在读取")
             }
         } label: {
-            LabeledContent(title, value: linkLatency(data))
-        }
+            LabeledContent(title, value: data == nil && report == nil ? "—" : linkLatency(data))
+        }.monospacedDigit()
     }
 }
 

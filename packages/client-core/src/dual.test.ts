@@ -208,3 +208,16 @@ test("a failed local directory cannot block Hub after loopback authentication", 
   expect(broker.exclusions).toEqual([["a"]]);
   routes.disconnect();
 });
+
+test("a complete directory removes revoked routes, while losing the Hub keeps them", async () => {
+  const routes = new DualClient({ mode: "dual", local: client(), remote: client });
+  await routes.connectLocal(connection("a"));
+  const broker = hub(["b"]);
+  await routes.connectHub("h", broker.connect);
+  const cached = routes.select("b");
+  broker.service.close();
+  expect(routes.select("b")).toBe(cached);
+  await routes.connectHub("h", hub([]).connect);
+  expect(routes.snapshot().machines.map((m) => m.machineId)).toEqual(["a"]);
+  expect(() => routes.select("b")).toThrow();
+});

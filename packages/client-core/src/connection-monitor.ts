@@ -9,6 +9,7 @@ import { PrivateJsonFile } from "./storage.ts";
 
 type Timing = { at: number; totalMs: number; hubMs?: number; machineMs?: number };
 export type ConnectionDetails = {
+  refreshFailed?: boolean;
   client: ConnectionDiagnostics;
   machines: Record<string, ConnectionDiagnostics>;
   mind?: ConnectionDiagnostics;
@@ -78,6 +79,7 @@ export class ConnectionMonitor {
       }
     }
     return {
+      ...(!result && { refreshFailed: true }),
       client: this.history.snapshot(),
       machines,
       requests,

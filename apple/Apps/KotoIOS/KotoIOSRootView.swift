@@ -971,14 +971,12 @@ struct PendingTexts: View {
     let session: String?
     let mind: Bool
 
+    @State private var editing: WaitingText?
+    @State private var checking = false
+
     var body: some View {
         let messages = model.store.outbox.filter { item in
-            guard item.sessionId == session, item.mind == mind else { return false }
-            let id = KotoStore.actionEntryId(item.id)
-            if mind {
-                return model.store.mindSessionDetailsById[item.sessionId]?.transcript.contains { $0.id == id } != true
-            }
-            return model.store.sessionDetailsById[item.sessionId]?.transcript.contains { $0.id == id } != true
+            item.sessionId == session && item.mind == mind && model.store.canReview(item)
         }
         if !messages.isEmpty {
             TimelineView(.periodic(from: .now, by: 1)) { tick in
@@ -992,7 +990,19 @@ struct PendingTexts: View {
                             if let count = item.references?.count, count > 0 { Text("已引用 \(count) 项").font(.caption) }
                             HStack {
                                 if item.checking {
-                                    Text("正在核对发送结果")
+                                    Text("发送结果未知")
+                                    Spacer()
+                                    Button("核对结果") {
+                                        checking = true
+                                        Task {
+                                            await model.store.resumeOutbox()
+                                            checking = false
+                                            if model.store.outbox.contains(item) {
+                                                model.showFeedback("仍无法确认，请核对会话记录")
+                                            }
+                                        }
+                                    }
+                                    Button("退回编辑") { editing = item }
                                 } else {
                                     if item.retainForEditing {
                                         Text("消息未发送")
@@ -1007,10 +1017,16 @@ struct PendingTexts: View {
                                     Spacer()
                                     Button("取消") { change { try model.store.cancelText(item.id) } }
                                 }
-                            }.font(.caption)
+                            }.font(.caption).disabled(checking)
                         }.padding(.horizontal, 12)
                     }
                 }.frame(maxHeight: 104)
+                .confirmationDialog("消息可能已经送达，请先核对会话记录。退回编辑后再次发送可能重复执行。",
+                    isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
+                    titleVisibility: .visible, presenting: editing) { item in
+                    Button("已核对，退回编辑") { change { try model.editWaiting(item, confirmUnknown: true) } }
+                    Button("取消", role: .cancel) {}
+                }
             }
         }
     }

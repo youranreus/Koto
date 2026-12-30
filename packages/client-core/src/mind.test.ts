@@ -265,6 +265,7 @@ test.for([false, true])(
     await resumed.resumeMessage("binding-2", "mind-1");
     expect(sends).toEqual([]);
     const sending = resumed.resumeMessage("binding-1", "mind-1");
+    expect(new MindClient(dir, "hub-1", "dev-1").snapshot().pending?.unsent).toBeDefined();
     if (lost) {
       await expect(sending).rejects.toThrow("lost ack");
       expect(resumed.snapshot().pending?.unsent).toBeUndefined();

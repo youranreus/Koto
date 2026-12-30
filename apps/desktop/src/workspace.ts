@@ -472,7 +472,23 @@ export class DesktopWorkspace {
     this.lastTopology = stamp;
     if (next.hubConnected && !changedMachine && !this.linking) this.prepareRemotes();
     if (next.hubConnected) this.clearRecovery();
-    if (this.machine === next.localId && this.machine) this.bind();
+    if (this.machine && !next.machines.some((m) => !m.local && m.machineId === this.machine))
+      this.bind();
+    const { pairing } = this.profile.current;
+    if (next.hubConnected && pairing) {
+      for (const { machineId } of this.profile.current.machines) {
+        if (next.machines.some((m) => m.machineId === machineId)) continue;
+        this.machineCaches.delete(machineId);
+        try {
+          rmSync(remoteDirectory(this.root, pairing.scope, machineId), {
+            recursive: true,
+            force: true,
+          });
+        } catch {
+          this.failure = "访问权限已撤销，无法清除部分离线记录，请检查文件权限。";
+        }
+      }
+    }
     const machines = next.machines
       .filter((m) => !m.local)
       .map(({ machineId, name, formFactor }) => ({ machineId, name, formFactor }));
