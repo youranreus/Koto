@@ -35,3 +35,29 @@ KOTO_MEASURE_RECOVERY=1 pnpm exec vitest run tests/multi-machine-hub.integration
 - Mac 与前台 iOS 均缺同条件的升级前后观测。按客户端、设备、Hub 版本和路径分组，记录前台活跃时间、异常次数及累计不可用时长，单列主动退出、升级、维护和系统挂起。保留未知异常，按恢复网络可达至同会话首次只读成功计算 P95，同时报告超时与未恢复次数。
 - 仍需真机核对切网与挂起后回前台、3／20／45 秒状态反馈，以及 20 秒中断后工具进度、差异、有效审批、任务、未读和存活终端在同一工作现场的恢复。两端缓存切换与发送反馈各 100 毫秒的目标、正常远程请求 P95 1 秒与恢复 P95 3 秒均待实测。还需确认设备列表闪烁、助理入口消失、消息丢失和重复执行均为零。
 - 改动前默认出口与绕过代理访问公网源站，各 149 次健康探测的中位数／P95 为 149／517、166／551 毫秒。未确认两端处于同一局域网，健康探测和回环结果都无法估算真实请求的网络等待占比。暂缓直连立项。后续在确认同网后，以相同操作、缓存和负载采集客户端总耗时及 Hub、设备处理分段，分离排队与处理时间，核对网络等待是否主导慢请求，再评估保留 Hub 鉴权的直连方案。
+
+## 2026-12-31 缓存切换与发送反馈分段采样
+
+在集成分支 `8da29f3f` 上加入测量用例，使用本机 macOS arm64。下表取各入口最终一次完整运行，每行 100 次，包含首次操作，按最近秩统计毫秒。各段均未超出 100 毫秒，但**两个用户操作的端到端目标仍待实机验收**。各行独立采样，不能相加推算总耗时。
+
+| 测量范围 | P50 | P95 | 最大 | 超过 100 毫秒 |
+| --- | ---: | ---: | ---: | ---: |
+| Mac LocalClient 选择会话至快照读到目标末条正文 | 9.970 | 12.053 | 13.513 | 0 |
+| Mac LocalClient 提交待发至快照读到待发正文 | 9.056 | 11.372 | 15.632 | 0 |
+| Mac React 离线点击至 DOM 出现取消待发按钮 | 17.749 | 62.953 | 88.438 | 0 |
+| Mac React 在线点击至 DOM 出现启动提示 | 7.579 | 9.868 | 15.193 | 0 |
+| iOS 共用 KotoStore 打开会话至读到目标末条正文 | 0.032 | 0.069 | 0.091 | 0 |
+| iOS 共用 KotoStore 提交待发至读到待发正文 | 2.401 | 4.370 | 5.936 | 0 |
+
+- 两个客户端各用独立临时磁盘缓存，离线交替打开两个远程会话，每个会话 100 条短消息，每次提交一条纯文本再取消。计时排除初始建库、客户端初始化和取消。Swift 在 Mac 上运行调试版 KotoCore，详情已载入内存，未经过 SwiftUI 或 iPhone 前台。
+- React 在 jsdom 里重复挂载工作台。离线场景有一条历史消息，模拟桥接立即返回待发状态。在线场景为已有两条历史的空闲会话，点击后保持请求未返回，检查本地提示。两者均不含真实 Electron IPC、布局和绘制。离线组最大值距目标仅约 12 毫秒，实机应优先复核。
+- 预跑期间本机并发负载不同，Mac 选择与待发最大值分别曾达 42.805 和 55.753 毫秒，Swift 分别为 5.276 和 7.582 毫秒。各次均无超标样本，未控制负载，不能据此比较平台或认定性能提升。
+
+从仓库根目录执行。前两项的 `feedback` 行依次输出打开和待发耗时，Vitest 使用毫秒，Swift 使用秒。最后两项分别输出 `dom`、`online` 毫秒。
+
+```sh
+KOTO_MEASURE_FEEDBACK=1 pnpm exec vitest run packages/client-core/src/local.test.ts -t "measures offline feedback" --silent=false --reporter=verbose
+(cd apple/Packages/KotoCore && KOTO_MEASURE_FEEDBACK=1 swift test --filter measureOfflineFeedback)
+KOTO_MEASURE_FEEDBACK=1 pnpm exec vitest run apps/desktop/src/desktop/send-working-states.test.ts -t "lets the reader" --repeats 99 --silent=false --reporter=verbose
+KOTO_MEASURE_FEEDBACK=1 pnpm exec vitest run apps/desktop/src/desktop/send-working-states.test.ts -t "when resuming an idle" --repeats 99 --silent=false --reporter=verbose
+```

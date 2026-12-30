@@ -71,6 +71,7 @@ test("cold launch, menu actions, IME priority, window close, warm activation, id
   const confirm = vi.fn(() => 0);
   vi.doMock("electron", () => ({
     app,
+    powerMonitor: new EventEmitter(),
     BrowserWindow: Window,
     safeStorage: { isEncryptionAvailable: () => false },
     Menu: menu,

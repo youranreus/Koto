@@ -3464,3 +3464,59 @@ test("a parked follow-up with a lost receipt reconciles without resending its qu
   expect(resumed.snapshot().pending).toBeUndefined();
   expect(writes).toEqual(["> go\n\nlater"]);
 });
+
+test.runIf(process.env.KOTO_MEASURE_FEEDBACK === "1")(
+  "measures offline feedback",
+  { timeout: 30000 },
+  async ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), "koto-feedback-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const storage = new FileLocalStorage(dir);
+    const machineId = "remote";
+    const sessions = ["first", "second"].map((sessionId) => ({
+      ...session,
+      sessionId,
+      machineId,
+      sessionSeq: 100,
+    }));
+    storage.directoryCache.save({
+      machineId,
+      epochId: "epoch",
+      projects: [{ ...project, machineId }],
+      sessions,
+    });
+    for (const item of sessions) {
+      const sessionId = item.sessionId;
+      const events = Array.from({ length: 100 }, (_, i) => ({
+        ...accepted,
+        seq: i + 1,
+        channel: `session:${sessionId}` as const,
+        clientActionId: String(i),
+        payload: {
+          sessionId,
+          turnId: String(i),
+          clientActionId: String(i),
+          text: `${sessionId} message ${i + 1}`,
+        },
+      }));
+      storage.history.save({ epochId: "epoch", session: item, events });
+    }
+    const client = new LocalClient({ storage: new FileLocalStorage(dir) });
+    for (let i = 0; i < 100; i++) {
+      const sessionId = i % 2 === 0 ? "first" : "second";
+      const start = performance.now();
+      await client.selectSession(sessionId);
+      const content = client.snapshot().events.at(-1);
+      const openMs = performance.now() - start;
+      expect(content).toMatchObject({ payload: { text: `${sessionId} message 100` } });
+      const prompt = `send ${i}`;
+      const sendStart = performance.now();
+      client.queueMessage({ sessionId, prompt });
+      const pending = client.snapshot().pending;
+      const sendMs = performance.now() - sendStart;
+      expect(pending?.input.prompt).toBe(prompt);
+      process.stdout.write(`feedback ${openMs} ${sendMs}\n`);
+      await client.returnToDraft("p", pending?.clientActionId ?? "");
+    }
+  },
+);
