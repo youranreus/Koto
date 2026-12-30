@@ -305,6 +305,9 @@ describe("HubDaemon integration", () => {
       kotoError: { code: "forbidden" },
     });
 
+    await expect(machineMux.request("hub.connection.diagnostics")).rejects.toMatchObject({
+      kotoError: { code: "forbidden" },
+    });
     // 10. Raw SQLite tables (client_actions, enroll_codes, devices) AND DB/WAL files contain NO plaintext secrets
     const inspectDb = new DatabaseSync(dbPath, { readOnly: true });
     try {

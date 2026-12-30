@@ -445,6 +445,7 @@ describe("StreamMux integration", () => {
     expect(client.state).toBe("open");
     expect(timeoutErrors).toHaveLength(0);
     expect(client.getStats().lastPongAt).not.toBeNull();
+    expect(client.diagnostics().samples).toHaveLength(3);
     expect(leakedControlFrames).toHaveLength(0);
 
     // Inject a late internal pong and confirm it is swallowed rather than leaked to controlListeners
@@ -868,4 +869,27 @@ it.each(["turn", "subscription"])("never coalesces text across a %s boundary", a
   await vi.waitFor(() => expect(seen).toHaveLength(1));
   expect(seen[0]?.payload).toEqual({ turnId: boundary === "turn" ? "new" : "same", delta: "new" });
   sender.close();
+});
+
+it("counts an interruption once across retries and a restart, and ages events out", async () => {
+  vi.useFakeTimers();
+  const { ConnectionHistory } = await import("./diagnostics.ts");
+  const history = new ConnectionHistory();
+  const pair = createInMemoryDuplexPair();
+  const client = new StreamMux(pair.left, {
+    heartbeat: { intervalMs: 100, timeoutMs: 100, maxMissed: 1 },
+  });
+  history.attach(client);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(history.snapshot().events.at(-1)?.reason).toBe("heartbeat_timeout");
+  for (let i = 0; i < 3; i++) history.record("retry");
+  const restored = new ConnectionHistory(history.snapshot().events);
+  await vi.advanceTimersByTimeAsync(500);
+  const next = new StreamMux(createInMemoryDuplexPair().left, { heartbeat: { enabled: false } });
+  restored.attach(next);
+  expect(restored.snapshot()).toMatchObject({ disconnects24h: 1, reconnects1h: 1 });
+  expect(restored.snapshot().events.at(-1)).toMatchObject({ kind: "recovered", durationMs: 500 });
+  next.close();
+  await vi.advanceTimersByTimeAsync(86_400_000);
+  expect(restored.snapshot().events).toEqual([]);
 });

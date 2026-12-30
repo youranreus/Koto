@@ -94,6 +94,7 @@ import {
   sessionTurnEndedPayloadSchema,
 } from "@koto/protocol";
 import {
+  ConnectionHistory,
   createKotoError,
   EVENTS_CHANNEL,
   GLOBAL_EVENT_RETENTION_MAX_AGE_MS,
@@ -707,11 +708,45 @@ export class HubStore {
     this.db.exec("PRAGMA busy_timeout = 5000;");
 
     this.migrateIfNeeded(options.appVersion ?? "0.1.0");
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS connection_events (source TEXT, at INTEGER, event TEXT)",
+    );
+    this.pruneConnectionEvents();
     // Incomplete uploads have no cursor. A reconnect replays them from Machine SQLite.
     this.db.exec("DELETE FROM transcript_parts WHERE transcript_id IS NULL");
     this.hubId = this.loadOrInitMeta("hub_id", () => randomUUID());
     this.epochId = this.loadOrInitMeta("epoch_id", () => randomUUID());
     this.latestSeq = this.loadOrInitLatestSeq();
+  }
+
+  private readonly histories = new Map<string, ConnectionHistory>();
+
+  private pruneConnectionEvents() {
+    this.db.prepare("DELETE FROM connection_events WHERE at <= ?").run(Date.now() - 86_400_000);
+  }
+
+  connectionHistory(source: string) {
+    const existing = this.histories.get(source);
+    if (existing) return existing;
+    this.pruneConnectionEvents();
+    const rows = this.db
+      .prepare("SELECT event FROM connection_events WHERE source=? ORDER BY rowid")
+      .all(source);
+    const history = new ConnectionHistory(rows.map((row) => JSON.parse(String(row.event))));
+    this.histories.set(source, history);
+    history.onChange((events) => {
+      const event = events.at(-1);
+      if (!event || this.closed) return;
+      try {
+        this.pruneConnectionEvents();
+        this.db
+          .prepare("INSERT INTO connection_events VALUES(?,?,?)")
+          .run(source, event.at, JSON.stringify(event));
+      } catch {
+        // A diagnostics write must never block connection cleanup.
+      }
+    });
+    return history;
   }
 
   createMindRelay(now: () => number, publish: (event: HubEventType, payload: JsonObject) => void) {
