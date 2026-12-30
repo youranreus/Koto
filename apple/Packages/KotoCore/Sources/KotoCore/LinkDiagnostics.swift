@@ -126,7 +126,7 @@ extension KotoStore {
         guard isHubConnected else { return nil }
         let pairing = hubCredential
         var links: HubLinkReport? = try? await hubRouter?.sendRequest(method: "hub.connection.diagnostics", params: [String:String](), timeout: .seconds(3))
-        if links == nil { links = HubLinkReport(machines: [:], mind: nil) }
+        guard links != nil else { return nil }
         for machine in machines {
             let timing = await hubRouter?.requestTiming(for: machine.machineId)
             if let timing {

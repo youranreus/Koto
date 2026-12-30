@@ -46,6 +46,8 @@ private final class HubSyncServerStub: @unchecked Sendable {
     private weak var connection: MockLoopbackConnection?
     var currentTurn: KotoSessionTurn?
     private var sends = 0
+    var supportsReceipt = true
+    var historyAction: String?
     var deliveries: Int { lock.withLock { sends } }
     var skipFirstStatus = false
     private var _checks = 0
@@ -197,10 +199,16 @@ private final class HubSyncServerStub: @unchecked Sendable {
                 let value: KotoJSONValue?
                 switch req.params?["method"] {
                 case .string("session.snapshot"):
-                    let snapshot = KotoSessionSnapshot(epochId: "remote", sessionSeq: 0,
+                    let events = historyAction.map { action in
+                        [KotoEventFrame(channel: "session:s", event: "session.user_message", seq: 1,
+                            epochId: "remote", timestamp: "2026-12-10T10:00:01Z",
+                            payload: ["sessionId": .string("s"), "turnId": .string("turn"),
+                                      "text": .string("已发"), "clientActionId": .string(action)])]
+                    } ?? []
+                    let snapshot = KotoSessionSnapshot(epochId: "remote", sessionSeq: events.count,
                         session: TestFixtures.makeSession(sessionId: "s", machineId: "remote", turn: currentTurn?.turnId),
                         activeTurn: currentTurn,
-                        queuedTurns: [], pendingRuntimeRequests: [], recentEvents: [], generatedAt: "now")
+                        queuedTurns: [], pendingRuntimeRequests: [], recentEvents: events, generatedAt: "now")
                     value = try? KotoJSONCodec.encodeToValue(snapshot)
                 case .string("session.steer"):
                     conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: false,
@@ -210,7 +218,7 @@ private final class HubSyncServerStub: @unchecked Sendable {
                     lock.withLock { sends += 1 }
                     value = nil // lost result
                 case .string("session.prompt.get"):
-                    value = .object(["status": .string("accepted")])
+                    value = supportsReceipt ? .object(["status": .string("accepted")]) : nil
                 default: value = nil
                 }
                 conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: value)))
@@ -866,7 +874,7 @@ extension MobileConnectionLifecycleTests {
 }
 
 extension MobileConnectionLifecycleTests {
-    @Test @MainActor func onlineSendLostResultPersistsOnlyForReceiptLookup() async throws {
+    @Test(arguments: ["receipt", "same", "other"]) @MainActor func onlineSendLostResultPersistsOnlyForReceiptLookup(evidence: String) async throws {
         let cache = try KotoCacheDatabase(inMemory: true)
         let server = HubSyncServerStub()
         let session = TestFixtures.makeSession(sessionId: "s", machineId: "remote")
@@ -876,15 +884,22 @@ extension MobileConnectionLifecycleTests {
         controller.start()
         let ready = await waitForInitialHubSyncIdle(store: first, server: server)
         #expect(ready)
+        server.supportsReceipt = evidence == "receipt"
         _ = try? await first.sendPrompt(sessionId: "s", prompt: "已发", clientActionId: "same")
         await controller.stop()
         let (next, second, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
         #expect(next.outbox.first?.checking == true)
         #expect(next.outbox.first?.id == "same")
+        server.historyAction = evidence
         second.start()
         let connected = await waitUntilMain { next.isHubConnected && !second.isRecovering }
         #expect(connected)
         await next.resumeOutbox()
+        if evidence == "other" {
+            #expect(next.outbox.first?.checking == true)
+            try next.returnToDraft("same", key: "s", confirmUnknown: true)
+            #expect(next.composerDraft(for: "s") == "已发")
+        }
         #expect(next.outbox.isEmpty)
         #expect(server.deliveries == 1)
         await second.stop()

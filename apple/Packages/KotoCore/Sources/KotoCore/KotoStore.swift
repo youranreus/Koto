@@ -49,7 +49,7 @@ public final class KotoStore {
     }
 
     @ObservationIgnored var checkingOutbox = false
-    @ObservationIgnored var submittingActions = Set<String>()
+    var submittingActions = Set<String>()
     public internal(set) var composerDrafts: [String: String] = [:]
     public internal(set) var lastNotice: TransientNotice?
     public internal(set) var machineMetrics: KotoMachineMetricsSnapshot?
@@ -1463,7 +1463,7 @@ public final class KotoStore {
 
         let attachmentIds = attachments.isEmpty ? nil : attachments.map(\.attachmentId)
 
-        let tracked = trackDelivery(id: clientActionId, session: sessionId, text: prompt, mind: false)
+        let tracked = trackDelivery(id: clientActionId, session: sessionId, text: prompt, mind: false, attachments: attachments)
         do {
             let result: KotoSessionPromptResult = try await sendRoutedMachineRequest(
                 targetMachineId: targetMachineId,

@@ -71,13 +71,19 @@ extension KotoStore {
         return cache.waitingFileURL(file)
     }
 
-    public func returnToDraft(_ id: String, key: String) throws {
-        guard let item = outbox.first(where: { $0.id == id }), !item.checking, let cache else { return }
+    public func canReview(_ item: WaitingText) -> Bool {
+        !submittingActions.contains(item.id)
+    }
+
+    public func returnToDraft(_ id: String, key: String, confirmUnknown: Bool = false) throws {
+        guard let item = outbox.first(where: { $0.id == id }), canReview(item),
+              !item.checking || (confirmUnknown && !confirmedInHistory(item)), let cache else { throw CancellationError() }
         let existing = composerDraft(for: key)
         let text = existing.isEmpty ? item.text : existing + "\n" + item.text
         try cache.saveComposerDraft(sessionId: key, text: text)
         composerDrafts[key] = text
-        try cancelText(id)
+        try replace(item, with: nil)
+        removeFailedEntry(item)
     }
 
     public func cancelText(_ id: String) throws {
@@ -104,12 +110,12 @@ extension KotoStore {
 extension KotoStore {
     // Record the original action ID before handing the request to the transport.
     // An interrupted process can then only query its receipt, never send it again.
-    func trackDelivery(id: String, session: String, text: String, mind: Bool) -> WaitingText? {
+    func trackDelivery(id: String, session: String, text: String, mind: Bool, attachments: [KotoAttachmentMetadata]? = nil, references: [KotoMindContextReferenceInput]? = nil) -> WaitingText? {
         guard router == nil, hubCredential != nil, let cache,
               let target = mind ? mindBinding?.bindingId : sessionsById[session]?.machineId,
               !outbox.contains(where: { $0.id == id }) else { return nil }
         let item = WaitingText(id: id, sessionId: session, mind: mind, text: text,
-                               target: target, created: .now, turnId: nil, checking: true)
+                               target: target, created: .now, turnId: nil, checking: true, attachments: attachments, references: references)
         guard (try? cache.saveOutbox(outbox + [item])) != nil else { return nil }
         submittingActions.insert(id)
         outbox.append(item)
@@ -137,19 +143,49 @@ extension KotoStore {
                   !submittingActions.contains(item.id) else { continue }
             do {
                 if item.checking {
-                    if try await accepted(item, via: hubRouter) {
-                        try replace(item, with: nil)
-                        let entry = Self.actionEntryId(item.id)
-                        if item.mind { _ = removeFailedMindUserMessage(sessionId: item.sessionId, entryId: entry) }
-                        else { _ = takeFailedUserMessage(sessionId: item.sessionId, entryId: entry) }
-                        await updateHistory(item, via: hubRouter)
+                    if !confirmedInHistory(item), (try? await accepted(item, via: hubRouter)) != true {
+                        await refreshForConfirmation(item, via: hubRouter)
+                        guard confirmedInHistory(item) else { continue }
                     }
+                    try replace(item, with: nil)
+                    removeFailedEntry(item)
+                    await updateHistory(item, via: hubRouter)
                 } else if !item.requiresConfirmation(at: .now) {
                     try await submit(item, via: hubRouter)
                 }
             } catch {
                 // Reads may retry. Once marked checking, writes cannot repeat.
             }
+        }
+    }
+
+    private func removeFailedEntry(_ item: WaitingText) {
+        let entry = Self.actionEntryId(item.id)
+        if item.mind { _ = removeFailedMindUserMessage(sessionId: item.sessionId, entryId: entry) }
+        else { _ = takeFailedUserMessage(sessionId: item.sessionId, entryId: entry) }
+    }
+
+    private func confirmedInHistory(_ item: WaitingText) -> Bool {
+        if item.mind {
+            return mindBinding?.bindingId == item.target && mindSessionDetailsById[item.sessionId]?.transcript.contains {
+                if case .userMessage(_, _, _, let id, .confirmed) = $0.kind { return id == item.id }
+                return false
+            } == true
+        }
+        return sessionsById[item.sessionId]?.machineId == item.target && sessionDetailsById[item.sessionId]?.transcript.contains {
+            if case .userMessage(_, _, let id, .confirmed, _) = $0.kind { return id == item.id }
+            return false
+        } == true
+    }
+
+    private func refreshForConfirmation(_ item: WaitingText, via hub: HubConnectionRouter) async {
+        if item.mind {
+            await updateHistory(item, via: hub)
+        } else if let snapshot: KotoSessionSnapshot = try? await hub.proxyMachineRequest(machineId: item.target,
+            method: "session.snapshot", params: KotoSessionSnapshotParams(sessionId: item.sessionId)),
+            outbox.contains(item), snapshot.session.machineId == item.target, snapshot.session.sessionId == item.sessionId,
+            sessionsById[item.sessionId]?.machineId == item.target {
+            applySessionSnapshot(snapshot)
         }
     }
 
@@ -179,22 +215,26 @@ extension KotoStore {
         }
     }
 
+    private func canDeliver(_ item: WaitingText) -> Bool {
+        guard isHubConnected, !isGlobalPanicActive, !isSyncingDirectory, outbox.contains(item),
+              !item.requiresConfirmation(at: .now) else { return false }
+        if item.mind {
+            return isMindOnline && mindBinding?.bindingId == item.target && mindBinding?.sessionId == item.sessionId
+        }
+        return machinesById[item.target]?.status == .online && !isMachinePanicLocked(item.target)
+            && sessionsById[item.sessionId]?.machineId == item.target
+    }
+
     private func submit(_ item: WaitingText, via hub: HubConnectionRouter) async throws {
         guard !isGlobalPanicActive else { return }
         var item = item
         var ids = item.attachments?.map(\.attachmentId) ?? []
         var tokens = item.tokens ?? [:]
-        if item.mind {
-            try await refreshMindBinding()
-            guard isMindOnline, mindBinding?.bindingId == item.target, mindBinding?.sessionId == item.sessionId else { return }
-        } else {
-            guard machinesById[item.target]?.status == .online, !isMachinePanicLocked(item.target),
-                  sessionsById[item.sessionId]?.machineId == item.target else { return }
-        }
+        if item.mind { try await refreshMindBinding() }
+        guard canDeliver(item) else { return }
         for (index, file) in (item.files ?? []).enumerated() {
             try Task.checkCancellation()
-            guard outbox.contains(item), isHubConnected, !item.requiresConfirmation(at: .now),
-                  item.mind ? mindBinding?.bindingId == item.target : !isMachinePanicLocked(item.target) else { return }
+            guard canDeliver(item) else { return }
             let receipt: KotoAttachmentMetadata
             if let uploaded = file.receipt, uploaded.status == .available,
                let expiry = (try? Date(uploaded.expiresAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
@@ -211,15 +251,13 @@ extension KotoStore {
             ids.append(receipt.attachmentId)
             tokens[file.id] = receipt.attachmentId
         }
+        guard canDeliver(item) else { return }
         let prompt = DraftAttachmentToken.resolved(item.text, receipts: tokens)
         if item.mind {
-            guard isMindOnline, mindBinding?.bindingId == item.target, mindBinding?.sessionId == item.sessionId else { return }
             let result = try await hub.getMindSession(.init(sessionId: item.sessionId))
             guard result.session.sessionId == item.sessionId, result.unknownTurn == nil,
                   result.session.unknownTurn == nil, result.session.status == .idle else { return }
         } else {
-            guard machinesById[item.target]?.status == .online, !isMachinePanicLocked(item.target),
-                  sessionsById[item.sessionId]?.machineId == item.target else { return }
             let current: KotoSessionSnapshot = try await hub.proxyMachineRequest(machineId: item.target,
                 method: "session.snapshot", params: KotoSessionSnapshotParams(sessionId: item.sessionId))
             guard current.session.machineId == item.target, current.session.sessionId == item.sessionId else { return }
@@ -232,11 +270,12 @@ extension KotoStore {
             if item.turnId == nil && current.activeTurn != nil { return }
         }
         try Task.checkCancellation()
-        guard isHubConnected, !isSyncingDirectory, !isGlobalPanicActive, !item.requiresConfirmation(at: .now),
-              item.mind ? mindBinding?.bindingId == item.target : !isMachinePanicLocked(item.target) else { return }
+        guard canDeliver(item) else { return }
         var sent = item
         sent.checking = true
         try replace(item, with: sent)
+        submittingActions.insert(item.id)
+        defer { submittingActions.remove(item.id) }
         do {
             if item.mind {
                 let references = item.references ?? []
