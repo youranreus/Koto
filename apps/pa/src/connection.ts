@@ -25,8 +25,11 @@ function read(path: string): Binding | undefined {
     return undefined;
   }
 }
+export function confirmedBinding() {
+  return read(file);
+}
 export function readBinding() {
-  return read(pendingFile) ?? read(file);
+  return read(pendingFile) ?? confirmedBinding();
 }
 // Serialize promotion with writes and cleanup by the outgoing worker.
 function changeCredentials(change: () => void) {

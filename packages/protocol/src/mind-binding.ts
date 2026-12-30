@@ -116,7 +116,34 @@ export const mindBindingDisconnectParamsSchema = z.strictObject({ bindingId: id 
 
 const turn = { sessionId: id, turnId: id };
 const event = { ...turn, eventId: id };
+const deliveryTarget = {
+  bindingId: z.uuid(),
+  sessionId: z.uuid(),
+  key: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+};
+export const mindDeliverySchema = z.strictObject({
+  type: z.literal("deliver"),
+  ...deliveryTarget,
+  token: z.string().regex(/^[a-f0-9]{64}$/),
+  text: z
+    .string()
+    .max(16000)
+    .refine((text) => !!text.trim() && !text.includes("\0")),
+});
+export type MindDelivery = z.infer<typeof mindDeliverySchema>;
+export const mindDeliveryReceiptSchema = z.union([
+  z.strictObject({
+    ...deliveryTarget,
+    status: z.enum(["accepted", "duplicate"]),
+    messageId: z.uuid(),
+    turnId: id,
+  }),
+  z.strictObject({ ...deliveryTarget, status: z.enum(["busy", "conflict"]) }),
+]);
+export type MindDeliveryReceipt = z.infer<typeof mindDeliveryReceiptSchema>;
+
 export const mindConnectorFrameSchema = z.discriminatedUnion("type", [
+  mindDeliverySchema,
   z.strictObject({
     type: z.literal("tool"),
     requestId: id,

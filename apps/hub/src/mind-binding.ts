@@ -15,6 +15,8 @@ import {
   type MindBindingStatus,
   type MindBindingUpdateParams,
   type MindConnectorFrame,
+  type MindDelivery,
+  type MindDeliveryReceipt,
   type MindHubFrame,
   type MindMessage,
   type MindPromptResolveUnknownParams,
@@ -305,6 +307,14 @@ export class MindRelay {
             clearTimeout(timer);
             return;
           }
+          // A one-shot sender never acquires the interactive socket or recovers a turn.
+          if (frame.type === "deliver") {
+            if (this.active === ws) return ws.close(4401);
+            const receipt = this.deliver(frame);
+            if (!receipt) return ws.close(4401);
+            ws.send(JSON.stringify(receipt));
+            return ws.close(1000);
+          }
           if (frame.type === "prepare" || frame.type === "pair" || frame.type === "resume") {
             if (this.active === ws) return ws.close(4401);
             if (frame.type === "prepare") {
@@ -361,6 +371,50 @@ export class MindRelay {
         }
       });
     });
+  }
+
+  private deliver({
+    bindingId,
+    sessionId,
+    token,
+    key,
+    text,
+  }: MindDelivery): MindDeliveryReceipt | undefined {
+    const row = this.db
+      .prepare("SELECT metadata FROM mind_binding WHERE token_hash=?")
+      .get(digest(token));
+    if (!row) return;
+    const owner = JSON.parse(String(row.metadata)) as Metadata;
+    if (bindingId !== owner.bindingId || sessionId !== owner.sessionId) return;
+
+    // The unique history row doubles as the durable receipt. Check retries before busy.
+    const target = { bindingId, sessionId, key };
+    const turnId = "delivery-" + digest(JSON.stringify([bindingId, sessionId, key]));
+    const previous = this.db
+      .prepare(
+        "SELECT message FROM mind_visible_messages WHERE session_id=? AND turn_id=? AND role='assistant'",
+      )
+      .get(sessionId, turnId);
+    if (previous) {
+      const message = mindMessageSchema.parse(JSON.parse(String(previous.message)));
+      if (message.text !== text) return { ...target, status: "conflict" };
+      return { ...target, status: "duplicate", turnId, messageId: message.messageId };
+    }
+    if (this.session().status !== "idle") return { ...target, status: "busy" };
+    const message = this.append(sessionId, turnId, "assistant", text, "complete");
+    this.publish(
+      "mind.turn.completed",
+      jsonObjectSchema.parse({
+        sessionId,
+        turnId,
+        text,
+        status: "complete",
+        message,
+        timeline: [message],
+      }),
+    );
+    this.publish("mind.session.updated", jsonObjectSchema.parse({ session: this.session() }));
+    return { ...target, status: "accepted", turnId, messageId: message.messageId };
   }
 
   private validCode(code: string) {
