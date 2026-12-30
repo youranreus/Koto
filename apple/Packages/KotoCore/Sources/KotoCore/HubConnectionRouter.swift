@@ -108,7 +108,7 @@ public struct HubConnectionRouterConfiguration: Sendable, Equatable {
         handshakeTimeout: Duration = .seconds(10),
         defaultRPCTimeout: Duration = .seconds(15),
         worktreeRPCTimeout: Duration = .seconds(60),
-        backoffPolicy: ReconnectBackoffPolicy = ReconnectBackoffPolicy()
+        backoffPolicy: ReconnectBackoffPolicy = ReconnectBackoffPolicy(maxDelay: .milliseconds(1600))
     ) {
         self.protocolVersion = protocolVersion
         self.capabilities = capabilities

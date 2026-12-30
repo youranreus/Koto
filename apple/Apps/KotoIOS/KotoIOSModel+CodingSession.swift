@@ -166,7 +166,7 @@ extension KotoIOSModel {
                 placeholder: "加载会话中…"
             )
         }
-        if !store.isHubConnected || activeCodingMachine?.status == .offline {
+        if waitingForHub || activeCodingMachine?.status == .offline {
             let allowed = !store.isMachinePanicLocked(session.machineId) && !isCodingSubmitting
                 && !activeCodingDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && activeCodingPendingAttachments.isEmpty && codingPendingUploadCount == 0
@@ -684,7 +684,7 @@ extension KotoIOSModel {
         }
 
         let rawText = store.composerDraft(for: sessionId)
-        if !store.isHubConnected || activeCodingMachine?.status == .offline {
+        if waitingForHub || activeCodingMachine?.status == .offline {
             do { try store.enqueueText(rawText, sessionId: sessionId, mind: false, draft: sessionId) }
             catch { showFeedback("未能保存待发消息，草稿已保留") }
             return

@@ -105,7 +105,7 @@ struct KotoIOSRootView: View {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
             }
         }
-        .task(id: needsRecoveryTip) {
+        .task(id: needsRecoveryTip ? (model.waitingForHub ? 1 : 2) : 0) {
             showRecoveryTip = false
             prolongedInterruption = false
             guard needsRecoveryTip else { return }
@@ -227,13 +227,13 @@ struct KotoIOSRootView: View {
     @State private var prolongedInterruption = false
     @State private var showRecoveryTip = false
     private var shouldCheckOutbox: Bool {
-        model.lifecycleController.scenePhase == .active && !model.lifecycleController.isRecovering
-            && model.store.isHubConnected && !model.store.outbox.isEmpty
+        model.lifecycleController.scenePhase == .active && !model.waitingForHub
+            && !model.store.outbox.isEmpty
     }
 
     private var needsRecoveryTip: Bool {
         model.lifecycleController.scenePhase == .active && !model.showsUnpairedOnboarding &&
-            (model.recovery != nil || !model.store.isHubConnected || mindConnectionTip != nil)
+            (model.waitingForHub || mindConnectionTip != nil)
     }
 
     private var mainShell: some View {
@@ -553,7 +553,7 @@ struct KotoIOSRootView: View {
         }
         let summary = KotoHubConnectionPresentation.summary(for: state)
         return HStack(spacing: 7) {
-            if recovering && model.store.isHubConfigured {
+            if (recovering || model.lifecycleController.networkPath?.isSatisfied == false) && model.store.isHubConfigured {
                 if prolongedInterruption {
                     Text("无法连接 Hub")
                     Button("重试") { model.lifecycleController.triggerManualReconnect() }

@@ -636,8 +636,12 @@ final class KotoIOSModel {
         return session != binding.sessionId
     }
 
+    var waitingForHub: Bool {
+        !store.isHubConnected || lifecycleController.networkPath?.isSatisfied == false || lifecycleController.isRecovering
+    }
+
     var mindComposerGate: KotoMindComposerGateState {
-        if !store.isMindOnline, activeMindSessionId != nil, !isArchivedMindSession,
+        if waitingForHub || !store.isMindOnline, activeMindSessionId != nil, !isArchivedMindSession,
            store.mindBinding?.bindingId != nil, activeMindUnknownTurn == nil {
             let allowed = !store.isGlobalPanicActive && !isMindSubmitting && currentMindPendingAttachments.isEmpty
                 && activeMindUploads.isEmpty && currentMindStagedReferences.isEmpty
@@ -1211,7 +1215,7 @@ final class KotoIOSModel {
 
     func sendMindMessage() {
         guard mindComposerGate.canSend else { return }
-        if !store.isMindOnline, let session = activeMindSessionId {
+        if waitingForHub || !store.isMindOnline, let session = activeMindSessionId {
             do { try store.enqueueText(currentMindDraftText, sessionId: session, mind: true, draft: activeMindDraftKey) }
             catch { showFeedback("未能保存待发消息，草稿已保留") }
             return

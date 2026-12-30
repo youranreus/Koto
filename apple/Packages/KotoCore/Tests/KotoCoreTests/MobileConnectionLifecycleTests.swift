@@ -47,6 +47,7 @@ private final class HubSyncServerStub: @unchecked Sendable {
     var currentTurn: KotoSessionTurn?
     private var sends = 0
     var deliveries: Int { lock.withLock { sends } }
+    var skipFirstStatus = false
     private var _checks = 0
     var checks: Int { lock.withLock { _checks } }
     func disconnect() { lock.withLock { connection }?.simulateDisconnect() }
@@ -215,6 +216,7 @@ private final class HubSyncServerStub: @unchecked Sendable {
                 conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: value)))
             case "hub.status":
                 lock.withLock { _checks += 1 }
+                if skipFirstStatus && checks == 1 { return }
                 let status = KotoHubStatusResult(hub: makeHubState())
                 if let encoded = try? KotoJSONCodec.encodeToValue(status) {
                     conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: encoded)))
@@ -832,5 +834,23 @@ extension MobileConnectionLifecycleTests {
         await store.resumeOutbox()
         #expect(store.outbox.first?.retainForEditing == true)
         #expect(server.deliveries == 0)
+    }
+}
+
+extension MobileConnectionLifecycleTests {
+    @Test @MainActor func oneSlowForegroundProbeDoesNotReplaceResponsiveConnection() async throws {
+        let server = HubSyncServerStub()
+        server.skipFirstStatus = true
+        let (store, controller, dialer, _) = makeMobileHarness(server: server, credential: makeCredential())
+        defer { Task { await controller.stop() } }
+        controller.start()
+        let ready = await waitForInitialHubSyncIdle(store: store, server: server)
+        #expect(ready)
+        controller.handleScenePhaseChange(.background)
+        controller.handleScenePhaseChange(.active)
+        let restored = await waitUntilMain { server.checks >= 1 && !controller.isRecovering }
+        #expect(restored)
+        #expect(store.isHubConnected)
+        #expect(dialer.attempts.count == 1)
     }
 }

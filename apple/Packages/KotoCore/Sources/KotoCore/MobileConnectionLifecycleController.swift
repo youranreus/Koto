@@ -288,10 +288,7 @@ public final class MobileConnectionLifecycleController {
     public func handleScenePhaseChange(_ newPhase: MobileScenePhase) {
         scenePhase = newPhase
         if newPhase != .inactive, let router = store.hubRouter {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await router.setBackgrounded(self.awaitingForeground)
-            }
+            Task { await router.setBackgrounded(newPhase == .background) }
         }
         switch newPhase {
         case .background:
@@ -399,9 +396,11 @@ public final class MobileConnectionLifecycleController {
         }
         cancelProbe()
         probe = Task { @MainActor [weak self] in
-            let result: KotoHubStatusResult? = try? await router.sendRequest(
-                method: "hub.status", timeout: .seconds(1)
-            )
+            var result: KotoHubStatusResult?
+            for _ in 0..<2 {
+                result = try? await router.sendRequest(method: "hub.status", timeout: .milliseconds(850))
+                if result != nil || Task.isCancelled || self?.store.isHubConnected != true { break }
+            }
             guard let self, !Task.isCancelled else { return }
             // A response can overtake the main-actor consumer of queued events.
             // iOS subscribes to the entire directory, without Machine exclusions.
