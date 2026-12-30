@@ -228,3 +228,35 @@ test.each([true, false])(
     }
   },
 );
+
+test("an offline assistant message waits for the same binding after restart", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-mind-queue-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const sends: string[] = [];
+  const hub = makeHub(async (method, params, id) => {
+    if (method === "mind.session.list")
+      return { epochId: "epoch-1", hubSeq: 1, sessions: [mindSession] };
+    if (method === "mind.session.get")
+      return { epochId: "epoch-1", hubSeq: 1, session: mindSession, messages: [] };
+    if (method === "mind.session.send") {
+      sends.push(id ?? "");
+      return { sessionId: "mind-1", status: "queued" };
+    }
+    throw Error(method);
+  });
+  const client = new MindClient(dir, "hub-1", "dev-1");
+  await client.connect(hub);
+  client.disconnect();
+  client.saveDraft("等你回来");
+  client.queueMessage("binding-1");
+  const id = client.snapshot().pending?.clientActionId;
+  const resumed = new MindClient(dir, "hub-1", "dev-1");
+  await resumed.connect(hub);
+  await resumed.resumeMessage("binding-2", "mind-1");
+  expect(sends).toEqual([]);
+  await resumed.resumeMessage("binding-1", "mind-1");
+  expect(sends).toEqual([id]);
+  expect(resumed.snapshot().pending).toBeUndefined();
+});

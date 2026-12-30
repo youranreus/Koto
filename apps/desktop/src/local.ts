@@ -1374,6 +1374,7 @@ export class LocalDesktop {
       detail: state.detail,
       pendingCreations: state.pendingCreations,
       pending: !!state.pending,
+      unsentId: state.pending?.unsent ? state.pending.clientActionId : undefined,
       ...(state.oldestSeq !== undefined ? { oldestSeq: state.oldestSeq } : {}),
       historyTruncated: state.historyTruncated,
       historyLoading: state.historyLoading,
@@ -1850,8 +1851,12 @@ export class LocalDesktop {
           break;
         }
         case "prompt": {
-          const draft = checkedSelection(this.client.snapshot(), intent);
-          await this.client.promptSession(
+          const snapshot = this.client.snapshot();
+          const draft = checkedSelection(snapshot, intent);
+          const submit = snapshot.connected
+            ? this.client.promptSession.bind(this.client)
+            : this.client.queueMessage.bind(this.client);
+          await submit(
             {
               sessionId: intent.sessionId,
               prompt: intent.prompt,

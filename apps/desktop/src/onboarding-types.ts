@@ -288,6 +288,7 @@ export interface LocalView {
   detail: "idle" | "loading" | "ready" | "failed";
   pendingCreations?: { id: string; prompt: string }[];
   pending: boolean;
+  unsentId?: string | undefined;
   oldestSeq?: number | undefined;
   historyTruncated?: boolean;
   historyLoading?: boolean;

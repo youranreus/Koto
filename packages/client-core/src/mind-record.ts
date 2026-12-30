@@ -16,6 +16,7 @@ const draft = z.object({
   attachments: attachmentRefsSchema,
 });
 const operation = z.object({
+  unsent: z.object({ bindingId: z.string().min(1), at: z.number() }).optional(),
   clientActionId: z.uuid(),
   input: draft,
   sessionId: z.string().min(1).optional(),

@@ -50,6 +50,7 @@ function operation(op: Snapshot["pending"], includeFailureMessage = false) {
     op && {
       clientActionId: op.clientActionId,
       input: draft(op.input),
+      ...(op.unsent ? { waiting: true } : {}),
       ...(includeFailureMessage ? { errorMessage: describeMindSendFailure(op.errorCode) } : {}),
     }
   );
@@ -74,6 +75,7 @@ function describeMindConnectionError(error: unknown): string {
 
 export class AssistantDesktop {
   private readonly profile: PrivateJsonFile<MindBindingStatus>;
+  private confirmed = false;
   private binding: MindBindingStatus | undefined;
   private readonly mind: MindClient;
   private readonly tasks: TaskClient;
@@ -104,6 +106,7 @@ export class AssistantDesktop {
     const notify = () => {
       if (this.mind.snapshot().connected) this.connectionError = undefined;
       this.syncRetry();
+      this.resumeMessage();
       changed();
     };
     this.unsubscribe = [
@@ -194,6 +197,7 @@ export class AssistantDesktop {
     this.connecting = undefined;
     this.connectionError = undefined;
     this.services = services;
+    this.confirmed = false;
 
     const off = services.onClose(() => {
       if (this.services !== services) return;
@@ -220,7 +224,19 @@ export class AssistantDesktop {
     this.applyBinding(binding);
     this.watchBinding(services);
   }
+  private resumeMessage() {
+    const binding = this.binding;
+    if (
+      this.confirmed &&
+      this.services?.connected &&
+      binding?.bindingId &&
+      binding.sessionId &&
+      binding.status === "online"
+    )
+      void this.mind.resumeMessage(binding.bindingId, binding.sessionId).catch(() => {});
+  }
   private applyBinding(binding: MindBindingStatus | undefined) {
+    this.confirmed = true;
     const switched = binding?.bindingId !== this.binding?.bindingId;
     this.binding = binding;
     if (binding) {
@@ -239,6 +255,7 @@ export class AssistantDesktop {
     )
       this.mind.disconnect();
     this.syncRetry();
+    this.resumeMessage();
     this.changed();
   }
   close() {
@@ -396,13 +413,17 @@ export class AssistantDesktop {
           (!sameStoredRefs && !sameMergedRefs)
         )
           throw Error("draft_changed");
-        if (!this.view().connected) throw Error("offline");
         for (const uri of inlineUris) {
           try {
             mind.addReference({ uri });
           } catch {
             // Keep inline mention text intact if URI is invalid or exceeds reference cap.
           }
+        }
+        if (!this.view().connected) {
+          if (!this.binding?.bindingId || this.binding.sessionId !== mind.snapshot().primaryId)
+            throw Error("offline");
+          return mind.queueMessage(this.binding.bindingId);
         }
         return mind.send();
       }
@@ -414,7 +435,8 @@ export class AssistantDesktop {
         if (mind.snapshot().pending && !a.confirmUnknown) throw Error("unresolved_message");
         return mind.discard(a.id);
       case "editFailed":
-        if (mind.snapshot().pending && !a.confirmUnknown) throw Error("unresolved_message");
+        if (mind.snapshot().pending && !mind.snapshot().pending?.unsent && !a.confirmUnknown)
+          throw Error("unresolved_message");
         return mind.editFailed(a.id, a.confirmUnknown);
       case "resolveUnknown":
         return mind.resolveUnknown(a.admissionId, a.executionGeneration);

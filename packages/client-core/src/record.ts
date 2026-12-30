@@ -59,6 +59,8 @@ export type LocalDraft = z.infer<typeof localDraftSchema>;
 
 const pendingCreateSchema = z
   .strictObject({
+    steerTurnId: z.string().optional(),
+    unsent: z.object({ expectedTurnId: z.string().optional() }).optional(),
     clientActionId: z.string().min(1),
     createdAt: z.iso.datetime(),
     input: createFields,

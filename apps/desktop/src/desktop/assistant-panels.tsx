@@ -502,7 +502,7 @@ export function AssistantRecoveryBanners({
   // Explicit failures render inline directly beneath the failed user bubble;
   // this banner only surfaces unknown-outcome pending deliveries for receipt reconciliation.
   const op = assistant.pending;
-  const isUnknownSend = Boolean(op);
+  const isUnknownSend = Boolean(op && !op.waiting);
 
   return (
     <div className="m7RecoveryStack">
@@ -555,7 +555,11 @@ export function AssistantRecoveryBanners({
       {op && !assistant.busy && (
         <section className="m7RecoveryCard" role="status" data-assistant-send-recovery="true">
           <div className="m7RecoveryBody">
-            <strong>发送结果未知，请先核对发送结果</strong>
+            <strong>
+              {op.waiting
+                ? "等待原助理连接，超过 10 分钟需重新确认"
+                : "发送结果未知，请先核对发送结果"}
+            </strong>
             {op.input.text && <p className="m7RecoveryText">{op.input.text}</p>}
             {(op.input.references.length > 0 || op.input.attachments.length > 0) && (
               <div className="m7RecoveryMeta">
@@ -587,6 +591,21 @@ export function AssistantRecoveryBanners({
           {!assistant.busy && (
             <div className="m7RecoveryActions">
               {(() => {
+                if (op.waiting)
+                  return (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        onAssistant({
+                          kind: "editFailed",
+                          id: op.clientActionId,
+                          confirmUnknown: false,
+                        })
+                      }
+                    >
+                      取消待发并编辑
+                    </Button>
+                  );
                 const retryAction = {
                   kind: "retry",
                   id: op.clientActionId,

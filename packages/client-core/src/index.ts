@@ -702,7 +702,7 @@ export class LocalClient {
         )
           this.save({ ...selected, epochId: connection.epochId });
       }
-      if (this.record?.pending) await this.reconcile(connection);
+      if (this.record?.pending && !this.record.pending.unsent) await this.reconcile(connection);
       if (this.connection !== connection || !connection.connected) throw new Error("disconnected");
       this.ready = true;
       this.stopUpdates = connection.onSessionUpdate?.((event, revision) => {
@@ -761,7 +761,8 @@ export class LocalClient {
         }
       }
       this.publish();
-      if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId))
+      if (this.record?.pending?.unsent) await this.resumeMessage().catch(() => {});
+      else if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId))
         await this.refreshSession();
     } catch (error) {
       if (this.connection === connection) this.disconnect();
@@ -1919,6 +1920,89 @@ export class LocalClient {
       this.managing.delete(sessionId);
     }
   }
+  queueMessage(
+    input: Pick<
+      LocalCreate,
+      "prompt" | "model" | "runtimeMode" | "interactionMode" | "thinkingLevel"
+    > & { sessionId: string; deliveryMode?: PromptDeliveryMode },
+    pastedTexts?: readonly string[],
+  ) {
+    const record = this.record;
+    const session = record?.session;
+    if (
+      this.connected ||
+      !record ||
+      !session ||
+      record.pending ||
+      record.failed ||
+      session.sessionId !== input.sessionId ||
+      session.sideChat ||
+      this.importing.has(this.selection)
+    )
+      throw Error("wrong_session");
+    const { sessionId, deliveryMode, ...options } = input;
+    const { attachments, references, pastedTexts: saved } = this.selectedComposer() ?? {};
+    const active = this.feed?.session ?? this.savedHistory?.session ?? session;
+    const expectedTurnId = deliveryMode === "steer" ? active.activeTurnId : undefined;
+    if (deliveryMode === "steer" && !expectedTurnId) throw Error("expired_turn");
+    this.save({
+      ...record,
+      drafts: otherDrafts(record),
+      pending: {
+        unsent: { expectedTurnId },
+        clientActionId: this.newId(),
+        createdAt: new Date(this.now()).toISOString(),
+        sessionId,
+        input: createFields.parse({
+          ...options,
+          harnessId: session.harnessId,
+          ...(session.worktreeId ? { worktreeId: session.worktreeId } : {}),
+        }),
+        attachments,
+        references,
+        pastedTexts: pastedTexts ? [...pastedTexts] : saved,
+      },
+    });
+  }
+  private async resumeMessage() {
+    const record = this.record;
+    const pending = record?.pending;
+    if (
+      !pending?.unsent ||
+      !record ||
+      !pending.sessionId ||
+      record.epochId !== this.online().epochId ||
+      !this.listed(record)
+    )
+      return;
+    await this.subscribeSession(true);
+    const session = this.feed?.session;
+    const age = this.now() - Date.parse(pending.createdAt);
+    const turn = pending.unsent.expectedTurnId;
+    if (
+      !session ||
+      this.detail !== "ready" ||
+      this.record?.pending?.clientActionId !== pending.clientActionId ||
+      session.sessionId !== pending.sessionId ||
+      session.machineId !== record.project.machineId ||
+      session.projectId !== record.project.projectId ||
+      session.cwd !== record.session?.cwd ||
+      session.worktreeId !== record.session.worktreeId ||
+      session.harnessId !== record.session.harnessId ||
+      age < 0 ||
+      age > 600000 ||
+      (turn && (!session.capabilities.steerTurn || session.activeTurnId !== turn))
+    )
+      return;
+    await this.submit(
+      pending.input,
+      pending.pastedTexts,
+      pending.sessionId,
+      pending,
+      turn ? "steer" : "queue",
+      turn,
+    );
+  }
   async promptSession(
     input: Pick<
       LocalCreate,
@@ -2082,7 +2166,16 @@ export class LocalClient {
       (this.detail !== "ready" || this.feed?.session.sessionId !== record.session.sessionId)
     )
       throw Error("wrong_session");
-    return this.submit(input, failed.pastedTexts, record.session?.sessionId, failed);
+    if (failed.steerTurnId && failed.steerTurnId !== this.feed?.session.activeTurnId)
+      throw Error("expired_turn");
+    return this.submit(
+      input,
+      failed.pastedTexts,
+      record.session?.sessionId,
+      failed,
+      failed.steerTurnId ? "steer" : undefined,
+      failed.steerTurnId,
+    );
   }
   editFailed(clientActionId: string) {
     const record = this.record;
@@ -2171,7 +2264,8 @@ export class LocalClient {
     const retry = followUp ?? record?.failed?.sessionId;
     if (
       !record ||
-      record.pending ||
+      (record.pending &&
+        !(failed?.unsent && record.pending.clientActionId === failed.clientActionId)) ||
       record.epochId !== connection.epochId ||
       (record.session && !retry) ||
       (!followUp &&
@@ -2237,9 +2331,14 @@ export class LocalClient {
         sideChat: this.sideOrigin,
       };
     const pending = {
+      ...(expectedTurnId ? { steerTurnId: expectedTurnId } : {}),
       ...(retry ? { sessionId: retry } : {}),
       ...(pastedTexts?.length ? { pastedTexts: [...pastedTexts] } : {}),
-      clientActionId: !retry && input.sideChat ? sideChatActionId(input.sideChat) : this.newId(),
+      clientActionId: failed?.unsent
+        ? failed.clientActionId
+        : !retry && input.sideChat
+          ? sideChatActionId(input.sideChat)
+          : this.newId(),
       createdAt: new Date(this.now()).toISOString(),
       input: createFields.parse(input),
       ...(attachments?.length ? { attachments } : {}),
@@ -2311,7 +2410,11 @@ export class LocalClient {
           ...(expectedTurnId ? { expectedTurnId } : {}),
         });
         const result = sessionPromptResultSchema.parse(
-          await connection.request("session.prompt", params, pending.clientActionId),
+          await connection.request(
+            expectedTurnId ? "session.steer" : "session.prompt",
+            params,
+            pending.clientActionId,
+          ),
         );
         if (
           result.epochId !== connection.epochId ||
@@ -2493,6 +2596,31 @@ export class LocalClient {
       this.connection === connection &&
       connection.connected &&
       this.record?.pending?.clientActionId === pending.clientActionId;
+    if (pending.sessionId && record.session?.sessionId === pending.sessionId) {
+      const receipt = await connection
+        .request("session.prompt.get", {
+          sessionId: pending.sessionId,
+          clientActionId: pending.clientActionId,
+        })
+        .catch(() => undefined);
+      if (!current()) return "incomplete";
+      if (
+        receipt &&
+        typeof receipt === "object" &&
+        "status" in receipt &&
+        receipt.status === "accepted"
+      ) {
+        this.save(this.confirmed(this.record ?? record, record.session, false));
+        return "confirmed";
+      }
+      if (
+        receipt &&
+        typeof receipt === "object" &&
+        "status" in receipt &&
+        receipt.status === "pending"
+      )
+        return "incomplete";
+    }
     // A failed read cannot authorize a retry or discard an unknown operation.
     const result = await findReceipt(connection, record.project, pending, current).catch(
       () => ({ status: "incomplete" }) as const,
@@ -2525,9 +2653,31 @@ export class LocalClient {
     return "confirmed";
   }
   async returnToDraft(projectId: string, pendingId: string) {
-    const connection = this.online();
     const record = this.record;
     const pending = record?.pending;
+    if (
+      record &&
+      pending?.unsent &&
+      pending.clientActionId === pendingId &&
+      record.project.projectId === projectId
+    ) {
+      const drafts = otherDrafts(record);
+      if (drafts.length !== (record.drafts?.length ?? 0)) throw Error("wrong_draft_target");
+      drafts.push({
+        rootPath: record.project.rootPath,
+        value: {
+          projectId,
+          ...pending.input,
+          sessionId: pending.sessionId,
+          attachments: pending.attachments,
+          references: pending.references,
+          pastedTexts: pending.pastedTexts,
+        },
+      });
+      this.save({ ...record, pending: undefined, drafts });
+      return;
+    }
+    const connection = this.online();
     const manual = !!pendingId && this.manualReturnId() === pendingId;
     if (
       !pending ||
@@ -2575,6 +2725,7 @@ export class LocalClient {
     if (pending.sessionId) await this.refreshSession();
   }
   async refreshSession(fullHistory = false) {
+    if (this.record?.pending?.unsent) return this.resumeMessage();
     if (this.record?.pending) {
       const outcome = await this.reconcile(this.online());
       if (outcome === "incomplete") throw Error("receipt_unavailable");

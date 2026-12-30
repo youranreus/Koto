@@ -616,6 +616,7 @@ test("a rejected attachment explains expiry or loss without revealing private de
   const desktop = new LocalDesktop(client, { pick: async () => undefined }, vi.fn());
   vi.spyOn(client, "snapshot").mockReturnValue({
     ...client.snapshot(),
+    connected: true,
     composerTarget: { projectId: "p", sessionId: "s" },
   });
   const prompt = vi.spyOn(client, "promptSession");
@@ -1867,6 +1868,8 @@ test("rejects stale draft writes targeting a session with an in-flight prompt", 
         await promptGate.promise;
         return {
           epochId: "e",
+          sessionSeq: 2,
+          queued: false,
           sessionId: "s-1",
           turn: {
             turnId: "t-1",
@@ -1916,6 +1919,15 @@ test("rejects stale draft writes targeting a session with an in-flight prompt", 
   const done = await prompting;
   expect(done.error).toBeUndefined();
   expect(done.composer).toBeUndefined();
-  desktop.close();
   client.disconnect();
+  const queued = await desktop.run({ kind: "prompt", sessionId: "s-1", prompt: "等恢复后发送" });
+  expect(queued.unsentId).toBeTruthy();
+  expect(queued.rows.at(-1)?.text).toContain("等恢复后发送");
+  const cancelled = await desktop.run({
+    kind: "returnToDraft",
+    projectId: "p",
+    pendingId: queued.unsentId ?? "",
+  });
+  expect(cancelled.composer?.prompt).toBe("等恢复后发送");
+  desktop.close();
 });

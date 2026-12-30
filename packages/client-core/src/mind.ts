@@ -212,7 +212,7 @@ export class MindClient {
       await this.findPrimary(hub);
       this.current(hub);
       this.ready = true;
-      if (this.store.state.pending) await this.reconcile();
+      if (this.store.state.pending && !this.store.state.pending.unsent) await this.reconcile();
       this.publish();
     } catch (error) {
       if (this.hub === hub) this.disconnect();
@@ -447,7 +447,7 @@ export class MindClient {
   }
   async reconcile() {
     const pending = this.store.state.pending;
-    if (!pending || this.busy) throw Error("unresolved_message");
+    if (!pending || pending.unsent || this.busy) throw Error("unresolved_message");
     const hub = this.current();
     const { sessionId, clientActionId } = pending;
     if (sessionId && this.session?.sessionId !== sessionId) throw Error("wrong_session");
@@ -568,6 +568,46 @@ export class MindClient {
       if (this.hub === hub) await this.refresh().catch(() => {});
     }
   }
+  queueMessage(bindingId: string) {
+    const { draft, pending, failed, session } = this.store.state;
+    if (
+      !bindingId ||
+      !session ||
+      this.archive ||
+      pending ||
+      failed ||
+      this.busy ||
+      session.unknownTurn ||
+      session.status === "unknown_turn"
+    )
+      throw Error("unavailable");
+    outbound(draft);
+    this.commit({
+      pending: {
+        clientActionId: randomUUID(),
+        input: draft,
+        sessionId: session.sessionId,
+        unsent: { bindingId, at: Date.now() },
+      },
+      draft: emptyDraft(),
+    });
+  }
+  async resumeMessage(bindingId: string, sessionId: string) {
+    const { pending } = this.store.state;
+    if (
+      !pending?.unsent ||
+      this.busy ||
+      !this.ready ||
+      pending.unsent.bindingId !== bindingId ||
+      pending.sessionId !== sessionId ||
+      this.session?.sessionId !== sessionId ||
+      this.session.status === "running"
+    )
+      return;
+    const age = Date.now() - pending.unsent.at;
+    if (age < 0 || age > 600000) return;
+    await this.submit(pending.input, true, pending.clientActionId);
+  }
   async send() {
     const { draft, pending, failed } = this.store.state;
     if (pending || failed) throw Error("unresolved_message");
@@ -612,7 +652,7 @@ export class MindClient {
     if (
       this.busy ||
       target?.clientActionId !== clientActionId ||
-      (pending && !this.checked && !confirmUnknown)
+      (pending && !pending.unsent && !this.checked && !confirmUnknown)
     )
       throw Error("unresolved_message");
     if (draft.text.trim() || draft.references.length || draft.attachments.length)
@@ -649,13 +689,17 @@ export class MindClient {
   invalidateUploads() {
     this.generation++;
   }
-  private async submit(input: MindDraft, retry: boolean) {
+  private async submit(input: MindDraft, retry: boolean, queuedId?: string) {
     if (this.archive || this.session?.unknownTurn || this.session?.status === "unknown_turn")
       throw Error("unavailable");
     const text = outbound(input);
     return this.exclusive(async (hub) => {
       const generation = this.generation;
-      const operation = { clientActionId: randomUUID(), input, sessionId: this.session?.sessionId };
+      const operation = {
+        clientActionId: queuedId ?? randomUUID(),
+        input,
+        sessionId: this.session?.sessionId,
+      };
       this.checked = false;
       this.commit({
         pending: operation,

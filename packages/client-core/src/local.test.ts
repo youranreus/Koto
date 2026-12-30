@@ -812,7 +812,7 @@ test("a rejected steer records failed delivery without auto-refilling composer u
       request: async (method, params) => {
         if (method === "project.list") return directory;
         if (method === "session.create") return created;
-        if (method === "session.prompt") {
+        if (method === "session.steer") {
           requests.push(params);
           throw new KotoTransportError(createKotoError("conflict", "expired", false));
         }
@@ -1930,6 +1930,7 @@ test("reconnect checks a switched-away prompt only against its own session, keep
       request: async (method, params) => {
         if (method === "project.list") return directory;
         if (method === "session.list") return { ...directory, sessions };
+        if (method === "session.prompt.get") throw Error("unsupported");
         if (method === "session.snapshot") {
           reads.push(params.sessionId);
           return { ...snapshot, recentEvents: [accepted] };
@@ -3220,4 +3221,93 @@ test("the original create response arriving during review leaves the newer proje
   expect(client.snapshot().composer).toBeUndefined();
   client.startSession("p");
   expect(client.snapshot().composer?.prompt).toBe("new");
+});
+
+test("unsent messages survive restart, cancel offline, expire and submit only once", async () => {
+  const storage = memory();
+  storage.save({ version: 1, project, epochId: "epoch", session });
+  const delivered: string[] = [];
+  const open = () =>
+    connection({
+      async request(method, params, id) {
+        if (method === "project.list") return directory;
+        if (method === "session.prompt") {
+          delivered.push(id ?? "");
+          expect(params).toMatchObject({ prompt: "later", sessionId: "s" });
+          return { sessionId: "s", epochId: "epoch", sessionSeq: 2, queued: true, turn };
+        }
+        throw Error(method);
+      },
+      async subscribe(_, __, receive) {
+        receive(snapshot);
+        return () => {};
+      },
+    });
+  let now = Date.now();
+  const restart = () => new LocalClient({ storage, now: () => now });
+  const initial = restart();
+  initial.queueMessage({ sessionId: "s", prompt: "later" });
+  const waiting = restart();
+  const id = waiting.snapshot().pending?.clientActionId ?? "";
+  expect(waiting.snapshot().pending?.input.prompt).toBe("later");
+  await waiting.returnToDraft("p", id);
+  expect(waiting.snapshot().composer?.prompt).toBe("later");
+  waiting.queueMessage({ sessionId: "s", prompt: "later" });
+  now += 600001;
+  const expired = restart();
+  await expired.connect(open());
+  expect(delivered).toEqual([]);
+  await expired.returnToDraft("p", expired.snapshot().pending?.clientActionId ?? "");
+  expired.disconnect();
+  expired.queueMessage({ sessionId: "s", prompt: "later" });
+  const accepted = expired.snapshot().pending?.clientActionId;
+  const resumed = restart();
+  await resumed.connect(open());
+  expect(resumed.snapshot().pending).toBeUndefined();
+  resumed.disconnect();
+  await restart().connect(open());
+  expect(delivered).toEqual([accepted]);
+});
+
+test("a queued steer stays with the original turn and a lost acknowledgement is checked", async () => {
+  const storage = memory();
+  const running = { ...session, capabilities: { ...session.capabilities, steerTurn: true } };
+  storage.save({ version: 1, project, epochId: "epoch", session: running });
+  const writes: string[] = [];
+  let turnId = "other";
+  const open = () =>
+    connection({
+      async request(method, params, id) {
+        if (method === "project.list") return directory;
+        if (method === "session.prompt.get") return { status: "accepted" };
+        if (id) writes.push(method);
+        throw Error("lost ack");
+      },
+      async subscribe(_, __, receive) {
+        receive({
+          ...snapshot,
+          session: { ...running, activeTurnId: turnId },
+          activeTurn: { ...turn, turnId },
+        });
+        return () => {};
+      },
+    });
+  const client = new LocalClient({ storage });
+  client.queueMessage({ sessionId: "s", prompt: "later", deliveryMode: "steer" });
+  await client.connect(open());
+  expect(writes).toEqual([]);
+  expect(client.snapshot().pending?.input.prompt).toBe("later");
+  client.disconnect();
+  // Recreate the original turn fixture with a fresh offline message.
+  turnId = "t";
+  storage.save({ version: 1, project, epochId: "epoch", session: running });
+  const next = new LocalClient({ storage });
+  next.queueMessage({ sessionId: "s", prompt: "now", deliveryMode: "steer" });
+  await next.connect(open());
+  expect(writes).toEqual(["session.steer"]);
+  next.disconnect();
+  const restarted = new LocalClient({ storage });
+  await restarted.connect(open());
+  expect(restarted.snapshot().pending).toBeUndefined();
+  expect(writes).toEqual(["session.steer"]);
 });
