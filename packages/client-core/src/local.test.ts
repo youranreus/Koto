@@ -3410,7 +3410,9 @@ test.for([0, 600001])(
     if (delay) {
       expect(writes).toEqual([]);
       expect(restarted.snapshot().pending?.unsent).toBeDefined();
-      return;
+      await restarted.returnToDraft("p", restarted.snapshot().pending?.clientActionId ?? "");
+      const sent = await restarted.createSession({ harnessId: "codex", prompt: "" });
+      expect(sent.sessionId).toBe("s");
     }
     expect(writes).toMatchObject([{ prompt: "", attachmentIds: ["attachment"] }]);
   },

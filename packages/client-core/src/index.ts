@@ -202,6 +202,8 @@ export function sideChats(sessions: readonly CodingSession[], parentSessionId: s
 
 type SideView = { client: LocalClient; refs: number; ready: Promise<void> };
 type UpdateListener = Parameters<NonNullable<LocalConnection["onSessionUpdate"]>>[0];
+class ExpiredMessage extends Error {}
+
 export class LocalClient {
   private sideOrigin: LocalCreate["sideChat"];
   private readonly sideViews = new Map<string, SideView>();
@@ -2060,6 +2062,14 @@ export class LocalClient {
     });
   }
   private async resumeMessage() {
+    try {
+      await this.submitWaitingMessage();
+    } catch (error) {
+      // Uploads may cross the expiry boundary. Keep the original editable message.
+      if (!(error instanceof ExpiredMessage)) throw error;
+    }
+  }
+  private async submitWaitingMessage() {
     const record = this.record;
     const pending = record?.pending;
     if (
@@ -2425,7 +2435,8 @@ export class LocalClient {
       if (!current()) throw new Error("invalid_upload_target");
       input = { ...input, attachmentIds };
     }
-    if (failed?.unsent && requiresConfirmation(Date.parse(failed.createdAt), this.now())) return;
+    if (failed?.unsent && requiresConfirmation(Date.parse(failed.createdAt), this.now()))
+      throw new ExpiredMessage();
     if (!retry && this.sideOrigin)
       input = {
         prompt: input.prompt,
