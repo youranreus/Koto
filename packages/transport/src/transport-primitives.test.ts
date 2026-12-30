@@ -178,6 +178,13 @@ describe("auth, origin, and loopback helpers", () => {
 });
 
 describe("backoff and close classification", () => {
+  it("bounds the retry wait on a lost network without shortening server overload backoff", () => {
+    const noJitter = { jitterRatio: 0 };
+    expect(computeBackoffDelay(12, noJitter, "network_lost")).toBe(2000);
+    expect(computeBackoffDelay(12, noJitter, "capacity_shed")).toBe(30_000);
+    expect(computeBackoffDelay(12, { ...noJitter, maxDelayMs: 8000 }, "network_lost")).toBe(8000);
+  });
+
   it("computes bounded exponential backoff with deterministic jitter", () => {
     // No jitter: exact exponential progression capped at maxDelayMs
     expect(

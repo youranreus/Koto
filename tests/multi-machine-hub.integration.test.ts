@@ -434,6 +434,7 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
       return res.sessions.some((s) => s.sessionId === sessionIdB);
     });
 
+    const sentActionId = randomUUID();
     // Transparent proxy routing by sessionId (no machineId needed!)
     await clientAllMux.request(
       "session.prompt",
@@ -441,9 +442,37 @@ describe("Dual-Machine + Hub end-to-end integration (#44)", () => {
         sessionId: sessionIdB,
         prompt: "Refactor quantum_flux_capacitor module",
       },
-      { clientActionId: randomUUID() },
+      { clientActionId: sentActionId },
     );
 
+    const proxyTimings: unknown[] = [];
+    const unsubscribe = clientAllMux.onRequestTiming((t) => proxyTimings.push(t));
+    const receipt = {
+      machineId: enrolledB.machineId,
+      method: "session.prompt.get",
+      params: { sessionId: sessionIdB, clientActionId: sentActionId },
+    };
+    expect(await clientAllMux.request("hub.machine.proxy", receipt)).toEqual({
+      status: "accepted",
+    });
+    expect(
+      await clientAllMux.request("hub.machine.proxy", {
+        ...receipt,
+        params: { ...receipt.params, sessionId: "another-session" },
+      }),
+    ).toEqual({ status: "unknown" });
+    expect(
+      await clientAllMux.request("hub.machine.proxy", {
+        ...receipt,
+        params: { ...receipt.params, clientActionId: randomUUID() },
+      }),
+    ).toEqual({ status: "unknown" });
+
+    unsubscribe();
+    expect(proxyTimings[0]).toMatchObject({
+      method: "session.prompt.get",
+      machineId: enrolledB.machineId,
+    });
     // Wait until real-time transcript + compact diff summary sync to Hub FTS5
     await waitForCondition(async () => {
       const search = (await clientAllMux.request("hub.search", {

@@ -47,7 +47,11 @@ export function computeBackoffDelay(
 ): number {
   const safeAttempt = Math.max(0, Math.floor(attempt));
   const initialDelayMs = options?.initialDelayMs ?? DEFAULT_BACKOFF_INITIAL_DELAY_MS;
-  const maxDelayMs = options?.maxDelayMs ?? DEFAULT_BACKOFF_MAX_DELAY_MS;
+  // Leave room for a handshake and the first read after connectivity returns.
+  // Retain the longer curve for server throttling and explicit overrides.
+  const maxDelayMs =
+    options?.maxDelayMs ??
+    (category === "network_lost" ? Math.max(initialDelayMs, 2_000) : DEFAULT_BACKOFF_MAX_DELAY_MS);
   const multiplier = options?.multiplier ?? DEFAULT_BACKOFF_MULTIPLIER;
   const jitterRatio = options?.jitterRatio ?? DEFAULT_BACKOFF_JITTER_RATIO;
   const random = options?.random ?? Math.random;

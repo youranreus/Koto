@@ -52,8 +52,8 @@ import { unrefTimer } from "./timers.ts";
 export const MAX_TEXT_FRAME_BYTES = 4 * 1024 * 1024; // 4 MiB per ADR-0008
 export const DEFAULT_MAX_AUTHORITATIVE_BUFFER_BYTES = 8 * 1024 * 1024; // 8 MiB per ADR-0008
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
-export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 5_000;
-export const DEFAULT_HEARTBEAT_MAX_MISSED = 1;
+export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 2_500;
+export const DEFAULT_HEARTBEAT_MAX_MISSED = 2;
 export const DEFAULT_RPC_TIMEOUT_MS = 15_000;
 /** Extended 60s RPC timeout window for Worktree initialization & session creation per spec §4.1 */
 export const WORKTREE_RPC_TIMEOUT_MS = 60_000;
@@ -856,6 +856,8 @@ export class StreamMux implements PtyStreamHost {
   } | null = null;
   private lastPongAt: number | null = null;
   private missedHeartbeats = 0;
+  private inboundSinceProbe = false;
+  private probeStartedAt = 0;
 
   // Listeners
   private readonly controlListeners = new Set<(frame: ControlWireFrame) => void>();
@@ -1059,6 +1061,8 @@ export class StreamMux implements PtyStreamHost {
     const timeoutMs = options?.timeoutMs ?? defaultTimeoutMs;
 
     const target = params?.machineId;
+    const observedMethod =
+      method === "hub.machine.proxy" && typeof params?.method === "string" ? params.method : method;
     return this.awaitResponse(
       id,
       method,
@@ -1070,7 +1074,7 @@ export class StreamMux implements PtyStreamHost {
         const machineId = response.targetMachineId ?? target;
         const timing: RequestTiming = {
           id,
-          method,
+          method: observedMethod,
           at: Date.now(),
           totalMs: performance.now() - start,
           ...(typeof machineId === "string" ? { machineId } : {}),
@@ -1765,6 +1769,7 @@ export class StreamMux implements PtyStreamHost {
   // ---- Inbound dispatch ----
 
   private handleInboundFrame(raw: RawFrame): void {
+    this.inboundSinceProbe = true;
     this.history.communication();
     if (this._state !== "open") {
       return;
@@ -2113,6 +2118,8 @@ export class StreamMux implements PtyStreamHost {
 
     const id = `${INTERNAL_PING_ID_PREFIX}${++this.pingCounter}`;
     const sentAt = Date.now();
+    this.inboundSinceProbe = false;
+    this.probeStartedAt = sentAt;
     this.activePing = {
       id,
       sentAt: performance.now(),
@@ -2179,7 +2186,14 @@ export class StreamMux implements PtyStreamHost {
       active.reject?.(new KotoTransportError(timeoutError));
     }
 
-    if (this.missedHeartbeats >= this.heartbeatMaxMissed) {
+    // A late frame or a timer that fired after sleep deserves one fresh
+    // probe. Cap this grace so one-way traffic cannot mask a broken uplink.
+    const delayedTimer = Date.now() - this.probeStartedAt >= 2 * this.heartbeatTimeoutMs;
+    const confirm =
+      this.heartbeatEnabled &&
+      this.missedHeartbeats === this.heartbeatMaxMissed &&
+      (this.inboundSinceProbe || delayedTimer);
+    if (this.missedHeartbeats >= this.heartbeatMaxMissed && !confirm) {
       this.heartbeatExpired = true;
       for (const listener of [...this.heartbeatTimeoutListeners]) {
         listener(timeoutError);
@@ -2223,7 +2237,10 @@ export class StreamMux implements PtyStreamHost {
       return;
     }
     this._state = "closed";
-    if (this.localClose) this.history.record("closed", "manual");
+    const normalShutdown =
+      event.initiatedBy === "local" && !event.error && (event.code === 1000 || event.code === 1001);
+    if ((this.localClose || normalShutdown) && !this.heartbeatExpired)
+      this.history.record("closed", "manual");
     else
       this.history.record("disconnected", this.heartbeatExpired ? "heartbeat_timeout" : "unknown");
     this.unsubChannelFrame();

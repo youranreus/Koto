@@ -893,3 +893,76 @@ it("counts an interruption once across retries and a restart, and ages events ou
   await vi.advanceTimersByTimeAsync(86_400_000);
   expect(restored.snapshot().events).toEqual([]);
 });
+
+it("keeps a responsive session through one delayed heartbeat but bounds a silent connection", async () => {
+  vi.useFakeTimers();
+  const { left, right } = createInMemoryDuplexPair();
+  const client = new StreamMux(left, { heartbeat: { intervalMs: 100, timeoutMs: 100 } });
+  const hub = new StreamMux(right, { heartbeat: { enabled: false } });
+  right.setDropInbound(true);
+  await vi.advanceTimersByTimeAsync(150);
+  right.setDropInbound(false);
+  hub.onRequest(() => ({ online: true }));
+  expect(await client.request("hub.status")).toEqual({ online: true });
+  await vi.advanceTimersByTimeAsync(60);
+  expect(client.state).toBe("open");
+  expect(client.diagnostics()).toMatchObject({ timeouts: 1, disconnects24h: 0 });
+  right.setDropInbound(true);
+  const blocked = client.request("hub.status", {}, { timeoutMs: 40 });
+  const failed = expect(blocked).rejects.toMatchObject({ kotoError: { code: "timeout" } });
+  await vi.advanceTimersByTimeAsync(50);
+  await failed;
+  expect(client.state).toBe("open");
+  await vi.advanceTimersByTimeAsync(300);
+  expect(client.state).toBe("closed");
+  expect(hub.diagnostics().events.at(-1)?.reason).toBe("unknown");
+});
+
+it("allows one confirmation probe after late traffic without extending a black hole indefinitely", async () => {
+  vi.useFakeTimers();
+  const { left, right } = createInMemoryDuplexPair();
+  const client = new StreamMux(left);
+  // A stalled peer answers the first probe while the second is pending.
+  await vi.advanceTimersByTimeAsync(19_000);
+  await right.send({
+    kind: "text",
+    data: JSON.stringify({ type: "res", id: "$ping:1", ok: true }),
+  });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(client.state).toBe("open");
+  expect(client.diagnostics()).toMatchObject({ samples: [], timeouts: 2 });
+  await vi.advanceTimersByTimeAsync(2_500);
+  expect(client.state).toBe("closed");
+});
+
+it("keeps the original five-second silence budget after the first automatic probe", async () => {
+  vi.useFakeTimers();
+  const { left } = createInMemoryDuplexPair();
+  const client = new StreamMux(left);
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(client.state).toBe("open");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(client.state).toBe("closed");
+  expect(client.diagnostics()).toMatchObject({ samples: [], timeouts: 2, disconnects24h: 1 });
+});
+
+it("checks a changed network immediately without treating suspend or adapter shutdown as an outage", async () => {
+  vi.useFakeTimers();
+  const { ConnectionHistory } = await import("./diagnostics.ts");
+  const { left, right } = createInMemoryDuplexPair();
+  const client = new StreamMux(left);
+  const hub = new StreamMux(right);
+  const history = new ConnectionHistory();
+  history.attach(client);
+  history.record("suspended");
+  await vi.advanceTimersByTimeAsync(10);
+  expect(history.snapshot().samples).toEqual([]);
+  history.record("network");
+  await vi.advanceTimersByTimeAsync(10);
+  expect(history.snapshot().samples).toHaveLength(1);
+  left.close({ code: 1000, reason: "private detail" });
+  expect(history.snapshot()).toMatchObject({ disconnects24h: 0 });
+  expect(history.snapshot().events.at(-1)).toMatchObject({ kind: "closed", reason: "manual" });
+  expect(hub.diagnostics().events.at(-1)?.reason).toBe("unknown");
+  expect(JSON.stringify(history.snapshot())).not.toContain("private detail");
+});
