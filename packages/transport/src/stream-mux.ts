@@ -2237,7 +2237,10 @@ export class StreamMux implements PtyStreamHost {
       return;
     }
     this._state = "closed";
-    if (this.localClose) this.history.record("closed", "manual");
+    const normalShutdown =
+      event.initiatedBy === "local" && !event.error && (event.code === 1000 || event.code === 1001);
+    if ((this.localClose || normalShutdown) && !this.heartbeatExpired)
+      this.history.record("closed", "manual");
     else
       this.history.record("disconnected", this.heartbeatExpired ? "heartbeat_timeout" : "unknown");
     this.unsubChannelFrame();

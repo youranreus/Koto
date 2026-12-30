@@ -16,15 +16,20 @@ export class ConnectionHistory {
   private latest?: ConnectionDiagnostics["latest"];
   private connectedAt?: number;
   private disconnectedAt: number | undefined;
+  private current: StreamMux | undefined;
   private detach: (() => void) | undefined;
 
   attach(mux: StreamMux) {
-    if (mux.state !== "open") return;
+    if (mux.state !== "open" || this.current === mux) return;
+    this.current = mux;
     this.detach?.();
     const detach = mux.observeConnection(this);
     this.detach = detach;
     mux.onClose(() => {
-      if (this.detach === detach) this.detach = undefined;
+      if (this.detach === detach) {
+        this.detach = undefined;
+        this.current = undefined;
+      }
     });
     this.record("connected");
   }
@@ -69,6 +74,9 @@ export class ConnectionHistory {
     }
     if (kind === "closed" || kind === "disconnected") this.disconnectedAt = at;
     this.events.push(event);
+    // An in-flight probe already owns the deadline, so a network change
+    // never resets the timeout or forces a healthy connection to close.
+    if (kind === "network") void this.current?.ping().catch(() => {});
     for (const listener of this.listeners) listener([...this.events]);
   }
   onChange(listener: (events: Events) => void) {

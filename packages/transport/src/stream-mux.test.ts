@@ -945,3 +945,24 @@ it("keeps the original five-second silence budget after the first automatic prob
   expect(client.state).toBe("closed");
   expect(client.diagnostics()).toMatchObject({ samples: [], timeouts: 2, disconnects24h: 1 });
 });
+
+it("checks a changed network immediately without treating suspend or adapter shutdown as an outage", async () => {
+  vi.useFakeTimers();
+  const { ConnectionHistory } = await import("./diagnostics.ts");
+  const { left, right } = createInMemoryDuplexPair();
+  const client = new StreamMux(left);
+  const hub = new StreamMux(right);
+  const history = new ConnectionHistory();
+  history.attach(client);
+  history.record("suspended");
+  await vi.advanceTimersByTimeAsync(10);
+  expect(history.snapshot().samples).toEqual([]);
+  history.record("network");
+  await vi.advanceTimersByTimeAsync(10);
+  expect(history.snapshot().samples).toHaveLength(1);
+  left.close({ code: 1000, reason: "private detail" });
+  expect(history.snapshot()).toMatchObject({ disconnects24h: 0 });
+  expect(history.snapshot().events.at(-1)).toMatchObject({ kind: "closed", reason: "manual" });
+  expect(hub.diagnostics().events.at(-1)?.reason).toBe("unknown");
+  expect(JSON.stringify(history.snapshot())).not.toContain("private detail");
+});
