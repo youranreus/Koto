@@ -4775,6 +4775,7 @@ body {
 .sessionInfoPanel {
   max-height: calc(100% - 76px);
   overflow-y: auto;
+  overflow-x: hidden;
   position: absolute;
   top: 60px;
   right: 16px;
@@ -5258,10 +5259,51 @@ body {
   right: 16px;
 }
 
+.sessionChildren {
+  width: 100%;
+  min-width: 0;
+  font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+.sessionChildrenHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0 4px;
+}
+.sessionChildrenHeader strong {
+  font-size: var(--koto-font-size-xs);
+  font-weight: 600;
+  color: var(--koto-text-primary);
+}
+.sessionChildrenCount {
+  font-size: var(--koto-font-size-xxs);
+  font-weight: 500;
+  color: var(--koto-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.sessionChildrenCount[data-active="true"] {
+  color: var(--koto-text-secondary);
+}
 .childScroll {
   margin-inline: -8px;
-  max-height: min(192px, 30vh);
+  padding-inline: 2px 6px;
+  max-height: min(224px, 34vh);
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--koto-border-secondary) transparent;
+}
+.childScroll::-webkit-scrollbar {
+  width: 4px;
+}
+.childScroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.childScroll::-webkit-scrollbar-thumb {
+  background: var(--koto-border-secondary);
+  border-radius: var(--koto-radius-full);
 }
 .childScroll,
 .childBody {
@@ -5272,20 +5314,117 @@ body {
     transparent
   );
 }
+.childGroupStack {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.childEndedDivider {
+  border: 0;
+  height: 1px;
+  margin: 5px 8px;
+  background: var(--koto-border-quaternary);
+}
+.childNestedWrap {
+  min-width: 0;
+}
 .childScroll .sessionInfoActionRow {
   width: 100%;
+  min-height: 30px;
 }
-.childDuration,
-.childEnded .sessionInfoActionRow,
-.childScroll .childToggle {
+.childRowMark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--koto-icon-secondary);
+}
+.childRow[data-status="running"] .sessionInfoRowTitle,
+.childRow[data-status="unknown"] .sessionInfoRowTitle {
+  color: var(--koto-text-primary);
+  font-weight: 500;
+}
+.childRow[data-status="completed"] .sessionInfoRowTitle,
+.childRow[data-status="failed"] .sessionInfoRowTitle,
+.childRow[data-status="interrupted"] .sessionInfoRowTitle {
   color: var(--koto-text-secondary);
+  font-weight: 400;
+}
+.childRow[data-status="completed"] .childRowMark {
+  color: var(--koto-icon-tertiary);
+}
+.childRow[data-status="interrupted"] .childRowMark {
+  color: var(--koto-status-attention);
+}
+.childRow[data-status="failed"] .childRowMark {
+  color: var(--koto-status-danger);
 }
 .childDuration {
   flex: none;
-  font-size: var(--koto-font-size-xs);
+  font-size: var(--koto-font-size-xxs);
+  color: var(--koto-text-tertiary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.sessionChildren {
-  width: min(284px, calc(100vw - 32px));
+.childRow[data-status="running"] .childDuration {
+  color: var(--koto-text-secondary);
+}
+.childStatusRing {
+  width: 13px;
+  height: 13px;
+  border-radius: var(--koto-radius-full);
+  border: 1.75px solid var(--koto-border-secondary);
+  border-top-color: var(--koto-text-primary);
+  border-right-color: var(--koto-text-primary);
+  display: inline-block;
+  flex: none;
+}
+@keyframes koto-child-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes koto-child-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .childStatusRing {
+    animation: koto-child-spin 0.9s linear infinite;
+  }
+  .childShimmer {
+    background: linear-gradient(
+      90deg,
+      var(--koto-text-secondary) 0%,
+      var(--koto-text-primary) 45%,
+      var(--koto-text-secondary) 90%
+    );
+    background-size: 220% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: koto-child-shimmer 2.2s linear infinite;
+  }
+}
+:root[data-reduced-motion="reduce"] .childStatusRing,
+:root[data-reduced-motion="reduce"] .childShimmer {
+  animation: none;
+}
+:root[data-reduced-motion="reduce"] .childShimmer {
+  background: none;
+  color: var(--koto-text-primary);
+}
+.childOverflowTip {
+  max-width: 320px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 .subscriptionUsage {
   font-size: var(--koto-font-size-xs);

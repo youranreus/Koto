@@ -19,12 +19,15 @@ import type {
   HarnessPromptCallbacks,
   HarnessPromptInput,
 } from "./adapter.ts";
+import { AntigravitySubagentTracker } from "./antigravity-subagents.ts";
 import { asRecord } from "./shared.ts";
 import { resetTime } from "./subscription-usage.ts";
 import { runTitleCommand } from "./title-command.ts";
 
 export class AntigravityHarnessAdapter extends AcpHarnessAdapter {
   private readonly settingsFile: string | undefined;
+  private readonly subagentTrackers = new Map<string, AntigravitySubagentTracker>();
+  private readonly brainRoots: readonly string[] | undefined;
   async generateTitle(
     prompt: string,
     model: string | undefined,
@@ -104,11 +107,67 @@ export class AntigravityHarnessAdapter extends AcpHarnessAdapter {
     return windows;
   }
 
-  constructor(options: AcpHarnessAdapterOptions & { settingsDirectory?: string } = {}) {
+  constructor(
+    options: AcpHarnessAdapterOptions & {
+      settingsDirectory?: string;
+      brainRoots?: readonly string[];
+    } = {},
+  ) {
     super({ ...options, harnessId: "antigravity" });
     this.settingsFile = options.settingsDirectory
       ? join(options.settingsDirectory, "antigravity.json")
       : undefined;
+    this.brainRoots = options.brainRoots;
+  }
+
+  private getOrCreateSubagentTracker(
+    sessionId: string,
+    harnessSessionId: string,
+  ): AntigravitySubagentTracker {
+    let tracker = this.subagentTrackers.get(sessionId);
+    if (!tracker) {
+      tracker = new AntigravitySubagentTracker({
+        sessionId,
+        harnessSessionId,
+        env: this.buildSpawnEnv(),
+        ...(this.brainRoots ? { brainRoots: this.brainRoots } : {}),
+      });
+      this.subagentTrackers.set(sessionId, tracker);
+    }
+    return tracker;
+  }
+
+  protected override onPromptStarted(
+    sessionId: string,
+    harnessSessionId: string,
+    callbacks: HarnessPromptCallbacks,
+  ): void {
+    this.getOrCreateSubagentTracker(sessionId, harnessSessionId).onTurnStart(callbacks);
+  }
+
+  protected override onPromptEnded(sessionId: string, _harnessSessionId: string): void {
+    this.subagentTrackers.get(sessionId)?.onTurnEnd();
+  }
+
+  protected override onSessionUnloaded(sessionId: string): void {
+    const tracker = this.subagentTrackers.get(sessionId);
+    if (tracker) {
+      tracker.dispose();
+      this.subagentTrackers.delete(sessionId);
+    }
+  }
+
+  protected override interceptSessionUpdate(
+    sessionId: string,
+    harnessSessionId: string,
+    _root: Record<string, unknown>,
+    update: Record<string, unknown>,
+    callbacks: HarnessPromptCallbacks | null,
+  ): boolean {
+    return this.getOrCreateSubagentTracker(sessionId, harnessSessionId).interceptUpdate(
+      update,
+      callbacks,
+    );
   }
 
   protected override readCapabilities(caps: HarnessCapabilities, init: unknown, session?: unknown) {

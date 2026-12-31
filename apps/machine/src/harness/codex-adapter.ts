@@ -1784,6 +1784,28 @@ export class CodexHarnessAdapter implements HarnessAdapter {
 
     const nativeItem = asRecord(rec.item);
     const thread = typeof rec.threadId === "string" ? rec.threadId : proc.harnessSessionId;
+    if (nativeItem?.type === "subAgentActivity") {
+      const agentThreadId =
+        typeof nativeItem.agentThreadId === "string" && nativeItem.agentThreadId.length > 0
+          ? nativeItem.agentThreadId
+          : undefined;
+      if (agentThreadId && agentThreadId !== thread && agentThreadId !== proc.harnessSessionId) {
+        if (!proc.threadParents.has(agentThreadId)) {
+          proc.threadParents.set(agentThreadId, thread);
+        }
+        const activityKind = typeof nativeItem.kind === "string" ? nativeItem.kind : undefined;
+        const status =
+          activityKind === "completed" || activityKind === "interrupted" ? activityKind : "running";
+        const agentPath =
+          typeof nativeItem.agentPath === "string" ? nativeItem.agentPath : undefined;
+        proc.childSink?.(agentThreadId, proc.threadParents.get(agentThreadId) ?? thread, {
+          type: "delegate",
+          status,
+          ...(agentPath ? { agentPath } : {}),
+        });
+      }
+      return;
+    }
     if (nativeItem?.type === "collabAgentToolCall" && Array.isArray(nativeItem.receiverThreadIds)) {
       for (const receiver of nativeItem.receiverThreadIds) {
         if (

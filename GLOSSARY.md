@@ -77,7 +77,7 @@ _Avoid_: Thread, Chat, Conversation
 由 **Coding Session** 内的主 Agent 直接或间接委派、独立执行部分工作的智能体。它在执行中产生的消息和工具调用属于它自身，主 Agent 采纳结果后撰写的回复属于主 Agent。
 
 **Subagent Session**（子会话）:
-一个 **Subagent** 执行委派任务时产生的独立对话与执行记录，归属于发起委派的 **Coding Session** 或上一级 **Subagent Session**。
+一个 **Subagent** 执行委派任务时产生的独立对话与执行记录，归属于发起委派的 **Coding Session** 或上一级 **Subagent Session**。其标题为只读且按委派任务自动确定，优先表达任务内容而非执行器内部代号。
 
 **Side Chat**（侧聊）:
 用户从一条 **Coding Session** 主动分叉出的对话。它归属于原会话，继承分叉时的上下文，此后独立积累对话历史。

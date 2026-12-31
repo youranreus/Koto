@@ -2926,6 +2926,7 @@ export class SessionManager {
     this.mcp.revoke(session.sessionId);
     // Each adapter removes the captured instance before its first await. PTYs
     // similarly capture their handles now. Never look them up by id on completion.
+    if (loaded) this.store.interruptRunningSubagents(session.sessionId);
     const releasing = Promise.allSettled([
       loaded ? adapter?.unloadSession(session.sessionId) : undefined,
       this.closeSessionPtys?.(session.sessionId),
@@ -3002,11 +3003,117 @@ export class SessionManager {
     );
   }
 
+  private static readonly SUBAGENT_TITLE_MAX_CONCURRENT = 2;
+  private static readonly SUBAGENT_TITLE_MAX_QUEUED = 6;
   private readonly titleRequests = new Map<string, AbortController>();
+  private readonly subagentTitleActive = new Map<string, AbortController>();
+  private readonly subagentTitleQueue: Array<{
+    key: string;
+    sessionId: string;
+    threadId: string;
+    question: string;
+  }> = [];
 
   private cancelTitleGeneration(sessionId: string): void {
     this.titleRequests.get(sessionId)?.abort();
     this.titleRequests.delete(sessionId);
+    this.cancelSubagentTitleGeneration(sessionId);
+  }
+
+  private cancelSubagentTitleGeneration(sessionId: string): void {
+    const prefix = `${sessionId}\0`;
+    for (const [key, controller] of this.subagentTitleActive.entries()) {
+      if (key.startsWith(prefix)) {
+        controller.abort();
+        this.subagentTitleActive.delete(key);
+      }
+    }
+    for (let i = this.subagentTitleQueue.length - 1; i >= 0; i -= 1) {
+      if (this.subagentTitleQueue[i]?.sessionId === sessionId) {
+        this.subagentTitleQueue.splice(i, 1);
+      }
+    }
+  }
+
+  private enqueueSubagentTitleGeneration(candidate: {
+    sessionId: string;
+    threadId: string;
+    question: string;
+  }): void {
+    if (this.disposed) return;
+    const key = `${candidate.sessionId}\0${candidate.threadId}`;
+    if (
+      this.subagentTitleActive.has(key) ||
+      this.subagentTitleQueue.some((item) => item.key === key)
+    ) {
+      return;
+    }
+    const session = this.store.getSession(candidate.sessionId);
+    if (!session) return;
+    const adapter = this.adapters.get(session.harnessId);
+    if (!adapter?.generateTitle) return;
+    const job = { key, ...candidate };
+    if (this.subagentTitleActive.size < SessionManager.SUBAGENT_TITLE_MAX_CONCURRENT) {
+      this.startSubagentTitleJob(job);
+      return;
+    }
+    if (this.subagentTitleQueue.length < SessionManager.SUBAGENT_TITLE_MAX_QUEUED) {
+      this.subagentTitleQueue.push(job);
+    }
+  }
+
+  private drainSubagentTitleQueue(): void {
+    while (
+      !this.disposed &&
+      this.subagentTitleActive.size < SessionManager.SUBAGENT_TITLE_MAX_CONCURRENT &&
+      this.subagentTitleQueue.length > 0
+    ) {
+      const next = this.subagentTitleQueue.shift();
+      if (next) this.startSubagentTitleJob(next);
+    }
+  }
+
+  private startSubagentTitleJob(job: {
+    key: string;
+    sessionId: string;
+    threadId: string;
+    question: string;
+  }): void {
+    const session = this.store.getSession(job.sessionId);
+    if (!session) {
+      this.drainSubagentTitleQueue();
+      return;
+    }
+    const adapter = this.adapters.get(session.harnessId);
+    if (!adapter?.generateTitle) {
+      this.drainSubagentTitleQueue();
+      return;
+    }
+    const controller = new AbortController();
+    this.subagentTitleActive.set(job.key, controller);
+    const models = this.harnessCatalog?.getEntry(session.harnessId)?.models ?? [];
+    const lightweight = models.find(({ id }) => /mini|haiku|flash|luna/i.test(id));
+    const model = lightweight?.id ?? session.model;
+    void generateSessionTitle(adapter.generateTitle.bind(adapter), job.question, model, controller)
+      .then((title) => {
+        if (this.disposed || !title || this.subagentTitleActive.get(job.key) !== controller) return;
+        if (!this.store.getSession(job.sessionId)) return;
+        this.store.setSubagentAutoTitle(job.sessionId, job.threadId, title);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.warn(
+            `[koto-machine] Subagent auto title generation failed (${session.harnessId}, session=${job.sessionId}, thread=${job.threadId}): ${message}`,
+          );
+        }
+      })
+      .finally(() => {
+        if (this.subagentTitleActive.get(job.key) === controller) {
+          this.subagentTitleActive.delete(job.key);
+        }
+        this.drainSubagentTitleQueue();
+      });
   }
 
   private startTitleGeneration(session: CodingSession, question: string): void {
@@ -3619,6 +3726,9 @@ export class SessionManager {
     }
     this.activeDrafts.clear();
     for (const id of this.titleRequests.keys()) this.cancelTitleGeneration(id);
+    for (const controller of this.subagentTitleActive.values()) controller.abort();
+    this.subagentTitleActive.clear();
+    this.subagentTitleQueue.length = 0;
     this.delegatedSessions.clear();
     for (const waiter of this.pendingRuntimeRequests.values()) {
       waiter.resolve({ outcome: "cancelled" });
@@ -3742,7 +3852,15 @@ export class SessionManager {
     return (threadId: string, parent: string, event: unknown) => {
       const active = this.activeDrafts.get(sessionId);
       const chunk = active?.turnId === turnId ? active.chunkIndex + 1 : 0;
-      this.store.appendChildEvent(sessionId, turnId, threadId, parent, event, chunk);
+      const candidates = this.store.appendChildEvent(
+        sessionId,
+        turnId,
+        threadId,
+        parent,
+        event,
+        chunk,
+      );
+      for (const candidate of candidates) this.enqueueSubagentTitleGeneration(candidate);
     };
   }
 
@@ -4574,6 +4692,7 @@ export class SessionManager {
     if (this.disposed) {
       return;
     }
+    this.store.interruptRunningSubagents(sessionId);
 
     // If a turn is actively running, its in-flight prompt() promise will reject with HarnessProcessCrashError
     // and finalize the turn as `interrupted`. Here we only handle idle sessions whose child died.

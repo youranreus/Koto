@@ -60,7 +60,14 @@ import {
 } from "@koto/transport";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 import { firstQuestionTitle } from "./session-title.ts";
-import { migrateSubagents, projectChild, readSubagents } from "./subagents.ts";
+import {
+  applySubagentAutoTitle,
+  interruptRunningSubagents,
+  migrateSubagents,
+  projectChild,
+  readSubagents,
+  type SubagentTitleCandidate,
+} from "./subagents.ts";
 
 export const MACHINE_DB_SCHEMA_VERSION = 21;
 export const CLIENT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours per ADR-0008
@@ -2849,19 +2856,19 @@ export class MachineStore {
     parentId: string,
     event: unknown,
     firstChunk = 0,
-  ) {
+  ): SubagentTitleCandidate[] {
     if (
       this.closed ||
       !this.db.prepare("SELECT 1 FROM coding_sessions WHERE session_id=?").get(sessionId)
     )
-      return;
-    this.withTransaction(() => {
+      return [];
+    return this.withTransaction(() => {
       this.db
         .prepare(
           "INSERT INTO child_events(session_id,turn_id,thread_id,parent_id,event_json) VALUES (?,?,?,?,?)",
         )
         .run(sessionId, turnId, threadId, parentId, JSON.stringify(event));
-      projectChild(
+      return projectChild(
         this.db,
         {
           sessionId,
@@ -2875,6 +2882,17 @@ export class MachineStore {
         event,
       );
     });
+  }
+
+  setSubagentAutoTitle(sessionId: string, threadId: string, title: string): boolean {
+    if (this.closed) return false;
+    return this.withTransaction(() => applySubagentAutoTitle(this.db, sessionId, threadId, title));
+  }
+
+  interruptRunningSubagents(sessionId?: string, nowMs: number = Date.now()): number {
+    if (this.closed) return 0;
+    const endedAt = new Date(nowMs).toISOString();
+    return this.withTransaction(() => interruptRunningSubagents(this.db, endedAt, sessionId));
   }
 
   childTitle(sessionId: string, threadId: string) {
@@ -3719,6 +3737,9 @@ export class MachineStore {
            WHERE harness_loaded = 1 OR status IN ('running', 'awaiting_approval') OR pending_runtime_request_count > 0 OR queued_turn_count > 0`,
         )
         .run(nowIso);
+
+      // Reconcile any subagents left in running/unknown state from a prior daemon/subprocess.
+      interruptRunningSubagents(this.db, nowIso);
 
       return results;
     });

@@ -19,6 +19,9 @@ export const subagentSummarySchema = z.object({
   status: z.enum(["running", "completed", "failed", "interrupted", "unknown"]),
   startedAt: id,
   endedAt: id.optional(),
+  preview: z.string().min(1).optional(),
+  stepCount: index.optional(),
+  childCount: index.optional(),
 });
 export const subagentListSchema = z.object({ summaries: z.array(subagentSummarySchema) });
 export const subagentItemSchema = z.object({

@@ -1,5 +1,28 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { SubagentItem, SubagentSummary } from "@koto/protocol";
+import { extractAutoSessionTitle } from "./session-title.ts";
+
+type TitleSource = "fallback" | "nickname" | "prompt" | "structured" | "auto";
+const TITLE_RANK: Record<TitleSource, number> = {
+  fallback: 0,
+  nickname: 1,
+  prompt: 2,
+  structured: 3,
+  auto: 4,
+};
+const SUBAGENT_CONCISE_MAX_GRAPHEMES = 30;
+const SUBAGENT_TITLE_MAX_GRAPHEMES = 40;
+const SUBAGENT_PREVIEW_MAX_GRAPHEMES = 100;
+const graphemeSegmenter =
+  typeof Intl !== "undefined" && "Segmenter" in Intl
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+    : undefined;
+
+export type SubagentTitleCandidate = {
+  sessionId: string;
+  threadId: string;
+  question: string;
+};
 
 type State = {
   summary: SubagentSummary;
@@ -9,6 +32,13 @@ type State = {
   messageId?: string;
   agentName?: string;
   pendingParent?: string;
+  titleSource?: TitleSource;
+  structuredConcise?: boolean;
+  autoTitleRequested?: boolean;
+  lastToolPreview?: string;
+  lastTextPreview?: string;
+  lastErrorPreview?: string;
+  streamPreviewBuf?: string;
 };
 type Anchor = Pick<
   SubagentSummary,
@@ -19,6 +49,104 @@ function object(value: unknown): Record<string, unknown> {
 }
 function str(value: unknown) {
   return typeof value === "string" ? value : undefined;
+}
+function splitGraphemes(text: string): string[] {
+  return graphemeSegmenter
+    ? Array.from(graphemeSegmenter.segment(text), (s) => s.segment)
+    : Array.from(text);
+}
+function truncateGraphemes(text: string, maxGraphemes: number): string {
+  const graphemes = splitGraphemes(text);
+  if (graphemes.length <= maxGraphemes) return text;
+  if (maxGraphemes <= 1) return graphemes[0] ?? "";
+  return `${graphemes
+    .slice(0, maxGraphemes - 1)
+    .join("")
+    .trimEnd()}…`;
+}
+function cleanLine(text: string, maxGraphemes: number): string | undefined {
+  const extracted = extractAutoSessionTitle(text, Number.MAX_SAFE_INTEGER);
+  if (!extracted) return undefined;
+  return truncateGraphemes(extracted, maxGraphemes);
+}
+function formatAgentPath(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (!trimmed.includes("/")) return cleanLine(trimmed, SUBAGENT_TITLE_MAX_GRAPHEMES);
+  const tail = trimmed
+    .split("/")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .at(-1);
+  if (!tail) return undefined;
+  const spaced = tail.replace(/[_-]+/g, " ").trim();
+  if (!spaced) return undefined;
+  const normalized = spaced.charAt(0).toUpperCase() + spaced.slice(1);
+  return cleanLine(normalized, SUBAGENT_TITLE_MAX_GRAPHEMES);
+}
+function inferTitleSource(state: State): TitleSource {
+  if (state.titleSource) return state.titleSource;
+  if (state.summary.title === "子会话") return "fallback";
+  return state.agentName && state.summary.title === state.agentName ? "nickname" : "prompt";
+}
+function isConciseStructured(raw: string, cleaned: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\r\n]/.test(trimmed) || /```/.test(trimmed)) return false;
+  return splitGraphemes(cleaned).length <= SUBAGENT_CONCISE_MAX_GRAPHEMES;
+}
+function applyTitle(state: State, raw: string | undefined, source: TitleSource) {
+  if (!raw?.trim()) return;
+  const cleaned =
+    source === "nickname" ? formatAgentPath(raw) : cleanLine(raw, SUBAGENT_TITLE_MAX_GRAPHEMES);
+  if (!cleaned) return;
+  const currentSource = inferTitleSource(state);
+  if (source === "structured" && isConciseStructured(raw, cleaned)) {
+    state.structuredConcise = true;
+  }
+  if (TITLE_RANK[source] < TITLE_RANK[currentSource]) return;
+  if (source === "prompt" && currentSource === "prompt" && state.summary.title !== "子会话") {
+    // Allow streaming ACP user_message_chunk updates while still in prompt stage.
+    if (cleaned.length <= state.summary.title.length) return;
+  }
+  state.summary.title = cleaned;
+  state.titleSource = source;
+}
+function needsAutoTitleRefinement(state: State): string | undefined {
+  if (state.autoTitleRequested || state.structuredConcise) return undefined;
+  if (state.titleSource === "auto") return undefined;
+  if (state.summary.status !== "running" && state.summary.status !== "unknown") return undefined;
+  const sourceText = state.description?.trim();
+  if (sourceText) {
+    const cleaned = cleanLine(sourceText, Number.MAX_SAFE_INTEGER);
+    if (!cleaned) return undefined;
+    const multiline = /[\r\n]/.test(sourceText);
+    const longText = splitGraphemes(cleaned).length > SUBAGENT_CONCISE_MAX_GRAPHEMES;
+    if (!multiline && !longText) return undefined;
+    return sourceText;
+  }
+  // New Codex subAgentActivity encrypts the delegation prompt on the server side;
+  // once the child emits its first substantive message, refine the fallback/path title.
+  if (TITLE_RANK[inferTitleSource(state)] <= TITLE_RANK.nickname && state.lastTextPreview) {
+    const hint = state.lastTextPreview.trim();
+    if (hint.length >= 6) {
+      return state.agentName ? `Task: ${state.agentName}\n${hint}` : hint;
+    }
+  }
+  return undefined;
+}
+function syncPreview(state: State) {
+  const status = state.summary.status;
+  const candidate =
+    status === "failed"
+      ? (state.lastErrorPreview ?? state.lastTextPreview ?? state.lastToolPreview)
+      : status === "running" || status === "unknown"
+        ? (state.lastToolPreview ?? state.lastTextPreview)
+        : (state.lastTextPreview ?? state.lastToolPreview);
+  if (candidate && candidate.trim().toLowerCase() !== state.summary.title.trim().toLowerCase()) {
+    state.summary.preview = candidate;
+  } else {
+    delete state.summary.preview;
+  }
 }
 
 export function migrateSubagents(db: DatabaseSync) {
@@ -51,6 +179,7 @@ export function migrateSubagents(db: DatabaseSync) {
       String(row.thread_id),
       String(row.parent_id),
       JSON.parse(String(row.event_json)),
+      { collectAutoTitle: false },
     );
   }
 }
@@ -90,13 +219,54 @@ function change(db: DatabaseSync, state: State, item: SubagentItem, append = fal
   );
 }
 
+export function applySubagentAutoTitle(
+  db: DatabaseSync,
+  sessionId: string,
+  threadId: string,
+  rawTitle: string,
+): boolean {
+  const state = stateFor(db, sessionId, threadId);
+  if (!state || state.structuredConcise || state.titleSource === "auto") return false;
+  const cleaned = cleanLine(rawTitle, SUBAGENT_TITLE_MAX_GRAPHEMES);
+  if (!cleaned) return false;
+  state.summary.title = cleaned;
+  state.titleSource = "auto";
+  syncPreview(state);
+  save(db, state);
+  return true;
+}
+
+export function interruptRunningSubagents(
+  db: DatabaseSync,
+  endedAt: string,
+  sessionId?: string,
+): number {
+  const rows = sessionId
+    ? db.prepare("SELECT state FROM subagents WHERE session = ?").all(sessionId)
+    : db.prepare("SELECT state FROM subagents").all();
+  let updated = 0;
+  for (const row of rows) {
+    const state = JSON.parse(String(row.state)) as State;
+    if (state.summary.status !== "running" && state.summary.status !== "unknown") continue;
+    state.summary.status = "interrupted";
+    state.summary.endedAt ??= endedAt;
+    syncPreview(state);
+    save(db, state);
+    updated += 1;
+  }
+  return updated;
+}
+
 export function projectChild(
   db: DatabaseSync,
   anchor: Anchor,
   threadId: string,
   parent: string,
   event: unknown,
-) {
+  options?: { collectAutoTitle?: boolean },
+): SubagentTitleCandidate[] {
+  const collectAutoTitle = options?.collectAutoTitle ?? true;
+  const candidates: SubagentTitleCandidate[] = [];
   const { sessionId } = anchor;
   const e = object(event),
     p = object(e.params),
@@ -106,19 +276,29 @@ export function projectChild(
       if (typeof receiver !== "string" || !receiver || receiver === p.threadId) continue;
       const launch =
         native.tool === undefined || native.tool === "spawnAgent" || native.tool === "spawn_agent";
-      projectChild(db, anchor, receiver, launch ? (str(p.threadId) ?? parent) : receiver, {
-        type: "delegate",
-        prompt: launch ? native.prompt : undefined,
-        ...object(object(native.agentsStates)[receiver]),
-      });
+      candidates.push(
+        ...projectChild(
+          db,
+          anchor,
+          receiver,
+          launch ? (str(p.threadId) ?? parent) : receiver,
+          {
+            type: "delegate",
+            prompt: launch ? native.prompt : undefined,
+            ...object(object(native.agentsStates)[receiver]),
+          },
+          options,
+        ),
+      );
     }
-    return;
+    return candidates;
   }
   const existing = stateFor(db, sessionId, threadId);
   const state: State = existing ?? {
     summary: { ...anchor, threadId, title: "子会话", status: "unknown" },
     partial: false,
     cursor: 0,
+    titleSource: "fallback",
   };
   if (!existing) save(db, state);
   // The first delta can precede the spawn notification. Accept the first real
@@ -134,6 +314,11 @@ export function projectChild(
       delete state.pendingParent;
       state.summary.parentThreadId = parent;
       change(db, owner, { id: `child:${threadId}`, threadId, kind: "child", text: "" });
+      const counted =
+        db
+          .prepare("INSERT OR IGNORE INTO subagent_seen VALUES(?,?,?)")
+          .run(sessionId, parent, `childCount:${threadId}`).changes > 0;
+      if (counted) owner.summary.childCount = (owner.summary.childCount ?? 0) + 1;
       save(db, owner);
     }
   }
@@ -144,7 +329,7 @@ export function projectChild(
       .prepare("INSERT OR IGNORE INTO subagent_seen VALUES(?,?,?)")
       .run(sessionId, threadId, identity).changes;
   }
-  if (typeof e.uuid === "string" && seen(`uuid:${e.uuid}`)) return;
+  if (typeof e.uuid === "string" && seen(`uuid:${e.uuid}`)) return candidates;
   // Claude delivers nested tool results on the caller's user message.
   // Only results matching an established delegation belong to the child.
   const message = object(e.message);
@@ -159,7 +344,7 @@ export function projectChild(
         stateFor(db, sessionId, id)?.summary.parentThreadId !== threadId
       )
         return true;
-      projectChild(db, anchor, id, threadId, block);
+      candidates.push(...projectChild(db, anchor, id, threadId, block, options));
       return false;
     });
     projected = { ...e, message: { ...message, content } };
@@ -177,6 +362,37 @@ export function projectChild(
       )
         return;
       if (e.method === "item/completed" || e.type === "assistant") seen(key);
+      const isToolResult = item.id.startsWith("result:");
+      if (
+        (item.kind === "tool" || item.kind === "diff") &&
+        !isToolResult &&
+        !seen(`step:${item.id}`)
+      ) {
+        state.summary.stepCount = (state.summary.stepCount ?? 0) + 1;
+      }
+      if ((item.kind === "tool" || item.kind === "diff") && !isToolResult) {
+        const argPreview = cleanLine(item.text, 64);
+        const label = item.title?.trim() || "工具调用";
+        const toolPreview = cleanLine(
+          argPreview && argPreview !== label ? `${label} · ${argPreview}` : label,
+          SUBAGENT_PREVIEW_MAX_GRAPHEMES,
+        );
+        if (toolPreview) state.lastToolPreview = toolPreview;
+      } else if (item.kind === "text") {
+        if (append) {
+          const nextBuf = ((state.streamPreviewBuf ?? "") + item.text).slice(0, 400);
+          state.streamPreviewBuf = nextBuf;
+          const preview = cleanLine(nextBuf, SUBAGENT_PREVIEW_MAX_GRAPHEMES);
+          if (preview) state.lastTextPreview = preview;
+        } else {
+          delete state.streamPreviewBuf;
+          const preview = cleanLine(item.text, SUBAGENT_PREVIEW_MAX_GRAPHEMES);
+          if (preview) state.lastTextPreview = preview;
+        }
+      } else if (item.kind === "error") {
+        const preview = cleanLine(item.text, SUBAGENT_PREVIEW_MAX_GRAPHEMES);
+        if (preview) state.lastErrorPreview = preview;
+      }
       change(db, state, item, append);
     },
     anchor.startedAt,
@@ -204,10 +420,22 @@ export function projectChild(
         threadId: child.summary.threadId,
         text: "",
       });
+      if (!seen(`childCount:${child.summary.threadId}`)) {
+        state.summary.childCount = (state.summary.childCount ?? 0) + 1;
+      }
       save(db, child);
     }
   }
+  syncPreview(state);
+  if (collectAutoTitle) {
+    const question = needsAutoTitleRefinement(state);
+    if (question) {
+      state.autoTitleRequested = true;
+      candidates.push({ sessionId, threadId, question });
+    }
+  }
   save(db, state);
+  return candidates;
 }
 
 function normalize(
@@ -220,10 +448,17 @@ function normalize(
     native = object(p.item),
     turn = object(p.turn);
   const summary = state.summary;
-  const name = str(p.threadName) || str(object(p.thread).agentNickname) || str(e.agentNickname);
-  if (name?.trim()) {
-    state.agentName = shortTitle(name);
-    summary.title = state.agentName;
+  const threadObj = object(p.thread);
+  const nickname =
+    str(p.threadName) ||
+    str(threadObj.agentNickname) ||
+    str(e.agentNickname) ||
+    str(threadObj.agentPath) ||
+    str(e.agentPath);
+  if (nickname?.trim()) {
+    const formatted = formatAgentPath(nickname);
+    if (formatted) state.agentName = formatted;
+    applyTitle(state, nickname, "nickname");
   }
   if (!state.description && native.type === "userMessage" && Array.isArray(native.content)) {
     const task = native.content
@@ -233,7 +468,7 @@ function normalize(
       .trim();
     if (task) {
       state.description = task;
-      if (summary.title === "子会话") summary.title = shortTitle(task);
+      applyTitle(state, task, "prompt");
     }
   }
   const itemId = str(p.itemId) ?? str(native.id) ?? String(state.cursor + 1);
@@ -261,14 +496,19 @@ function normalize(
     const text = str(object(e.content).text);
     if (text && state.cursor === 0) {
       state.description = (state.description ?? "") + text;
-      if (!state.agentName && state.description.trim())
-        summary.title = shortTitle(state.description);
+      if (state.description.trim()) applyTitle(state, state.description, "prompt");
     }
     return;
   }
   if (e.type === "delegate") {
     describe(state, e);
     if (typeof e.message === "string") emit({ id: "codex:result", kind: "text", text: e.message });
+    return;
+  }
+  if (
+    (e.type === "completed" || e.type === "interrupted" || e.type === "failed") &&
+    Object.keys(e).length <= 2
+  ) {
     return;
   }
   if (e.method === "turn/started") {
@@ -323,8 +563,10 @@ function normalize(
         summary.status = result.status === "success" ? "completed" : "failed";
         summary.endedAt = at;
       }
-      if (tool.result)
-        emit({ id: "final", kind: "text", text: str(value.resultSuffix) || format(tool.result) });
+      if (tool.result) {
+        const finalText = str(value.resultSuffix)?.trim() || format(tool.result).trim();
+        if (finalText) emit({ id: "final", kind: "text", text: finalText });
+      }
     }
     return;
   }
@@ -415,6 +657,7 @@ function normalize(
     return;
   }
   if (e.toolCall || e.toolCallId) {
+    describe(state, object(e.input ?? tool.args ?? e));
     state.messageId = String(state.cursor + 1);
     emit({
       id: `tool:${String(e.callId ?? e.toolCallId)}`,
@@ -428,21 +671,24 @@ function normalize(
   state.partial = true;
 }
 
-function shortTitle(text: string) {
-  return Array.from(text.trim().split("\n")[0] ?? "")
-    .slice(0, 80)
-    .join("");
-}
-
 function describe(state: State, input: Record<string, unknown>) {
-  const prompt = str(input.prompt)?.trim();
-  const description = prompt || str(input.description)?.trim();
+  const prompt = (str(input.prompt) ?? str(input.Prompt) ?? str(input.brief))?.trim();
+  const structured = (
+    str(input.description) ??
+    str(input.Role) ??
+    str(input.role) ??
+    str(input.title)
+  )?.trim();
+  const description = prompt || structured;
   if (description && (prompt || !state.description)) state.description = description;
-  const title =
-    str(input.description)?.trim() ||
-    description?.trim() ||
-    (state.summary.title === "子会话" ? str(input.summary)?.trim() : undefined);
-  if (title && !state.agentName) state.summary.title = shortTitle(title);
+  if (structured) {
+    applyTitle(state, structured, "structured");
+  } else if (prompt) {
+    applyTitle(state, prompt, "prompt");
+  } else if (TITLE_RANK[inferTitleSource(state)] <= TITLE_RANK.nickname) {
+    const summary = str(input.summary)?.trim();
+    if (summary) applyTitle(state, summary, "prompt");
+  }
 }
 function toolTitle(type: unknown) {
   switch (type) {
@@ -450,14 +696,18 @@ function toolTitle(type: unknown) {
     case "Bash":
     case "execute":
     case "shell":
+    case "run_command":
       return "执行命令";
     case "Read":
     case "read":
+    case "read_file":
       return "读取文件";
     case "fileChange":
     case "Edit":
     case "Write":
     case "edit":
+    case "edit_file":
+    case "write_file":
       return "文件变更";
     case "Grep":
     case "Glob":
@@ -465,7 +715,10 @@ function toolTitle(type: unknown) {
       return "搜索文件";
     case "webSearch":
     case "WebSearch":
+    case "search_web":
       return "搜索网页";
+    case "sleep":
+      return "等待";
     default:
       return "工具调用";
   }
@@ -504,6 +757,14 @@ function format(value: unknown): string {
   ]
     .map((key) => formatField(data[key]))
     .filter(Boolean);
+  if (
+    data.type === "sleep" &&
+    typeof data.durationMs === "number" &&
+    Number.isFinite(data.durationMs) &&
+    data.durationMs > 0
+  ) {
+    parts.push(`${Math.max(1, Math.round(data.durationMs / 1000))} 秒`);
+  }
   if (typeof data.exitCode === "number" && data.exitCode !== 0)
     parts.push(`退出码 ${data.exitCode}`);
   return parts.join("\n");

@@ -1298,6 +1298,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     proc.activeInput = input;
     const timeline = summarizeQueries(callbacks, proc.kotoMcp ? "koto" : undefined);
     proc.activeCallbacks = timeline;
+    this.onPromptStarted(input.sessionId, proc.harnessSessionId, timeline);
     try {
       const translate = await skillTranslator(
         input.prompt,
@@ -1458,11 +1459,32 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         ...(rawResult !== undefined ? { rawResult: rawResult as JsonValue } : {}),
       };
     } finally {
+      this.onPromptEnded(input.sessionId, proc.harnessSessionId);
       if (proc.activeCallbacks === timeline) {
         delete proc.activeInput;
         proc.activeCallbacks = null;
       }
     }
+  }
+
+  protected onPromptStarted(
+    _sessionId: string,
+    _harnessSessionId: string,
+    _callbacks: HarnessPromptCallbacks,
+  ): void {}
+
+  protected onPromptEnded(_sessionId: string, _harnessSessionId: string): void {}
+
+  protected onSessionUnloaded(_sessionId: string): void {}
+
+  protected interceptSessionUpdate(
+    _sessionId: string,
+    _harnessSessionId: string,
+    _root: Record<string, unknown>,
+    _update: Record<string, unknown>,
+    _callbacks: HarnessPromptCallbacks | null,
+  ): boolean {
+    return false;
   }
 
   async cancel(sessionId: string, harnessSessionId: string): Promise<void> {
@@ -1479,6 +1501,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       return;
     }
     this.processes.delete(sessionId);
+    this.onSessionUnloaded(sessionId);
     delete proc.activeInput;
     proc.activeCallbacks = null;
     await proc.client.close();
@@ -1791,6 +1814,12 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     }
 
     const callbacks = proc.activeCallbacks;
+    if (
+      root !== null &&
+      this.interceptSessionUpdate(proc.sessionId, proc.harnessSessionId, root, update, callbacks)
+    ) {
+      return;
+    }
     if (callbacks === null) {
       return;
     }

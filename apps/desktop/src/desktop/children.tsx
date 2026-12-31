@@ -1,4 +1,4 @@
-import { Button, Dialog, Icon } from "@koto/design";
+import { Button, Dialog, Icon, Tooltip } from "@koto/design";
 import type { SubagentDetail as Detail, SubagentSummary as Summary } from "@koto/protocol";
 import { motion, useReducedMotion } from "motion/react";
 import {
@@ -13,7 +13,6 @@ import {
 import type { DesktopBridge, View } from "../access.ts";
 
 import { buildTurnRows, formatWorkDuration, type TurnItem } from "../design/conversation-engine.ts";
-import { HarnessMark } from "../design/harness-meta.tsx";
 import { renderGroupedRow, UserMessageBubble } from "../design/message-views.tsx";
 import type { Tool } from "../design/scenes.ts";
 import { DelayedStatus } from "../design/waiting.tsx";
@@ -32,26 +31,128 @@ const labels = {
   failed: "失败",
   unknown: "状态未知",
 };
+
+function isChildActive(status: Summary["status"]) {
+  return status === "running" || status === "unknown";
+}
+
+function ChildStatusMark({ status }: { status: Summary["status"] }) {
+  if (isChildActive(status)) return <span className="childStatusRing" aria-hidden="true" />;
+  if (status === "completed") return <Icon name="check" size="xs" />;
+  if (status === "interrupted") return <Icon name="circle-pause" size="xs" />;
+  return <Icon name="x" size="xs" />;
+}
+
+// Isolated leaf timer so ticking once per second never re-mounts or flickers parent rows/animations.
+function LiveDuration({
+  startedAt,
+  endedAt,
+  running,
+  fallback = "—",
+}: {
+  startedAt: string;
+  endedAt?: string | undefined;
+  running: boolean;
+  fallback?: string;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running || endedAt) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [running, endedAt]);
+  const start = Date.parse(startedAt);
+  const end = endedAt ? Date.parse(endedAt) : running ? now : NaN;
+  const duration = end - start;
+  if (!Number.isFinite(duration)) return <>{fallback}</>;
+  return <>{formatWorkDuration(Math.max(0, duration)) || "0 秒"}</>;
+}
+
+function TruncatedText({ text, className }: { text: string; className: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [open, setOpen] = useState(false);
+  const handleOpenChange = useCallback((next: boolean) => {
+    if (!next) {
+      setOpen(false);
+      return;
+    }
+    const el = ref.current;
+    if (el && el.scrollWidth > el.clientWidth + 1) setOpen(true);
+  }, []);
+  return (
+    <Tooltip.Root open={open} onOpenChange={handleOpenChange} delayDuration={320}>
+      <Tooltip.Trigger asChild>
+        <span ref={ref} className={className}>
+          {text}
+        </span>
+      </Tooltip.Trigger>
+      <Tooltip.Content className="childOverflowTip" align="start">
+        {text}
+      </Tooltip.Content>
+    </Tooltip.Root>
+  );
+}
+
 function SummaryCard({ child }: { child: Summary }) {
   const { open } = useContext(Children);
-  const end = child.endedAt
-    ? Date.parse(child.endedAt)
-    : child.status === "running"
-      ? Date.now()
-      : undefined;
+  const running = child.status === "running";
+  const ended = !isChildActive(child.status);
+  const metaParts: string[] = [];
+  if (child.stepCount && child.stepCount > 0) metaParts.push(`${child.stepCount} 步`);
+  if (child.childCount && child.childCount > 0) metaParts.push(`含 ${child.childCount} 个子会话`);
+  const preview = child.preview?.trim();
+  const hasBottom = Boolean(preview || metaParts.length > 0);
+  const hasDuration = Boolean(child.endedAt || running);
+
   return (
     <button
       type="button"
       className="childCard"
-      data-ended={child.status !== "running"}
+      data-status={child.status}
+      data-ended={ended}
+      data-compact={!hasBottom}
       onClick={() => open(child.threadId)}
     >
-      <span>{child.title}</span>
-      <small>
-        {labels[child.status]}
-        {end !== undefined &&
-          " · " + Math.max(0, Math.ceil((end - Date.parse(child.startedAt)) / 1000)) + " 秒"}
-      </small>
+      <span className="childCardLead">
+        <ChildStatusMark status={child.status} />
+      </span>
+      <span className="childCardBody">
+        <span className="childCardTop">
+          <TruncatedText text={child.title} className="childCardTitle" />
+          <span className="childCardRight">
+            <span className={`childCardStatus${running ? " childShimmer" : ""}`}>
+              {labels[child.status]}
+            </span>
+            {hasDuration && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="childCardDuration">
+                  <LiveDuration
+                    startedAt={child.startedAt}
+                    endedAt={child.endedAt}
+                    running={running}
+                    fallback=""
+                  />
+                </span>
+              </>
+            )}
+            <span className="childCardChevron" aria-hidden="true">
+              <Icon name="chevron-right" size="xs" />
+            </span>
+          </span>
+        </span>
+        {hasBottom && (
+          <span className="childCardBottom">
+            {preview ? (
+              <TruncatedText text={preview} className="childCardPreview" />
+            ) : (
+              <span className="childCardPreview" />
+            )}
+            {metaParts.length > 0 && <span className="childCardMeta">{metaParts.join(" · ")}</span>}
+          </span>
+        )}
+      </span>
     </button>
   );
 }
@@ -85,17 +186,17 @@ function observeChildScroll(el: HTMLDivElement | null, follow?: { current: boole
   return () => observer.disconnect();
 }
 
-export function ChildTree({ tool }: { tool: Tool }) {
+export function ChildTree({ tool: _tool }: { tool?: Tool }) {
   const { list, open } = useContext(Children);
-  const [expanded, setExpanded] = useState(false);
-  const active = list.filter((c) => c.status === "running" || c.status === "unknown");
-  const ended = list.filter((c) => c.status !== "running" && c.status !== "unknown");
+  const active = list.filter((c) => isChildActive(c.status));
+  const ended = list.filter((c) => !isChildActive(c.status));
   if (!list.length) return null;
 
   function rows(group: Child[]) {
     const ids = new Set(group.map((c) => c.threadId));
     const branches = new Map<string | undefined, Child[]>();
-    for (const c of group) {
+    const sorted = [...group].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+    for (const c of sorted) {
       const parent = c.parentThreadId && ids.has(c.parentThreadId) ? c.parentThreadId : undefined;
       const siblings = branches.get(parent) ?? [];
       siblings.push(c);
@@ -103,23 +204,25 @@ export function ChildTree({ tool }: { tool: Tool }) {
     }
     function branch(parent?: string, depth = 0): ReactNode {
       return branches.get(parent)?.map((c) => {
-        const end = c.endedAt ? Date.parse(c.endedAt) : c.status === "running" ? Date.now() : NaN;
-        const duration = end - Date.parse(c.startedAt);
+        const running = c.status === "running";
         return (
-          <div key={c.threadId}>
+          <div key={c.threadId} className="childNestedWrap">
             <button
               type="button"
-              className="sessionInfoActionRow"
-              title={c.title}
-              style={{ paddingLeft: 8 + Math.min(depth, 4) * 12 }}
+              className="sessionInfoActionRow childRow"
+              data-status={c.status}
+              style={{ paddingLeft: 8 + Math.min(depth, 4) * 14 }}
               onClick={() => open(c.threadId)}
             >
-              <HarnessMark tool={tool} decorative />
-              <span className="sessionInfoRowTitle">{c.title}</span>
+              <span className="childRowMark">
+                <ChildStatusMark status={c.status} />
+              </span>
+              <TruncatedText
+                text={c.title}
+                className={`sessionInfoRowTitle${running ? " childShimmer" : ""}`}
+              />
               <span className="childDuration">
-                {Number.isFinite(duration)
-                  ? formatWorkDuration(Math.max(0, duration)) || "0 秒"
-                  : "—"}
+                <LiveDuration startedAt={c.startedAt} endedAt={c.endedAt} running={running} />
               </span>
             </button>
             {branch(c.threadId, depth + 1)}
@@ -135,28 +238,21 @@ export function ChildTree({ tool }: { tool: Tool }) {
         className="sessionInfoGroup sessionInfoMetricsGroup sessionChildren"
         aria-label="子会话"
       >
-        <strong>子会话</strong>
+        <div className="sessionChildrenHeader">
+          <strong>子会话</strong>
+          <span className="sessionChildrenCount" data-active={active.length > 0}>
+            {active.length > 0 ? `${active.length}/${list.length}` : list.length}
+          </span>
+        </div>
         <div
           className="childScroll"
           ref={observeChildScroll}
           onScroll={(e) => fadeEdges(e.currentTarget)}
         >
-          <div>
+          <div className="childGroupStack">
             {rows(active)}
-            {ended.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  className="sessionInfoActionRow childToggle"
-                  aria-expanded={expanded}
-                  onClick={() => setExpanded(!expanded)}
-                >
-                  <Icon name={expanded ? "chevron-down" : "chevron-right"} size="sm" />
-                  <span className="sessionInfoRowTitle">已结束（{ended.length}）</span>
-                </button>
-                {expanded && <div className="childEnded">{rows(ended)}</div>}
-              </>
-            )}
+            {active.length > 0 && ended.length > 0 && <hr className="childEndedDivider" />}
+            {rows(ended)}
           </div>
         </div>
       </section>
@@ -197,7 +293,7 @@ export function ChildProvider({
 }: {
   view: View;
   bridge: DesktopBridge;
-  children: ReactNode;
+  children?: ReactNode;
   visible: boolean;
   side?: boolean;
 }) {
@@ -398,86 +494,112 @@ function ChildDialog({
   }
   flush(generating);
   return (
-    <Dialog.Root
-      open
-      onOpenChange={(value) => {
-        if (!value) close();
-      }}
-    >
-      <Dialog.Content
-        asChild
-        className="childDialog"
-        data-side-chat={side ? "" : undefined}
-        aria-describedby={undefined}
+    <Tooltip.Provider delayDuration={400} skipDelayDuration={350}>
+      <Dialog.Root
+        open
+        onOpenChange={(value) => {
+          if (!value) close();
+        }}
       >
-        <motion.div
-          initial={reduceMotion ? false : { opacity: 0, scale: 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.16, ease: "easeOut" }}
+        <Dialog.Content
+          asChild
+          className="childDialog"
+          data-side-chat={side ? "" : undefined}
+          aria-describedby={undefined}
         >
-          <header className="childHeader">
-            {child.parentThreadId && (
-              <Button
-                size="sm"
-                shape="square"
-                variant="ghost"
-                aria-label="返回上一级"
-                title="返回上一级"
-                onClick={() => open(child.parentThreadId!)}
-              >
-                <Icon name="chevron-left" size="sm" />
-              </Button>
-            )}
-            <Dialog.Title asChild>
-              <strong title={child.title}>{child.title}</strong>
-            </Dialog.Title>
-            <span>{labels[status]}</span>
-            <Dialog.Close asChild>
-              <Button variant="ghost" size="sm" shape="square" aria-label="关闭" title="关闭">
-                <Icon name="x" size="sm" />
-              </Button>
-            </Dialog.Close>
-          </header>
-          <div
-            className="childBody"
-            ref={observeBody}
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              fadeEdges(el);
-              bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-            }}
+          <motion.div
+            initial={reduceMotion ? false : { opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
           >
-            <div>
-              {!connected ? (
-                "设备已离线"
-              ) : error ? (
-                <button type="button" onClick={() => refresh((n) => n + 1)}>
-                  重新读取详情
-                </button>
-              ) : !detail ? (
-                <DelayedStatus>正在同步…</DelayedStatus>
-              ) : null}
-              {detail && (
-                <div className="codingTurn" data-child-thread={threadId} aria-busy={generating}>
-                  {detail.description && <UserMessageBubble text={detail.description} />}
-                  <div className="codingReplyLane">
-                    {content}
-                    {Array.from(nestedById.values(), (c) => (
-                      <SummaryCard key={c.threadId} child={c} />
-                    ))}
+            <header className="childHeader">
+              {child.parentThreadId && (
+                <Button
+                  size="sm"
+                  shape="circle"
+                  className="childDialogIconBtn"
+                  aria-label="返回上一级"
+                  title="返回上一级"
+                  onClick={() => open(child.parentThreadId!)}
+                >
+                  <Icon name="chevron-left" size="sm" />
+                </Button>
+              )}
+              <Dialog.Title asChild>
+                <h2 className="childHeaderTitle">
+                  <TruncatedText text={child.title} className="childHeaderTitleText" />
+                </h2>
+              </Dialog.Title>
+              <span className="childHeaderStatus" data-status={status}>
+                <ChildStatusMark status={status} />
+                <span>{labels[status]}</span>
+                {(child.endedAt || status === "running") && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="childHeaderDuration">
+                      <LiveDuration
+                        startedAt={child.startedAt}
+                        endedAt={child.endedAt}
+                        running={status === "running"}
+                        fallback=""
+                      />
+                    </span>
+                  </>
+                )}
+              </span>
+              <Dialog.Close asChild>
+                <Button
+                  size="sm"
+                  shape="circle"
+                  className="childDialogIconBtn"
+                  aria-label="关闭"
+                  title="关闭"
+                >
+                  <Icon name="x" />
+                </Button>
+              </Dialog.Close>
+            </header>
+            <div
+              className="childBody"
+              ref={observeBody}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                fadeEdges(el);
+                bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+              }}
+            >
+              <div>
+                {!connected ? (
+                  "设备已离线"
+                ) : error ? (
+                  <button type="button" onClick={() => refresh((n) => n + 1)}>
+                    重新读取详情
+                  </button>
+                ) : !detail ? (
+                  <DelayedStatus>正在同步…</DelayedStatus>
+                ) : null}
+                {detail && (
+                  <div className="codingTurn" data-child-thread={threadId} aria-busy={generating}>
+                    {detail.description && <UserMessageBubble text={detail.description} />}
+                    <div className="codingReplyLane">
+                      {content}
+                      {Array.from(nestedById.values(), (c) => (
+                        <SummaryCard key={c.threadId} child={c} />
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
-              {detail && generating && !items.length && <DelayedStatus>正在处理…</DelayedStatus>}
-              {detail && !items.length && !generating ? (
-                <div className="childNote">暂无执行记录</div>
-              ) : (
-                detail?.partial && <div className="childNote">部分执行步骤可能未显示。</div>
-              )}
+                )}
+                {detail && generating && !items.length && <DelayedStatus>正在处理…</DelayedStatus>}
+                {detail && !items.length && !generating ? (
+                  <div className="childNote">暂无执行记录</div>
+                ) : (
+                  detail?.partial && <div className="childNote">部分执行步骤可能未显示。</div>
+                )}
+              </div>
             </div>
-          </div>
-        </motion.div>
-      </Dialog.Content>
-    </Dialog.Root>
+          </motion.div>
+        </Dialog.Content>
+      </Dialog.Root>
+    </Tooltip.Provider>
   );
 }
