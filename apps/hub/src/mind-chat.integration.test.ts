@@ -364,3 +364,17 @@ it("routes only built-ins and discovered skills and isolates old questions on /n
   expect(relay.listApprovals().questions[0]?.questionRequest?.status).toBe("cancelled");
   expect(relay.getMindSession({ sessionId }).messages[0]?.text).toBe("begin");
 });
+
+it("completes a previewed reply without appending an empty message", async (ctx) => {
+  const { relay, sessionId, send, publish } = await chat(ctx);
+  const { turnId } = relay.sendMindMessage({ sessionId, text: "check" });
+  send({ type: "segment", sessionId, turnId, eventId: "s", text: "done" });
+  send({ type: "result", sessionId, turnId, eventId: "r", text: "", status: "complete" });
+  await vi.waitFor(() => expect(relay.getMindSession({ sessionId }).session.status).toBe("idle"));
+  const messages = relay.getMindSession({ sessionId }).messages;
+  expect(messages.map((m) => m.text)).toEqual(["check", "done"]);
+  expect(publish.mock.calls.find(([type]) => type === "mind.turn.completed")?.[1]).toMatchObject({
+    message: messages[1],
+    timeline: [messages[1]],
+  });
+});

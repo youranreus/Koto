@@ -30,7 +30,7 @@ export interface HermesGatewayClientOptions {
   readonly onEvent?: (notification: HermesGatewayNotification) => void;
   readonly onServerRequest?: (
     request: HermesServerRequest,
-  ) => Promise<Record<string, unknown>> | Record<string, unknown> | undefined;
+  ) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined;
   readonly onDisconnect?: (reason: string) => void;
 }
 
@@ -48,7 +48,7 @@ export class HermesGatewayClient {
   private readonly onEvent?: (notification: HermesGatewayNotification) => void;
   private readonly onServerRequest?: (
     request: HermesServerRequest,
-  ) => Promise<Record<string, unknown>> | Record<string, unknown> | undefined;
+  ) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined;
   private readonly onDisconnect?: (reason: string) => void;
 
   private ws: RawWebSocketClient | null = null;

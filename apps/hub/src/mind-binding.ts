@@ -1129,8 +1129,18 @@ export class MindRelay {
         "SELECT message FROM mind_visible_messages WHERE session_id=? AND turn_id=? AND role='assistant'",
       )
       .get(sessionId, turnId);
-    const partial = previous
-      ? mindMessageSchema.parse(JSON.parse(String(previous.message)))
+    // Hermes can deliver the final answer as an interim before the completion receipt.
+    const preview =
+      !previous && frame.type === "result" && frame.status === "complete" && !frame.text
+        ? this.db
+            .prepare(
+              "SELECT role,message FROM mind_visible_messages WHERE session_id=? AND turn_id=? AND role LIKE 'segment:%' ORDER BY rowid DESC LIMIT 1",
+            )
+            .get(sessionId, turnId)
+        : undefined;
+    const current = previous ?? preview;
+    const partial = current
+      ? mindMessageSchema.parse(JSON.parse(String(current.message)))
       : undefined;
     const createdAt = new Date(this.now()).toISOString();
     const message: MindMessage =
@@ -1204,6 +1214,12 @@ export class MindRelay {
             )
             .run(sessionId, turnId);
       }
+      if (preview)
+        this.db
+          .prepare(
+            "UPDATE mind_visible_messages SET role='assistant' WHERE session_id=? AND turn_id=? AND role=?",
+          )
+          .run(sessionId, turnId, String(preview.role));
       this.save(message, frame.type === "segment" ? `segment:${eventId}` : undefined);
       this.db.exec("COMMIT");
     } catch (error) {

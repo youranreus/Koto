@@ -16,6 +16,7 @@ async function connect(home = "/nonexistent") {
   const address = server.address();
   if (!address || typeof address === "string") throw Error();
   let ws: WebSocket;
+  const replies: unknown[] = [];
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const frames: MindConnectorFrame[] = [];
   const results: Record<string, unknown> = {
@@ -32,6 +33,7 @@ async function connect(home = "/nonexistent") {
     ws = socket;
     ws.on("message", (raw) => {
       const { id, method, params } = JSON.parse(raw.toString());
+      if (!method) return replies.push(JSON.parse(raw.toString()));
       calls.push({ method, params });
       if (method === "approval.respond")
         event("request.cancel", { method: "approval", id: "request", reason: "resolved" });
@@ -75,13 +77,14 @@ async function connect(home = "/nonexistent") {
     adapter.close();
     server.close();
   });
+  const save = vi.fn();
   const handle = (frame: Parameters<typeof adapter.handle>[0]) =>
-    adapter.handle(frame, undefined, () => {});
+    adapter.handle(frame, undefined, save);
   async function start() {
     handle({ ...turn, type: "prompt", text: "检查构建" });
     await vi.waitFor(() => expect(calls.at(-1)?.method).toBe("prompt.submit"));
   }
-  return { handle, start, calls, frames, send, event, results };
+  return { handle, start, calls, frames, send, event, results, save, replies };
 }
 
 const approval = {
@@ -283,15 +286,27 @@ it("插件在执行前加载本会话的技能，实际加载失败时拦截该�
     join(plugin, "agent/skill_commands.py"),
     "def build_skill_invocation_message(cmd_key, user_instruction='', **kw): return cmd_key + ':' + user_instruction",
   );
-  const { handle, results, calls, frames } = await connect(home);
+  const { start, handle, results, calls, frames, event, save, send } = await connect(home);
+  results["session.create"] = { session_id: "live", stored_session_id: "previous" };
+  await start();
+  event("message.complete", { text: "继续" });
+  await vi.waitFor(() => expect(frames.at(-1)?.type).toBe("result"));
+  event("session.info", { stored_session_id: "compressed" });
+  send({
+    method: "event",
+    params: { session_id: "old", type: "session.info", payload: { stored_session_id: "wrong" } },
+  });
+  event("session.info", { stored_session_id: "wrong", subagent_id: "other" });
+  await vi.waitFor(() => expect(save).toHaveBeenLastCalledWith("compressed"));
   results["commands.catalog"] = { skills: { "/pdf": {} } };
   handle({
     ...turn,
+    turnId: "next",
     type: "prompt",
     text: "/pdf 求摘要",
     command: { name: "skill", skill: "pdf", args: "求摘要" },
   });
-  await vi.waitFor(() => expect(calls.at(-1)?.method).toBe("prompt.submit"));
+  await vi.waitFor(() => expect(calls.filter((c) => c.method === "prompt.submit")).toHaveLength(2));
   expect(existsSync(join(plugin, "endpoint"))).toBe(true);
   const script = `
 import plugin, sys, agent.skill_commands
@@ -302,9 +317,9 @@ class Registry:
 ctx = Registry()
 plugin.register(ctx)
 before = ctx.hooks["pre_llm_call"]
-args = dict(session_id="live", platform="gui", user_message=sys.argv[1])
+args = dict(session_id="compressed", platform="gui", user_message=sys.argv[1])
 assert "/pdf:求摘要" in before(**args)["context"]
-ctx.hooks["pre_tool_call"](session_id="live")
+ctx.hooks["pre_tool_call"](session_id="compressed")
 agent.skill_commands.build_skill_invocation_message = lambda *a, **kw: None
 assert before(**args)["action"] == "block"
 `;
@@ -312,4 +327,72 @@ assert before(**args)["action"] == "block"
     cwd: plugin,
   });
   expect(frames.some((f) => f.type === "segment")).toBe(true);
+});
+
+it.each([
+  [{ response_previewed: true }, ""],
+  [{ response_reused: true }, ""],
+  [{}, "🍎完成"],
+  [{ response_previewed: true, response_transformed: true }, "🍎完成"],
+])("按 Hermes 原生标识合并重放，按交付标记收尾 %j", async (flags, expected) => {
+  const { start, event, frames, results } = await connect();
+  results["prompt.submit"] = { status: "streaming" };
+  await start();
+  const stamp = { turn_id: "native", segment: 0 };
+  event("message.start", { turn_id: "native" });
+  event("message.delta", { ...stamp, turn_id: "other", offset: 0, text: "旧轮" });
+  for (let i = 0; i < 2; i++) {
+    event("message.delta", { ...stamp, text: "🍎", offset: 0 });
+    event("message.delta", { ...stamp, text: "🍎完成", offset: 0 });
+    event("message.interim", { ...stamp, text: "🍎完成", already_streamed: true });
+  }
+  event("message.complete", { text: "🍎完成", ...flags });
+  await vi.waitFor(() => expect(frames.at(-1)?.type).toBe("result"));
+  expect(frames).toMatchObject([
+    { type: "delta", text: "🍎" },
+    { type: "delta", text: "完成" },
+    { type: "segment", text: "🍎完成" },
+    { type: "result", text: expected, status: "complete" },
+  ]);
+});
+
+it("Hermes 以错误结束时不标记为成功", async () => {
+  const { start, event, frames } = await connect();
+  await start();
+  event("message.complete", { status: "error", text: "token=secret" });
+  await vi.waitFor(() => expect(frames.at(-1)?.type).toBe("result"));
+  expect(frames.at(-1)).toMatchObject({ status: "error", text: "Hermes 回复失败" });
+});
+
+it("隔离模式只撤回本轮无法确认的审批，不代替用户做决定", async () => {
+  const { start, send, event, results, calls, frames, replies } = await connect();
+  results["prompt.submit"] = { status: "streaming", turn_isolation: true };
+  await start();
+  event("message.start", { turn_id: "native" });
+  send({ ...approval, id: "other", params: { ...approval.params, turn_id: "other" } });
+  send(approval);
+  await vi.waitFor(() =>
+    expect(replies).toMatchObject([{ id: "request", error: { code: -32000 } }]),
+  );
+  expect(calls.some((c) => c.method.startsWith("approval."))).toBe(false);
+  expect(frames.some((f) => f.type === "approval")).toBe(false);
+  expect(frames.at(-1)).toMatchObject({
+    type: "segment",
+    text: expect.stringContaining("无法审批"),
+  });
+});
+
+it("分条已显示正文时仍能收到结尾提问", async () => {
+  const { start, frames, event } = await connect();
+  await start();
+  const text =
+    '需要你确认\n<koto-question>{"questions":[{"id":"route","question":"去哪儿？","options":[{"label":"海边"},{"label":"山区"}]}]}</koto-question>';
+  event("message.interim", { text });
+  event("message.complete", { text, response_previewed: true });
+  await vi.waitFor(() => expect(frames.at(-1)?.type).toBe("result"));
+  expect(frames).toMatchObject([
+    { type: "segment", text: "需要你确认" },
+    { type: "question", mode: "async" },
+    { type: "result", text: "" },
+  ]);
 });

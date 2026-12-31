@@ -99,6 +99,7 @@ export async function openHermes(
   let stopBoard: (() => void) | undefined;
   let context: ReturnType<typeof serveContext> | undefined;
   let storedId: string | undefined;
+  let persist: ((id: string) => void) | undefined;
   let live: string | undefined;
   type Event = Extract<MindConnectorFrame, { eventId: string }>;
   let send: ((frame: MindConnectorFrame) => void) | undefined;
@@ -133,6 +134,8 @@ export async function openHermes(
   const requests = new Map<string, (answer: Record<string, unknown>) => void>();
   const cancelled = { outcome: "cancelled", answers: null };
   let approvals: HermesApprovals | undefined;
+  let isolated: boolean | undefined;
+  const earlyApprovals = new Map<string | number, unknown>();
   let partial = "";
   let published = 0;
   let skill: { skill: string; args: string } | undefined;
@@ -153,6 +156,9 @@ export async function openHermes(
   let interrupted = false;
   let generation = 0;
   let nativeTurn: unknown;
+  let nativeSegment = 0;
+  const delivered = new Set<string>();
+  let alreadyDelivered = false;
   let started: Promise<Record<string, unknown>> | undefined;
   let pending: ReturnType<typeof Promise.withResolvers<string>> | undefined;
   const gateway = new HermesGatewayClient({
@@ -179,8 +185,26 @@ export async function openHermes(
           (nativeTurn && params.turn_id && nativeTurn !== params.turn_id)
         )
           return;
-        beforeTool();
-        return approvals?.receive(request);
+        const route = () => {
+          if (nativeTurn && params.turn_id && nativeTurn !== params.turn_id) return;
+          if (isolated) {
+            // A compute-host worker only accepts a JSON-RPC reply and provides no
+            // receipt. An error withdraws this request without recording a choice.
+            const reason = "Hermes 正在隔离运行，无法审批这条命令。";
+            if (partial) segment(partial);
+            segment(reason);
+            throw new Error(reason);
+          }
+          beforeTool();
+          return approvals?.receive(request);
+        };
+        if (isolated !== undefined) return route();
+        if (earlyApprovals.has(request.id)) return;
+        const current = approvals;
+        earlyApprovals.set(request.id, params.request_id);
+        return admitted.promise.then((ok) => {
+          if (ok && current === approvals && earlyApprovals.delete(request.id)) return route();
+        });
       }
       const group = nativeQuestions(params.questions);
       if (
@@ -201,7 +225,7 @@ export async function openHermes(
       return promise;
     },
     onEvent: ({ sessionId, type, payload, executionGeneration }) => {
-      if (!live || sessionId !== live || !pending) return;
+      if (!live || sessionId !== live) return;
       if (
         !turn ||
         typeof payload.subagent_id === "string" ||
@@ -209,18 +233,57 @@ export async function openHermes(
         typeof payload.parent_thread_id === "string"
       )
         return;
+      // Automatic compression announces the replacement key after message.complete.
+      if (type === "session.info") {
+        const key = payload.stored_session_id;
+        if (typeof key === "string" && key.trim() && key !== storedId && persist) {
+          persist(key);
+          storedId = key;
+        }
+        return;
+      }
+      if (!pending) return;
       if (nativeTurn && payload.turn_id && nativeTurn !== payload.turn_id) return;
-      if (type === "request.cancel" || type === "approval.cancelled")
+      if (type === "message.start" && typeof payload.turn_id === "string")
+        nativeTurn ??= payload.turn_id;
+      const indexInTurn =
+        nativeTurn &&
+        payload.turn_id === nativeTurn &&
+        typeof payload.segment === "number" &&
+        Number.isSafeInteger(payload.segment)
+          ? payload.segment
+          : undefined;
+      if (indexInTurn !== undefined && indexInTurn < nativeSegment) return;
+      if (type === "request.cancel" || type === "approval.cancelled") {
+        for (const [id, nativeId] of earlyApprovals) {
+          if (
+            (type === "request.cancel" && payload.method === "approval" && payload.id === id) ||
+            (type === "approval.cancelled" &&
+              Array.isArray(payload.request_ids) &&
+              payload.request_ids.includes(nativeId))
+          )
+            earlyApprovals.delete(id);
+        }
         approvals?.cancel(type, payload);
+      }
       if (executionGeneration !== undefined) generation = executionGeneration;
       if (payload.status === "interrupted") interrupted = true;
       if (type === "tool.start") beforeTool();
       if (type === "message.interim" && typeof payload.text === "string") {
-        if (!partial && payload.already_streamed && payload.text.trim() === lastSegment) return;
+        if (indexInTurn !== undefined) nativeSegment = indexInTurn + 1;
+        else if (!partial && payload.already_streamed && payload.text.trim() === lastSegment)
+          return;
+        if (payload.text || partial) delivered.add((payload.text || partial).trim());
         segment(payload.text || partial);
       }
       if (type === "message.delta" && typeof payload.text === "string" && payload.text) {
-        partial += payload.text;
+        // Hermes counts offsets in UTF-16 code units, including replayed prefixes.
+        const offset =
+          indexInTurn !== undefined && typeof payload.offset === "number"
+            ? payload.offset
+            : partial.length;
+        if (offset > partial.length || offset + payload.text.length <= partial.length) return;
+        partial += payload.text.slice(partial.length - offset);
         const marker = "<koto-question>";
         const start = partial.lastIndexOf("\n") + 1;
         const index = partial.search(/(?:^|\n)<koto-question>/);
@@ -235,8 +298,16 @@ export async function openHermes(
           });
         published = Math.max(end, published);
       }
-      if (type === "message.complete" && typeof payload.text === "string")
+      if (type === "message.complete" && payload.status === "error")
+        return pending.reject(new CommandError("Hermes 回复失败"));
+      if (type === "message.complete" && typeof payload.text === "string") {
+        alreadyDelivered =
+          !partial &&
+          !payload.response_transformed &&
+          (payload.response_previewed === true || payload.response_reused === true) &&
+          delivered.has(payload.text.trim());
         pending.resolve(payload.text);
+      }
       if (type === "error") pending.reject(new Error("Hermes 回复失败"));
     },
   });
@@ -362,6 +433,7 @@ export async function openHermes(
         });
         return;
       }
+      persist = save;
       turn = { sessionId, turnId };
       skill = undefined;
       lastSegment = "";
@@ -374,7 +446,12 @@ export async function openHermes(
           ? `我先处理「${subject.length > 52 ? `${subject.slice(0, 50)}…` : subject}」。`
           : "我先核对相关信息，有新发现会告诉你。";
       interrupted = false;
+      isolated = undefined;
+      earlyApprovals.clear();
       nativeTurn = undefined;
+      nativeSegment = 0;
+      delivered.clear();
+      alreadyDelivered = false;
       started = undefined;
       events = [];
       steers.clear();
@@ -404,10 +481,14 @@ export async function openHermes(
                 });
                 text = text.slice(0, match.index).trimEnd();
               } catch {
-                /* Keep malformed replies visible as text. */
+                alreadyDelivered = false; // Keep malformed replies visible as text.
               }
             }
-            emit({ ...result, status: interrupted ? "interrupted" : "complete", text });
+            emit({
+              ...result,
+              status: interrupted ? "interrupted" : "complete",
+              text: alreadyDelivered ? "" : text,
+            });
           },
           (error: unknown) =>
             emit(
@@ -509,7 +590,8 @@ export async function openHermes(
             submission_id: submissionId,
           })
           .then((raw) => {
-            nativeTurn = raw.turn_id;
+            nativeTurn ??= raw.turn_id;
+            isolated = raw.turn_isolation === true;
             admitted.resolve(true);
             if (typeof raw.execution_generation === "number") generation = raw.execution_generation;
             return raw;
