@@ -342,7 +342,7 @@ struct KotoIOSRootView: View {
             VStack(spacing: 0) {
                 if tab == .mind {
                     if let detail = model.activeMindSessionDetail,
-                       let request = detail.pendingQuestions.first, let group = request.questionGroup {
+                       let request = detail.pendingQuestions.first(where: { $0.requestId == model.selectedMindQuestionId }) ?? detail.pendingQuestions.first, let group = request.questionGroup {
                         let key = QuestionKey(request)
                         KotoIOSQuestionCard(
                             request: request, group: group,

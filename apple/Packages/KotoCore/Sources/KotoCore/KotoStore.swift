@@ -76,8 +76,19 @@ public final class KotoStore {
 
     public internal(set) var mindSessionsById: [String: KotoMindSession] = [:]
     public internal(set) var mindSessionDetailsById: [String: MindSessionDetailState] = [:]
+    public internal(set) var verifiedMindApprovals = Set<String>()
+    public internal(set) var sendingMindApprovals = Set<String>()
+    internal var approvalActions: [String: (KotoMindApprovalDecision, String)] = [:]
+    internal var approvalRefreshGeneration = 0
     public internal(set) var mindBinding: KotoMindBindingStatus? {
-        didSet { try? cache?.saveBinding(mindBinding) }
+        didSet {
+            if mindBinding?.bindingId != oldValue?.bindingId || mindBinding?.status != "online" {
+                verifiedMindApprovals.removeAll()
+                approvalActions.removeAll()
+                approvalRefreshGeneration += 1
+            }
+            try? cache?.saveBinding(mindBinding)
+        }
     }
     public var isMindOnline: Bool { isHubConnected && mindBinding?.status == "online" }
     nonisolated public static let defaultAssistantDisplayName = "助理"
@@ -495,7 +506,7 @@ public final class KotoStore {
     /// Global pending human-decision approval count (Dispatch Proposals + Runtime Requests)
     /// used by KotoMac Mind anchor / badges and KotoIOS approval orb.
     public var totalPendingApprovalCount: Int {
-        pendingDispatchProposalCount + pendingRuntimeRequestCount
+        pendingDispatchProposalCount + pendingRuntimeRequestCount + pendingMindApprovalCount
     }
 
     public var mindSessions: [KotoMindSession] {

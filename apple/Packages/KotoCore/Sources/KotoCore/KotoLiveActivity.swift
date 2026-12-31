@@ -100,6 +100,10 @@ public enum KotoNotificationDeepLink: Sendable, Equatable {
             switch kindSegment.lowercased() {
             case "dispatch_proposal":
                 return .approval(kind: .dispatchProposal, approvalId: approvalId)
+            case "mind_approval":
+                return .approval(kind: .mindApproval, approvalId: approvalId)
+            case "mind_question":
+                return .approval(kind: .mindQuestion, approvalId: approvalId)
             case "runtime_request":
                 return .approval(kind: .runtimeRequest, approvalId: approvalId)
             default:
