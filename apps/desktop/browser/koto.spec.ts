@@ -1755,15 +1755,25 @@ async function enableToolFolding(page: Page) {
 test("工具折叠隐藏运行预览，仍可手动展开和收起", async ({ page }) => {
   await openRunningTools(page);
   await enableToolFolding(page);
-  const summary = page.getByRole("button", { name: "正在探索" });
-  const command = page.getByRole("button", { name: /正在运行.*pnpm test/ });
+  const group = page.locator("[data-activity-group='true']");
+  const summary = group.getByRole("button", { name: "已探索 demo.ts" });
+  const command = group.getByRole("button", { name: /正在运行.*pnpm test/ });
+  const tail = page.locator("button.tailStatusRow");
   await expect(summary).toBeVisible();
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(summary.locator(".stepLabelInline")).not.toHaveClass(/shimmerText/);
+  await expect(group.locator("[data-step-peek='true']")).toHaveCount(0);
   await expect(command).toBeHidden();
+  await expect(tail).toHaveText("正在运行 pnpm test");
   await summary.click();
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  await expect(tail).toHaveCount(0);
   await command.click();
   await expect(page.getByText("Running 2 tests...")).toBeVisible();
   await summary.click();
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
   await expect(command).toBeHidden();
+  await expect(tail).toHaveText("正在运行 pnpm test");
 });
 
 for (const result of ["completed", "failed"] as const) {
@@ -1839,22 +1849,28 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
   const calls = await openRunningTools(page);
 
   // 1. Live preview (zL 144px) shows active steps while ActivityGroup is running, and clicking tail/preview pins open
+  const group = page.locator("[data-activity-group='true']");
+  const summary = group.getByRole("button", { name: "已探索 demo.ts" });
   const peek = page.locator("[data-step-peek='true']");
+  await expect(summary).toBeVisible();
+  await expect(summary.locator(".stepLabelInline")).not.toHaveClass(/shimmerText/);
   await expect(peek).toBeVisible();
   await expect(peek).toContainText("已读取");
   await expect(peek).toContainText("demo.ts");
   await expect(peek).toContainText("正在运行");
   await expect(peek).toContainText("pnpm test");
+  await expect(page.locator("button.tailStatusRow")).toHaveCount(0);
 
   // Click nested running shell row inside live preview -> pins group open AND expands shell card with ANSI-stripped live output!
   await peek.getByRole("button", { name: /正在运行.*pnpm test/ }).click();
-  await expect(page.locator("[data-activity-group='true']")).toHaveAttribute("data-open", "true");
+  await expect(group).toHaveAttribute("data-open", "true");
   await expect(page.locator(".stepShellOutput")).toContainText("Running 2 tests...");
 
   await enableToolFolding(page);
   await expect(page.getByText("Running 2 tests...")).toBeVisible();
-  await page.getByRole("button", { name: "正在探索" }).click();
+  await summary.click();
   await expect(page.getByText("Running 2 tests...")).toBeHidden();
+  await expect(page.locator("button.tailStatusRow")).toHaveText("正在运行 pnpm test");
 
   // 2. Pending permission approval card with capability-backed scopes & file diff preview
   await page.evaluate(() => {

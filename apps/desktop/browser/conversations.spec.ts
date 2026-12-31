@@ -389,31 +389,40 @@ test("跨消息选区仍为一个标签并高亮整个范围", async ({ page }) 
     .toMatch(/^会话后.*固定的页/s);
 });
 
-test("子会话从窗口中心打开，长内容仅在可滚动方向显示渐变", async ({ page }) => {
+test("子会话弹窗水平居中且顶部锚定，长内容仅在可滚动方向显示渐变", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "no-preference" });
   await page.setViewportSize({ width: 980, height: 420 });
   const card = page.getByText("检查依赖", { exact: true });
   await card.waitFor();
-  const centers = await card.evaluate(async (el) => {
+  const expectedTop = Math.min(64, Math.max(28, 420 * 0.08));
+  const frames = await card.evaluate(async (el) => {
     (el as HTMLElement).click();
-    const offsets: number[] = [];
+    const samples: Array<{ centerOffsetX: number; top: number }> = [];
     for (let i = 0; i < 14; i++) {
       await new Promise(requestAnimationFrame);
       const r = document.querySelector(".childDialog")?.getBoundingClientRect();
-      if (r)
-        offsets.push(
-          Math.max(
-            Math.abs(r.x + r.width / 2 - innerWidth / 2),
-            Math.abs(r.y + r.height / 2 - innerHeight / 2),
-          ),
-        );
+      if (r) {
+        samples.push({
+          centerOffsetX: Math.abs(r.x + r.width / 2 - innerWidth / 2),
+          top: r.top,
+        });
+      }
     }
-    return offsets;
+    return samples;
   });
-  expect(centers.length).toBeGreaterThan(1);
-  expect(Math.max(...centers)).toBeLessThan(1);
+  expect(frames.length).toBeGreaterThan(1);
+  expect(Math.max(...frames.map((frame) => frame.centerOffsetX))).toBeLessThan(1);
+  expect(Math.min(...frames.map((frame) => frame.top))).toBeGreaterThanOrEqual(expectedTop - 7);
+  expect(Math.max(...frames.map((frame) => frame.top))).toBeLessThanOrEqual(expectedTop + 1);
+  const dialog = page.locator(".childDialog");
+  await expect
+    .poll(async () => Math.abs((await dialog.boundingBox())!.y - expectedTop))
+    .toBeLessThan(1);
   const body = page.locator(".childBody");
   await body.locator(".stepRowTrigger").click();
+  await expect
+    .poll(async () => Math.abs((await dialog.boundingBox())!.y - expectedTop))
+    .toBeLessThan(1);
   await expect(body).toHaveCSS("--fade-top", "18px");
   await expect(body).toHaveCSS("--fade-bottom", "0px");
   await body.evaluate((el) => {
@@ -423,6 +432,7 @@ test("子会话从窗口中心打开，长内容仅在可滚动方向显示渐�
   await expect(body).toHaveCSS("--fade-bottom", "18px");
   await page.setViewportSize({ width: 980, height: 850 });
   await expect(body).toHaveCSS("--fade-bottom", "0px");
+  await expect.poll(async () => Math.abs((await dialog.boundingBox())!.y - 64)).toBeLessThan(1);
 });
 test("只显示直接子会话，逐级打开和返回且只读", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
@@ -548,20 +558,28 @@ test("启动卡片在委派处显示，信息面板含下级", async ({ page }) 
   await page.getByRole("button", { name: "会话信息" }).click();
   await expect(page.getByRole("dialog", { name: "会话信息" })).toContainText("验证版本");
 });
-test("会话信息将已结束的子会话收起，滚动时只渐隐未到边的方向", async ({ page }) => {
+test("会话信息分组展示运行中与已结束子会话，滚动时只渐隐未到边的方向", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.evaluate(() => Reflect.set(window, "manyChildren", true));
   await page.getByRole("button", { name: "会话信息" }).click();
   const group = page.getByRole("region", { name: "子会话" });
-  const toggle = group.getByRole("button", { name: /已结束/ });
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(group.getByText("检查依赖")).toBeVisible();
-  await expect(group.getByText("子会话 3")).toHaveCount(0);
-  await toggle.click();
+  const count = group.locator(".sessionChildrenCount");
+  await expect(count).toHaveText("2/12");
+  await expect(count).toHaveAttribute("data-active", "true");
+  const activeRow = group.getByRole("button", { name: /检查依赖/ });
+  const nestedRow = group.getByRole("button", { name: /验证版本/ });
+  const divider = group.locator(".childEndedDivider");
   const row = group.getByRole("button", { name: /子会话 3/ });
+  await expect(activeRow).toHaveAttribute("data-status", "running");
+  await expect(nestedRow).toHaveAttribute("data-status", "running");
+  await expect(divider).toBeVisible();
+  await expect(row).toHaveAttribute("data-status", "completed");
   await expect(row).toContainText("11 秒");
   await expect(row).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  expect((await activeRow.boundingBox())!.y).toBeLessThan((await divider.boundingBox())!.y);
+  expect((await divider.boundingBox())!.y).toBeLessThan((await row.boundingBox())!.y);
   const scroll = group.locator(".childScroll");
+  await expect(scroll).toHaveCSS("--fade-top", "0px");
   await expect(scroll).toHaveCSS("--fade-bottom", "18px");
   await row.hover();
   await expect(row).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
