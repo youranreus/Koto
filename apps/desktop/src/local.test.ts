@@ -1948,3 +1948,183 @@ test("rejects stale draft writes targeting a session with an in-flight prompt", 
   expect(cancelled.composer?.prompt).toBe("等恢复后发送");
   desktop.close();
 });
+
+test("pre-wire local send failure renders explicit Chinese failure copy instead of unknown pending banner", async () => {
+  const createdAt = "2026-12-15T00:00:00.000Z";
+  const project = {
+    machineId: "m",
+    projectId: "p",
+    rootPath: "/repo",
+    name: "repo",
+    createdAt,
+    updatedAt: createdAt,
+  };
+  const session = {
+    sessionId: "s-1",
+    projectId: "p",
+    machineId: "m",
+    harnessId: "codex" as const,
+    title: "Session",
+    cwd: "/repo",
+    status: "idle" as const,
+    runtimeMode: "approval-required" as const,
+    interactionMode: "default" as const,
+    origin: "user" as const,
+    capabilities: caps,
+    sessionSeq: 1,
+    queuedTurnCount: 0,
+    pendingRuntimeRequestCount: 0,
+    harnessLoaded: false,
+    createdAt,
+    updatedAt: createdAt,
+    lastActivityAt: createdAt,
+  };
+  let currentFailed:
+    | {
+        clientActionId: string;
+        sessionId: string;
+        createdAt: string;
+        errorCode: string;
+        input: { prompt: string; harnessId: "codex" };
+      }
+    | undefined;
+  const client = new LocalClient({ storage: { load: () => undefined, save: () => {} } });
+  const baseSnap = client.snapshot();
+  vi.spyOn(client, "snapshot").mockImplementation(() => ({
+    ...baseSnap,
+    connected: true,
+    detail: "ready",
+    projects: [project],
+    project,
+    session,
+    composerTarget: { projectId: "p", sessionId: "s-1" },
+    failed: currentFailed,
+  }));
+  const desktop = new LocalDesktop(
+    client,
+    { enable: () => "blocked", pick: async () => undefined },
+    () => {},
+  );
+  currentFailed = {
+    clientActionId: "fail-proto",
+    sessionId: "s-1",
+    createdAt,
+    errorCode: "protocol_error",
+    input: { prompt: "超大消息", harnessId: "codex" },
+  };
+  expect(desktop.view().pending).toBe(false);
+  expect(desktop.view().failed?.errorMessage).toContain("消息内容超出限制");
+  expect(desktop.view().failed?.errorMessage).not.toMatch(/[A-Za-z]/);
+
+  currentFailed = {
+    clientActionId: "fail-offline",
+    sessionId: "s-1",
+    createdAt,
+    errorCode: "machine_disconnected",
+    input: { prompt: "断线消息", harnessId: "codex" },
+  };
+  expect(desktop.view().pending).toBe(false);
+  expect(desktop.view().failed?.errorMessage).toContain("连接已断开");
+  expect(desktop.view().failed?.errorMessage).not.toMatch(/[A-Za-z]/);
+  desktop.close();
+});
+
+test("transcript renders immediately confirmed prompt with real createdAt before durable event arrives and deduplicates once delivered", () => {
+  const createdAt = "2026-12-31T10:05:00.000Z";
+  const confirmed = {
+    clientActionId: "act-fast",
+    sessionId: "s",
+    createdAt,
+    input: { prompt: "秒回上屏", harnessId: "codex" as const },
+    steered: true,
+  };
+  const beforeDelivery = transcript({
+    events: [],
+    draft: undefined,
+    pending: undefined,
+    confirmedPrompts: [confirmed],
+  });
+  expect(beforeDelivery).toEqual([
+    expect.objectContaining({
+      id: "confirmed:act-fast",
+      kind: "user",
+      text: "秒回上屏",
+      timestamp: Date.parse(createdAt),
+      steered: true,
+    }),
+  ]);
+  const afterDelivery = transcript({
+    events: [
+      {
+        type: "event",
+        epochId: "epoch",
+        channel: "session:s",
+        seq: 2,
+        event: "session.user_message",
+        timestamp: createdAt,
+        clientActionId: "act-fast",
+        payload: {
+          sessionId: "s",
+          turnId: "t-2",
+          text: "秒回上屏",
+          clientActionId: "act-fast",
+          steered: true,
+        },
+      },
+    ],
+    draft: undefined,
+    pending: undefined,
+    confirmedPrompts: [confirmed],
+  });
+  expect(afterDelivery).toHaveLength(1);
+  expect(afterDelivery[0]?.id).toBe("2");
+});
+
+test("transcript populates pending user bubble timestamp from pending.createdAt and keeps other clients' live events visible", () => {
+  const pendingCreatedAt = "2026-12-31T09:50:00.000Z";
+  const iosTimestamp = "2026-12-31T10:00:05.000Z";
+  const rows = transcript({
+    events: [
+      {
+        type: "event",
+        epochId: "epoch",
+        channel: "session:s",
+        seq: 3,
+        event: "session.user_message",
+        timestamp: iosTimestamp,
+        clientActionId: "ios-act-1",
+        payload: {
+          sessionId: "s",
+          turnId: "t-ios",
+          text: "来自 iOS 的进展",
+          clientActionId: "ios-act-1",
+        },
+      },
+    ],
+    draft: undefined,
+    pending: {
+      clientActionId: "pending-1",
+      sessionId: "s",
+      createdAt: pendingCreatedAt,
+      input: { prompt: "待确认消息", harnessId: "codex" },
+    },
+  });
+  expect(rows).toMatchObject([
+    { id: "3", kind: "user", text: "来自 iOS 的进展", timestamp: Date.parse(iosTimestamp) },
+    { id: "pending", kind: "user", text: "待确认消息", timestamp: Date.parse(pendingCreatedAt) },
+  ]);
+
+  // Invalid createdAt falls back cleanly to omitted timestamp
+  const fallbackRows = transcript({
+    events: [],
+    draft: undefined,
+    pending: {
+      clientActionId: "pending-2",
+      sessionId: "s",
+      createdAt: "not-a-date",
+      input: { prompt: "无有效时间", harnessId: "codex" },
+    },
+  });
+  expect(fallbackRows[0]?.id).toBe("pending");
+  expect(fallbackRows[0]?.timestamp).toBeUndefined();
+});

@@ -1563,4 +1563,62 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
       app.unmount();
     }
   });
+
+  it("pending receipt banner keeps timeline live for other clients' messages and displays real pending createdAt timestamp", async () => {
+    const tenMinutesAgo = Date.now() - 10 * 60_000;
+    const initial = makeBaseView({
+      detail: "ready",
+      sessionId: "s-1",
+      turnActive: false,
+      pending: true,
+      pendingId: "act-pending",
+      pendingSending: false,
+      returnableId: "act-pending",
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+        capabilities: { steerTurn: true },
+      },
+      session: { title: "远端会话", cwd: "/tmp/koto", harnessLoaded: true },
+      rows: [
+        { id: "1", kind: "user", text: "第一轮", seq: 1, timestamp: tenMinutesAgo - 60_000 },
+        { id: "pending", kind: "user", text: "待确认追问", timestamp: tenMinutesAgo },
+      ],
+    });
+    const app = mountWorkspace(initial);
+    try {
+      await app.render();
+      // PendingReceiptBanner is shown AND pending bubble displays real timestamp (not "刚刚")
+      expect(findButton("退回编辑")).toBeTruthy();
+      expect(document.body.textContent).toContain("待确认追问");
+      expect(document.body.textContent).not.toContain("刚刚");
+
+      // Another Client (e.g. iOS) appends a new live turn -> renders immediately without freezing!
+      app.emit({
+        ...initial,
+        revision: 2,
+        rows: [
+          { id: "1", kind: "user", text: "第一轮", seq: 1, timestamp: tenMinutesAgo - 60_000 },
+          { id: "2", kind: "user", text: "来自 iOS 的实时消息", seq: 2, timestamp: Date.now() },
+          {
+            id: "t-ios:reply",
+            kind: "assistant",
+            text: "已实时收到并回复",
+            seq: 3,
+            timestamp: Date.now(),
+          },
+          { id: "pending", kind: "user", text: "待确认追问", timestamp: tenMinutesAgo },
+        ],
+      });
+      expect(document.body.textContent).toContain("来自 iOS 的实时消息");
+      expect(document.body.textContent).toContain("已实时收到并回复");
+      expect(document.body.textContent).toContain("待确认追问");
+      expect(findButton("退回编辑")).toBeTruthy();
+    } finally {
+      app.unmount();
+    }
+  });
 });

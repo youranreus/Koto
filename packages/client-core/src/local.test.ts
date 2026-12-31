@@ -3778,3 +3778,514 @@ test("failed and timed-out background creations move to attention, preserve draf
   expect(restored.sessionDirectory().sessions.map((s) => s.sessionId)).toEqual(["s"]);
   restored.disconnect();
 });
+
+test("pre-wire local errors settle into explicit failure instead of stranding pending receipt banner", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage });
+  let linkConnected = true;
+  let mode: "protocol_error" | "prewire_offline" | "inflight_timeout" = "protocol_error";
+  const closeListeners = new Set<() => void>();
+  const link: LocalConnection = {
+    machineId: "local",
+    epochId: "epoch",
+    get connected() {
+      return linkConnected;
+    },
+    close() {
+      linkConnected = false;
+      for (const fn of closeListeners) fn();
+    },
+    onClose(fn) {
+      closeListeners.add(fn);
+      return () => closeListeners.delete(fn);
+    },
+    subscribe: async (_, __, receive) => {
+      receive(snapshot);
+      return () => {};
+    },
+    request: async (method) => {
+      if (method === "project.list") return directory;
+      if (method === "session.create") return created;
+      if (method === "session.prompt") {
+        if (mode === "protocol_error") {
+          throw new KotoTransportError(
+            createKotoError("protocol_error", "Frame exceeds max size", false, { preWire: true }),
+          );
+        }
+        if (mode === "prewire_offline") {
+          // Simulates transport disconnecting right before writing frame on the wire.
+          link.close();
+          throw new KotoTransportError(
+            createKotoError("machine_disconnected", "StreamMux is closed", true, {
+              preWire: true,
+            }),
+          );
+        }
+        throw new KotoTransportError(createKotoError("timeout", "RPC timed out", true));
+      }
+      throw Error(method);
+    },
+  };
+  await client.connect(link);
+  client.selectProject("p");
+  await client.createSession({ prompt: "go", harnessId: "codex" });
+
+  // 1. Pre-wire protocol_error (e.g. oversized frame) -> explicit failed, NOT pending
+  await expect(client.promptSession({ sessionId: "s", prompt: "too large" })).rejects.toThrow(
+    "Frame exceeds max size",
+  );
+  expect(client.snapshot().pending).toBeUndefined();
+  expect(client.snapshot().failed).toMatchObject({
+    sessionId: "s",
+    errorCode: "protocol_error",
+    input: { prompt: "too large" },
+  });
+  client.discardFailed(client.snapshot().failed!.clientActionId);
+
+  // 2. Pre-wire offline disconnect -> explicit failed even though connection dropped, NOT pending
+  mode = "prewire_offline";
+  await expect(client.promptSession({ sessionId: "s", prompt: "offline gate" })).rejects.toThrow(
+    "StreamMux is closed",
+  );
+  expect(client.snapshot().pending).toBeUndefined();
+  expect(client.snapshot().failed).toMatchObject({
+    sessionId: "s",
+    errorCode: "machine_disconnected",
+    input: { prompt: "offline gate" },
+  });
+  client.discardFailed(client.snapshot().failed!.clientActionId);
+
+  // 3. Genuine in-flight timeout -> STILL stays in pending for reconciliation (ADR-0008/0027)
+  linkConnected = true;
+  mode = "inflight_timeout";
+  await client.connect(link);
+  await expect(client.promptSession({ sessionId: "s", prompt: "in flight" })).rejects.toThrow(
+    "RPC timed out",
+  );
+  expect(client.snapshot().pending).toMatchObject({
+    sessionId: "s",
+    input: { prompt: "in flight" },
+  });
+  expect(client.snapshot().failed).toBeUndefined();
+});
+
+test("session.prompt confirms immediately after ack and refreshes session asynchronously in background", async () => {
+  const storage = memory();
+  const nowMs = Date.parse("2026-12-31T10:00:00.000Z");
+  let ids = 0;
+  const client = new LocalClient({
+    storage,
+    now: () => nowMs,
+    newId: () => `act-${++ids}`,
+  });
+  const refreshGates: Array<ReturnType<typeof Promise.withResolvers<void>>> = [];
+  let subscribeCalls = 0;
+  let promptCalls = 0;
+  const queuedTurn = { ...turn, turnId: "t-queued", prompt: "second queued", status: "queued" as const };
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.create") return created;
+        if (method === "session.prompt") {
+          promptCalls++;
+          if (promptCalls === 1) {
+            return {
+              sessionId: "s",
+              epochId: "epoch",
+              sessionSeq: 3,
+              queued: false,
+              turn: { ...turn, turnId: "t-2", prompt: "fast ack" },
+            };
+          }
+          return {
+            sessionId: "s",
+            epochId: "epoch",
+            sessionSeq: 4,
+            queued: true,
+            turn: queuedTurn,
+          };
+        }
+        throw Error(method);
+      },
+      subscribe: async (_, __, receive) => {
+        subscribeCalls++;
+        if (subscribeCalls === 1) {
+          receive(snapshot);
+          return () => {};
+        }
+        const gate = Promise.withResolvers<void>();
+        refreshGates.push(gate);
+        await gate.promise;
+        receive({
+          ...snapshot,
+          session: { ...session, sessionSeq: 3 },
+          sessionSeq: 3,
+          recentEvents: [
+            {
+              ...accepted,
+              seq: 3,
+              clientActionId: "act-2",
+              payload: {
+                sessionId: "s",
+                turnId: "t-2",
+                text: "fast ack",
+                clientActionId: "act-2",
+              },
+            },
+          ],
+          queuedTurns: [queuedTurn],
+        });
+        return () => {};
+      },
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go", harnessId: "codex" });
+  expect(subscribeCalls).toBe(1);
+
+  // Prompt #1 acks immediately while background subscribe is blocked on refreshGates[0].
+  await client.promptSession({ sessionId: "s", prompt: "fast ack" });
+  expect(client.snapshot().pending).toBeUndefined();
+  expect(client.snapshot().pendingSending).toBe(false);
+  expect(client.snapshot().detail).toBe("ready");
+  expect(client.snapshot().confirmedPrompts).toMatchObject([
+    {
+      clientActionId: "act-2",
+      createdAt: "2026-12-31T10:00:00.000Z",
+      input: { prompt: "fast ack" },
+    },
+  ]);
+
+  // User is NOT blocked: can immediately send follow-up #2 (queued) while refresh #1 is still pending.
+  await client.promptSession({ sessionId: "s", prompt: "second queued" });
+  expect(client.snapshot().pending).toBeUndefined();
+  expect(client.snapshot().detail).toBe("ready");
+  expect(client.snapshot().queuedTurns.map((t) => t.turnId)).toContain("t-queued");
+
+  // Resolve the latest background refresh -> durable user_message arrives and prunes confirmedPrompts.
+  expect(refreshGates.length).toBeGreaterThanOrEqual(2);
+  refreshGates.at(-1)!.resolve();
+  await vi.waitFor(() => {
+    expect(client.snapshot().events.some((e) => e.clientActionId === "act-2")).toBe(true);
+  });
+  expect(client.snapshot().confirmedPrompts).toEqual([]);
+});
+
+test.each([
+  { mode: "connect" as const, receipt: "missing" as const },
+  { mode: "connect" as const, receipt: "incomplete" as const },
+  { mode: "connectDirect" as const, receipt: "missing" as const },
+  { mode: "connectDirect" as const, receipt: "incomplete" as const },
+])(
+  "pending follow-up on existing session keeps live subscription active ($mode, reconcile=$receipt)",
+  async ({ mode, receipt }) => {
+    const storage = memory();
+    const pendingCreatedAt = "2026-12-31T09:50:00.000Z";
+    const nowMs = Date.parse("2026-12-31T10:00:00.000Z");
+    storage.save({
+      version: 1,
+      project,
+      epochId: "epoch",
+      session,
+      sessions: [session],
+      pending: {
+        clientActionId: "pending-follow-up",
+        sessionId: "s",
+        createdAt: pendingCreatedAt,
+        input: { prompt: "未确认的追问", harnessId: "codex" },
+      },
+    });
+    const client = new LocalClient({ storage, now: () => nowMs });
+    let pushFrame: ((frame: any) => void) | undefined;
+    let subscribeCalls = 0;
+    const baseEvents = [
+      { ...accepted, seq: 1 },
+      {
+        type: "event" as const,
+        epochId: "epoch",
+        channel: "session:s",
+        seq: 2,
+        event: "session.assistant_message",
+        timestamp: "2026-12-31T09:49:00.000Z",
+        payload: { sessionId: "s", turnId: "t", text: "旧回复" },
+      },
+    ];
+    const liveEvents = [...baseEvents];
+    const conn = connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.prompt.get") {
+          if (receipt === "missing") return { status: "unknown" };
+          return { status: "pending" };
+        }
+        if (method === "session.list") return { ...directory, sessions: [session] };
+        if (method === "session.snapshot") {
+          return {
+            ...snapshot,
+            session: { ...session, sessionSeq: liveEvents.length },
+            sessionSeq: liveEvents.length,
+            recentEvents: [...liveEvents],
+          };
+        }
+        throw Error(method);
+      },
+      subscribe: async (sessionId, onFrame, onSnapshot) => {
+        expect(sessionId).toBe("s");
+        subscribeCalls++;
+        pushFrame = onFrame;
+        onSnapshot({
+          ...snapshot,
+          session: { ...session, sessionSeq: liveEvents.length },
+          sessionSeq: liveEvents.length,
+          recentEvents: [...liveEvents],
+        });
+        return () => {
+          pushFrame = undefined;
+        };
+      },
+    });
+
+    if (mode === "connect") {
+      await client.connect(conn);
+    } else {
+      client.connectDirect(conn, { projects: [project], sessions: [session] });
+      await vi.waitFor(() => {
+        expect(subscribeCalls).toBeGreaterThanOrEqual(1);
+      });
+    }
+
+    expect(subscribeCalls).toBeGreaterThanOrEqual(1);
+    expect(client.snapshot().detail).toBe("ready");
+    expect(client.snapshot().pending?.clientActionId).toBe("pending-follow-up");
+    if (receipt === "missing") {
+      expect(client.snapshot().returnableId).toBe("pending-follow-up");
+    } else {
+      expect(client.snapshot().returnableId).toBeUndefined();
+    }
+
+    // Live events from another Client (e.g. iOS) stream in immediately without freezing!
+    const iosEvent = {
+      type: "event" as const,
+      epochId: "epoch",
+      channel: "session:s",
+      seq: 3,
+      event: "session.user_message",
+      timestamp: "2026-12-31T10:00:05.000Z",
+      clientActionId: "ios-act-1",
+      payload: {
+        sessionId: "s",
+        turnId: "t-ios",
+        text: "来自 iOS 的新消息",
+        clientActionId: "ios-act-1",
+      },
+    };
+    liveEvents.push(iosEvent);
+    pushFrame!(iosEvent);
+    expect(client.snapshot().events.at(-1)?.payload.text).toBe("来自 iOS 的新消息");
+
+    // Manual refreshSession() also keeps live subscription active for both missing and incomplete
+    const beforeRefresh = subscribeCalls;
+    if (receipt === "incomplete") {
+      await expect(client.refreshSession()).rejects.toThrow("receipt_unavailable");
+    } else {
+      await client.refreshSession();
+    }
+    expect(subscribeCalls).toBeGreaterThan(beforeRefresh);
+    expect(client.snapshot().detail).toBe("ready");
+  },
+);
+
+test("long-session session.prompt.get unknown within 24h unlocks returnableId without truncated snapshot scan; falls back outside 24h or on legacy Machine", async () => {
+  const nowMs = Date.parse("2026-12-31T10:00:00.000Z");
+  const longSession = { ...session, sessionSeq: 500 };
+  const truncatedRecentEvents = [
+    {
+      ...accepted,
+      seq: 500,
+      clientActionId: "older-action",
+      payload: {
+        sessionId: "s",
+        turnId: "t-500",
+        text: "第 500 条消息",
+        clientActionId: "older-action",
+      },
+    },
+  ];
+  const truncatedSnapshot = {
+    ...snapshot,
+    session: longSession,
+    sessionSeq: 500,
+    recentEvents: truncatedRecentEvents,
+  };
+
+  // 1. Within 24h window + same epoch + session.prompt.get returns unknown -> authoritative missing!
+  const recentStorage = memory();
+  recentStorage.save({
+    version: 1,
+    project,
+    epochId: "epoch",
+    session: longSession,
+    sessions: [longSession],
+    pending: {
+      clientActionId: "pending-long",
+      sessionId: "s",
+      createdAt: "2026-12-31T09:00:00.000Z", // 1 hour ago (< 24h)
+      input: { prompt: "长会话未送达", harnessId: "codex" },
+    },
+  });
+  const recentMethods: string[] = [];
+  const recentClient = new LocalClient({ storage: recentStorage, now: () => nowMs });
+  await recentClient.connect(
+    connection({
+      request: async (method) => {
+        recentMethods.push(method);
+        if (method === "project.list") return directory;
+        if (method === "session.prompt.get") return { status: "unknown" };
+        if (method === "session.list") return { ...directory, sessions: [longSession] };
+        if (method === "session.snapshot") return truncatedSnapshot;
+        throw Error(method);
+      },
+      subscribe: async (_, __, onSnapshot) => {
+        onSnapshot(truncatedSnapshot);
+        return () => {};
+      },
+    }),
+  );
+  expect(recentClient.snapshot().returnableId).toBe("pending-long");
+  expect(recentMethods).toEqual(["project.list", "session.prompt.get"]);
+  await recentClient.returnToDraft("p", "pending-long");
+  expect(recentClient.snapshot().pending).toBeUndefined();
+  expect(recentClient.snapshot().composer).toMatchObject({
+    projectId: "p",
+    sessionId: "s",
+    prompt: "长会话未送达",
+  });
+
+  // 2. Outside 24h window (25h ago) -> falls back to findReceipt(); truncated snapshot stays locked!
+  const expiredStorage = memory();
+  expiredStorage.save({
+    version: 1,
+    project,
+    epochId: "epoch",
+    session: longSession,
+    sessions: [longSession],
+    pending: {
+      clientActionId: "pending-old",
+      sessionId: "s",
+      createdAt: "2026-12-30T09:00:00.000Z", // 25 hours ago (> 24h)
+      input: { prompt: "超过24小时", harnessId: "codex" },
+    },
+  });
+  const expiredMethods: string[] = [];
+  const expiredClient = new LocalClient({ storage: expiredStorage, now: () => nowMs });
+  await expiredClient.connect(
+    connection({
+      request: async (method) => {
+        expiredMethods.push(method);
+        if (method === "project.list") return directory;
+        if (method === "session.prompt.get") return { status: "unknown" };
+        if (method === "session.list") return { ...directory, sessions: [longSession] };
+        if (method === "session.snapshot") return truncatedSnapshot;
+        throw Error(method);
+      },
+      subscribe: async (_, __, onSnapshot) => {
+        onSnapshot(truncatedSnapshot);
+        return () => {};
+      },
+    }),
+  );
+  expect(expiredClient.snapshot().returnableId).toBeUndefined();
+  expect(expiredMethods).toEqual([
+    "project.list",
+    "session.prompt.get",
+    "session.list",
+    "session.snapshot",
+  ]);
+
+  // 3. Older Machine without session.prompt.get (invalid_request / not_found) -> legacy findReceipt fallback
+  for (const code of ["invalid_request", "not_found"] as const) {
+    const legacyStorage = memory();
+    legacyStorage.save({
+      version: 1,
+      project,
+      epochId: "epoch",
+      session,
+      sessions: [session],
+      pending: {
+        clientActionId: "pending-legacy",
+        sessionId: "s",
+        createdAt: "2026-12-31T09:30:00.000Z",
+        input: { prompt: "旧设备兜底", harnessId: "codex" },
+      },
+    });
+    const fullEvents = [
+      { ...accepted, seq: 1 },
+      {
+        type: "event" as const,
+        epochId: "epoch",
+        channel: "session:s",
+        seq: 2,
+        event: "session.assistant_message",
+        timestamp: "2026-12-31T09:00:00.000Z",
+        payload: { sessionId: "s", turnId: "t", text: "ok" },
+      },
+    ];
+    const fullSnap = { ...snapshot, session, sessionSeq: 2, recentEvents: fullEvents };
+    const legacyClient = new LocalClient({ storage: legacyStorage, now: () => nowMs });
+    await legacyClient.connect(
+      connection({
+        request: async (method) => {
+          if (method === "project.list") return directory;
+          if (method === "session.prompt.get") {
+            throw new KotoTransportError(createKotoError(code, "unsupported", false));
+          }
+          if (method === "session.list") return { ...directory, sessions: [session] };
+          if (method === "session.snapshot") return fullSnap;
+          throw Error(method);
+        },
+        subscribe: async (_, __, onSnapshot) => {
+          onSnapshot(fullSnap);
+          return () => {};
+        },
+      }),
+    );
+    expect(legacyClient.snapshot().returnableId).toBe("pending-legacy");
+  }
+
+  // 4. Transport timeout on session.prompt.get -> stays incomplete (never unlocks returnableId)
+  const timeoutStorage = memory();
+  timeoutStorage.save({
+    version: 1,
+    project,
+    epochId: "epoch",
+    session: longSession,
+    sessions: [longSession],
+    pending: {
+      clientActionId: "pending-timeout",
+      sessionId: "s",
+      createdAt: "2026-12-31T09:30:00.000Z",
+      input: { prompt: "核对超时", harnessId: "codex" },
+    },
+  });
+  const timeoutMethods: string[] = [];
+  const timeoutClient = new LocalClient({ storage: timeoutStorage, now: () => nowMs });
+  await timeoutClient.connect(
+    connection({
+      request: async (method) => {
+        timeoutMethods.push(method);
+        if (method === "project.list") return directory;
+        if (method === "session.prompt.get") {
+          throw new KotoTransportError(createKotoError("timeout", "RPC timed out", true));
+        }
+        throw Error(method);
+      },
+      subscribe: async (_, __, onSnapshot) => {
+        onSnapshot(truncatedSnapshot);
+        return () => {};
+      },
+    }),
+  );
+  expect(timeoutClient.snapshot().returnableId).toBeUndefined();
+  expect(timeoutMethods).toEqual(["project.list", "session.prompt.get"]);
+});

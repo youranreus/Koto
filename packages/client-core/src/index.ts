@@ -3,6 +3,7 @@ import {
   attachmentMetadataSchema,
   type CodingSession,
   codingSessionSchema,
+  type EventFrame,
   type HarnessConfigPatch,
   harnessCatalogGetResultSchema,
   harnessConfigPatchSchema,
@@ -492,6 +493,56 @@ export class LocalClient {
       // Never turn a confirmed send into an unknown write because a cache update failed.
     }
   }
+  private readonly confirmedPrompts = new Map<
+    string,
+    Array<PendingCreate & { sessionSeq: number; steered?: boolean }>
+  >();
+  private pruneConfirmedPrompts(
+    sessionId: string,
+    events: readonly EventFrame[],
+    sessionSeq?: number,
+  ) {
+    const list = this.confirmedPrompts.get(sessionId);
+    if (!list?.length) return;
+    const delivered = new Set<string>();
+    for (const frame of events) {
+      if (frame.event !== "session.user_message") continue;
+      if (frame.clientActionId) delivered.add(frame.clientActionId);
+      if (typeof frame.payload.clientActionId === "string")
+        delivered.add(frame.payload.clientActionId);
+    }
+    const remaining = list.filter(
+      (item) =>
+        !delivered.has(item.clientActionId) &&
+        (sessionSeq === undefined || sessionSeq < item.sessionSeq),
+    );
+    if (remaining.length) this.confirmedPrompts.set(sessionId, remaining);
+    else this.confirmedPrompts.delete(sessionId);
+  }
+  private visibleConfirmedPrompts(
+    sessionId: string | undefined,
+    events: readonly EventFrame[],
+  ): Array<PendingCreate & { steered?: boolean }> {
+    if (!sessionId) return [];
+    const list = this.confirmedPrompts.get(sessionId);
+    if (!list?.length) return [];
+    const delivered = new Set<string>();
+    for (const frame of events) {
+      if (frame.event !== "session.user_message") continue;
+      if (frame.clientActionId) delivered.add(frame.clientActionId);
+      if (typeof frame.payload.clientActionId === "string")
+        delivered.add(frame.payload.clientActionId);
+    }
+    const currentSeq =
+      this.feed?.session.sessionId === sessionId ? this.feed.session.sessionSeq : undefined;
+    return list
+      .filter(
+        (item) =>
+          !delivered.has(item.clientActionId) &&
+          (currentSeq === undefined || currentSeq < item.sessionSeq),
+      )
+      .map(({ sessionSeq: _sessionSeq, ...rest }) => rest);
+  }
   private readonly uploads = new DraftUploads();
   private selectedComposer() {
     return this.record?.drafts?.find(
@@ -641,6 +692,7 @@ export class LocalClient {
             : [],
         ) ?? [],
       pending: this.record?.pending,
+      confirmedPrompts: this.visibleConfirmedPrompts(session?.sessionId, events),
       pendingId: this.record?.pending?.clientActionId,
       pendingSending: Boolean(
         this.record?.pending &&
@@ -750,6 +802,7 @@ export class LocalClient {
           epochId: selected.epochId,
         };
       this.feed = undefined;
+      this.confirmedPrompts.clear();
       this.detail = "idle";
       if (
         !selected.pending &&
@@ -950,8 +1003,23 @@ export class LocalClient {
       ) ?? [];
     if (this.record?.pending?.unsent) {
       await this.resumeMessage().catch(() => {});
+      if (
+        this.record?.session &&
+        this.record.epochId === connection.epochId &&
+        this.detail !== "ready" &&
+        this.connection === connection &&
+        connection.connected
+      ) {
+        await this.subscribeSession(false).catch(() => {});
+      }
     } else if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId)) {
       await this.refreshSession().catch(() => {});
+    } else if (
+      this.record?.pending &&
+      this.record?.session &&
+      this.record.epochId === connection.epochId
+    ) {
+      await this.subscribeSession(false).catch(() => {});
     }
     for (const item of parked) {
       if (this.connection !== connection || !connection.connected) break;
@@ -1006,9 +1074,26 @@ export class LocalClient {
             !item.pending.sessionId &&
             !this.sending.has(item.pending.clientActionId),
         ) ?? [];
-      if (this.record?.pending?.unsent) await this.resumeMessage().catch(() => {});
-      else if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId))
+      if (this.record?.pending?.unsent) {
+        await this.resumeMessage().catch(() => {});
+        if (
+          this.record?.session &&
+          this.record.epochId === connection.epochId &&
+          this.detail !== "ready" &&
+          this.connection === connection &&
+          connection.connected
+        ) {
+          await this.subscribeSession(false).catch(() => {});
+        }
+      } else if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId)) {
         await this.refreshSession();
+      } else if (
+        this.record?.pending &&
+        this.record?.session &&
+        this.record.epochId === connection.epochId
+      ) {
+        await this.subscribeSession(false).catch(() => {});
+      }
       for (const item of parked) {
         if (this.connection !== connection || !connection.connected) break;
         await this.resumeParked(connection, item).catch(() => {});
@@ -1034,6 +1119,7 @@ export class LocalClient {
     this.syncedDirectory = false;
     this.checkedPending = undefined;
     this.checkedPendingIds.clear();
+    this.confirmedPrompts.clear();
     this.historyRequestId++;
     this.historyLoading = false;
     this.historyError = undefined;
@@ -3304,6 +3390,18 @@ export class LocalClient {
       drafts: failed || explicitAttachments ? record.drafts : otherDrafts(record),
     };
     const wire = { ...pending.input, prompt: wirePrompt(pending) };
+    let retrySession: NonNullable<LocalRecord["session"]> | undefined;
+    let promptParams: ReturnType<typeof sessionPromptParamsSchema.parse> | undefined;
+    if (retry) {
+      if (!this.feed || this.feed.session.sessionId !== retry) throw new Error("wrong_session");
+      retrySession = this.feed.session;
+      promptParams = sessionPromptParamsSchema.parse({
+        ...wire,
+        sessionId: retry,
+        ...(deliveryMode ? { deliveryMode } : {}),
+        ...(expectedTurnId ? { expectedTurnId } : {}),
+      });
+    }
     const submittedSelection = this.selection;
     this.sending.set(pending.clientActionId, connection);
     this.save({ ...submitted, failed: undefined, pending });
@@ -3313,9 +3411,11 @@ export class LocalClient {
       result:
         | { session: NonNullable<LocalRecord["session"]> }
         | { failed: NonNullable<LocalRecord["failed"]> },
+      options?: { allowDisconnected?: boolean; asyncRefresh?: boolean },
     ) => {
       const current = this.record;
-      if (!current || this.connection !== connection || !connection.connected) return false;
+      const connected = this.connection === connection && connection.connected;
+      if (!current || (!connected && !options?.allowDisconnected)) return false;
       const matches = (item: Pick<LocalRecord, "project" | "epochId" | "pending">) =>
         item.project.machineId === record.project.machineId &&
         item.project.projectId === record.project.projectId &&
@@ -3340,7 +3440,13 @@ export class LocalClient {
       };
       if (matches(current)) {
         this.save(update(current));
-        if ("session" in result || result.failed.sessionId) await this.refreshSession();
+        if (connected && ("session" in result || result.failed.sessionId)) {
+          if (options?.asyncRefresh) {
+            void this.subscribeSession(false, false, { background: true }).catch(() => {});
+          } else {
+            await this.refreshSession();
+          }
+        }
         return true;
       }
       const target = current.inactive?.find(matches);
@@ -3372,18 +3478,11 @@ export class LocalClient {
       let response: ReturnType<typeof sessionCreateResultSchema.parse>;
       try {
         if (retry) {
-          if (!this.feed || this.feed.session.sessionId !== retry) throw new Error("wrong_session");
-          const session = this.feed.session;
-          const params = sessionPromptParamsSchema.parse({
-            ...wire,
-            sessionId: retry,
-            ...(deliveryMode ? { deliveryMode } : {}),
-            ...(expectedTurnId ? { expectedTurnId } : {}),
-          });
+          if (!retrySession || !promptParams) throw new Error("wrong_session");
           const result = sessionPromptResultSchema.parse(
             await connection.request(
               failed?.unsent && expectedTurnId ? "session.steer" : "session.prompt",
-              params,
+              promptParams,
               pending.clientActionId,
             ),
           );
@@ -3393,8 +3492,28 @@ export class LocalClient {
             result.turn.sessionId !== retry
           )
             throw new Error("wrong_session");
-          if (!(await settle({ session }))) throw new Error("wrong_session");
-          return session;
+          if (this.feed?.session.sessionId === retry) {
+            if (result.queued && !result.steered) {
+              if (!this.feed.queued.some((t) => t.turnId === result.turn.turnId)) {
+                this.feed.queued.push(result.turn);
+                this.feed.session.queuedTurnCount = this.feed.queued.length;
+              }
+            } else {
+              const existing = this.confirmedPrompts.get(retry) ?? [];
+              if (!existing.some((item) => item.clientActionId === pending.clientActionId)) {
+                existing.push({
+                  ...pending,
+                  sessionSeq: result.sessionSeq,
+                  ...(result.steered ? { steered: true } : {}),
+                });
+                this.confirmedPrompts.set(retry, existing);
+              }
+              this.pruneConfirmedPrompts(retry, this.feed.events, this.feed.session.sessionSeq);
+            }
+          }
+          if (!(await settle({ session: retrySession }, { asyncRefresh: true })))
+            throw new Error("wrong_session");
+          return retrySession;
         }
         response = sessionCreateResultSchema.parse(
           await connection.request(
@@ -3409,22 +3528,30 @@ export class LocalClient {
         );
       } catch (error) {
         // A transport failure does not imply rejection. Keep the original operation for reconciliation.
+        // Local pre-wire failures never left the client and always settle directly into explicit failure.
         if (error instanceof KotoTransportError) {
           const sessionId = error.details?.sessionId;
-          const rejected = [
-            "forbidden",
-            "unauthorized",
-            "invalid_request",
-            "not_found",
-            "conflict",
-          ].includes(error.code);
+          const preWire = error.details?.preWire === true;
+          const rejected =
+            preWire ||
+            [
+              "forbidden",
+              "unauthorized",
+              "invalid_request",
+              "not_found",
+              "conflict",
+              "protocol_error",
+            ].includes(error.code);
           if (
             !retry &&
             typeof sessionId === "string" &&
             sessionId &&
             (rejected || error.code === "internal_error")
           ) {
-            await settle({ failed: { ...pending, sessionId, errorCode: error.code } });
+            await settle(
+              { failed: { ...pending, sessionId, errorCode: error.code } },
+              { allowDisconnected: preWire },
+            );
           } else if (
             rejected ||
             (!retry &&
@@ -3432,7 +3559,10 @@ export class LocalClient {
               input.createWorktree &&
               worktreeCreationFailed(error, record.project.projectId, input.createWorktree.branch))
           ) {
-            await settle({ failed: { ...pending, errorCode: error.code } });
+            await settle(
+              { failed: { ...pending, errorCode: error.code } },
+              { allowDisconnected: preWire },
+            );
           }
         }
         throw error;
@@ -3597,12 +3727,25 @@ export class LocalClient {
       connection.connected &&
       this.record?.pending?.clientActionId === pending.clientActionId;
     if (pending.sessionId && record.session?.sessionId === pending.sessionId) {
-      const receipt = await connection
-        .request("session.prompt.get", {
+      let receipt: unknown;
+      let lookupUnsupported = false;
+      let lookupFailed = false;
+      try {
+        receipt = await connection.request("session.prompt.get", {
           sessionId: pending.sessionId,
           clientActionId: pending.clientActionId,
-        })
-        .catch(() => undefined);
+        });
+      } catch (error) {
+        if (
+          (error instanceof KotoTransportError &&
+            (error.code === "invalid_request" || error.code === "not_found")) ||
+          !(error instanceof KotoTransportError)
+        ) {
+          lookupUnsupported = true;
+        } else {
+          lookupFailed = true;
+        }
+      }
       if (!current()) return "incomplete";
       if (
         receipt &&
@@ -3620,6 +3763,26 @@ export class LocalClient {
         receipt.status === "pending"
       )
         return "incomplete";
+      const createdAtMs = Date.parse(pending.createdAt);
+      const withinIdempotencyWindow =
+        Number.isFinite(createdAtMs) && this.now() - createdAtMs < 24 * 60 * 60 * 1000;
+      if (
+        receipt &&
+        typeof receipt === "object" &&
+        "status" in receipt &&
+        receipt.status === "unknown" &&
+        withinIdempotencyWindow
+      ) {
+        if (this.sending.get(pending.clientActionId) !== connection) {
+          this.checkedPending = this.record?.pending;
+          this.checkedPendingIds.add(pending.clientActionId);
+        }
+        this.publish();
+        return "missing";
+      }
+      if (lookupFailed && !lookupUnsupported) {
+        return "incomplete";
+      }
     }
     // A failed read cannot authorize a retry or discard an unknown operation.
     const result = await findReceipt(connection, record.project, pending, current).catch(
@@ -3935,11 +4098,34 @@ export class LocalClient {
     if (pending.sessionId) await this.refreshSession();
   }
   async refreshSession(fullHistory = false) {
-    if (this.record?.pending?.unsent) return this.resumeMessage();
+    if (this.record?.pending?.unsent) {
+      await this.resumeMessage();
+      if (
+        this.record?.pending &&
+        this.record?.session &&
+        this.connection &&
+        this.record.epochId === this.connection.epochId &&
+        this.detail !== "ready"
+      ) {
+        await this.subscribeSession(fullHistory, fullHistory).catch(() => {});
+      }
+      return;
+    }
     if (this.record?.pending) {
-      const outcome = await this.reconcile(this.online());
-      if (outcome === "incomplete") throw Error("receipt_unavailable");
-      if (outcome === "missing") return;
+      const connection = this.online();
+      const outcome = await this.reconcile(connection);
+      if (outcome === "incomplete") {
+        if (this.record?.session && this.record.epochId === connection.epochId) {
+          await this.subscribeSession(fullHistory, fullHistory).catch(() => {});
+        }
+        throw Error("receipt_unavailable");
+      }
+      if (outcome === "missing") {
+        if (this.record?.session && this.record.epochId === connection.epochId) {
+          await this.subscribeSession(fullHistory, fullHistory);
+        }
+        return;
+      }
     }
     await this.subscribeSession(fullHistory, fullHistory);
   }
@@ -4108,7 +4294,11 @@ export class LocalClient {
     }
     return false;
   }
-  private async subscribeSession(forceSnapshot: boolean, requestHistory = false) {
+  private async subscribeSession(
+    forceSnapshot: boolean,
+    requestHistory = false,
+    options?: { background?: boolean },
+  ) {
     const connection = this.online();
     const record = this.record;
     const session = this.feed?.session ?? this.savedHistory?.session ?? record?.session;
@@ -4120,6 +4310,11 @@ export class LocalClient {
       return;
     }
     const reset = record.epochId !== connection.epochId;
+    const keepReady =
+      options?.background === true &&
+      !reset &&
+      this.detail === "ready" &&
+      this.feed?.session.sessionId === sessionId;
     this.endSubscription();
     const generation = this.generation;
     // Local subscriptions can replay a retained prefix. Hub or pruned logs
@@ -4138,7 +4333,9 @@ export class LocalClient {
     const failed = (retry?: "replay" | "snapshot") => {
       if (!current()) return;
       this.endSubscription();
-      this.detail = "failed";
+      if (!(keepReady && retry)) {
+        this.detail = "failed";
+      }
       const failedGeneration = this.generation;
       this.publish();
       if (retry)
@@ -4148,11 +4345,13 @@ export class LocalClient {
             this.connection === connection &&
             connection.connected
           )
-            void this.subscribeSession(retry === "snapshot");
+            void this.subscribeSession(retry === "snapshot", false, { background: keepReady });
         });
     };
-    this.detail = "loading";
-    this.publish();
+    if (!keepReady) {
+      this.detail = "loading";
+      this.publish();
+    }
     try {
       const stop = await connection.subscribe(
         sessionId,
@@ -4181,6 +4380,11 @@ export class LocalClient {
               return;
             }
             if (this.feed?.receive(frame)) {
+              this.pruneConfirmedPrompts(
+                sessionId,
+                this.feed.events,
+                this.feed.session.sessionSeq,
+              );
               this.syncListedSession(this.feed.session);
               this.publish();
             }
@@ -4258,6 +4462,13 @@ export class LocalClient {
           this.historyError = undefined;
           this.historyIncomplete = false;
           this.historyExhausted = false;
+          if (this.feed) {
+            this.pruneConfirmedPrompts(
+              sessionId,
+              this.feed.events,
+              this.feed.session.sessionSeq,
+            );
+          }
           this.syncListedSession(this.feed?.session);
           if (this.detail === "ready") this.publish();
         },

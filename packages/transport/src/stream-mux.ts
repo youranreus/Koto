@@ -371,7 +371,7 @@ function assertTextFrameWithinLimit(serialized: string): number {
         "protocol_error",
         `JSON text frame exceeds max size (${bytes} > ${MAX_TEXT_FRAME_BYTES})`,
         false,
-        { bytes, maxBytes: MAX_TEXT_FRAME_BYTES },
+        { bytes, maxBytes: MAX_TEXT_FRAME_BYTES, preWire: true },
       ),
     );
   }
@@ -1101,7 +1101,10 @@ export class StreamMux implements PtyStreamHost {
     if (id.startsWith(INTERNAL_PING_ID_PREFIX) || this.pendingRequests.has(id)) {
       return Promise.reject(
         new KotoTransportError(
-          createKotoError("protocol_error", "Duplicate or reserved request ID", false, { id }),
+          createKotoError("protocol_error", "Duplicate or reserved request ID", false, {
+            id,
+            preWire: true,
+          }),
         ),
       );
     }
@@ -1586,7 +1589,9 @@ export class StreamMux implements PtyStreamHost {
 
   private rejectClosed<T>(): Promise<T> {
     return Promise.reject(
-      new KotoTransportError(createKotoError("machine_disconnected", "StreamMux is closed", true)),
+      new KotoTransportError(
+        createKotoError("machine_disconnected", "StreamMux is closed", true, { preWire: true }),
+      ),
     );
   }
 
