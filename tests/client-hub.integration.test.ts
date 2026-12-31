@@ -700,8 +700,14 @@ it("routes desktop pairing, first sends and follow-ups, retaining offline histor
   await expect.poll(async () => (await read()).sessionId).toBeTruthy();
   const sessionId = (await read()).sessionId;
   if (!sessionId) throw Error("missing session");
-  await expect.poll(async () => (await read()).turnActive).toBe(false);
-  await app.run({ kind: "prompt", targetKey, sessionId, prompt: "next" });
+  await expect
+    .poll(async () => {
+      const current = await read();
+      return current.detail === "ready" && !current.turnActive;
+    })
+    .toBe(true);
+  const prompted = await app.run({ kind: "prompt", targetKey, sessionId, prompt: "next" });
+  expect(prompted.error).toBeUndefined();
   await expect
     .poll(async () =>
       (await read()).rows.filter((row) => row.kind === "assistant").map((row) => row.text),
