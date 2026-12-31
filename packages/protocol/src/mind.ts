@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { jsonObjectSchema } from "./json.ts";
+import { mindApprovalSchema, mindSendModeSchema } from "./mind-chat.ts";
 import { runtimeRequestSchema } from "./session.ts";
 
 const nonEmptyString = z.string().min(1);
@@ -40,6 +41,7 @@ export const MIND_SESSION_EVENT_TYPES = [
   "mind.session.updated",
   "mind.session.deleted",
   "mind.session.pins.updated",
+  "mind.approval.updated",
   "mind.message.user",
   "mind.message.assistant",
   "mind.turn.started",
@@ -122,6 +124,7 @@ export const mindMessageSchema = z.object({
   messageId: nonEmptyString,
   sessionId: nonEmptyString,
   role: mindMessageRoleSchema,
+  approval: mindApprovalSchema.optional(),
   questionRequest: runtimeRequestSchema.optional(),
   text: z.string(),
   reasoning: z.string().optional(),
@@ -133,6 +136,16 @@ export const mindMessageSchema = z.object({
 });
 export type MindMessage = z.infer<typeof mindMessageSchema>;
 
+export const mindApprovalListResultSchema = z.object({
+  approvals: z.array(mindApprovalSchema),
+  questions: z.array(mindMessageSchema),
+});
+export type MindApprovalListResult = z.infer<typeof mindApprovalListResultSchema>;
+
+export const mindMessageAssistantPayloadSchema = z.object({ message: mindMessageSchema });
+export type MindMessageAssistantPayload = z.infer<typeof mindMessageAssistantPayloadSchema>;
+export const mindMessageUserPayloadSchema = z.object({ message: mindMessageSchema });
+export type MindMessageUserPayload = z.infer<typeof mindMessageUserPayloadSchema>;
 export const mindTaskLinkSchema = z.object({
   taskId: nonEmptyString,
   taskUri: nonEmptyString,
@@ -232,6 +245,8 @@ export const mindQuestionResponseSchema = z.object({
   decision: mindQuestionDecisionSchema,
 });
 export const mindSessionSendParamsSchema = z.object({
+  mode: mindSendModeSchema.optional(),
+  targetTurnId: nonEmptyString.optional(),
   questionResponse: mindQuestionResponseSchema.optional(),
   sessionId: nonEmptyString,
   text: nonEmptyString,
@@ -245,6 +260,7 @@ export const mindSessionSendParamsSchema = z.object({
 export type MindSessionSendParams = z.infer<typeof mindSessionSendParamsSchema>;
 
 export const mindSessionSendResultSchema = z.object({
+  messageId: nonEmptyString.optional(),
   sessionId: nonEmptyString,
   turnId: nonEmptyString.optional(),
   admissionId: nonEmptyString.optional(),

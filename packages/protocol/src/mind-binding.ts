@@ -3,6 +3,13 @@ import { authorizationLevelSchema, runtimeModeSchema } from "./enums.ts";
 import { jsonObjectSchema } from "./json.ts";
 import { kanbanBoardSnapshotSchema } from "./kanban.ts";
 import { mindQuestionGroupSchema, mindQuestionResponseSchema } from "./mind.ts";
+import {
+  mindApprovalDecisionSchema,
+  mindApprovalDetailSchema,
+  mindApprovalStatusSchema,
+  mindCommandSchema,
+  mindSkillSchema,
+} from "./mind-chat.ts";
 
 const id = z.string().trim().min(1).max(128);
 const avatarPrefix = "data:image/jpeg;base64,";
@@ -57,11 +64,23 @@ export const mindAvatarSchema = z
   })
   .refine((v) => v.mode !== "upload" || !!v.upload);
 export type MindAvatar = z.infer<typeof mindAvatarSchema>;
-const capability = z.enum(["streaming", "interrupt", "questions", "kanban", "context", "dispatch"]);
+const capability = z.enum([
+  "streaming",
+  "interrupt",
+  "questions",
+  "kanban",
+  "context",
+  "dispatch",
+  "approvals",
+  "segments",
+  "steer",
+  "commands",
+  "skills",
+]);
 export type MindCapability = z.infer<typeof capability>;
 const capabilities = z
   .array(capability)
-  .max(6)
+  .max(capability.options.length)
   .refine((items) => new Set(items).size === items.length);
 export const mindGrantSchema = z.object({
   machineId: z.string(),
@@ -144,6 +163,23 @@ export type MindDeliveryReceipt = z.infer<typeof mindDeliveryReceiptSchema>;
 
 export const mindConnectorFrameSchema = z.discriminatedUnion("type", [
   mindDeliverySchema,
+  z.strictObject({ type: z.literal("segment"), ...event, text: z.string().min(1) }),
+  z.strictObject({
+    type: z.literal("skills"),
+    sessionId: id,
+    requestId: id,
+    skills: z.array(mindSkillSchema),
+  }),
+  z.strictObject({ type: z.literal("steered"), ...event, inputId: id, accepted: z.boolean() }),
+  mindApprovalDetailSchema.extend({ type: z.literal("approval"), ...event }),
+  z.strictObject({
+    type: z.literal("approvalClosed"),
+    ...event,
+    requestId: id,
+    status: mindApprovalStatusSchema.exclude(["pending"]),
+    decision: mindApprovalDecisionSchema.optional(),
+  }),
+  z.strictObject({ type: z.literal("approvals"), ...event, requestIds: z.array(id) }),
   z.strictObject({
     type: z.literal("tool"),
     requestId: id,
@@ -184,11 +220,20 @@ export const mindConnectorFrameSchema = z.discriminatedUnion("type", [
 ]);
 export type MindConnectorFrame = z.infer<typeof mindConnectorFrameSchema>;
 export const mindHubFrameSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("skills"), sessionId: id, requestId: id }),
+  z.strictObject({ type: z.literal("steer"), ...turn, inputId: id, text: z.string().min(1) }),
+  z.strictObject({
+    type: z.literal("approvalDecision"),
+    ...turn,
+    requestId: id,
+    decision: mindApprovalDecisionSchema,
+  }),
   z.strictObject({ type: z.literal("toolResult"), requestId: id, result: jsonObjectSchema }),
   z.strictObject({ type: z.literal("prepared"), bindingId: id, sessionId: id, token: id }),
   z.strictObject({ type: z.literal("ready"), bindingId: id, sessionId: id, token: id.optional() }),
   z.strictObject({
     type: z.literal("prompt"),
+    command: mindCommandSchema.optional(),
     ...turn,
     text: z.string().min(1),
     questionResponse: mindQuestionResponseSchema.optional(),

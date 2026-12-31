@@ -2,6 +2,7 @@ import { z } from "zod";
 import { dispatchProposalSchema } from "./dispatch.ts";
 import { kotoErrorCodeSchema } from "./errors.ts";
 import { machineStatusSchema } from "./machine.ts";
+import { mindMessageSchema } from "./mind.ts";
 import { runtimeRequestSchema } from "./session.ts";
 
 const nonEmptyString = z.string().min(1);
@@ -12,7 +13,12 @@ export const APNS_ENVIRONMENTS = ["production", "sandbox"] as const;
 export const apnsEnvironmentSchema = z.enum(APNS_ENVIRONMENTS);
 export type ApnsEnvironment = z.infer<typeof apnsEnvironmentSchema>;
 
-export const APPROVAL_KINDS = ["dispatch_proposal", "runtime_request"] as const;
+export const APPROVAL_KINDS = [
+  "dispatch_proposal",
+  "runtime_request",
+  "mind_approval",
+  "mind_question",
+] as const;
 export const approvalKindSchema = z.enum(APPROVAL_KINDS);
 export type ApprovalKind = z.infer<typeof approvalKindSchema>;
 
@@ -36,6 +42,8 @@ export const approvalSnapshotStatusSchema = z.enum(APPROVAL_SNAPSHOT_STATUSES);
 export type ApprovalSnapshotStatus = z.infer<typeof approvalSnapshotStatusSchema>;
 
 export const APNS_CATEGORY_DISPATCH_PROPOSAL = "KOTO_APPROVAL_DISPATCH_PROPOSAL" as const;
+export const APNS_CATEGORY_MIND_APPROVAL = "KOTO_APPROVAL_MIND_APPROVAL" as const;
+export const APNS_CATEGORY_MIND_QUESTION = "KOTO_APPROVAL_MIND_QUESTION" as const;
 export const APNS_CATEGORY_RUNTIME_REQUEST = "KOTO_APPROVAL_RUNTIME_REQUEST" as const;
 export const APNS_CATEGORY_TURN_NOTIFICATION = "KOTO_TURN_NOTIFICATION" as const;
 export const APNS_COLLAPSE_ID_MAX_BYTES = 64 as const;
@@ -261,6 +269,7 @@ export const approvalQuickDeclineResponseSchema = z.object({
 export type ApprovalQuickDeclineResponse = z.infer<typeof approvalQuickDeclineResponseSchema>;
 
 export const approvalSnapshotResponseSchema = z.object({
+  mindMessage: mindMessageSchema.optional(),
   kind: approvalKindSchema,
   approvalId: nonEmptyString,
   status: approvalSnapshotStatusSchema,

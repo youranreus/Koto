@@ -275,6 +275,8 @@ public enum KotoApnsTurnNotificationSessionKind: Codable, Sendable, Equatable {
 public enum KotoApprovalKind: Codable, Sendable, Equatable {
     case dispatchProposal
     case runtimeRequest
+    case mindApproval
+    case mindQuestion
     case unknown(String)
 
     public init(from decoder: Decoder) throws {
@@ -285,6 +287,10 @@ public enum KotoApprovalKind: Codable, Sendable, Equatable {
             self = .dispatchProposal
         case "runtime_request":
             self = .runtimeRequest
+        case "mind_approval":
+            self = .mindApproval
+        case "mind_question":
+            self = .mindQuestion
         default:
             self = .unknown(rawValue)
         }
@@ -297,6 +303,10 @@ public enum KotoApprovalKind: Codable, Sendable, Equatable {
             try container.encode("dispatch_proposal")
         case .runtimeRequest:
             try container.encode("runtime_request")
+        case .mindApproval:
+            try container.encode("mind_approval")
+        case .mindQuestion:
+            try container.encode("mind_question")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -1584,6 +1594,9 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
     case mindSessionUpdated
     case mindSessionDeleted
     case mindSessionPinsUpdated
+    case mindApprovalUpdated
+    case mindMessageUser
+    case mindMessageAssistant
     case mindTurnStarted
     case mindTurnCompleted
     case mindTurnUnknown
@@ -1645,6 +1658,12 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             self = .mindSessionDeleted
         case "mind.session.pins.updated":
             self = .mindSessionPinsUpdated
+        case "mind.approval.updated":
+            self = .mindApprovalUpdated
+        case "mind.message.user":
+            self = .mindMessageUser
+        case "mind.message.assistant":
+            self = .mindMessageAssistant
         case "mind.turn.started":
             self = .mindTurnStarted
         case "mind.turn.completed":
@@ -1725,6 +1744,12 @@ public enum KotoHubEventType: Codable, Sendable, Equatable {
             try container.encode("mind.session.deleted")
         case .mindSessionPinsUpdated:
             try container.encode("mind.session.pins.updated")
+        case .mindApprovalUpdated:
+            try container.encode("mind.approval.updated")
+        case .mindMessageUser:
+            try container.encode("mind.message.user")
+        case .mindMessageAssistant:
+            try container.encode("mind.message.assistant")
         case .mindTurnStarted:
             try container.encode("mind.turn.started")
         case .mindTurnCompleted:
@@ -2578,6 +2603,93 @@ public enum KotoMindAdmissionStatus: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoMindApprovalDecision: Codable, Sendable, Equatable {
+    case deny
+    case once
+    case session
+    case always
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "deny":
+            self = .deny
+        case "once":
+            self = .once
+        case "session":
+            self = .session
+        case "always":
+            self = .always
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .deny:
+            try container.encode("deny")
+        case .once:
+            try container.encode("once")
+        case .session:
+            try container.encode("session")
+        case .always:
+            try container.encode("always")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
+public enum KotoMindApprovalStatus: Codable, Sendable, Equatable {
+    case pending
+    case approved
+    case denied
+    case expired
+    case cancelled
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "pending":
+            self = .pending
+        case "approved":
+            self = .approved
+        case "denied":
+            self = .denied
+        case "expired":
+            self = .expired
+        case "cancelled":
+            self = .cancelled
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .pending:
+            try container.encode("pending")
+        case .approved:
+            try container.encode("approved")
+        case .denied:
+            try container.encode("denied")
+        case .expired:
+            try container.encode("expired")
+        case .cancelled:
+            try container.encode("cancelled")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoMindContextReferenceKind: Codable, Sendable, Equatable {
     case machine
     case project
@@ -2804,11 +2916,43 @@ public enum KotoMindReferenceSource: Codable, Sendable, Equatable {
     }
 }
 
+public enum KotoMindSendMode: Codable, Sendable, Equatable {
+    case queue
+    case steer
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        switch rawValue {
+        case "queue":
+            self = .queue
+        case "steer":
+            self = .steer
+        default:
+            self = .unknown(rawValue)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .queue:
+            try container.encode("queue")
+        case .steer:
+            try container.encode("steer")
+        case .unknown(let rawValue):
+            try container.encode(rawValue)
+        }
+    }
+}
+
 public enum KotoMindSessionEventType: Codable, Sendable, Equatable {
     case mindSessionCreated
     case mindSessionUpdated
     case mindSessionDeleted
     case mindSessionPinsUpdated
+    case mindApprovalUpdated
     case mindMessageUser
     case mindMessageAssistant
     case mindTurnStarted
@@ -2832,6 +2976,8 @@ public enum KotoMindSessionEventType: Codable, Sendable, Equatable {
             self = .mindSessionDeleted
         case "mind.session.pins.updated":
             self = .mindSessionPinsUpdated
+        case "mind.approval.updated":
+            self = .mindApprovalUpdated
         case "mind.message.user":
             self = .mindMessageUser
         case "mind.message.assistant":
@@ -2866,6 +3012,8 @@ public enum KotoMindSessionEventType: Codable, Sendable, Equatable {
             try container.encode("mind.session.deleted")
         case .mindSessionPinsUpdated:
             try container.encode("mind.session.pins.updated")
+        case .mindApprovalUpdated:
+            try container.encode("mind.approval.updated")
         case .mindMessageUser:
             try container.encode("mind.message.user")
         case .mindMessageAssistant:
@@ -4279,6 +4427,7 @@ public struct KotoApprovalQuickDeclineResponse: Codable, Sendable, Equatable {
 }
 
 public struct KotoApprovalSnapshotResponse: Codable, Sendable, Equatable {
+    public let mindMessage: KotoMindMessage?
     public let kind: KotoApprovalKind
     public let approvalId: String
     public let status: KotoApprovalSnapshotStatus
@@ -4300,6 +4449,7 @@ public struct KotoApprovalSnapshotResponse: Codable, Sendable, Equatable {
     public let fetchedAt: String
 
     public init(
+        mindMessage: KotoMindMessage? = nil,
         kind: KotoApprovalKind,
         approvalId: String,
         status: KotoApprovalSnapshotStatus,
@@ -4320,6 +4470,7 @@ public struct KotoApprovalSnapshotResponse: Codable, Sendable, Equatable {
         hubSeq: Int,
         fetchedAt: String
     ) {
+        self.mindMessage = mindMessage
         self.kind = kind
         self.approvalId = approvalId
         self.status = status
@@ -7958,6 +8109,120 @@ public struct KotoManagedWorktree: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoMindApproval: Codable, Sendable, Equatable {
+    public let requestId: String
+    public let title: String
+    public let target: String
+    public let impact: String
+    public let command: String
+    public let choices: [KotoMindApprovalDecision]
+    public let expiresAt: String?
+    public let bindingId: String
+    public let sessionId: String
+    public let turnId: String
+    public let messageId: String
+    public let createdAt: String
+    public let status: KotoMindApprovalStatus
+    public let decision: KotoMindApprovalDecision?
+    public let resolvedAt: String?
+    public let actionable: Bool?
+
+    public init(
+        requestId: String,
+        title: String,
+        target: String,
+        impact: String,
+        command: String,
+        choices: [KotoMindApprovalDecision],
+        expiresAt: String? = nil,
+        bindingId: String,
+        sessionId: String,
+        turnId: String,
+        messageId: String,
+        createdAt: String,
+        status: KotoMindApprovalStatus,
+        decision: KotoMindApprovalDecision? = nil,
+        resolvedAt: String? = nil,
+        actionable: Bool? = nil
+    ) {
+        self.requestId = requestId
+        self.title = title
+        self.target = target
+        self.impact = impact
+        self.command = command
+        self.choices = choices
+        self.expiresAt = expiresAt
+        self.bindingId = bindingId
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.messageId = messageId
+        self.createdAt = createdAt
+        self.status = status
+        self.decision = decision
+        self.resolvedAt = resolvedAt
+        self.actionable = actionable
+    }
+}
+
+public struct KotoMindApprovalListParams: Codable, Sendable, Equatable {
+    public init() {}
+}
+
+public struct KotoMindApprovalListResult: Codable, Sendable, Equatable {
+    public let approvals: [KotoMindApproval]
+    public let questions: [KotoMindMessage]
+
+    public init(
+        approvals: [KotoMindApproval],
+        questions: [KotoMindMessage]
+    ) {
+        self.approvals = approvals
+        self.questions = questions
+    }
+}
+
+public struct KotoMindApprovalRespondParams: Codable, Sendable, Equatable {
+    public let bindingId: String
+    public let sessionId: String
+    public let turnId: String
+    public let requestId: String
+    public let decision: KotoMindApprovalDecision
+
+    public init(
+        bindingId: String,
+        sessionId: String,
+        turnId: String,
+        requestId: String,
+        decision: KotoMindApprovalDecision
+    ) {
+        self.bindingId = bindingId
+        self.sessionId = sessionId
+        self.turnId = turnId
+        self.requestId = requestId
+        self.decision = decision
+    }
+}
+
+public struct KotoMindApprovalRespondResult: Codable, Sendable, Equatable {
+    public let approval: KotoMindApproval
+
+    public init(
+        approval: KotoMindApproval
+    ) {
+        self.approval = approval
+    }
+}
+
+public struct KotoMindApprovalUpdatedPayload: Codable, Sendable, Equatable {
+    public let approval: KotoMindApproval
+
+    public init(
+        approval: KotoMindApproval
+    ) {
+        self.approval = approval
+    }
+}
+
 public struct KotoMindAvatar: Codable, Sendable, Equatable {
     public let mode: String
     public let shell: String
@@ -8176,6 +8441,7 @@ public struct KotoMindMessage: Codable, Sendable, Equatable {
     public let messageId: String
     public let sessionId: String
     public let role: KotoMindMessageRole
+    public let approval: KotoMindApproval?
     public let questionRequest: KotoRuntimeRequest?
     public let text: String
     public let reasoning: String?
@@ -8189,6 +8455,7 @@ public struct KotoMindMessage: Codable, Sendable, Equatable {
         messageId: String,
         sessionId: String,
         role: KotoMindMessageRole,
+        approval: KotoMindApproval? = nil,
         questionRequest: KotoRuntimeRequest? = nil,
         text: String,
         reasoning: String? = nil,
@@ -8201,6 +8468,7 @@ public struct KotoMindMessage: Codable, Sendable, Equatable {
         self.messageId = messageId
         self.sessionId = sessionId
         self.role = role
+        self.approval = approval
         self.questionRequest = questionRequest
         self.text = text
         self.reasoning = reasoning
@@ -8209,6 +8477,16 @@ public struct KotoMindMessage: Codable, Sendable, Equatable {
         self.status = status
         self.turnId = turnId
         self.createdAt = createdAt
+    }
+}
+
+public struct KotoMindMessageAssistantPayload: Codable, Sendable, Equatable {
+    public let message: KotoMindMessage
+
+    public init(
+        message: KotoMindMessage
+    ) {
+        self.message = message
     }
 }
 
@@ -8234,6 +8512,16 @@ public struct KotoMindMessageDeltaPayload: Codable, Sendable, Equatable {
         self.delta = delta
         self.segment = segment
         self.offset = offset
+    }
+}
+
+public struct KotoMindMessageUserPayload: Codable, Sendable, Equatable {
+    public let message: KotoMindMessage
+
+    public init(
+        message: KotoMindMessage
+    ) {
+        self.message = message
     }
 }
 
@@ -8800,6 +9088,8 @@ public struct KotoMindSessionRenameResult: Codable, Sendable, Equatable {
 }
 
 public struct KotoMindSessionSendParams: Codable, Sendable, Equatable {
+    public let mode: KotoMindSendMode?
+    public let targetTurnId: String?
     public let questionResponse: KotoMindQuestionResponse?
     public let sessionId: String
     public let text: String
@@ -8808,6 +9098,8 @@ public struct KotoMindSessionSendParams: Codable, Sendable, Equatable {
     public let references: [KotoMindContextReferenceInput]?
 
     public init(
+        mode: KotoMindSendMode? = nil,
+        targetTurnId: String? = nil,
         questionResponse: KotoMindQuestionResponse? = nil,
         sessionId: String,
         text: String,
@@ -8815,6 +9107,8 @@ public struct KotoMindSessionSendParams: Codable, Sendable, Equatable {
         linkedTaskId: String? = nil,
         references: [KotoMindContextReferenceInput]? = nil
     ) {
+        self.mode = mode
+        self.targetTurnId = targetTurnId
         self.questionResponse = questionResponse
         self.sessionId = sessionId
         self.text = text
@@ -8825,6 +9119,7 @@ public struct KotoMindSessionSendParams: Codable, Sendable, Equatable {
 }
 
 public struct KotoMindSessionSendResult: Codable, Sendable, Equatable {
+    public let messageId: String?
     public let sessionId: String
     public let turnId: String?
     public let admissionId: String?
@@ -8832,12 +9127,14 @@ public struct KotoMindSessionSendResult: Codable, Sendable, Equatable {
     public let resolvedReferences: [KotoMindResolvedReference]?
 
     public init(
+        messageId: String? = nil,
         sessionId: String,
         turnId: String? = nil,
         admissionId: String? = nil,
         status: KotoMindTurnStatus,
         resolvedReferences: [KotoMindResolvedReference]? = nil
     ) {
+        self.messageId = messageId
         self.sessionId = sessionId
         self.turnId = turnId
         self.admissionId = admissionId
@@ -8853,6 +9150,39 @@ public struct KotoMindSessionUpdatedPayload: Codable, Sendable, Equatable {
         session: KotoMindSession
     ) {
         self.session = session
+    }
+}
+
+public struct KotoMindSkill: Codable, Sendable, Equatable {
+    public let name: String
+    public let description: String?
+
+    public init(
+        name: String,
+        description: String? = nil
+    ) {
+        self.name = name
+        self.description = description
+    }
+}
+
+public struct KotoMindSkillListParams: Codable, Sendable, Equatable {
+    public let sessionId: String
+
+    public init(
+        sessionId: String
+    ) {
+        self.sessionId = sessionId
+    }
+}
+
+public struct KotoMindSkillListResult: Codable, Sendable, Equatable {
+    public let skills: [KotoMindSkill]
+
+    public init(
+        skills: [KotoMindSkill]
+    ) {
+        self.skills = skills
     }
 }
 
