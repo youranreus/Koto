@@ -706,11 +706,6 @@ struct NewCodingComposerInset: View {
                                      skills: skills, placeholder: "发送消息", readOnly: false,
                                      newUploadIDs: uploadFailed || onlineMachine == nil ? [] :
                                         Set(draft.files.compactMap { $0.metadata == nil ? $0.id : nil }))
-                if let target = draft.target,
-                   let info = model.readyAgents(target.machine).first(where: { $0.harnessId == target.harness })?.models.first(where: { $0.id == draft.model }),
-                   let window = info.contextWindows?.first(where: { $0.value == (draft.contextWindow ?? info.preferredContextWindow ?? "default") && !$0.isDefault }) {
-                    Text(window.label).font(.caption).foregroundStyle(.secondary)
-                }
                 Button {
                     onDidStartCreating()
                     model.sendFirstMessage()
