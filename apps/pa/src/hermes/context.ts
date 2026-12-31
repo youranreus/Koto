@@ -1,9 +1,18 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { getAsset, isSea } from "node:sea";
 import { promisify } from "node:util";
 import {
   type MindConnectorFrame,
@@ -12,17 +21,43 @@ import {
 } from "@koto/protocol";
 
 const plugin = (home: string) => join(home, "plugins", "koto-context");
-export async function install(home: string) {
+const assets = ["__init__.py", "plugin.yaml"];
+const source = (file: string) =>
+  isSea()
+    ? Buffer.from(getAsset(file))
+    : readFileSync(join(import.meta.dirname, "koto-context", file));
+
+// Keep the retry marker until the gateway acknowledges the new files.
+export async function syncPlugin(home: string, reload: () => Promise<unknown>, pairing: boolean) {
   const path = plugin(home);
+  const pending = join(path, ".reload-pending");
+  if (!pairing) {
+    if (!existsSync(join(path, ".koto-pa"))) return;
+    if (
+      !existsSync(pending) &&
+      assets.every((file) => {
+        const installed = join(path, file);
+        return existsSync(installed) && readFileSync(installed).equals(source(file));
+      })
+    )
+      return;
+  }
   if (existsSync(path) && !existsSync(join(path, ".koto-pa")))
     throw Error("已有同名的 Hermes 扩展，请先检查 koto-context 目录");
   mkdirSync(path, { recursive: true, mode: 0o700 });
   writeFileSync(join(path, ".koto-pa"), "");
-  for (const file of ["__init__.py", "plugin.yaml"]) {
+  writeFileSync(pending, "");
+  for (const file of assets) {
     const tmp = join(path, randomUUID());
-    copyFileSync(join(import.meta.dirname, "koto-context", file), tmp);
+    writeFileSync(tmp, source(file), { flag: "wx" });
     renameSync(tmp, join(path, file));
   }
+  if (pairing) await enable(home);
+  await reload();
+  rmSync(pending, { force: true });
+}
+
+async function enable(home: string) {
   try {
     await promisify(execFile)("hermes", ["plugins", "enable", "koto-context"], {
       env: { ...process.env, HERMES_HOME: home },

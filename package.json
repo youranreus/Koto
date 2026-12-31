@@ -7,6 +7,7 @@
   },
   "packageManager": "pnpm@12.29.0",
   "scripts": {
+    "package:pa": "bash deploy/scripts/package-pa.sh",
     "check": "node deploy/scripts/check.ts",
     "verify": "node deploy/scripts/check.ts --full",
     "build:dmg": "bash deploy/scripts/desktop-dmg.sh",
@@ -41,6 +42,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
     "@types/node": "^26.6.12",
+    "esbuild": "0.28.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

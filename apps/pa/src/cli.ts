@@ -1,12 +1,28 @@
 #!/usr/bin/env node
 import { fork } from "node:child_process";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { getAsset, isSea } from "node:sea";
 import { parseArgs } from "node:util";
 import { disconnect, hubUrl, online, readBinding, serve } from "./connection.ts";
 import { deliverFromStdin } from "./delivery.ts";
 import { adapterInfo, discover, openHermes } from "./hermes/adapter.ts";
 
 async function main() {
+  if (["--version", "-v"].includes(process.argv[2] ?? "")) {
+    console.log(
+      isSea()
+        ? getAsset("version", "utf8")
+        : JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version,
+    );
+    return;
+  }
+  if (["--help", "-h"].includes(process.argv[2] ?? "")) {
+    console.log(
+      "koto-pa connect --hub <地址> --code <配对码> [--home <目录>] [--profile <配置名>]\nkoto-pa doctor | status | serve | disconnect\nkoto-pa deliver --session <会话> --key <投递标识>",
+    );
+    return;
+  }
   if (process.argv[2] === "deliver") {
     const receipt = await (async () => {
       const { values } = parseArgs({
@@ -62,7 +78,12 @@ async function main() {
     );
     if (current && current.url !== url)
       throw new Error("请先执行 koto-pa disconnect 解除与原 Hub 的配对");
-    const worker = fork(import.meta.filename, ["serve"], { detached: true, stdio: "ignore" });
+    // A standalone executable already supplies its own entry point.
+    const worker = fork(isSea() ? "serve" : import.meta.filename, isSea() ? [] : ["serve"], {
+      detached: true,
+      stdio: "ignore",
+      execArgv: [],
+    });
     const message = await new Promise<{ ok: boolean; error?: string }>((resolve, reject) => {
       worker.once("message", (msg) => resolve(msg as { ok: boolean; error?: string }));
       worker.once("error", reject);

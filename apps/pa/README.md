@@ -1,20 +1,23 @@
-# koto-pa
+# Koto PA
 
-目前仅支持 Hermes 0.23.3 及以上版本。在运行 Hermes 的 macOS 或 Linux 环境安装 Node.js 26 和 pnpm 12.29.0，确保 `~/.local/bin` 在 PATH 中。下载 [Hub 1.1.0 发布页](https://github.com/youranreus/Koto/releases/tag/hub-v1.1.0) 中的连接器和同名校验文件，在下载目录执行以下命令。使用仓库源码时可从仓库根目录直接执行安装步骤。
+在运行 Hermes 网关的机器上安装独立命令行工具。适用于 macOS 和使用 glibc 的 Linux，支持 arm64 和 x64。需要 Hermes 0.23.3 或更高版本，无需另装 Node.js 或下载 Koto 源码。
+
+## 安装
+
+在 [GitHub Releases](https://github.com/youranreus/Koto/releases/tag/pa-v1.1.3) 下载对应的压缩包和同名 `.sha256` 文件。先用 `uname -sm` 查看系统。Apple 芯片选 `darwin-arm64`，Intel Mac 选 `darwin-x64`。Linux 的 `x86_64` 选 `linux-x64`，`aarch64` 选 `linux-arm64`。
+
+在下载目录执行以下命令，把第一行改为实际文件名。Linux 上可以用 `sha256sum -c` 代替 `shasum -a 256 -c`。校验失败请停止安装。
 
 ```sh
-shasum -a 256 -c koto-pa-1.1.0.tar.gz.sha256 && tar -xzf koto-pa-1.1.0.tar.gz
-cd koto-pa-1.1.0
-```
-
-保留解压目录，在其中安装并创建命令链接。
-
-```sh
-pnpm --filter @koto/pa... install --prod --frozen-lockfile
-mkdir -p ~/.local/bin
-ln -s "$PWD/apps/pa/src/cli.ts" ~/.local/bin/koto-pa
+file=koto-pa-1.1.3-linux-x64.tar.gz
+shasum -a 256 -c "$file.sha256" && tar -xzf "$file" koto-pa &&
+  mkdir -p "$HOME/.local/bin" && install -m 755 koto-pa "$HOME/.local/bin/koto-pa"
+export PATH="$HOME/.local/bin:$PATH"
+koto-pa --version
 koto-pa doctor
 ```
+
+请把 `~/.local/bin` 加入常用终端和后台服务的 PATH。若已安装过旧版本，先阅读下方的升级说明。
 
 使用与 Hermes 网关相同的系统用户。未启动时执行 `hermes gateway run`。在 Koto 中生成一次性配对命令并执行，例如
 
@@ -37,14 +40,15 @@ koto-pa status
 
 ## 保留配对升级
 
-在新目录安装依赖，停止旧连接器并保留 `~/.koto-pa`。将原命令链接或服务启动路径指向新目录。已配对的 `serve` 不会重装扩展，需要在网关所在主机同步扩展。以下命令使用默认配置，其他配置请替换为对应的配置目录。若目录中没有 `.koto-pa` 标记，请先核对扩展来源，避免覆盖同名文件。
+等待当前回复结束，备份 `~/.koto-pa` 和 Hermes 配置，停止旧进程或托管服务。保留配对目录，无需执行 `disconnect`。从源码版迁移时，请先核对并移走自己创建的旧命令软链接。按上方步骤安装新版，执行 `command -v koto-pa` 和 `koto-pa --version` 确认路径和版本，并更新托管服务的启动路径。
 
-```sh
-plugin_dir="${HERMES_HOME:-$HOME/.hermes}/plugins/koto-context"
-test -f "$plugin_dir/.koto-pa" && cp apps/pa/src/hermes/koto-context/__init__.py apps/pa/src/hermes/koto-context/plugin.yaml "$plugin_dir/"
-```
+重新启动原服务或执行 `koto-pa serve`。启动时连接器会检查标有 `.koto-pa` 的插件，内容有变化时自动覆盖并通知网关重载。其他来源的同名插件会保留。另开终端执行 `koto-pa status` 确认在线。
 
-确认复制成功后重载扩展或重启 Hermes 网关，运行 `koto-pa doctor`，再通过原服务管理器或 `koto-pa serve` 恢复运行。用 `koto-pa status` 检查是否在线。
+## 从源码构建与验证
+
+构建机使用 Node.js 26.15.0 和仓库指定的 pnpm。安装仓库依赖后执行 `pnpm package:pa` 构建当前平台，或在 Mac 上运行 `pnpm package:pa darwin-arm64 darwin-x64 linux-arm64 linux-x64`。产物、许可证和校验文件位于 `.koto-dev/releases/pa-v<版本>/`。设置 `KOTO_PA_SIGN_IDENTITY` 可使用 Developer ID 签名，否则 macOS 产物仅作本机测试。对外分发前对签名产物提交 Apple 公证，并在 GitHub 创建独立的 `pa-v<版本>` 草稿，保留桌面版为 Latest。
+
+执行 `bash deploy/scripts/verify-pa.sh <可执行文件路径>`，用模拟网关验证独立命令、后台启动和插件安装。此检查需要构建机的 Node.js。
 
 ## 隔离验收
 
@@ -52,7 +56,7 @@ test -f "$plugin_dir/.koto-pa" && cp apps/pa/src/hermes/koto-context/__init__.py
 
 ## Hermes 定时任务投递到主私聊
 
-使用含此功能的同一提交构建 Hub 和连接器（上文的 1.1.0 包不含投递命令）。先升级 Hub，再切换 Hermes 主机上的 CLI。沿用已确认的配对、现有 /mind 地址和 koto-context 扩展，无需重新配对、修改反代或证书。用原系统用户运行 `koto-pa status`，对照 Koto 当前主私聊，人工把末尾的会话 ID 固定在任务配置中。禁止执行时自动取最新 ID，换绑后必须重新核对。仅允许可信本地任务以该账号运行，保护 ~/.koto-pa（目录 0700、凭据 0600），不要开放 HTTP 转发、把令牌传给模型或给群聊开放 shell。
+建议使用 Hub 和连接器 1.1.3，旧版 1.1.0 不含投递命令。先升级 Hub，再切换 Hermes 主机上的 CLI。沿用已确认的配对、现有 /mind 地址和 koto-context 扩展，无需重新配对、修改反代或证书。用原系统用户运行 `koto-pa status`，对照 Koto 当前主私聊，人工把末尾的会话 ID 固定在任务配置中。禁止执行时自动取最新 ID，换绑后必须重新核对。仅允许可信本地任务以该账号运行，保护 ~/.koto-pa（目录 0700、凭据 0600），不要开放 HTTP 转发、把令牌传给模型或给群聊开放 shell。
 
 在任务的成功或失败回调中，把最终通知以 UTF-8 纯文本写入标准输入。失败摘要先脱敏。不要把命令放进模型提示或消息监听器。保留 Telegram 群聊原路由。下面的变量由任务配置提供，RUN 是原计划运行时间或稳定的运行编号，重试不可重新生成。
 

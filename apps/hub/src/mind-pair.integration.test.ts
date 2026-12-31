@@ -17,7 +17,7 @@ vi.mock("../../pa/src/hermes/adapter.ts", () => ({
   discover: async () => ({ control: { reloadPlugins() {} } }),
   openHermes: async () => ({ attach() {}, detach() {}, close() {} }),
 }));
-vi.mock("../../pa/src/hermes/context.ts", () => ({ install() {} }));
+vi.mock("../../pa/src/hermes/context.ts", () => ({ syncPlugin() {} }));
 
 it("keeps the active PA until credentials are saved and recovers a lost confirmation reply", async ({
   onTestFinished,

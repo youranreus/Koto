@@ -8,7 +8,7 @@ import { type MindConnectorFrame, mindHubFrameSchema } from "@koto/protocol";
 import { isLoopbackHostname } from "@koto/transport";
 import WebSocket from "ws";
 import { adapterInfo, discover, openHermes } from "./hermes/adapter.ts";
-import { install } from "./hermes/context.ts";
+import { syncPlugin } from "./hermes/context.ts";
 
 const dir = join(homedir(), ".koto-pa");
 const file = join(dir, "connection.json");
@@ -168,14 +168,19 @@ export async function serve(target: Pair | Binding, onReady?: () => void): Promi
   let adapter: Awaited<ReturnType<typeof openHermes>> | undefined;
   try {
     let backoff = 500;
+    let pluginChecked = false;
     while (!binding || ownsCredentials(binding)) {
       let check: NodeJS.Timeout | undefined;
       try {
         if (!adapter) {
           const candidate = await discover(adapterInfo.id, target.profile, target.base);
-          if (!binding) {
-            await install(candidate.home);
-            await candidate.control.reloadPlugins(candidate.home);
+          if (!pluginChecked) {
+            await syncPlugin(
+              candidate.home,
+              () => candidate.control.reloadPlugins(candidate.home),
+              !binding,
+            );
+            pluginChecked = true;
           }
           adapter = await openHermes(candidate, () => {
             adapter = undefined;
