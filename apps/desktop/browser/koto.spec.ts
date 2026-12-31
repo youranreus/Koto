@@ -6696,7 +6696,9 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   await card.getByRole("button", { name: "允许本次" }).click();
   await expect(page.getByText("检查目录 · 已允许一次")).toBeVisible();
   await editor.click();
-  await editor.pressSequentially("/");
+  await editor.fill("/missing");
+  await expect(page.getByText("未找到命令或技能")).toBeVisible();
+  await editor.fill("/");
   await expect(mentionListbox).toContainText("/status");
   await page.screenshot({ path: test.info().outputPath("commands.png") });
   await mentionListbox.getByText("/review", { exact: true }).click();
