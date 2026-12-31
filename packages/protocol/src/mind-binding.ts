@@ -172,13 +172,18 @@ export const mindConnectorFrameSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({ type: z.literal("steered"), ...event, inputId: id, accepted: z.boolean() }),
   mindApprovalDetailSchema.extend({ type: z.literal("approval"), ...event }),
-  z.strictObject({
-    type: z.literal("approvalClosed"),
-    ...event,
-    requestId: id,
-    status: mindApprovalStatusSchema.exclude(["pending"]),
-    decision: mindApprovalDecisionSchema.optional(),
-  }),
+  z
+    .strictObject({
+      type: z.literal("approvalClosed"),
+      ...event,
+      requestId: id,
+      status: mindApprovalStatusSchema.exclude(["pending"]),
+      decision: mindApprovalDecisionSchema.optional(),
+    })
+    .refine(
+      ({ status, decision }) =>
+        !decision || (decision === "deny" ? status === "denied" : status === "approved"),
+    ),
   z.strictObject({ type: z.literal("approvals"), ...event, requestIds: z.array(id) }),
   z.strictObject({
     type: z.literal("tool"),

@@ -92,3 +92,18 @@ it("retains the exact message in approval and question notification snapshots", 
     expect(approvalSnapshotResponseSchema.parse(snapshot)).toEqual(snapshot);
   }
 });
+
+it("preserves recovery identities and rejects contradictory approval outcomes", () => {
+  const recovered = { type: "approvals", ...event, requestIds: ["a", "b"] };
+  expect(mindConnectorFrameSchema.parse(recovered)).toEqual(recovered);
+  const closed = {
+    type: "approvalClosed",
+    ...event,
+    ...request,
+    status: "approved",
+    decision: "once",
+  };
+  expect(mindConnectorFrameSchema.parse(closed)).toEqual(closed);
+  expect(mindConnectorFrameSchema.safeParse({ ...closed, decision: "deny" }).success).toBe(false);
+  expect(mindConnectorFrameSchema.safeParse({ ...closed, status: "denied" }).success).toBe(false);
+});
