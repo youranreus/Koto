@@ -213,6 +213,7 @@ export const mindSessionGetParamsSchema = z.object({
 export type MindSessionGetParams = z.infer<typeof mindSessionGetParamsSchema>;
 
 export const mindSessionGetResultSchema = z.object({
+  activeTurnId: nonEmptyString.optional(),
   activeMessages: z.array(mindMessageSchema).optional(),
   session: mindSessionSchema,
   messages: z.array(mindMessageSchema),
