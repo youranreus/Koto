@@ -733,12 +733,11 @@ export default function Desktop({
       (activeSessionTool.unavailable || !activeSessionTool.models.length),
   );
   const path = view?.session?.cwd ?? project?.path;
-  const isConnectingRemote = Boolean(view?.remote && !view.connected && view.connectingRemote);
   const blocked = busy || !!view?.pending || !!view?.turnActive;
 
   const catalogLoading = view?.catalogStatus === "loading" && !visibleHarnesses.length;
   const notice =
-    (view?.connectingLocal && !view.remote) || isConnectingRemote ? null : !view?.connected ? (
+    view?.connectingLocal && !view.remote ? null : !view?.connected ? (
       <div className="composerNotice" role="status">
         <span>
           {view?.remote ? "暂时无法访问远程设备" : "未连接本机后台服务"}
@@ -878,7 +877,7 @@ export default function Desktop({
           }
           canAdd={live}
           disabled={
-            (!project && !isConnectingRemote) ||
+            !project ||
             busy ||
             !!view.pending ||
             !!view.failed?.id ||
@@ -2437,26 +2436,19 @@ function ConnectedWindow({
         ]
       : [];
 
-  const isConnectingDraft = Boolean(
-    !sessionId && view.remote && !view.connected && view.connectingRemote,
-  );
   const isCatalogPending = Boolean(
-    !sessionId &&
-      (isConnectingDraft ||
-        (view.connected && view.catalogStatus === "loading" && !view.harnesses.length)),
+    !sessionId && view.connected && view.catalogStatus === "loading" && !view.harnesses.length,
   );
   const isBranchLoading = Boolean(
     !sessionId &&
       options?.projectId !== projectId &&
-      (isConnectingDraft ||
-        view.workspaceOptionsStatus === "loading" ||
+      (view.workspaceOptionsStatus === "loading" ||
         (Boolean(projectId) && view.connected && view.workspaceOptionsStatus !== "error")),
   );
   const isBranchError = Boolean(
     !sessionId &&
       Boolean(projectId) &&
       options?.projectId !== projectId &&
-      !isConnectingDraft &&
       view.workspaceOptionsStatus === "error",
   );
 
@@ -5007,13 +4999,11 @@ function ConnectedWindow({
             disableAttachments: !projectId,
             sendButtonLabel: canWaitForConnection
               ? "等待连接后发送"
-              : !view.connected && !isConnectingDraft
+              : !view.connected
                 ? "设备离线，暂时无法发送"
-                : isConnectingDraft
-                  ? "连接设备中…"
-                  : isCatalogPending
-                    ? "加载智能体中…"
-                    : undefined,
+                : isCatalogPending
+                  ? "加载智能体中…"
+                  : undefined,
             removeAttachment: (attachmentId) => {
               void run({ kind: "removeAttachment", ...target, attachmentId });
             },
@@ -5129,7 +5119,7 @@ function ConnectedWindow({
           })),
           draftControls:
             !sessionId &&
-            (projects.length > 0 || Boolean(view.remote) || Boolean(view.connectingRemote)) &&
+            (projects.length > 0 || Boolean(view.remote)) &&
             !submitting &&
             !view.pending &&
             !view.failed &&
@@ -5140,7 +5130,6 @@ function ConnectedWindow({
                 location={location}
                 projectId={projectId}
                 disabled={blocked}
-                connecting={isConnectingDraft}
                 branch={!sessionId ? branchControl : null}
                 add={canAdd && !view.remote ? () => void run({ kind: "pick" }) : undefined}
                 reconnect={

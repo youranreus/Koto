@@ -1,7 +1,7 @@
-import type { MachineState } from "@koto/protocol";
+import { type EventFrame, jsonObjectSchema, type MachineState } from "@koto/protocol";
 import { expect, test, vi } from "vitest";
 import { DispatchClient } from "./dispatch-client.ts";
-import type { HubServices, LocalPresenceUpdate } from "./hub-services.ts";
+import type { HubServices } from "./hub-services.ts";
 
 function machineState(
   machineId: string,
@@ -25,11 +25,25 @@ function machineState(
   };
 }
 
-test("DispatchClient refreshes machines when excluded local presence changes", async () => {
+test("DispatchClient refreshes machines from live Hub machine events including local machine", async () => {
   let localStatus: MachineState["status"] = "offline";
   let localLocked = false;
   let listCalls = 0;
-  const presenceListeners = new Set<(update: LocalPresenceUpdate) => void>();
+  let seq = 1;
+  const eventListeners = new Set<(frame: EventFrame) => void>();
+
+  const emitMachineEvent = (event: string, machine: MachineState) => {
+    const frame: EventFrame = {
+      type: "event",
+      channel: "events",
+      epochId: "e",
+      seq: ++seq,
+      event,
+      timestamp: "2026-01-01T00:00:00.000Z",
+      payload: jsonObjectSchema.parse({ machine }),
+    };
+    for (const listener of eventListeners) listener(frame);
+  };
 
   const hub: HubServices = {
     hubId: "h",
@@ -37,10 +51,9 @@ test("DispatchClient refreshes machines when excluded local presence changes", a
     epochId: "e",
     connected: true,
     onClose: () => () => {},
-    onEvent: () => () => {},
-    onLocalPresenceChange: (listener) => {
-      presenceListeners.add(listener);
-      return () => presenceListeners.delete(listener);
+    onEvent: (listener) => {
+      eventListeners.add(listener);
+      return () => eventListeners.delete(listener);
     },
     subscribeMind: async () => () => {},
     uploadAttachment: async () => ({}),
@@ -50,7 +63,7 @@ test("DispatchClient refreshes machines when excluded local presence changes", a
         return {
           machines: [machineState("local-mac", localStatus, localLocked)],
           epochId: "e",
-          hubSeq: 1,
+          hubSeq: seq,
         };
       }
       if (method === "panic.status") {
@@ -58,7 +71,7 @@ test("DispatchClient refreshes machines when excluded local presence changes", a
           global: { active: false, scope: "global" },
           machines: [],
           epochId: "e",
-          seq: 1,
+          seq,
         };
       }
       if (method === "dispatch.proposal.list") {
@@ -67,7 +80,7 @@ test("DispatchClient refreshes machines when excluded local presence changes", a
           pendingCount: 0,
           totalCount: 0,
           epochId: "e",
-          hubSeq: 1,
+          hubSeq: seq,
         };
       }
       if (method === "hub.sessions.list") {
@@ -75,7 +88,7 @@ test("DispatchClient refreshes machines when excluded local presence changes", a
           sessions: [],
           totalCount: 0,
           epochId: "e",
-          hubSeq: 1,
+          hubSeq: seq,
         };
       }
       throw Error(`unexpected_request:${method}`);
@@ -89,28 +102,17 @@ test("DispatchClient refreshes machines when excluded local presence changes", a
   ]);
   expect(listCalls).toBe(1);
 
-  // Matching status should not trigger a redundant refresh.
-  for (const listener of presenceListeners) {
-    listener({ machineId: "local-mac", machine: machineState("local-mac", "offline", false) });
-  }
-  await Promise.resolve();
-  expect(listCalls).toBe(1);
-
-  // Transitioning excluded local machine to online triggers a refresh.
+  // Transitioning local machine to online via live Hub event triggers a refresh.
   localStatus = "online";
-  for (const listener of presenceListeners) {
-    listener({ machineId: "local-mac", machine: machineState("local-mac", "online", false) });
-  }
+  emitMachineEvent("machine.connected", machineState("local-mac", "online", false));
   await vi.waitFor(() => {
     expect(client.snapshot().machines[0]?.online).toBe(true);
   });
   expect(listCalls).toBe(2);
 
-  // Lock change on excluded local machine also triggers a refresh.
+  // Lock change on local machine via live Hub event also triggers a refresh.
   localLocked = true;
-  for (const listener of presenceListeners) {
-    listener({ machineId: "local-mac", machine: machineState("local-mac", "online", true) });
-  }
+  emitMachineEvent("machine.status_changed", machineState("local-mac", "online", true));
   await vi.waitFor(() => {
     expect(client.snapshot().machines[0]?.locked).toBe(true);
   });

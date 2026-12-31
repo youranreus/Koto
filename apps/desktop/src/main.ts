@@ -309,7 +309,7 @@ function localWorkspace() {
         if (!isCurrent()) throw new StatusDenied();
         return connectLoopback(discovery);
       },
-      open: (auth, excludeMachineIds) => connectHub(auth, { excludeMachineIds }),
+      open: (auth) => connectHub(auth),
       enroll: (link) => enrollHub(link, hostname()),
       async copyLink(link) {
         if (!main?.isFocused() || panels) throw new StatusDenied();
