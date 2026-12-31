@@ -101,6 +101,7 @@ import {
 } from "@koto/protocol";
 import {
   createKotoError,
+  DEFAULT_HEARTBEAT_INTERVAL_MS,
   formatHostForUrl,
   GLOBAL_EVENTS_MAX_CATCHUP_LAG,
   isKotoTransportError,
@@ -750,6 +751,7 @@ export class HubDaemon {
           epochId: this.store.getEpochId(),
           allowedPeerRoles: ["client", "machine"],
           capabilities: HUB_DAEMON_CAPABILITIES,
+          heartbeatIntervalMs: DEFAULT_HEARTBEAT_INTERVAL_MS,
         },
       });
 

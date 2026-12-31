@@ -1,7 +1,7 @@
 import type { EphemeralFrame, EventFrame, KotoError, SubFrame } from "@koto/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { encodePtyDataFrame, MAX_BINARY_FRAME_BYTES } from "./binary-frame.ts";
-import { ptyChannel, sessionChannel } from "./channels.ts";
+import { EVENTS_CHANNEL, ptyChannel, sessionChannel } from "./channels.ts";
 import { isKotoTransportError } from "./errors.ts";
 import { createInMemoryDuplexPair, type FrameChannelCloseEvent } from "./frame-channel.ts";
 import {
@@ -900,7 +900,7 @@ it("keeps a responsive session through one delayed heartbeat but bounds a silent
   const client = new StreamMux(left, { heartbeat: { intervalMs: 100, timeoutMs: 100 } });
   const hub = new StreamMux(right, { heartbeat: { enabled: false } });
   right.setDropInbound(true);
-  await vi.advanceTimersByTimeAsync(150);
+  await vi.advanceTimersByTimeAsync(205);
   right.setDropInbound(false);
   hub.onRequest(() => ({ online: true }));
   expect(await client.request("hub.status")).toEqual({ online: true });
@@ -913,37 +913,69 @@ it("keeps a responsive session through one delayed heartbeat but bounds a silent
   await vi.advanceTimersByTimeAsync(50);
   await failed;
   expect(client.state).toBe("open");
-  await vi.advanceTimersByTimeAsync(300);
+  await vi.advanceTimersByTimeAsync(400);
   expect(client.state).toBe("closed");
   expect(hub.diagnostics().events.at(-1)?.reason).toBe("unknown");
 });
 
-it("allows one confirmation probe after late traffic without extending a black hole indefinitely", async () => {
+it("probes only while idle and skips pings while inbound traffic keeps arriving", async () => {
+  vi.useFakeTimers();
+  const { left, right } = createInMemoryDuplexPair();
+  const outboundFrames: string[] = [];
+  right.onFrame((raw) => {
+    if (raw.kind === "text") outboundFrames.push(raw.data);
+  });
+  const client = new StreamMux(left);
+  const hub = new StreamMux(right, { heartbeat: { enabled: false } });
+
+  for (let i = 1; i <= 4; i++) {
+    await vi.advanceTimersByTimeAsync(10_000);
+    await hub.sendEvent(makeEvent(EVENTS_CHANNEL, i, { tick: i }));
+  }
+
+  expect(client.state).toBe("open");
+  expect(outboundFrames.filter((text) => text.includes("$koto.ping"))).toHaveLength(0);
+  expect(client.diagnostics().samples).toHaveLength(0);
+  hub.close();
+});
+
+it("requires 15 seconds of continuous silence after the idle probe and resets on any inbound frame", async () => {
   vi.useFakeTimers();
   const { left, right } = createInMemoryDuplexPair();
   const client = new StreamMux(left);
-  // A stalled peer answers the first probe while the second is pending.
-  await vi.advanceTimersByTimeAsync(19_000);
+
+  // Silent for 15s idle + 14s probe window (2 missed 5s probes): still open.
+  await vi.advanceTimersByTimeAsync(29_000);
+  expect(client.state).toBe("open");
+  expect(client.getStats().missedHeartbeats).toBe(2);
+
+  // Any valid inbound frame resets missed count and silence timer back to full idle window.
   await right.send({
     kind: "text",
-    data: JSON.stringify({ type: "res", id: "$ping:1", ok: true }),
+    data: JSON.stringify({
+      type: "event",
+      channel: EVENTS_CHANNEL,
+      event: "hub.status_changed",
+      seq: 1,
+      epochId: "epoch-1",
+      timestamp: new Date().toISOString(),
+      payload: { alive: true },
+    }),
   });
-  await vi.advanceTimersByTimeAsync(1_000);
-  expect(client.state).toBe("open");
-  expect(client.diagnostics()).toMatchObject({ samples: [], timeouts: 2 });
-  await vi.advanceTimersByTimeAsync(2_500);
-  expect(client.state).toBe("closed");
-});
+  expect(client.getStats().missedHeartbeats).toBe(0);
 
-it("keeps the original five-second silence budget after the first automatic probe", async () => {
-  vi.useFakeTimers();
-  const { left } = createInMemoryDuplexPair();
-  const client = new StreamMux(left);
-  await vi.advanceTimersByTimeAsync(19_999);
+  // Must tolerate another 15s idle + 14.999s silence without disconnecting.
+  await vi.advanceTimersByTimeAsync(29_999);
   expect(client.state).toBe("open");
+
+  // At 15s continuous silence after the idle probe, heartbeat_timeout closes the connection.
   await vi.advanceTimersByTimeAsync(1);
   expect(client.state).toBe("closed");
-  expect(client.diagnostics()).toMatchObject({ samples: [], timeouts: 2, disconnects24h: 1 });
+  expect(client.diagnostics()).toMatchObject({
+    samples: [],
+    disconnects24h: 1,
+  });
+  expect(client.diagnostics().events.at(-1)?.reason).toBe("heartbeat_timeout");
 });
 
 it("checks a changed network immediately without treating suspend or adapter shutdown as an outage", async () => {

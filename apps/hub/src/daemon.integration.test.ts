@@ -1330,3 +1330,32 @@ it("keeps partial uploads connection-local and commits only a complete ordered r
   await expect(mux.request(method, last)).resolves.toMatchObject({ duplicateCount: 1 });
   expect(store.getSessionTranscript({ sessionId, machineId }).totalCount).toBe(1);
 });
+
+it("advertises 15s heartbeatIntervalMs in hello_ack during client handshake", async () => {
+  const { daemon, baseUrl, wsUrl } = await startHub();
+  const code = daemon.issueLocalEnrollCode({ role: "client", label: "Heartbeat Test Client" });
+  const enrollRes = await fetch(`${baseUrl}/api/v1/enroll`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      code: code.code,
+      role: "client",
+      deviceName: "Heartbeat Client",
+    }),
+  });
+  expect(enrollRes.status).toBe(200);
+  const enrolled = hubEnrollResponseSchema.parse(await enrollRes.json());
+
+  const adapter = new WssOutboundAdapter({
+    url: wsUrl,
+    allowInsecureLoopbackWs: true,
+    role: "client",
+    token: enrolled.credential,
+    deviceId: enrolled.deviceId,
+    capabilities: ["stream-mux", "hub-events"],
+  });
+  cleanups.push(() => adapter.close());
+
+  const conn = await adapter.connect();
+  expect(conn.handshake?.heartbeatIntervalMs).toBe(15_000);
+});

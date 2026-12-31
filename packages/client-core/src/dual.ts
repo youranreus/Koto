@@ -306,6 +306,14 @@ export class DualClient {
     previous?.close();
     if (previous) this.publish();
   }
+  async probeHub(): Promise<boolean> {
+    const hub = this.hub;
+    if (this.closed || !hub) return false;
+    if (!hub.probe) return true;
+    const healthy = await hub.probe();
+    if (!healthy && this.hub === hub) this.disconnectHub();
+    return healthy;
+  }
   disconnect() {
     this.closed = true;
     for (const off of this.remoteListeners.values()) off();

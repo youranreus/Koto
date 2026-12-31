@@ -121,6 +121,7 @@ export class DesktopWorkspace {
   private pairing = false;
   private connecting: Promise<void> | undefined;
   private linking: Promise<void> | undefined;
+  private probingHub: Promise<void> | undefined;
   private localTimer: ReturnType<typeof setTimeout> | undefined;
   private hubTimer: ReturnType<typeof setTimeout> | undefined;
   private localDelay = 1000;
@@ -159,7 +160,35 @@ export class DesktopWorkspace {
   private monitor: ConnectionMonitor | undefined;
   connectionEvent(kind: "network" | "suspended") {
     this.monitor?.record(kind);
-    if (kind === "network" && this.hubStatus() === "offline") void this.link();
+    if (kind === "suspended") {
+      this.probingHub = undefined;
+      return;
+    }
+    if (this.closed) return;
+    const status = this.hubStatus();
+    if (status === "offline") {
+      void this.link();
+      return;
+    }
+    if (status === "connected") {
+      void this.probeHub();
+    }
+  }
+  private probeHub() {
+    if (this.probingHub || this.linking || this.closed) return this.probingHub;
+    const dual = this.dual;
+    const task = dual
+      .probeHub()
+      .catch(() => false)
+      .then((healthy) => {
+        if (dual !== this.dual || this.closed) return;
+        if (!healthy && this.hubStatus() === "offline") void this.link();
+      })
+      .finally(() => {
+        if (this.probingHub === task) this.probingHub = undefined;
+      });
+    this.probingHub = task;
+    return task;
   }
   private reset() {
     this.close();
@@ -168,6 +197,7 @@ export class DesktopWorkspace {
     this.failure = undefined;
     this.connecting = undefined;
     this.linking = undefined;
+    this.probingHub = undefined;
     this.connectingTarget = undefined;
     this.pendingStartProject = undefined;
     this.machineCaches.clear();
@@ -291,6 +321,7 @@ export class DesktopWorkspace {
     clearTimeout(this.localTimer);
     clearTimeout(this.hubTimer);
     this.localTimer = this.hubTimer = undefined;
+    this.probingHub = undefined;
     this.active?.close();
     this.connections.clear();
     this.dual?.disconnect();
