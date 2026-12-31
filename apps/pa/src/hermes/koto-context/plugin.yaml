@@ -4,3 +4,4 @@ description: "Connect this profile to Koto through the local koto-pa process."
 requires_hermes: ">=0.23.3"
 provides_hooks:
   - pre_llm_call
+  - pre_tool_call

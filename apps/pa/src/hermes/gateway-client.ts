@@ -30,7 +30,7 @@ export interface HermesGatewayClientOptions {
   readonly onEvent?: (notification: HermesGatewayNotification) => void;
   readonly onServerRequest?: (
     request: HermesServerRequest,
-  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  ) => Promise<Record<string, unknown>> | Record<string, unknown> | undefined;
   readonly onDisconnect?: (reason: string) => void;
 }
 
@@ -48,7 +48,7 @@ export class HermesGatewayClient {
   private readonly onEvent?: (notification: HermesGatewayNotification) => void;
   private readonly onServerRequest?: (
     request: HermesServerRequest,
-  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  ) => Promise<Record<string, unknown>> | Record<string, unknown> | undefined;
   private readonly onDisconnect?: (reason: string) => void;
 
   private ws: RawWebSocketClient | null = null;
@@ -458,27 +458,30 @@ export class HermesGatewayClient {
     };
 
     if (this.onServerRequest !== undefined) {
-      void Promise.resolve()
-        .then(() => this.onServerRequest?.(request))
-        .then(
-          (result) => {
-            sendReply({
-              jsonrpc: "2.0",
-              id: request.id,
-              result: result ?? {},
-            });
-          },
-          (err: unknown) => {
-            sendReply({
-              jsonrpc: "2.0",
-              id: request.id,
-              error: {
-                code: -32000,
-                message: err instanceof Error ? err.message : String(err),
-              },
-            });
-          },
-        );
+      // Register immediately: a withdrawal can arrive in the next frame
+      // of this very same WebSocket read.
+      const handle = async () => this.onServerRequest?.(request);
+      void handle().then(
+        (result) => {
+          // A queue-backed request may be settled separately via approval.respond.
+          if (result === undefined) return;
+          sendReply({
+            jsonrpc: "2.0",
+            id: request.id,
+            result: result ?? {},
+          });
+        },
+        (err: unknown) => {
+          sendReply({
+            jsonrpc: "2.0",
+            id: request.id,
+            error: {
+              code: -32000,
+              message: err instanceof Error ? err.message : String(err),
+            },
+          });
+        },
+      );
       return;
     }
 
