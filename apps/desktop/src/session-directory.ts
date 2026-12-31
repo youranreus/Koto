@@ -21,6 +21,10 @@ export type SessionLocation = {
 export function sessionDirectory(
   devices: readonly Device[],
   read: (id: string) => Pick<LocalSnapshot, "projects" | "sessions">,
+  creationOrigin?: (
+    machineId: string,
+    sessionId: string,
+  ) => { actionId: string; createdAt: string } | undefined,
 ) {
   const locations: SessionLocation[] = [];
   const items: SessionItem[] = [];
@@ -79,6 +83,7 @@ export function sessionDirectory(
         });
         continue;
       }
+      const origin = creationOrigin?.(machineId, row.sessionId);
       items.push({
         machineId,
         machine,
@@ -100,6 +105,12 @@ export function sessionDirectory(
           row.pendingRuntimeRequestCount > 0 ||
           ["awaiting_approval", "failed", "interrupted"].includes(row.status),
         updatedAt: row.lastActivityAt,
+        ...(origin
+          ? {
+              replacesId: `creation:${machineId}:${origin.actionId}`,
+              creationStartedAt: origin.createdAt,
+            }
+          : {}),
       });
     }
   }

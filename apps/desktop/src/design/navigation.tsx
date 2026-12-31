@@ -185,7 +185,11 @@ export function Navigation({
   // place so stable sort preserves their directory order within the incoming batch.
   const workingOrder = useRef(new Map<string, number>());
   const ranks = workingOrder.current;
-  workingRows.sort((a, b) => (ranks.get(a.id) ?? -1) - (ranks.get(b.id) ?? -1));
+  workingRows.sort(
+    (a, b) =>
+      (ranks.get(a.id) ?? (a.replacesId ? ranks.get(a.replacesId) : undefined) ?? -1) -
+      (ranks.get(b.id) ?? (b.replacesId ? ranks.get(b.replacesId) : undefined) ?? -1),
+  );
   useLayoutEffect(() => {
     workingOrder.current = new Map(workingRows.map((row, index) => [row.id, index]));
   }, [workingRows]);
@@ -231,6 +235,7 @@ export function Navigation({
         }
       }
       for (const s of sessions) {
+        if (s.creation) continue;
         const sideKey = sideUnreadKey(s.id);
         if (isWorking(s) || s.group === "已完成") {
           if (next.delete(sideKey)) changed = true;
@@ -285,6 +290,12 @@ export function Navigation({
   // never reset the elapsed timer, and tick once per second only while sessions are working.
   const timedRows = sessions.filter(isWorking);
   const workingIds = new Set(timedRows.map((s) => s.id));
+  for (const s of timedRows) {
+    if (!runningSinceRef.current.has(s.id) && s.replacesId) {
+      const inherited = runningSinceRef.current.get(s.replacesId);
+      if (inherited !== undefined) runningSinceRef.current.set(s.id, inherited);
+    }
+  }
   for (const id of runningSinceRef.current.keys()) {
     if (!workingIds.has(id)) runningSinceRef.current.delete(id);
   }
@@ -404,8 +415,10 @@ export function Navigation({
       !draft && Boolean(s.online === false || (!isSettled && (s.running || s.attention)));
     const actionBlocked = Boolean(actionUnavailable || connected?.busy || isPendingStatus);
     const actionTitle = draft ? "废弃草稿" : isSettled ? "重新打开" : "标记为已完成";
-    const canTransition = draft || Boolean(onToggleStatus);
-    const hasContextMenu = !draft && Boolean(onToggleStatus || onRenameSession || onDeleteSession);
+    const isCreation = !draft && Boolean(s.creation);
+    const canTransition = draft || (!isCreation && Boolean(onToggleStatus));
+    const hasContextMenu =
+      !draft && !isCreation && Boolean(onToggleStatus || onRenameSession || onDeleteSession);
     const runningSince =
       !draft && isWorking(s) ? (runningSinceRef.current.get(s.id) ?? nowMs) : undefined;
     const isUnreadCompleted =

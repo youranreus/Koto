@@ -319,19 +319,26 @@ export default function Desktop({
   // Project creation can emit intermediate selections. Existing sessions
   // publish their own cached or loading view and never take the action lock.
   const navigation = useRef<{ latest?: View } | null>(null);
-  const opening = useRef<Extract<Intent, { kind: "openProject" }> | null>(null);
+  const opening = useRef<Extract<Intent, { kind: "openProject" | "openCreation" }> | null>(null);
   const [openingId, setOpeningId] = useState<string>();
   const receive = useCallback((next: View) => {
     const route = opening.current;
     // Pushes and invoke results can interleave, including when the user returns
     // to the currently painted session before the next one has produced a frame.
-    if (
-      route &&
-      (route.sessionId !== next.sessionId ||
+    if (route?.kind === "openProject") {
+      if (
+        route.sessionId !== next.sessionId ||
         route.projectId !== next.projectId ||
-        (next.machineId && route.machineId !== next.machineId))
-    )
-      return false;
+        (next.machineId && route.machineId !== next.machineId)
+      )
+        return false;
+    } else if (route?.kind === "openCreation") {
+      if (
+        (next.machineId && route.machineId !== next.machineId) ||
+        (!next.sessionId && next.pendingId !== route.actionId && next.failed?.id !== route.actionId)
+      )
+        return false;
+    }
     const pending = navigation.current;
     if (pending) {
       if (pending.latest && pending.latest.revision > next.revision) return false;
@@ -355,9 +362,16 @@ export default function Desktop({
         if (next) receive(next);
         return { ok: !!next && !next.error, last: next };
       }
-      if (actions.length === 1 && route?.kind === "openProject" && route.sessionId) {
+      if (
+        actions.length === 1 &&
+        ((route?.kind === "openProject" && route.sessionId) || route?.kind === "openCreation")
+      ) {
         opening.current = route;
-        setOpeningId(route.sessionId);
+        setOpeningId(
+          route.kind === "openProject"
+            ? route.sessionId
+            : `creation:${route.machineId}:${route.actionId}`,
+        );
         setError("");
         try {
           const next = await bridge.local({ ...route, ...(targetKey ? { targetKey } : {}) });
@@ -932,6 +946,7 @@ export interface ConnectedDesktop {
   onAssistantStop?: (() => void) | undefined;
   onRetryFailed?: ((failedId: string) => void) | undefined;
   onEditFailed?: ((failedId: string) => void) | undefined;
+  onDiscardFailed?: ((failedId: string) => void) | undefined;
   onRetryAssistantFailed?: ((failedId: string) => void) | undefined;
   onEditAssistantFailed?: ((failedId: string) => void) | undefined;
   renderAssistantUnpaired?: ((openSettingsTab: (tab: string) => void) => ReactNode) | undefined;
@@ -1449,6 +1464,7 @@ export function turns(
             !view.requests?.length,
         ),
         canEdit: Boolean(!waitingForSession || Boolean(view.sessionId)),
+        canDiscard: Boolean(!waitingForSession && !view.failed.unconfirmed),
         busy: opts.busy,
       },
     });
@@ -1616,7 +1632,7 @@ function ConnectedWindow({
 }: {
   view: View;
   openingId: string | undefined;
-  opening: React.RefObject<Extract<Intent, { kind: "openProject" }> | null>;
+  opening: React.RefObject<Extract<Intent, { kind: "openProject" | "openCreation" }> | null>;
   receive: (next: View) => void;
   run: Run;
   runResult: (
@@ -1689,9 +1705,14 @@ function ConnectedWindow({
   })();
 
   const composerKey = !sessionId
-    ? JSON.stringify([view.targetKey, projectId, view.activeDraftId, "new"])
+    ? JSON.stringify([
+        view.targetKey,
+        projectId,
+        view.activeDraftId ?? view.pendingId ?? view.failed?.id,
+        "new",
+      ])
     : JSON.stringify([view.targetKey, projectId, sessionId]);
-  const transientDraft = !sessionId && !view.activeDraftId;
+  const transientDraft = !sessionId && !view.activeDraftId && !view.pendingId && !view.failed?.id;
   const [previousComposer, setPreviousComposer] = useState({ composerKey, transientDraft });
   const [defaultHarnessId, setDefaultHarnessId] = useState<string | undefined>(
     readStoredDefaultHarness,
@@ -1873,12 +1894,21 @@ function ConnectedWindow({
           ? Boolean(view.strategy.settled)
           : Boolean(row.settled);
       const parsedUpdatedAt = Date.parse(row.updatedAt);
-      const runningSinceMs = running
-        ? isActiveLive && activeTurnStartedAtMs !== undefined
+      const parsedCreationStartedAt = row.creationStartedAt
+        ? Date.parse(row.creationStartedAt)
+        : Number.NaN;
+      const baseStartMs =
+        isActiveLive && activeTurnStartedAtMs !== undefined
           ? activeTurnStartedAtMs
           : Number.isFinite(parsedUpdatedAt)
             ? parsedUpdatedAt
-            : undefined
+            : undefined;
+      const runningSinceMs = running
+        ? Number.isFinite(parsedCreationStartedAt) && baseStartMs !== undefined
+          ? Math.min(parsedCreationStartedAt, baseStartMs)
+          : Number.isFinite(parsedCreationStartedAt)
+            ? parsedCreationStartedAt
+            : baseStartMs
         : undefined;
       return {
         id: row.sessionId,
@@ -1903,16 +1933,60 @@ function ConnectedWindow({
         sideRunningSinceMs: sideStarts.get(parentKey(row.machineId, row.sessionId)),
         attention,
         online: row.online !== false,
+        replacesId: row.replacesId,
       };
     });
 
+  for (const row of view.sessionCreations ?? []) {
+    const startedAtMs = Date.parse(row.createdAt);
+    const creationRowId = `creation:${row.machineId}:${row.id}`;
+    sessions.unshift({
+      id: creationRowId,
+      project: { name: row.project, root: row.projectPath, device: row.machine },
+      title: row.title,
+      tool: toolForHarnessId(row.harnessId ?? activeHarnessId),
+      harnessId: row.harnessId ?? activeHarnessId,
+      group: row.status === "attention" ? "需要关注" : "进行中",
+      time:
+        row.status === "queued"
+          ? "等待连接"
+          : Number.isFinite(startedAtMs)
+            ? new Date(startedAtMs).toLocaleTimeString("zh-CN", {
+                hour: "2-digit",
+                minute: "2-digit",
+              })
+            : "",
+      directory: row.cwd,
+      branch: "",
+      worktreeId: row.worktreeId,
+      running: row.status === "starting",
+      runningSinceMs:
+        row.status === "starting" && Number.isFinite(startedAtMs) ? startedAtMs : undefined,
+      attention: row.status === "attention",
+      online: true,
+      creation: { machineId: row.machineId, actionId: row.id, state: row.status },
+    });
+  }
+
+  const activeCreationId = !sessionId ? (view.pendingId ?? view.failed?.id) : undefined;
+  const activeCreationRow = activeCreationId
+    ? view.sessionCreations?.find(
+        (item) => item.id === activeCreationId && item.machineId === location.machineId,
+      )
+    : undefined;
   const currentAttention = Boolean(
-    view.requests?.length || (activeDirectoryRow?.attention && !view.turnActive),
+    view.requests?.length ||
+      (activeDirectoryRow?.attention && !view.turnActive) ||
+      activeCreationRow?.status === "attention",
   );
   const current: Session = {
-    id: sessionId ?? JSON.stringify([location.machineId, projectId, view.activeDraftId]),
+    id:
+      sessionId ??
+      (activeCreationId
+        ? `creation:${location.machineId}:${activeCreationId}`
+        : JSON.stringify([location.machineId, projectId, view.activeDraftId])),
     project,
-    title: view.session?.title ?? "新会话",
+    title: view.session?.title ?? activeCreationRow?.title ?? "新会话",
     tool: activeToolName,
     harnessId: tool?.id ?? activeHarnessId,
     group: currentAttention ? "需要关注" : view.strategy?.settled ? "已完成" : "进行中",
@@ -1920,8 +1994,12 @@ function ConnectedWindow({
     directory: path,
     branch: view.session?.branch ?? "",
     worktreeId: view.session?.worktreeId,
-    running: Boolean(view.turnActive),
-    runningSinceMs: view.turnActive ? activeTurnStartedAtMs : undefined,
+    running: Boolean(view.turnActive || activeCreationRow?.status === "starting"),
+    runningSinceMs: view.turnActive
+      ? activeTurnStartedAtMs
+      : activeCreationRow?.status === "starting"
+        ? Date.parse(activeCreationRow.createdAt) || undefined
+        : undefined,
     attention: currentAttention,
     online: view.connected,
   };
@@ -2831,19 +2909,23 @@ function ConnectedWindow({
       }
     },
   };
-  const showPendingReceiptBanner = Boolean(
+  const isPendingInFlight = Boolean(
     view.pending &&
-      ((!submitting && !busy) ||
-        !view.connected ||
-        Boolean(view.returnableId || view.manualReturnId)),
+      view.connected &&
+      !view.returnableId &&
+      !view.manualReturnId &&
+      !view.unsentId &&
+      (view.pendingSending ?? (submitting || busy)),
   );
-  const isSendingPending = Boolean(submitting || (view.pending && !showPendingReceiptBanner));
+  const showPendingReceiptBanner = Boolean(view.pending && !isPendingInFlight);
+  const isSendingPending = Boolean(submitting || isPendingInFlight);
   const isStartingNewSession = Boolean(
     !sessionId &&
       view.connected &&
       !view.returnableId &&
       !view.manualReturnId &&
-      (submitting || (view.pending && busy)),
+      !view.unsentId &&
+      (submitting || isPendingInFlight),
   );
   const isResumingUnloadedSession = Boolean(
     sessionId &&
@@ -4422,6 +4504,9 @@ function ConnectedWindow({
               failedId,
             });
           },
+          onDiscardFailed: (failedId) => {
+            void run({ ...target, kind: "discardFailed", failedId });
+          },
           onRetryAssistantFailed: (failedId) => {
             void handleAssistantAction({ kind: "retry", id: failedId, confirmUnknown: false });
           },
@@ -4673,37 +4758,7 @@ function ConnectedWindow({
               ? Boolean(view.machines?.some((machine) => machine.local && machine.connected))
               : view.connected),
           disabled,
-          notice: (
-            <>
-              {notice}
-              {!sessionId &&
-                !view.pending &&
-                !view.failed &&
-                !submitting &&
-                !!view.pendingCreations?.length && (
-                  <div className="pendingCreationList">
-                    {view.pendingCreations.map(({ id, prompt }) => (
-                      <section className="pendingReceiptBanner" key={id}>
-                        <div>
-                          <strong>之前的消息仍在等待确认</strong> {prompt}
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          disabled={busy || !view.connected}
-                          onClick={() => {
-                            flushDirtyDraft();
-                            void run({ kind: "reviewCreation", projectId, actionId: id });
-                          }}
-                        >
-                          核对发送结果
-                        </Button>
-                      </section>
-                    ))}
-                  </div>
-                )}
-            </>
-          ),
+          notice,
           blockedPermission: !notice && view.connected ? draftPermissionBlockedReason : undefined,
           handoffBanner,
           sessionInfo: {
@@ -5124,6 +5179,27 @@ function ConnectedWindow({
             }
             if (id === "kanban") {
               openKanbanGuarded(undefined);
+              return;
+            }
+            const creation = view.sessionCreations?.find(
+              (item) => `creation:${item.machineId}:${item.id}` === id,
+            );
+            if (creation) {
+              setActiveSurface("coding");
+              if (
+                !opening.current &&
+                !sessionId &&
+                location.machineId === creation.machineId &&
+                (view.pendingId === creation.id || view.failed?.id === creation.id)
+              ) {
+                return;
+              }
+              flushDirtyDraft();
+              void run({
+                kind: "openCreation",
+                machineId: creation.machineId,
+                actionId: creation.id,
+              });
               return;
             }
             const row = view.directory?.items.find((item) => item.sessionId === id);

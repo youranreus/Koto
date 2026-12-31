@@ -265,6 +265,7 @@ export function UserMessageBubble({
   onQuote,
   onRetryFailed,
   onEditFailed,
+  onDiscardFailed,
 }: {
   text: string;
   timestampMs?: number;
@@ -285,6 +286,7 @@ export function UserMessageBubble({
   onQuote?: (() => void) | undefined;
   onRetryFailed?: ((id: string) => void) | undefined;
   onEditFailed?: ((id: string) => void) | undefined;
+  onDiscardFailed?: ((id: string) => void) | undefined;
 }) {
   const navigation = useContext(QuoteNavigation);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -622,6 +624,16 @@ export function UserMessageBubble({
                 onClick={() => onEditFailed(failedDelivery.id)}
               >
                 退回编辑
+              </button>
+            )}
+            {onDiscardFailed && failedDelivery.canDiscard && (
+              <button
+                type="button"
+                className="userDeliveryFailedBtn"
+                disabled={failedDelivery.busy}
+                onClick={() => onDiscardFailed(failedDelivery.id)}
+              >
+                放弃
               </button>
             )}
           </div>
@@ -1624,6 +1636,7 @@ export function CodingTurnView({
   onRetry,
   onRetryFailed,
   onEditFailed,
+  onDiscardFailed,
   onQuoteMessage,
   animateEnter = false,
 }: {
@@ -1637,6 +1650,7 @@ export function CodingTurnView({
   onRetry?: (() => void) | undefined;
   onRetryFailed?: ((id: string) => void) | undefined;
   onEditFailed?: ((id: string) => void) | undefined;
+  onDiscardFailed?: ((id: string) => void) | undefined;
   onQuoteMessage?: ((seq: number) => void) | undefined;
   animateEnter?: boolean | undefined;
 }) {
@@ -1732,6 +1746,7 @@ export function CodingTurnView({
           onOpenLink={callbacks.onOpenLink}
           onRetryFailed={onRetryFailed}
           onEditFailed={onEditFailed}
+          onDiscardFailed={onDiscardFailed}
           onQuote={
             onQuoteMessage && userSeq !== undefined ? () => onQuoteMessage(userSeq) : undefined
           }

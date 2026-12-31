@@ -3581,3 +3581,200 @@ test("desktop draft workspace survives navigation and becomes the first message'
   expect(client.snapshot().session?.sessionId).toBe(sessionId);
   expect(client.draftRows()).toEqual([]);
 });
+
+test("non-blocking creation exposes starting row, suppresses idle duplicate, allows concurrent creation, and settles silently in background", async () => {
+  const storage = memory();
+  let seq = 0;
+  const client = new LocalClient({
+    storage,
+    independentDrafts: true,
+    newId: () => `act-${++seq}`,
+  });
+  const firstGate = Promise.withResolvers<unknown>();
+  const secondGate = Promise.withResolvers<unknown>();
+  let emitUpdate: Parameters<NonNullable<LocalConnection["onSessionUpdate"]>>[0] | undefined;
+  const wsId = crypto.randomUUID();
+  const s1 = { ...session, sessionId: wsId, title: "首个问题", status: "running" as const };
+  const s2 = { ...session, sessionId: "s-2", title: "第二个问题", status: "running" as const };
+  await client.connect(
+    connection({
+      onSessionUpdate: (fn) => {
+        emitUpdate = fn;
+        return () => {
+          emitUpdate = undefined;
+        };
+      },
+      request: async (method, params, actionId) => {
+        if (method === "project.list") return directory;
+        if (method === "worktree.list")
+          return { worktrees: [], epochId: "epoch", machineSeq: 1, draftWorkspaceId: wsId };
+        if (method === "session.create") {
+          if (actionId === "act-1") {
+            expect(params).toMatchObject({ draftWorkspaceId: wsId });
+            return firstGate.promise;
+          }
+          if (actionId === "act-2") return secondGate.promise;
+        }
+        throw Error(`unexpected ${method}`);
+      },
+      subscribe: async (id, _, receive) => {
+        receive({ ...snapshot, session: id === "s-2" ? s2 : s1 });
+        return () => {};
+      },
+    }),
+  );
+  client.startSession("p");
+  await client.prepareDraftWorkspace();
+  const first = await client.startCreateSession({
+    prompt: "首个问题\n更多细节",
+    harnessId: "codex",
+  });
+  expect(first.actionId).toBe("act-1");
+  expect(client.snapshot().pendingSending).toBe(true);
+  expect(client.creationRows()).toMatchObject([
+    { id: "act-1", title: "首个问题", status: "starting", selected: true },
+  ]);
+
+  // Machine emits session.created(idle) before harness cold-start finishes: must not duplicate or flash.
+  emitUpdate?.(
+    {
+      type: "event",
+      epochId: "epoch",
+      channel: "machine:m",
+      seq: 10,
+      timestamp: "2026-12-31T07:00:00Z",
+      event: "session.created",
+      clientActionId: "act-1",
+      payload: { session: { ...s1, status: "idle" } },
+    },
+    10,
+  );
+  expect(client.sessionDirectory().sessions).toEqual([]);
+  expect(client.creationRows()).toHaveLength(1);
+
+  // Start a concurrent second creation in the same project while the first is still starting.
+  client.startSession("p");
+  expect(client.draftWorkspace).toBeUndefined();
+  const second = await client.startCreateSession({ prompt: "第二个问题", harnessId: "codex" });
+  expect(second.actionId).toBe("act-2");
+  expect(client.creationRows().map((r) => [r.id, r.status, r.selected])).toEqual([
+    ["act-2", "starting", true],
+    ["act-1", "starting", false],
+  ]);
+
+  // First settles silently in background without hijacking focus from act-2.
+  firstGate.resolve({ ...created, session: s1, turn: { ...turn, sessionId: s1.sessionId } });
+  await first.done;
+  expect(client.snapshot().pendingId).toBe("act-2");
+  expect(client.creationRows().map((r) => r.id)).toEqual(["act-2"]);
+  expect(client.sessionDirectory().sessions.map((s) => s.sessionId)).toEqual([s1.sessionId]);
+  expect(client.creationOrigin(s1.sessionId)?.actionId).toBe("act-1");
+
+  // Second settles while selected and transitions in place.
+  secondGate.resolve({ ...created, session: s2, turn: { ...turn, sessionId: s2.sessionId } });
+  await second.done;
+  expect(client.snapshot().session?.sessionId).toBe("s-2");
+  expect(client.creationRows()).toEqual([]);
+  client.disconnect();
+});
+
+test("failed and timed-out background creations move to attention, preserve draft workspace until discard, and reconcile on reconnect", async () => {
+  const storage = memory();
+  let seq = 0;
+  const wsId = crypto.randomUUID();
+  const gate = Promise.withResolvers<unknown>();
+  const client = new LocalClient({
+    storage,
+    independentDrafts: true,
+    newId: () => `act-${++seq}`,
+  });
+  let receiptResponse: unknown = { session, firstTurnAccepted: true };
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "worktree.list")
+          return { worktrees: [], epochId: "epoch", machineSeq: 1, draftWorkspaceId: wsId };
+        if (method === "session.create") return gate.promise;
+        throw Error(method);
+      },
+    }),
+  );
+  client.startSession("p");
+  await client.prepareDraftWorkspace();
+  const started = await client.startCreateSession({ prompt: "会失败的会话", harnessId: "codex" });
+  client.startSession("p");
+  expect(client.creationRows()).toMatchObject([
+    { id: "act-1", status: "starting", selected: false },
+  ]);
+
+  // Explicit rejection while switched away moves entry to attention and preserves draft workspace.
+  gate.reject(new KotoTransportError(createKotoError("forbidden", "denied", false)));
+  await expect(started.done).rejects.toThrow();
+  expect(client.creationRows()).toMatchObject([
+    { id: "act-1", status: "attention", selected: false },
+  ]);
+
+  client.openCreation("act-1");
+  expect(client.draftWorkspace?.sessionId).toBe(wsId);
+  expect(client.snapshot().failed?.clientActionId).toBe("act-1");
+
+  // Returning to edit keeps the draft workspace alive on the restored draft.
+  client.editFailed("act-1");
+  expect(client.draftWorkspace?.sessionId).toBe(wsId);
+  expect(client.snapshot().composer?.prompt).toBe("会失败的会话");
+
+  // Reject again and discard: draft workspace is released.
+  const secondGate = Promise.withResolvers<unknown>();
+  client.disconnect();
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.create") return secondGate.promise;
+        throw Error(method);
+      },
+    }),
+  );
+  const started2 = await client.startCreateSession({ prompt: "再试一次", harnessId: "codex" });
+  secondGate.reject(new KotoTransportError(createKotoError("forbidden", "denied", false)));
+  await expect(started2.done).rejects.toThrow();
+  client.discardFailed("act-2");
+  expect(client.draftWorkspace).toBeUndefined();
+  expect(client.creationRows()).toEqual([]);
+
+  // Transport timeout moves entry to attention, and reconnecting auto-reconciles parked creation.
+  const timeoutGate = Promise.withResolvers<unknown>();
+  client.disconnect();
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.create") return timeoutGate.promise;
+        throw Error(method);
+      },
+    }),
+  );
+  const started3 = await client.startCreateSession({ prompt: "超时重连", harnessId: "codex" });
+  client.startSession("p");
+  timeoutGate.reject(new Error("timeout"));
+  await expect(started3.done).rejects.toThrow("timeout");
+  expect(client.creationRows()).toMatchObject([
+    { id: "act-3", status: "attention", selected: false },
+  ]);
+  client.disconnect();
+
+  const restored = new LocalClient({ storage, independentDrafts: true });
+  await restored.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.creation.get") return receiptResponse;
+        throw Error(method);
+      },
+    }),
+  );
+  expect(restored.creationRows()).toEqual([]);
+  expect(restored.sessionDirectory().sessions.map((s) => s.sessionId)).toEqual(["s"]);
+  restored.disconnect();
+});

@@ -55,6 +55,7 @@ export type Intent = { targetKey?: string } & (
   | { kind: "switch"; machineId: string }
   | { kind: "loadSessions" | "finishSetup" }
   | { kind: "startSession"; machineId: string; projectId: string; projectPath: string }
+  | { kind: "openCreation"; machineId: string; actionId: string }
   | { kind: "openProject"; machineId: string; projectId: string; sessionId?: string }
   | {
       kind:
@@ -243,6 +244,7 @@ export function parseIntent(request: unknown): Intent {
         "loadSessions",
         "finishSetup",
         "startSession",
+        "openCreation",
         "openProject",
         "pair",
         "takeover",
@@ -370,6 +372,10 @@ function parsePayload(request: Record<string, unknown>): Intent {
         nonempty(request.projectPath)
       )
         return { kind, machineId: request.machineId, projectId, projectPath: request.projectPath };
+      break;
+    case "openCreation":
+      if (keys.length === 3 && nonempty(request.machineId) && nonempty(request.actionId))
+        return { kind, machineId: request.machineId, actionId: request.actionId };
       break;
     case "openProject":
       if (nonempty(request.machineId) && nonempty(projectId)) {

@@ -805,23 +805,173 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
     }
   });
 
-  it("keeps the new composer available while offering review of a parked creation", async () => {
-    const initial = makeBaseView({ pendingCreations: [{ id: "old", prompt: "上一条消息" }] });
+  it("lists an unconfirmed parked creation in sidebar 需要关注 instead of a composer banner and opens it via openCreation", async () => {
+    const initial = makeBaseView({
+      sessionCreations: [
+        {
+          id: "old",
+          machineId: "m-1",
+          machine: "本机",
+          projectId: "p-1",
+          project: "koto",
+          projectPath: "/repo/koto",
+          cwd: "/repo/koto",
+          harnessId: "codex",
+          title: "上一条消息",
+          createdAt: "2026-12-31T07:00:00Z",
+          status: "attention",
+          selected: false,
+        },
+      ],
+    });
     const app = mountWorkspace(initial, async (_, curr) => curr);
     try {
       await app.render();
-      const banner = document.querySelector(".pendingReceiptBanner");
-      expect(banner?.textContent).toContain("上一条消息");
+      expect(document.querySelector(".pendingReceiptBanner")).toBeNull();
       expect(document.querySelector("[data-lexical-editor]")?.getAttribute("contenteditable")).toBe(
         "true",
       );
+      const attentionGroup = document.querySelector('[data-session-group="需要关注"]');
+      expect(attentionGroup?.textContent).toContain("上一条消息");
+      const rowBtn = attentionGroup?.querySelector<HTMLButtonElement>("button.session");
       await act(async () => {
-        banner?.querySelector("button")?.click();
+        rowBtn?.click();
       });
       expect(app.calls.at(-1)).toMatchObject({
-        kind: "reviewCreation",
-        projectId: "p-1",
+        kind: "openCreation",
+        machineId: "m-1",
         actionId: "old",
+      });
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it("places starting creations in 工作中, keeps switching unblocked, supports discarding failed creations, and shows queued creations in 进行中", async () => {
+    const initial = makeBaseView({
+      pending: true,
+      pendingId: "act-1",
+      pendingSending: true,
+      rows: [{ id: "pending", kind: "user", text: "修复侧栏切换阻塞", timestamp: 1000 }],
+      directory: {
+        locations: [
+          {
+            machineId: "m-1",
+            machine: "本机",
+            online: true,
+            projects: [{ id: "p-1", name: "koto", path: "/repo/koto" }],
+          },
+        ],
+        items: [
+          {
+            machineId: "m-1",
+            machine: "本机",
+            online: true,
+            projectId: "p-1",
+            project: "koto",
+            projectPath: "/repo/koto",
+            path: "/repo/koto",
+            sessionId: "s-other",
+            title: "其他已有会话",
+            tool: "Codex",
+            running: false,
+            settled: false,
+            attention: false,
+            updatedAt: "2026-12-31T06:50:00Z",
+          },
+        ],
+      },
+      sessionCreations: [
+        {
+          id: "act-1",
+          machineId: "m-1",
+          machine: "本机",
+          projectId: "p-1",
+          project: "koto",
+          projectPath: "/repo/koto",
+          cwd: "/repo/koto",
+          harnessId: "codex",
+          title: "修复侧栏切换阻塞",
+          createdAt: "2026-12-31T07:00:00Z",
+          status: "starting",
+          selected: true,
+        },
+        {
+          id: "act-queued",
+          machineId: "m-remote",
+          machine: "远程机",
+          projectId: "p-r",
+          project: "api",
+          projectPath: "/srv/api",
+          cwd: "/srv/api",
+          harnessId: "claude",
+          title: "离线排队消息",
+          createdAt: "2026-12-31T06:55:00Z",
+          status: "queued",
+          selected: false,
+        },
+      ],
+    });
+    const app = mountWorkspace(initial, async (_, curr) => curr);
+    try {
+      await app.render();
+      const workingGroup = document.querySelector('[data-session-group="工作中"]');
+      expect(workingGroup?.textContent).toContain("修复侧栏切换阻塞");
+      expect(document.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe(
+        "正在启动 Codex",
+      );
+
+      const activeGroup = document.querySelector('[data-session-group="进行中"]');
+      expect(activeGroup?.textContent).toContain("离线排队消息");
+      expect(activeGroup?.textContent).toContain("等待连接");
+
+      // Switching to another session is immediately clickable while creation is starting.
+      const otherBtn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>("button.session"),
+      ).find((btn) => btn.textContent?.includes("其他已有会话"));
+      expect(otherBtn?.getAttribute("aria-disabled")).toBeNull();
+      await act(async () => {
+        otherBtn?.click();
+      });
+      expect(app.calls.at(-1)).toMatchObject({
+        kind: "openProject",
+        machineId: "m-1",
+        projectId: "p-1",
+        sessionId: "s-other",
+      });
+
+      // Explicit failure exposes 放弃 alongside 重试/退回编辑 and dispatches discardFailed.
+      app.emit({
+        ...initial,
+        revision: 3,
+        pending: false,
+        pendingId: undefined,
+        pendingSending: false,
+        rows: [],
+        failed: {
+          id: "act-1",
+          prompt: "修复侧栏切换阻塞",
+          created: false,
+          errorMessage: "权限不足，无法发送此消息",
+        },
+        sessionCreations: [
+          {
+            ...initial.sessionCreations![0]!,
+            status: "attention",
+          },
+        ],
+      });
+      const discardBtn = Array.from(
+        document.querySelectorAll<HTMLButtonElement>(".userDeliveryFailedBtn"),
+      ).find((b) => b.textContent?.trim() === "放弃");
+      expect(discardBtn).toBeTruthy();
+      await act(async () => {
+        discardBtn?.click();
+      });
+      expect(app.calls.at(-1)).toMatchObject({
+        kind: "discardFailed",
+        projectId: "p-1",
+        failedId: "act-1",
       });
     } finally {
       app.unmount();

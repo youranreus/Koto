@@ -485,7 +485,23 @@ export class DesktopWorkspace {
             })),
         )
         .sort((a, b) => b.updatedAt - a.updatedAt),
-      directory: sessionDirectory(machines, (id) => this.dual.select(id).sessionDirectory()),
+      sessionCreations: machines
+        .flatMap((m) =>
+          this.dual
+            .select(m.machineId)
+            .creationRows()
+            .map((row) => ({
+              ...row,
+              machineId: m.machineId,
+              machine: m.local ? "本机" : m.name,
+            })),
+        )
+        .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0)),
+      directory: sessionDirectory(
+        machines,
+        (id) => this.dual.select(id).sessionDirectory(),
+        (machineId, sessionId) => this.dual.select(machineId).creationOrigin(sessionId),
+      ),
       machines,
       machineId,
       ...(this.connecting && !this.failure && !machines.some((m) => m.local && m.connected)
@@ -1571,8 +1587,7 @@ export class DesktopWorkspace {
     // Several clicks can leave the same rendered view before a new binding reaches it.
     // Only explicit, directory-validated session routes may continue that sequence.
     const continuing =
-      action.kind === "openProject" &&
-      action.sessionId &&
+      ((action.kind === "openProject" && action.sessionId) || action.kind === "openCreation") &&
       targetKey &&
       targetKey === this.sessionNavigationOrigin;
     if (targetKey !== this.key && !continuing) throw new StatusDenied();
@@ -1870,6 +1885,29 @@ export class DesktopWorkspace {
         } catch (error) {
           if (error instanceof StatusDenied) throw error;
           return { ...this.view(), error: "无法打开链接，请稍后重试。" };
+        }
+      }
+      case "openCreation": {
+        const { machineId, actionId } = action;
+        const device = this.dual.snapshot().machines.find((m) => m.machineId === machineId);
+        if (!device) return { ...this.view(), error: "设备尚未同步，请刷新后重试。" };
+        try {
+          const client = this.dual.select(machineId);
+          client.openCreation(actionId);
+          const switched = this.machine !== (device.local ? undefined : machineId);
+          if (switched) this.select(machineId, targetKey);
+          else this.sessionNavigationOrigin = targetKey;
+          this.connectingTarget = undefined;
+          this.pendingStartProject = undefined;
+          if (client.connected) {
+            if (client.snapshot().session) void client.refreshSession().catch(() => {});
+            if (switched || !this.active.view().harnesses.length)
+              void this.active.loadCatalog().catch(() => {});
+          }
+          return this.view();
+        } catch (error) {
+          if (error instanceof StatusDenied) throw error;
+          return { ...this.view(), error: "无法打开该会话，请刷新后重试。" };
         }
       }
       case "openProject": {

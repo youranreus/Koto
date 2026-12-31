@@ -29,6 +29,7 @@ export function matchesCreation(session: CodingSession, project: Project, input:
 type ReceiptResult =
   | { status: "created"; session: CodingSession; accepted: boolean }
   | { status: "confirmed"; feed: SessionFeed }
+  | { status: "pending" }
   | { status: "missing" }
   | { status: "incomplete" };
 
@@ -47,7 +48,8 @@ export async function findReceipt(
           clientActionId: pending.clientActionId,
         }),
       );
-      if (!current() || result.pending || result.deleted) return { status: "incomplete" };
+      if (!current() || result.deleted) return { status: "incomplete" };
+      if (result.pending) return { status: "pending" };
       const { session, firstTurnAccepted } = result;
       if (!session)
         return result.created === false && firstTurnAccepted === undefined

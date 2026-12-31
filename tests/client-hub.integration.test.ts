@@ -651,8 +651,10 @@ it("routes desktop pairing, first sends and follow-ups, retaining offline histor
     prompt: "first",
   });
   expect(sent.error).toBeUndefined();
-  if (!sent.sessionId) throw Error("missing session");
-  const sessionId = sent.sessionId;
+  expect(sent.pending).toBe(true);
+  await expect.poll(async () => (await read()).sessionId).toBeTruthy();
+  const sessionId = (await read()).sessionId;
+  if (!sessionId) throw Error("missing session");
   await expect.poll(async () => (await read()).turnActive).toBe(false);
   await app.run({ kind: "prompt", targetKey, sessionId, prompt: "next" });
   await expect

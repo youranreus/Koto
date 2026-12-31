@@ -341,7 +341,7 @@ test("failed IDs stay bound to the original target and never substitute new text
     },
   });
   const retry = vi
-    .spyOn(client, "retryFailed")
+    .spyOn(client, "startRetryFailed")
     .mockRejectedValue(Object.assign(Error("private path"), { code: "ENOENT" }));
   expect(desktop.view().failed).toMatchObject({ id: "failed", prompt: "old" });
   const intent = { kind: "retryFailed", projectId: "p", failedId: "failed" } as const;

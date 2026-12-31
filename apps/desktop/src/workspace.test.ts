@@ -2505,3 +2505,208 @@ test("an offline machine retains its draft until the full directory removes it",
   expect(open().current.machines.map((m) => m.machineId)).toEqual(["other"]);
   expect(app.currentView().composer).toBeUndefined();
 });
+
+test("non-blocking new session enters sessionCreations immediately and allows switching and operating on same machine", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "cli", localId: "mac" });
+  const createGate = Promise.withResolvers<unknown>();
+  const date = auth.enrolledAt;
+  const capabilities = {
+    resumeSession: true,
+    loadSession: true,
+    listSessions: true,
+    cancelTurn: true,
+    steerTurn: true,
+    requestPermission: true,
+    thinkingStream: false,
+    planStream: true,
+    diffStream: true,
+    imageInput: false,
+    embeddedContext: false,
+    rewindCheckpoint: false,
+  };
+  const baseSession = {
+    machineId: "mac",
+    projectId: "p",
+    harnessId: "codex" as const,
+    cwd: "/repo",
+    runtimeMode: "approval-required" as const,
+    interactionMode: "default" as const,
+    model: "one",
+    origin: "user" as const,
+    capabilities,
+    sessionSeq: 1,
+    queuedTurnCount: 0,
+    pendingRuntimeRequestCount: 0,
+    harnessLoaded: true,
+    createdAt: date,
+    updatedAt: date,
+    lastActivityAt: date,
+  };
+  const existingSession = {
+    ...baseSession,
+    sessionId: "s-existing",
+    title: "已有会话",
+    status: "idle" as const,
+  };
+  const createdSession = {
+    ...baseSession,
+    sessionId: "s-new",
+    title: "帮我排查登录问题",
+    status: "running" as const,
+    activeTurnId: "t-1",
+  };
+  const makeTurn = (sessionId: string) => ({
+    turnId: "t-1",
+    sessionId,
+    status: "running" as const,
+    prompt: "go",
+    runtimeMode: "approval-required" as const,
+    interactionMode: "default" as const,
+    model: "one",
+    createdAt: date,
+  });
+  const prompts: unknown[] = [];
+  const io = services();
+  io.connect.mockImplementation(async () => {
+    const base = machine("mac");
+    return {
+      ...base,
+      request: async (method: string, params: Record<string, unknown>) => {
+        if (method === "harness.catalog.get" || method === "harness.catalog.refresh")
+          return {
+            epochId: "e",
+            machineSeq: 1,
+            catalog: {
+              updatedAt: date,
+              harnesses: [
+                {
+                  harnessId: "codex",
+                  displayName: "Codex",
+                  enabled: true,
+                  status: "ready",
+                  models: [
+                    { id: "one", name: "One", isDefault: true, supportedThinkingLevels: [] },
+                  ],
+                  capabilities,
+                },
+              ],
+            },
+          };
+        if (method === "session.list")
+          return { epochId: "e", machineSeq: 1, sessions: [existingSession] };
+        if (method === "session.create") return createGate.promise;
+        if (method === "session.prompt") {
+          prompts.push(params);
+          return {
+            sessionId: "s-existing",
+            epochId: "e",
+            sessionSeq: 2,
+            queued: false,
+            turn: makeTurn("s-existing"),
+          };
+        }
+        return base.request(method, params);
+      },
+      subscribe: async (id, _, receive) => {
+        receive({
+          epochId: "e",
+          sessionSeq: 1,
+          session: id === "s-new" ? createdSession : existingSession,
+          recentEvents: [],
+          pendingRuntimeRequests: [],
+          queuedTurns: [],
+          generatedAt: date,
+        });
+        return () => {};
+      },
+    };
+  });
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  await app.run({ kind: "connect", targetKey: app.currentView().targetKey ?? "" });
+  const targetKey = app.currentView().targetKey ?? "";
+  await app.run({
+    kind: "startSession",
+    machineId: "mac",
+    projectId: "p",
+    projectPath: "/repo",
+    targetKey,
+  });
+
+  // Send returns immediately without blocking on session.create RPC.
+  const sent = await app.run({
+    kind: "send",
+    projectId: "p",
+    harnessId: "codex",
+    model: "one",
+    prompt: "帮我排查登录问题",
+    targetKey,
+  });
+  expect(sent.error).toBeUndefined();
+  expect(sent.pending).toBe(true);
+  expect(sent.pendingSending).toBe(true);
+  expect(sent.sessionCreations).toMatchObject([
+    { machineId: "mac", title: "帮我排查登录问题", status: "starting", selected: true },
+  ]);
+  const actionId = sent.sessionCreations![0]!.id;
+
+  // Immediately switch to existing session on the same machine and send a message there.
+  const switched = await app.run({
+    kind: "openProject",
+    machineId: "mac",
+    projectId: "p",
+    sessionId: "s-existing",
+    targetKey,
+  });
+  expect(switched.sessionId).toBe("s-existing");
+  expect(switched.sessionCreations).toMatchObject([
+    { id: actionId, status: "starting", selected: false },
+  ]);
+  await vi.waitFor(() => expect(app.currentView().detail).toBe("ready"));
+  const prompted = await app.run({
+    kind: "prompt",
+    sessionId: "s-existing",
+    prompt: "另一条会话继续发消息",
+    targetKey,
+  });
+  expect(prompted.error).toBeUndefined();
+  expect(prompts).toHaveLength(1);
+
+  // Can click back into the starting creation via openCreation.
+  const back = await app.run({
+    kind: "openCreation",
+    machineId: "mac",
+    actionId,
+    targetKey,
+  });
+  expect(back.pendingId).toBe(actionId);
+  expect(back.pendingSending).toBe(true);
+
+  // Switch away again, then resolve session.create in background: settles silently without stealing focus.
+  await app.run({
+    kind: "openProject",
+    machineId: "mac",
+    projectId: "p",
+    sessionId: "s-existing",
+    targetKey,
+  });
+  createGate.resolve({
+    epochId: "e",
+    machineSeq: 2,
+    sessionSeq: 1,
+    session: createdSession,
+    turn: makeTurn("s-new"),
+  });
+  await vi.waitFor(() => expect(app.currentView().sessionCreations).toEqual([]));
+  expect(app.currentView().sessionId).toBe("s-existing");
+  const confirmedRow = app.currentView().directory?.items.find((i) => i.sessionId === "s-new");
+  expect(confirmedRow).toMatchObject({
+    sessionId: "s-new",
+    running: true,
+    replacesId: `creation:mac:${actionId}`,
+  });
+});

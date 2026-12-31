@@ -1402,6 +1402,8 @@ export class LocalDesktop {
       detail: state.detail,
       pendingCreations: state.pendingCreations,
       pending: !!state.pending,
+      pendingId: state.pendingId,
+      pendingSending: state.pendingSending,
       unsentId: state.pending?.unsent ? state.pending.clientActionId : undefined,
       ...(state.oldestSeq !== undefined ? { oldestSeq: state.oldestSeq } : {}),
       historyTruncated: state.historyTruncated,
@@ -1505,20 +1507,35 @@ export class LocalDesktop {
     if (!resolution.mode) {
       throw Error("cursor_ceiling_below_auto");
     }
-    const submit = this.client.connected
-      ? this.client.createSession.bind(this.client)
-      : this.client.queueCreation.bind(this.client);
-    await submit(
-      {
-        prompt: input.prompt,
-        harnessId: tool.harnessId,
-        ...creationOptions(draft),
-        runtimeMode: resolution.mode,
-        ...(input.model ? { model: input.model } : {}),
-      },
-      input.pastedTexts,
-    );
-    if (draft?.contextWindow) void this.loadCatalog().catch(() => {});
+    if (this.client.connected) {
+      const { done } = await this.client.startCreateSession(
+        {
+          prompt: input.prompt,
+          harnessId: tool.harnessId,
+          ...creationOptions(draft),
+          runtimeMode: resolution.mode,
+          ...(input.model ? { model: input.model } : {}),
+        },
+        input.pastedTexts,
+      );
+      void done.then(
+        () => {
+          if (draft?.contextWindow) void this.loadCatalog().catch(() => {});
+        },
+        () => {},
+      );
+    } else {
+      this.client.queueCreation(
+        {
+          prompt: input.prompt,
+          harnessId: tool.harnessId,
+          ...creationOptions(draft),
+          runtimeMode: resolution.mode,
+          ...(input.model ? { model: input.model } : {}),
+        },
+        input.pastedTexts,
+      );
+    }
   }
   private async attach(
     intent: ComposerAction & { kind: "attachFile" | "pasteAttachment" },
@@ -1775,8 +1792,14 @@ export class LocalDesktop {
           const state = this.client.snapshot();
           composerTarget(state, intent);
           if (state.failed?.clientActionId !== intent.failedId) throw Error("wrong_failed_target");
-          if (intent.kind === "retryFailed") await this.client.retryFailed(intent.failedId);
-          else this.client.discardFailed(intent.failedId);
+          if (intent.kind === "retryFailed") {
+            if (!state.session && !state.failed.sessionId) {
+              const { done } = await this.client.startRetryFailed(intent.failedId);
+              void done.catch(() => {});
+            } else {
+              await this.client.retryFailed(intent.failedId);
+            }
+          } else this.client.discardFailed(intent.failedId);
           break;
         }
         case "compact": {

@@ -185,6 +185,32 @@ export interface LocalClientOptions {
   newId?: () => string;
   offlineHistory?: OfflineHistoryReader | undefined;
 }
+function creationTitle(pending: Pick<PendingCreate, "input">) {
+  const explicit = pending.input.title?.trim();
+  if (explicit) return explicit;
+  const firstLine = pending.input.prompt
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .find(Boolean);
+  if (!firstLine) return "新会话";
+  return firstLine.length > 60 ? `${firstLine.slice(0, 60)}…` : firstLine;
+}
+
+export type CreationRow = {
+  id: string;
+  projectId: string;
+  project: string;
+  projectPath: string;
+  cwd: string;
+  harnessId: LocalCreate["harnessId"];
+  title: string;
+  createdAt: string;
+  status: "starting" | "queued" | "attention";
+  selected: boolean;
+  sessionId?: string | undefined;
+  worktreeId?: string | undefined;
+};
+
 function restoreNextFailure(record: LocalRecord) {
   if (record.session || record.pending || record.failed || !record.otherFailures) return record;
   const index = record.otherFailures.findIndex(
@@ -356,6 +382,10 @@ export class LocalClient {
   private record: LocalRecord | undefined;
   private savedHistory: History | undefined;
   private readonly sending = new Map<string, LocalConnection>();
+  private readonly pollingCreations = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly checkedPendingIds = new Set<string>();
+  private readonly creationSessions = new Map<string, string>();
+  private readonly creationOrigins = new Map<string, { actionId: string; createdAt: string }>();
   private receiptCheck = 0;
   private checkedPending: LocalRecord["pending"];
   private stopUpdates: (() => void) | undefined;
@@ -522,7 +552,7 @@ export class LocalClient {
       )
         record.activeDraftId = d.id;
     }
-    if (!record.session) record.activeDraftId ??= randomUUID();
+    if (!record.session && !record.pending && !record.failed) record.activeDraftId ??= randomUUID();
     else record.activeDraftId = undefined;
   }
   private persist(record: LocalRecord) {
@@ -611,10 +641,21 @@ export class LocalClient {
             : [],
         ) ?? [],
       pending: this.record?.pending,
+      pendingId: this.record?.pending?.clientActionId,
+      pendingSending: Boolean(
+        this.record?.pending &&
+          !this.record.pending.unsent &&
+          (this.sending.has(this.record.pending.clientActionId) ||
+            this.pollingCreations.has(this.record.pending.clientActionId)),
+      ),
       manualReturnId: this.manualReturnId(),
       returnableId:
-        this.ready && this.connection?.connected && this.record?.pending === this.checkedPending
-          ? this.checkedPending?.clientActionId
+        this.ready &&
+        this.connection?.connected &&
+        this.record?.pending &&
+        (this.record.pending === this.checkedPending ||
+          this.checkedPendingIds.has(this.record.pending.clientActionId))
+          ? this.record.pending.clientActionId
           : undefined,
       failed: this.record?.failed,
       runtimeRequests: [...(this.feed?.runtime.values() ?? [])],
@@ -771,6 +812,20 @@ export class LocalClient {
         } else if (known && next.updatedAt < known.updatedAt) return;
         if (event.clientActionId && this.optimistic.get(id)?.id === event.clientActionId)
           this.optimistic.delete(id);
+        if (event.event === "session.created" && event.clientActionId) {
+          const hasMatchingCreation =
+            (this.record &&
+              !this.record.session &&
+              (this.record.pending?.clientActionId === event.clientActionId ||
+                this.record.failed?.clientActionId === event.clientActionId)) ||
+            this.record?.inactive?.some(
+              (item) =>
+                !item.session &&
+                (item.pending?.clientActionId === event.clientActionId ||
+                  item.failed?.clientActionId === event.clientActionId),
+            );
+          if (hasMatchingCreation) this.creationSessions.set(event.clientActionId, id);
+        }
         if (known) this.sessions[this.sessions.indexOf(known)] = next;
         else this.sessions.push(next);
         const selected = this.feed?.session;
@@ -796,12 +851,26 @@ export class LocalClient {
       const parked =
         this.record?.inactive?.filter((item) => item.pending?.unsent || item.pending?.sessionId) ??
         [];
+      const parkedCreations =
+        this.record?.inactive?.filter(
+          (item) =>
+            !item.session &&
+            item.pending &&
+            !item.pending.unsent &&
+            !item.pending.sessionId &&
+            !this.sending.has(item.pending.clientActionId),
+        ) ?? [];
       if (this.record?.pending?.unsent) await this.resumeMessage().catch(() => {});
       else if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId))
         await this.refreshSession();
       for (const item of parked) {
         if (this.connection !== connection || !connection.connected) break;
         await this.resumeParked(connection, item).catch(() => {});
+      }
+      for (const item of parkedCreations) {
+        if (this.connection !== connection || !connection.connected) break;
+        const actionId = item.pending?.clientActionId;
+        if (actionId) await this.reconcileParkedCreation(connection, actionId).catch(() => {});
       }
     } catch (error) {
       if (this.connection === connection) this.disconnect();
@@ -811,11 +880,14 @@ export class LocalClient {
   disconnect() {
     for (const view of this.sideViews.values()) view.client.disconnect();
     for (const parked of this.recent.values()) parked.close();
+    for (const timer of this.pollingCreations.values()) clearTimeout(timer);
+    this.pollingCreations.clear();
     const previous = this.connection;
     this.connection = undefined;
     this.ready = false;
     this.syncedDirectory = false;
     this.checkedPending = undefined;
+    this.checkedPendingIds.clear();
     this.historyRequestId++;
     this.historyLoading = false;
     this.historyError = undefined;
@@ -854,10 +926,81 @@ export class LocalClient {
     );
   }
   sessionDirectory() {
+    const suppressed = new Set<string>();
+    for (const row of this.creationRows()) {
+      const sid = row.sessionId ?? this.creationSessions.get(row.id);
+      if (sid) suppressed.add(sid);
+    }
     return structuredClone({
       projects: this.projects,
-      sessions: this.sessions.map((s) => this.visibleSession(s)),
+      sessions: this.sessions
+        .filter((s) => !suppressed.has(s.sessionId))
+        .map((s) => this.visibleSession(s)),
     });
+  }
+  creationOrigin(sessionId: string) {
+    return this.creationOrigins.get(sessionId);
+  }
+  creationRows(): CreationRow[] {
+    if (this.sideOrigin || !this.record) return [];
+    const items: {
+      item: Pick<LocalRecord, "project" | "session" | "pending" | "failed">;
+      selected: boolean;
+    }[] = [
+      { item: this.record, selected: true },
+      ...(this.record.inactive ?? []).map((item) => ({ item, selected: false })),
+    ];
+    const seen = new Set<string>();
+    const rows: CreationRow[] = [];
+    for (const { item, selected } of items) {
+      if (item.session) continue;
+      const pending = item.pending && !item.pending.sessionId ? item.pending : undefined;
+      const failed = !pending ? item.failed : undefined;
+      const entry = pending ?? failed;
+      if (!entry || entry.input.sideChat) continue;
+      if (seen.has(entry.clientActionId)) continue;
+      seen.add(entry.clientActionId);
+      const listedProject = this.projects.find(
+        (p) => p.projectId === item.project.projectId && p.rootPath === item.project.rootPath,
+      );
+      if (this.ready && !listedProject) continue;
+      const project = listedProject ?? item.project;
+      const workspace = this.pendingWorkspaces.get(entry.clientActionId);
+      let status: CreationRow["status"];
+      if (failed) {
+        status = "attention";
+      } else if (pending?.unsent) {
+        status = requiresConfirmation(Date.parse(pending.createdAt), this.now())
+          ? "attention"
+          : "queued";
+      } else if (
+        this.sending.has(entry.clientActionId) ||
+        this.pollingCreations.has(entry.clientActionId)
+      ) {
+        status = "starting";
+      } else {
+        status = "attention";
+      }
+      rows.push({
+        id: entry.clientActionId,
+        projectId: project.projectId,
+        project: project.name,
+        projectPath: project.rootPath,
+        cwd: workspace?.cwd ?? project.rootPath,
+        harnessId: entry.input.harnessId,
+        title: creationTitle(entry),
+        createdAt: entry.createdAt,
+        status,
+        selected,
+        ...(entry.sessionId
+          ? { sessionId: entry.sessionId }
+          : this.creationSessions.get(entry.clientActionId)
+            ? { sessionId: this.creationSessions.get(entry.clientActionId) }
+            : {}),
+        ...(entry.input.worktreeId ? { worktreeId: entry.input.worktreeId } : {}),
+      });
+    }
+    return rows;
   }
   async requestSessions() {
     const connection = this.online();
@@ -930,10 +1073,30 @@ export class LocalClient {
     }
   >();
   private readonly draftTabs = new Set<string>();
+  private readonly pendingWorkspaces = new Map<
+    string,
+    {
+      sessionId: string;
+      machineId: string;
+      projectId: string;
+      cwd: string;
+      status: "idle";
+    }
+  >();
+  private readonly pendingTabs = new Set<string>();
   get activeDraftId() {
-    return !this.record?.session ? this.record?.activeDraftId : undefined;
+    return !this.record?.session && !this.record?.pending && !this.record?.failed
+      ? this.record?.activeDraftId
+      : undefined;
   }
   get draftWorkspace() {
+    const record = this.record;
+    if (record && !record.session) {
+      if (record.pending && !record.pending.sessionId)
+        return this.pendingWorkspaces.get(record.pending.clientActionId);
+      if (record.failed && !record.failed.sessionId)
+        return this.pendingWorkspaces.get(record.failed.clientActionId);
+    }
     return this.activeDraftId ? this.draftWorkspaces.get(this.activeDraftId) : undefined;
   }
   draftRows() {
@@ -970,10 +1133,33 @@ export class LocalClient {
     });
   }
   trackDraftTabs(open: boolean) {
+    const record = this.record;
+    if (record && !record.session) {
+      const actionId =
+        (!record.pending?.sessionId && record.pending?.clientActionId) ||
+        (!record.failed?.sessionId && record.failed?.clientActionId) ||
+        undefined;
+      if (actionId) {
+        if (open) this.pendingTabs.add(actionId);
+        else this.pendingTabs.delete(actionId);
+        return;
+      }
+    }
     const id = this.activeDraftId;
     if (!id) return;
     if (open) this.draftTabs.add(id);
     else this.draftTabs.delete(id);
+  }
+  private async releasePendingWorkspace(actionId: string) {
+    const workspace = this.pendingWorkspaces.get(actionId);
+    this.pendingWorkspaces.delete(actionId);
+    this.pendingTabs.delete(actionId);
+    if (!workspace) return;
+    const sid = workspace.sessionId;
+    for (const item of this.terminals.list(sid).items)
+      await this.terminals.close(sid, item.id).catch(() => {});
+    this.terminals.release(sid);
+    this.terminals.promoteDraft(sid);
   }
   async releaseDraftWorkspace(id: string) {
     if (this.preparing.has(id)) throw Error("draft_in_use");
@@ -1237,6 +1423,34 @@ export class LocalClient {
     )
       throw Error("wrong_pending_target");
     this.activateProject(record.project, this.online().epochId, null, actionId);
+  }
+  openCreation(actionId: string) {
+    const current = this.record;
+    if (
+      current &&
+      !current.session &&
+      (current.pending?.clientActionId === actionId || current.failed?.clientActionId === actionId)
+    )
+      return;
+    const matched = current?.inactive?.find(
+      (item) =>
+        item.pending?.clientActionId === actionId || item.failed?.clientActionId === actionId,
+    );
+    if (!matched) {
+      const confirmedSessionId = this.creationSessions.get(actionId);
+      if (confirmedSessionId && this.sessions.some((s) => s.sessionId === confirmedSessionId)) {
+        this.activateSession(confirmedSessionId);
+        return;
+      }
+      throw Error("wrong_pending_target");
+    }
+    const epochId =
+      this.connection?.epochId ??
+      this.directoryIdentity?.epochId ??
+      matched.epochId ??
+      current?.epochId;
+    if (!epochId || this.registering) throw Error("wrong_pending_target");
+    this.activateProject(matched.project, epochId, null, actionId, undefined, true);
   }
   async selectSession(sessionId: string) {
     this.activateSession(sessionId);
@@ -1658,6 +1872,7 @@ export class LocalClient {
     target?: CodingSession | null,
     reviewId?: string,
     draftId?: string,
+    parkOnReview = false,
   ) {
     if (
       this.sideOrigin &&
@@ -1670,7 +1885,7 @@ export class LocalClient {
     const inactive = [...(previous?.inactive ?? [])];
     if (previous) {
       const { project: old, session, pending, failed, epochId: oldEpoch } = previous;
-      if (!reviewId && (!this.independentDrafts || session || pending || failed))
+      if ((!reviewId || parkOnReview) && (!this.independentDrafts || session || pending || failed))
         inactive.push({ project: old, session, pending, failed, epochId: oldEpoch });
     }
     const matches = (p: Pick<Project, "projectId" | "rootPath">) =>
@@ -1679,7 +1894,8 @@ export class LocalClient {
       if (!matches(item.project)) return false;
       if (reviewId)
         return (
-          !item.session && item.pending?.clientActionId === reviewId && !item.pending.sessionId
+          (!item.session && item.pending?.clientActionId === reviewId && !item.pending.sessionId) ||
+          item.failed?.clientActionId === reviewId
         );
       if (target === undefined) return true;
       // A new composer must never implicitly resume an uncertain creation.
@@ -1744,11 +1960,17 @@ export class LocalClient {
     ) {
       void this.loadOlderHistory().catch(() => {});
     }
+    const skipAutoReconcile =
+      parkOnReview &&
+      Boolean(stored?.pending && !stored.pending.unsent && !stored.pending.sessionId);
     if (
       !target &&
+      !skipAutoReconcile &&
       this.connected &&
       (stored?.pending || stored?.session || this.record?.failed?.sessionId)
     )
+      void this.refreshSession().catch(() => {});
+    else if (parkOnReview && this.connected && (stored?.session || this.record?.failed?.sessionId))
       void this.refreshSession().catch(() => {});
   }
   private draft(target: DraftTarget): LocalDraft {
@@ -2371,12 +2593,22 @@ export class LocalClient {
     )
       throw Error("cannot_create");
     const draft = this.selectedComposer();
+    const clientActionId = this.newId();
+    const draftId = this.activeDraftId;
+    if (draftId) {
+      const ws = this.draftWorkspaces.get(draftId);
+      if (ws) {
+        this.pendingWorkspaces.set(clientActionId, ws);
+        this.draftWorkspaces.delete(draftId);
+      }
+      if (this.draftTabs.delete(draftId)) this.pendingTabs.add(clientActionId);
+    }
     this.save({
       ...record,
       drafts: otherDrafts(record),
       pending: {
         unsent: {},
-        clientActionId: this.newId(),
+        clientActionId,
         createdAt: new Date(this.now()).toISOString(),
         input: createFields.parse(input),
         attachments: draft?.attachments,
@@ -2624,10 +2856,18 @@ export class LocalClient {
     return result;
   }
   async createSession(input: LocalCreate, pastedTexts?: readonly string[]) {
+    const { done } = await this.startCreateSession(input, pastedTexts);
+    return done;
+  }
+  async startCreateSession(input: LocalCreate, pastedTexts?: readonly string[]) {
     if (this.record?.session) throw Error("cannot_create");
-    return this.submit(input, pastedTexts);
+    return this.prepareAndSubmit(input, pastedTexts);
   }
   async retryFailed(clientActionId: string) {
+    const { done } = await this.startRetryFailed(clientActionId);
+    return done;
+  }
+  async startRetryFailed(clientActionId: string) {
     const record = this.record;
     const failed = record?.failed;
     if (
@@ -2649,7 +2889,7 @@ export class LocalClient {
       throw Error("wrong_session");
     if (failed.steerTurnId && failed.steerTurnId !== this.feed?.session.activeTurnId)
       throw Error("expired_turn");
-    return this.submit(
+    return this.prepareAndSubmit(
       input,
       failed.pastedTexts,
       record.session?.sessionId,
@@ -2686,9 +2926,12 @@ export class LocalClient {
       base = this.confirmed(record, session);
       targetSessionId = session.sessionId;
     }
+    const targetDraftId = !targetSessionId
+      ? (base.activeDraftId ?? (this.independentDrafts ? randomUUID() : undefined))
+      : undefined;
     const existing = base.drafts?.find(
       ({ value, rootPath, id }) =>
-        (!!value.sessionId || id === base.activeDraftId) &&
+        (!!value.sessionId || id === targetDraftId) &&
         value.projectId === base.project.projectId &&
         rootPath === base.project.rootPath &&
         value.sessionId === targetSessionId,
@@ -2703,7 +2946,7 @@ export class LocalClient {
       throw Error("draft_in_use");
     const drafts = otherDrafts(base);
     drafts.push({
-      ...(!targetSessionId ? { id: base.activeDraftId } : {}),
+      ...(!targetSessionId && targetDraftId ? { id: targetDraftId } : {}),
       rootPath: base.project.rootPath,
       value: {
         projectId: base.project.projectId,
@@ -2714,18 +2957,44 @@ export class LocalClient {
         pastedTexts,
       },
     });
-    this.save({ ...base, drafts, failed: undefined });
+    if (targetDraftId) {
+      const ws = this.pendingWorkspaces.get(clientActionId);
+      if (ws) {
+        this.draftWorkspaces.set(targetDraftId, ws);
+        this.pendingWorkspaces.delete(clientActionId);
+      }
+      if (this.pendingTabs.delete(clientActionId)) this.draftTabs.add(targetDraftId);
+    }
+    this.checkedPendingIds.delete(clientActionId);
+    this.creationSessions.delete(clientActionId);
+    this.save({
+      ...base,
+      ...(targetDraftId ? { activeDraftId: targetDraftId } : {}),
+      drafts,
+      failed: undefined,
+    });
   }
   discardFailed(clientActionId: string) {
     const record = this.record;
     if (!record?.failed || record.failed.clientActionId !== clientActionId)
       throw Error("wrong_failed_target");
+    this.checkedPendingIds.delete(clientActionId);
+    this.creationSessions.delete(clientActionId);
     if (record.failed.sessionId && !record.session) {
       const session = this.feed?.session;
       if (!session || session.sessionId !== record.failed.sessionId || this.detail !== "ready")
         throw Error("wrong_session");
       this.save(this.confirmed(record, session));
-    } else this.save({ ...record, failed: undefined });
+    } else {
+      if (!record.session && !record.failed.sessionId) {
+        void this.releasePendingWorkspace(clientActionId).catch(() => {});
+      }
+      this.save({
+        ...record,
+        ...(!record.session && this.independentDrafts ? { activeDraftId: randomUUID() } : {}),
+        failed: undefined,
+      });
+    }
   }
   private uploadGeneration = 0;
   invalidateUploads() {
@@ -2740,6 +3009,24 @@ export class LocalClient {
     deliveryMode?: PromptDeliveryMode,
     expectedTurnId?: string,
   ) {
+    const { done } = await this.prepareAndSubmit(
+      input,
+      pastedTexts,
+      followUp,
+      failed,
+      deliveryMode,
+      expectedTurnId,
+    );
+    return done;
+  }
+  private async prepareAndSubmit(
+    input: LocalCreate,
+    pastedTexts?: readonly string[],
+    followUp?: string,
+    failed?: PendingCreate,
+    deliveryMode?: PromptDeliveryMode,
+    expectedTurnId?: string,
+  ): Promise<{ actionId: string; done: Promise<CodingSession> }> {
     const connection = this.online();
     if (this.activeDraftId && this.preparing.has(this.activeDraftId)) throw Error("draft_in_use");
     if (this.importing.has(this.selection)) throw Error("attachments_not_ready");
@@ -2832,18 +3119,44 @@ export class LocalClient {
       ...(references?.length ? { references } : {}),
     };
     const reservation = !retry && this.draftWorkspace;
+    const expectedWorktreeId = failed
+      ? failed.input.worktreeId
+      : this.selectedComposer()?.worktreeId;
     if (
       reservation &&
-      (input.createWorktree ||
-        (input.worktreeId ?? undefined) !== this.selectedComposer()?.worktreeId)
+      (input.createWorktree || (input.worktreeId ?? undefined) !== expectedWorktreeId)
     )
       throw Error("wrong_workspace");
+    if (this.connection !== connection || !connection.connected) throw new Error("disconnected");
+    if (!retry) {
+      const sourceDraftId = !failed ? this.activeDraftId : undefined;
+      if (reservation) {
+        if (sourceDraftId) {
+          this.draftWorkspaces.delete(sourceDraftId);
+          if (this.draftTabs.delete(sourceDraftId)) this.pendingTabs.add(pending.clientActionId);
+        } else if (failed && failed.clientActionId !== pending.clientActionId) {
+          this.pendingWorkspaces.delete(failed.clientActionId);
+          if (this.pendingTabs.delete(failed.clientActionId))
+            this.pendingTabs.add(pending.clientActionId);
+        }
+        this.pendingWorkspaces.set(pending.clientActionId, reservation);
+        this.creationSessions.set(pending.clientActionId, reservation.sessionId);
+      } else if (failed && failed.clientActionId !== pending.clientActionId) {
+        if (this.pendingTabs.delete(failed.clientActionId))
+          this.pendingTabs.add(pending.clientActionId);
+      }
+      if (failed && failed.clientActionId !== pending.clientActionId) {
+        this.checkedPendingIds.delete(failed.clientActionId);
+        this.creationSessions.delete(failed.clientActionId);
+      }
+    }
     const submitted = {
       ...record,
       drafts: failed ? record.drafts : otherDrafts(record),
     };
     const wire = { ...pending.input, prompt: wirePrompt(pending) };
     const submittedSelection = this.selection;
+    this.sending.set(pending.clientActionId, connection);
     this.save({ ...submitted, failed: undefined, pending });
     // The user can switch projects while the request is in flight. Apply its
     // result only to the original operation, even if it is no longer selected.
@@ -2861,8 +3174,19 @@ export class LocalClient {
         item.epochId === record.epochId &&
         item.pending?.clientActionId === pending.clientActionId;
       const update = (item: LocalRecord): LocalRecord => {
-        if ("session" in result)
+        if ("session" in result) {
+          if (!retry) {
+            this.creationOrigins.set(result.session.sessionId, {
+              actionId: pending.clientActionId,
+              createdAt: pending.createdAt,
+            });
+            this.creationSessions.set(pending.clientActionId, result.session.sessionId);
+          }
           return this.confirmed(item, result.session, this.selection === submittedSelection);
+        }
+        if (result.failed.sessionId) {
+          this.creationSessions.set(result.failed.clientActionId, result.failed.sessionId);
+        }
         return { ...item, pending: undefined, failed: result.failed };
       };
       if (matches(current)) {
@@ -2884,95 +3208,103 @@ export class LocalClient {
       this.save({
         ...current,
         drafts,
-        inactive: current.inactive?.map((item) =>
-          item === target ? { ...item, session, failed: nextFailure, pending: undefined } : item,
-        ),
+        inactive:
+          "session" in result && !nextFailure && !retry
+            ? current.inactive?.filter((item) => item !== target)
+            : current.inactive?.map((item) =>
+                item === target
+                  ? { ...item, session, failed: nextFailure, pending: undefined }
+                  : item,
+              ),
       });
       return true;
     };
-    if (this.connection !== connection || !connection.connected) throw new Error("disconnected");
-    this.sending.set(pending.clientActionId, connection);
-    let response: ReturnType<typeof sessionCreateResultSchema.parse>;
-    try {
-      if (retry) {
-        if (!this.feed || this.feed.session.sessionId !== retry) throw new Error("wrong_session");
-        const session = this.feed.session;
-        const params = sessionPromptParamsSchema.parse({
-          ...wire,
-          sessionId: retry,
-          ...(deliveryMode ? { deliveryMode } : {}),
-          ...(expectedTurnId ? { expectedTurnId } : {}),
-        });
-        const result = sessionPromptResultSchema.parse(
+    const done = (async () => {
+      let response: ReturnType<typeof sessionCreateResultSchema.parse>;
+      try {
+        if (retry) {
+          if (!this.feed || this.feed.session.sessionId !== retry) throw new Error("wrong_session");
+          const session = this.feed.session;
+          const params = sessionPromptParamsSchema.parse({
+            ...wire,
+            sessionId: retry,
+            ...(deliveryMode ? { deliveryMode } : {}),
+            ...(expectedTurnId ? { expectedTurnId } : {}),
+          });
+          const result = sessionPromptResultSchema.parse(
+            await connection.request(
+              failed?.unsent && expectedTurnId ? "session.steer" : "session.prompt",
+              params,
+              pending.clientActionId,
+            ),
+          );
+          if (
+            result.epochId !== connection.epochId ||
+            result.sessionId !== retry ||
+            result.turn.sessionId !== retry
+          )
+            throw new Error("wrong_session");
+          if (!(await settle({ session }))) throw new Error("wrong_session");
+          return session;
+        }
+        response = sessionCreateResultSchema.parse(
           await connection.request(
-            failed?.unsent && expectedTurnId ? "session.steer" : "session.prompt",
-            params,
+            "session.create",
+            {
+              ...wire,
+              projectId: record.project.projectId,
+              ...(reservation ? { draftWorkspaceId: reservation.sessionId } : {}),
+            },
             pending.clientActionId,
           ),
         );
-        if (
-          result.epochId !== connection.epochId ||
-          result.sessionId !== retry ||
-          result.turn.sessionId !== retry
-        )
-          throw new Error("wrong_session");
-        if (!(await settle({ session }))) throw new Error("wrong_session");
-        return session;
-      }
-      response = sessionCreateResultSchema.parse(
-        await connection.request(
-          "session.create",
-          {
-            ...wire,
-            projectId: record.project.projectId,
-            ...(reservation ? { draftWorkspaceId: reservation.sessionId } : {}),
-          },
-          pending.clientActionId,
-        ),
-      );
-    } catch (error) {
-      // A transport failure does not imply rejection. Keep the original operation for reconciliation.
-      if (error instanceof KotoTransportError) {
-        const sessionId = error.details?.sessionId;
-        const rejected = [
-          "forbidden",
-          "unauthorized",
-          "invalid_request",
-          "not_found",
-          "conflict",
-        ].includes(error.code);
-        if (
-          !retry &&
-          typeof sessionId === "string" &&
-          sessionId &&
-          (rejected || error.code === "internal_error")
-        ) {
-          await settle({ failed: { ...pending, sessionId, errorCode: error.code } });
-        } else if (
-          rejected ||
-          (!retry &&
-            sessionId === undefined &&
-            input.createWorktree &&
-            worktreeCreationFailed(error, record.project.projectId, input.createWorktree.branch))
-        ) {
-          await settle({ failed: { ...pending, errorCode: error.code } });
+      } catch (error) {
+        // A transport failure does not imply rejection. Keep the original operation for reconciliation.
+        if (error instanceof KotoTransportError) {
+          const sessionId = error.details?.sessionId;
+          const rejected = [
+            "forbidden",
+            "unauthorized",
+            "invalid_request",
+            "not_found",
+            "conflict",
+          ].includes(error.code);
+          if (
+            !retry &&
+            typeof sessionId === "string" &&
+            sessionId &&
+            (rejected || error.code === "internal_error")
+          ) {
+            await settle({ failed: { ...pending, sessionId, errorCode: error.code } });
+          } else if (
+            rejected ||
+            (!retry &&
+              sessionId === undefined &&
+              input.createWorktree &&
+              worktreeCreationFailed(error, record.project.projectId, input.createWorktree.branch))
+          ) {
+            await settle({ failed: { ...pending, errorCode: error.code } });
+          }
+        }
+        throw error;
+      } finally {
+        if (this.sending.get(pending.clientActionId) === connection) {
+          this.sending.delete(pending.clientActionId);
+          this.publish();
         }
       }
-      throw error;
-    } finally {
-      if (this.sending.get(pending.clientActionId) === connection)
-        this.sending.delete(pending.clientActionId);
-    }
-    const session = response.session;
-    if (
-      response.epochId !== connection.epochId ||
-      (reservation && reservation.sessionId !== session.sessionId) ||
-      response.turn?.sessionId !== session.sessionId ||
-      !matchesCreation(session, record.project, pending.input)
-    )
-      throw new Error("wrong_session");
-    if (!(await settle({ session }))) throw new Error("wrong_session");
-    return session;
+      const session = response.session;
+      if (
+        response.epochId !== connection.epochId ||
+        (reservation && reservation.sessionId !== session.sessionId) ||
+        response.turn?.sessionId !== session.sessionId ||
+        !matchesCreation(session, record.project, pending.input)
+      )
+        throw new Error("wrong_session");
+      if (!(await settle({ session }))) throw new Error("wrong_session");
+      return session;
+    })();
+    return { actionId: pending.clientActionId, done };
   }
   private confirmed(
     record: LocalRecord,
@@ -3005,6 +3337,18 @@ export class LocalClient {
         this.draftWorkspaces.delete(id);
         this.draftTabs.delete(id);
       }
+    for (const [id, workspace] of this.pendingWorkspaces)
+      if (workspace.sessionId === session.sessionId) {
+        this.pendingWorkspaces.delete(id);
+        this.pendingTabs.delete(id);
+      }
+    const confirmedActionId = record.pending?.clientActionId ?? record.failed?.clientActionId;
+    if (confirmedActionId) {
+      this.pendingWorkspaces.delete(confirmedActionId);
+      this.pendingTabs.delete(confirmedActionId);
+      this.checkedPendingIds.delete(confirmedActionId);
+      this.clearCreationPoll(confirmedActionId);
+    }
     this.remember(session);
     return {
       ...record,
@@ -3093,6 +3437,7 @@ export class LocalClient {
     this.checkedPending = undefined;
     const record = this.record;
     const pending = record?.pending;
+    if (pending) this.checkedPendingIds.delete(pending.clientActionId);
     if (!pending || record.epochId !== connection.epochId || !this.listed(record))
       return "incomplete";
     const generation = this.generation;
@@ -3136,20 +3481,43 @@ export class LocalClient {
       const latest = this.record ?? record;
       const { session, accepted } = result;
       if (this.revisions.get(session.sessionId) === Number.POSITIVE_INFINITY) return "incomplete";
+      if (!pending.sessionId) {
+        this.creationOrigins.set(session.sessionId, {
+          actionId: pending.clientActionId,
+          createdAt: pending.createdAt,
+        });
+        this.creationSessions.set(pending.clientActionId, session.sessionId);
+      }
       this.save({
         ...this.confirmed(latest, session, false),
         failed: accepted ? undefined : { ...pending, sessionId: session.sessionId },
       });
       return "confirmed";
     }
+    if (result.status === "pending") {
+      this.scheduleCreationPoll(connection, pending.clientActionId);
+      this.publish();
+      return "incomplete";
+    }
     if (result.status !== "confirmed") {
-      if (result.status === "missing" && this.sending.get(pending.clientActionId) !== connection)
+      this.clearCreationPoll(pending.clientActionId);
+      if (result.status === "missing" && this.sending.get(pending.clientActionId) !== connection) {
         this.checkedPending = this.record?.pending;
+        this.checkedPendingIds.add(pending.clientActionId);
+      }
       this.publish();
       return result.status;
     }
+    this.clearCreationPoll(pending.clientActionId);
     const receipt = result.feed;
     const latest = this.record ?? record;
+    if (!pending.sessionId) {
+      this.creationOrigins.set(receipt.session.sessionId, {
+        actionId: pending.clientActionId,
+        createdAt: pending.createdAt,
+      });
+      this.creationSessions.set(pending.clientActionId, receipt.session.sessionId);
+    }
     const next = localRecordSchema.parse(this.confirmed(latest, receipt.session, false));
     this.commit(next);
     this.record = next;
@@ -3157,6 +3525,154 @@ export class LocalClient {
     this.feed = receipt;
     this.publish();
     return "confirmed";
+  }
+  private clearCreationPoll(actionId: string) {
+    const timer = this.pollingCreations.get(actionId);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.pollingCreations.delete(actionId);
+  }
+  private scheduleCreationPoll(connection: LocalConnection, actionId: string, attempt = 0) {
+    if (this.connection !== connection || !connection.connected || this.sending.has(actionId)) {
+      this.clearCreationPoll(actionId);
+      return;
+    }
+    if (attempt >= 45) {
+      this.clearCreationPoll(actionId);
+      this.publish();
+      return;
+    }
+    this.clearCreationPoll(actionId);
+    const timer = setTimeout(() => {
+      if (this.pollingCreations.get(actionId) !== timer) return;
+      if (this.connection !== connection || !connection.connected) {
+        this.pollingCreations.delete(actionId);
+        return;
+      }
+      void this.reconcileParkedCreation(connection, actionId, attempt + 1).catch(() => {
+        if (this.pollingCreations.get(actionId) === timer) {
+          this.pollingCreations.delete(actionId);
+          this.publish();
+        }
+      });
+    }, 2000);
+    timer.unref?.();
+    this.pollingCreations.set(actionId, timer);
+  }
+  private async reconcileParkedCreation(
+    connection: LocalConnection,
+    actionId: string,
+    attempt = 0,
+  ) {
+    const locate = () => {
+      const record = this.record;
+      if (!record || this.connection !== connection || !connection.connected) return undefined;
+      if (
+        !record.session &&
+        record.pending &&
+        !record.pending.unsent &&
+        !record.pending.sessionId &&
+        record.pending.clientActionId === actionId
+      ) {
+        return { active: true as const, item: record, pending: record.pending };
+      }
+      const target = record.inactive?.find(
+        (entry) =>
+          !entry.session &&
+          entry.pending &&
+          !entry.pending.unsent &&
+          !entry.pending.sessionId &&
+          entry.pending.clientActionId === actionId,
+      );
+      if (target?.pending) return { active: false as const, item: target, pending: target.pending };
+      return undefined;
+    };
+    const found = locate();
+    if (
+      !found ||
+      this.sending.has(actionId) ||
+      found.item.epochId !== connection.epochId ||
+      !this.projects.some(
+        (p) =>
+          p.projectId === found.item.project.projectId &&
+          p.rootPath === found.item.project.rootPath,
+      )
+    ) {
+      this.clearCreationPoll(actionId);
+      return;
+    }
+    this.checkedPendingIds.delete(actionId);
+    const result = await findReceipt(
+      connection,
+      found.item.project,
+      found.pending,
+      () => locate() !== undefined,
+    ).catch(() => ({ status: "incomplete" }) as const);
+    const latest = locate();
+    if (!latest) {
+      this.clearCreationPoll(actionId);
+      return;
+    }
+    if (result.status === "pending") {
+      this.scheduleCreationPoll(connection, actionId, attempt);
+      this.publish();
+      return;
+    }
+    this.clearCreationPoll(actionId);
+    if (result.status === "created" || result.status === "confirmed") {
+      const session = result.status === "created" ? result.session : result.feed.session;
+      const accepted = result.status === "created" ? result.accepted : true;
+      if (this.revisions.get(session.sessionId) === Number.POSITIVE_INFINITY) return;
+      this.creationOrigins.set(session.sessionId, {
+        actionId,
+        createdAt: latest.pending.createdAt,
+      });
+      this.creationSessions.set(actionId, session.sessionId);
+      const record = this.record!;
+      if (latest.active) {
+        const next = {
+          ...this.confirmed(record, session, false),
+          failed: accepted ? undefined : { ...latest.pending, sessionId: session.sessionId },
+        };
+        if (result.status === "confirmed") {
+          const parsed = localRecordSchema.parse(next);
+          this.commit(parsed);
+          this.record = parsed;
+          this.checkedPending = undefined;
+          this.feed = result.feed;
+          this.publish();
+        } else {
+          this.save(next);
+          void this.refreshSession().catch(() => {});
+        }
+      } else {
+        const promoted = this.confirmed(
+          { ...record, ...latest.item, session: latest.item.session },
+          session,
+          false,
+        );
+        const nextFailure = accepted
+          ? undefined
+          : { ...latest.pending, sessionId: session.sessionId };
+        this.save({
+          ...record,
+          drafts: promoted.drafts,
+          inactive: nextFailure
+            ? record.inactive?.map((entry) =>
+                entry === latest.item
+                  ? { ...entry, session, pending: undefined, failed: nextFailure }
+                  : entry,
+              )
+            : record.inactive?.filter((entry) => entry !== latest.item),
+        });
+      }
+      return;
+    }
+    if (result.status === "missing") {
+      if (latest.active) this.checkedPending = this.record?.pending;
+      this.checkedPendingIds.add(actionId);
+    }
+    this.publish();
   }
   async returnToDraft(projectId: string, pendingId: string) {
     const record = this.record;
@@ -3167,10 +3683,13 @@ export class LocalClient {
       pending.clientActionId === pendingId &&
       record.project.projectId === projectId
     ) {
+      const targetDraftId = !pending.sessionId
+        ? (record.activeDraftId ?? (this.independentDrafts ? randomUUID() : undefined))
+        : undefined;
       const drafts = otherDrafts(record);
       if (drafts.length !== (record.drafts?.length ?? 0)) throw Error("wrong_draft_target");
       drafts.push({
-        ...(!pending.sessionId ? { id: record.activeDraftId } : {}),
+        ...(!pending.sessionId && targetDraftId ? { id: targetDraftId } : {}),
         rootPath: record.project.rootPath,
         value: {
           projectId,
@@ -3181,16 +3700,34 @@ export class LocalClient {
           pastedTexts: pending.pastedTexts,
         },
       });
-      this.save({ ...record, pending: undefined, drafts });
+      if (targetDraftId) {
+        const ws = this.pendingWorkspaces.get(pendingId);
+        if (ws) {
+          this.draftWorkspaces.set(targetDraftId, ws);
+          this.pendingWorkspaces.delete(pendingId);
+        }
+        if (this.pendingTabs.delete(pendingId)) this.draftTabs.add(targetDraftId);
+      }
+      this.checkedPendingIds.delete(pendingId);
+      this.creationSessions.delete(pendingId);
+      this.save({
+        ...record,
+        ...(targetDraftId ? { activeDraftId: targetDraftId } : {}),
+        pending: undefined,
+        drafts,
+      });
       return;
     }
     const connection = this.online();
     const manual = !!pendingId && this.manualReturnId() === pendingId;
+    const checked =
+      pending === this.checkedPending ||
+      (!!pending && this.checkedPendingIds.has(pending.clientActionId));
     if (
       !pending ||
       record.project.projectId !== projectId ||
       !this.listed(record) ||
-      (!manual && (pending !== this.checkedPending || pending.clientActionId !== pendingId))
+      (!manual && (!checked || pending.clientActionId !== pendingId))
     )
       throw Error("wrong_pending_target");
 
@@ -3209,9 +3746,13 @@ export class LocalClient {
     // Keep the original only on the failure card so it cannot overwrite a new draft.
     const keepSeparate =
       !!(pending.sessionId && !record.session) || drafts.length !== (record.drafts?.length ?? 0);
+    const targetDraftId =
+      !keepSeparate && !pending.sessionId
+        ? (record.activeDraftId ?? (this.independentDrafts ? randomUUID() : undefined))
+        : undefined;
     if (!keepSeparate)
       drafts.push({
-        ...(!pending.sessionId ? { id: record.activeDraftId } : {}),
+        ...(!pending.sessionId && targetDraftId ? { id: targetDraftId } : {}),
         rootPath: record.project.rootPath,
         value: {
           projectId,
@@ -3222,9 +3763,21 @@ export class LocalClient {
           ...(record.session ? { sessionId: record.session.sessionId } : {}),
         },
       });
+    if (targetDraftId) {
+      const ws = this.pendingWorkspaces.get(pending.clientActionId);
+      if (ws) {
+        this.draftWorkspaces.set(targetDraftId, ws);
+        this.pendingWorkspaces.delete(pending.clientActionId);
+      }
+      if (this.pendingTabs.delete(pending.clientActionId)) this.draftTabs.add(targetDraftId);
+    }
+    this.checkedPendingIds.delete(pending.clientActionId);
+    this.creationSessions.delete(pending.clientActionId);
+    this.clearCreationPoll(pending.clientActionId);
     // An uncertain prompt already bound to a session can only be retried there.
     this.save({
       ...record,
+      ...(targetDraftId ? { activeDraftId: targetDraftId } : {}),
       epochId: pending.sessionId ? record.epochId : connection.epochId,
       drafts: keepSeparate ? record.drafts : drafts,
       pending: undefined,

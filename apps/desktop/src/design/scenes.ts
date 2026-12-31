@@ -99,6 +99,14 @@ export type Session = ReturnType<typeof session> & {
   online?: boolean | undefined;
   worktreeId?: string | undefined;
   harnessId?: string | undefined;
+  replacesId?: string | undefined;
+  creation?:
+    | {
+        machineId: string;
+        actionId: string;
+        state: "starting" | "queued" | "attention";
+      }
+    | undefined;
 };
 
 export function openingMessage(id: string) {

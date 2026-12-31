@@ -3,6 +3,7 @@ export interface FailedUserDelivery {
   errorMessage: string;
   canRetry: boolean;
   canEdit: boolean;
+  canDiscard?: boolean | undefined;
   busy?: boolean | undefined;
 }
 

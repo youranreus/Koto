@@ -17,6 +17,8 @@ export type SessionItem = {
   running?: boolean;
   updatedAt: string;
   worktreeId?: string;
+  replacesId?: string;
+  creationStartedAt?: string;
 };
 export type SessionAction = "rename" | "settle" | "reopen" | "delete";
 export function sessionKey(item: SessionItem) {

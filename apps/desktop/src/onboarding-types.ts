@@ -114,6 +114,10 @@ export interface LocalView {
     updatedAt: number;
     running: boolean;
   }[];
+  sessionCreations?: (import("@koto/client-core").CreationRow & {
+    machineId: string;
+    machine: string;
+  })[];
   sessionEpoch?: string | undefined;
   completedSeq?: number | undefined;
   maxRuntimeMode?: import("@koto/protocol").RuntimeMode | undefined;
@@ -307,6 +311,8 @@ export interface LocalView {
   detail: "idle" | "loading" | "ready" | "failed";
   pendingCreations?: { id: string; prompt: string }[];
   pending: boolean;
+  pendingId?: string | undefined;
+  pendingSending?: boolean | undefined;
   unsentId?: string | undefined;
   oldestSeq?: number | undefined;
   historyTruncated?: boolean;

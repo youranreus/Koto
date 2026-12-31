@@ -2355,6 +2355,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                             onRetry={live ? undefined : retryLatestTurn}
                             onRetryFailed={connected?.onRetryFailed}
                             onEditFailed={connected?.onEditFailed}
+                            onDiscardFailed={connected?.onDiscardFailed}
                             onQuoteMessage={connected?.quoteMessage}
                             animateEnter={enteringTurn === turn.id}
                           />
