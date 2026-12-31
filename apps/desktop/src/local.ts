@@ -1930,6 +1930,18 @@ export class LocalDesktop {
           );
           break;
         }
+        case "retryTurn": {
+          const snapshot = this.client.snapshot();
+          const draft = snapshot.composer;
+          await this.client.promptSession({
+            sessionId: intent.sessionId,
+            prompt: intent.prompt,
+            ...(intent.attachmentIds?.length ? { attachmentIds: intent.attachmentIds } : {}),
+            ...options(draft),
+            ...(draft?.model ? { model: draft.model } : {}),
+          });
+          break;
+        }
         case "send":
           await this.send(intent);
           break;
@@ -1997,6 +2009,7 @@ export class LocalDesktop {
           "draft",
           "send",
           "prompt",
+          "retryTurn",
           "removeAttachment",
           "removeReference",
           "quoteMessage",
@@ -2066,7 +2079,10 @@ export class LocalDesktop {
             ? "无法发送，请检查项目和智能体后重试"
             : "操作未完成，请检查设备连接后重试";
       return (view.pending || view.failed) &&
-        (intent.kind === "send" || intent.kind === "prompt" || intent.kind === "retryFailed")
+        (intent.kind === "send" ||
+          intent.kind === "prompt" ||
+          intent.kind === "retryTurn" ||
+          intent.kind === "retryFailed")
         ? view
         : { ...view, error };
     } finally {

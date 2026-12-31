@@ -2865,7 +2865,7 @@ export class LocalClient {
   async promptSession(
     input: Pick<
       LocalCreate,
-      "prompt" | "runtimeMode" | "interactionMode" | "model" | "thinkingLevel"
+      "prompt" | "runtimeMode" | "interactionMode" | "model" | "thinkingLevel" | "attachmentIds"
     > & { sessionId: string; deliveryMode?: PromptDeliveryMode },
     pastedTexts?: readonly string[],
   ) {
@@ -2895,6 +2895,7 @@ export class LocalClient {
     return this.submit(
       {
         prompt: input.prompt,
+        ...(input.attachmentIds?.length ? { attachmentIds: [...input.attachmentIds] } : {}),
         ...(!session.sideChat && input.runtimeMode ? { runtimeMode: input.runtimeMode } : {}),
         ...(!session.sideChat && input.interactionMode
           ? { interactionMode: input.interactionMode }
@@ -3206,9 +3207,11 @@ export class LocalClient {
         otherDrafts(record).length !== (record.drafts?.length ?? 0))
     )
       throw Error("unresolved_failure");
-    const selection =
-      failed ??
-      this.draft({ projectId: record.project.projectId, sessionId: record.session?.sessionId });
+    const explicitAttachments = !failed && Boolean(input.attachmentIds?.length);
+    const selection = explicitAttachments
+      ? { attachments: undefined, references: undefined, pastedTexts: undefined }
+      : (failed ??
+        this.draft({ projectId: record.project.projectId, sessionId: record.session?.sessionId }));
     const { attachments, references } = selection;
     if (references?.some((r) => r.sessionId !== retry)) throw Error("invalid_reference");
     pastedTexts ??= selection.pastedTexts;
@@ -3298,7 +3301,7 @@ export class LocalClient {
     }
     const submitted = {
       ...record,
-      drafts: failed ? record.drafts : otherDrafts(record),
+      drafts: failed || explicitAttachments ? record.drafts : otherDrafts(record),
     };
     const wire = { ...pending.input, prompt: wirePrompt(pending) };
     const submittedSelection = this.selection;

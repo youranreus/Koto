@@ -78,12 +78,15 @@ public enum HubSubscribeEventsOutcome: Sendable, Equatable {
 }
 
 public struct HubConnectionRouterConfiguration: Sendable, Equatable {
+    public static let defaultHeartbeatIntervalMs = 15_000
+
     public let protocolVersion: Int
     public let capabilities: [String]
     public let handshakeTimeout: Duration
     public let defaultRPCTimeout: Duration
     public let worktreeRPCTimeout: Duration
     public let backoffPolicy: ReconnectBackoffPolicy
+    public let defaultHeartbeatIntervalMs: Int
 
     public init(
         protocolVersion: Int = KotoProtocolMetadata.protocolVersion,
@@ -108,7 +111,8 @@ public struct HubConnectionRouterConfiguration: Sendable, Equatable {
         handshakeTimeout: Duration = .seconds(10),
         defaultRPCTimeout: Duration = .seconds(15),
         worktreeRPCTimeout: Duration = .seconds(60),
-        backoffPolicy: ReconnectBackoffPolicy = ReconnectBackoffPolicy(maxDelay: .milliseconds(1600))
+        backoffPolicy: ReconnectBackoffPolicy = ReconnectBackoffPolicy(maxDelay: .milliseconds(1600)),
+        defaultHeartbeatIntervalMs: Int = HubConnectionRouterConfiguration.defaultHeartbeatIntervalMs
     ) {
         self.protocolVersion = protocolVersion
         self.capabilities = capabilities
@@ -116,6 +120,7 @@ public struct HubConnectionRouterConfiguration: Sendable, Equatable {
         self.defaultRPCTimeout = defaultRPCTimeout
         self.worktreeRPCTimeout = worktreeRPCTimeout
         self.backoffPolicy = backoffPolicy
+        self.defaultHeartbeatIntervalMs = defaultHeartbeatIntervalMs
     }
 }
 
@@ -269,6 +274,7 @@ public actor HubConnectionRouter {
     /// suspended. The mobile controller explicitly restarts on foreground loss.
     func setBackgrounded(_ value: Bool) {
         if value && !backgrounded && !history.key.isEmpty { history.record(.suspended) }
+        if !value && backgrounded { lastInbound = .now }
         backgrounded = value
     }
 
@@ -1322,15 +1328,30 @@ public actor HubConnectionRouter {
     ) {
         heartbeatTask?.cancel()
         heartbeatTask = nil
-        guard let intervalMs, intervalMs > 0 else { return }
+        let effectiveIntervalMs = intervalMs ?? configuration.defaultHeartbeatIntervalMs
+        guard effectiveIntervalMs > 0 else { return }
+        let interval = Duration.milliseconds(effectiveIntervalMs)
 
         heartbeatTask = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(intervalMs)) } catch { return }
-                guard let self, !Task.isCancelled else { return }
-                await self.probe(connection, interval: .milliseconds(intervalMs), generation: generation)
+                guard let self else { return }
+                let wait = await self.nextHeartbeatWait(interval: interval)
+                if wait > .zero {
+                    do { try await Task.sleep(for: wait) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    continue
+                }
+                await self.probe(connection, interval: interval, generation: generation)
             }
         }
+    }
+
+    private func nextHeartbeatWait(interval: Duration) -> Duration {
+        if backgrounded {
+            return interval
+        }
+        let elapsed = lastInbound.duration(to: .now)
+        return elapsed >= interval ? .zero : interval - elapsed
     }
 
     // A WebSocket ping can wait forever for a callback. Keep a separate deadline
@@ -1340,14 +1361,19 @@ public actor HubConnectionRouter {
         let start = ContinuousClock.now
         let watchdog = Task {
             let period = min(interval, .seconds(5))
+            let maxMisses = 3
             var misses = 0
             while !Task.isCancelled {
                 do { try await Task.sleep(for: period) } catch { return }
                 guard !Task.isCancelled, isCurrentGeneration(generation), activeConnection != nil else { return }
                 if backgrounded { misses = 0; continue }
+                if lastInbound.duration(to: .now) < period {
+                    misses = 0
+                    continue
+                }
                 history.missed.append(LinkHistory.now)
-                misses = lastInbound.duration(to: .now) < period ? 0 : misses + 1
-                if misses >= 2 {
+                misses += 1
+                if misses >= maxMisses {
                     history.timeout = true
                     await connection.close(code: 1001, reason: "heartbeat_timeout")
                     return

@@ -52,8 +52,8 @@ import { unrefTimer } from "./timers.ts";
 export const MAX_TEXT_FRAME_BYTES = 4 * 1024 * 1024; // 4 MiB per ADR-0008
 export const DEFAULT_MAX_AUTHORITATIVE_BUFFER_BYTES = 8 * 1024 * 1024; // 8 MiB per ADR-0008
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
-export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 2_500;
-export const DEFAULT_HEARTBEAT_MAX_MISSED = 2;
+export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 5_000;
+export const DEFAULT_HEARTBEAT_MAX_MISSED = 3;
 export const DEFAULT_RPC_TIMEOUT_MS = 15_000;
 /** Extended 60s RPC timeout window for Worktree initialization & session creation per spec §4.1 */
 export const WORKTREE_RPC_TIMEOUT_MS = 60_000;
@@ -851,6 +851,7 @@ export class StreamMux implements PtyStreamHost {
   private activePing: {
     readonly id: string;
     readonly sentAt: number;
+    readonly explicit: boolean;
     readonly resolve?: (rttMs: number) => void;
     readonly reject?: (err: unknown) => void;
   } | null = null;
@@ -1769,7 +1770,6 @@ export class StreamMux implements PtyStreamHost {
   // ---- Inbound dispatch ----
 
   private handleInboundFrame(raw: RawFrame): void {
-    this.inboundSinceProbe = true;
     this.history.communication();
     if (this._state !== "open") {
       return;
@@ -1779,6 +1779,21 @@ export class StreamMux implements PtyStreamHost {
       return;
     }
     this.handleInboundText(raw.data);
+  }
+
+  private recordInboundActivity(): void {
+    this.inboundSinceProbe = true;
+    this.missedHeartbeats = 0;
+    if (this._state !== "open" || !this.heartbeatEnabled) {
+      return;
+    }
+    if (this.activePing === null) {
+      this.scheduleNextHeartbeat();
+    } else if (!this.activePing.explicit) {
+      this.clearHeartbeatTimeoutTimer();
+      this.activePing = null;
+      this.scheduleNextHeartbeat();
+    }
   }
 
   private handleInboundBinary(data: Uint8Array): void {
@@ -1792,6 +1807,8 @@ export class StreamMux implements PtyStreamHost {
       this.failProtocol(kotoErr);
       return;
     }
+
+    this.recordInboundActivity();
 
     if (decoded.kind === "data") {
       if (this.closedPtyTombstones.has(decoded.ptyId)) {
@@ -1883,6 +1900,18 @@ export class StreamMux implements PtyStreamHost {
       return;
     }
 
+    if (
+      frame.type === "res" &&
+      frame.id.startsWith(INTERNAL_PING_ID_PREFIX) &&
+      this.activePing !== null &&
+      this.activePing.id === frame.id
+    ) {
+      this.handleHeartbeatPong();
+      return;
+    }
+
+    this.recordInboundActivity();
+
     switch (frame.type) {
       case "hello":
       case "hello_ack": {
@@ -1946,10 +1975,7 @@ export class StreamMux implements PtyStreamHost {
 
       case "res": {
         if (frame.id.startsWith(INTERNAL_PING_ID_PREFIX)) {
-          if (this.activePing !== null && this.activePing.id === frame.id) {
-            this.handleHeartbeatPong();
-          }
-          // Never leak internal heartbeat pongs (including late pongs) to user controlListeners
+          // Never leak late internal heartbeat pongs to user controlListeners
           return;
         }
         const pending = this.pendingRequests.get(frame.id);
@@ -2123,6 +2149,7 @@ export class StreamMux implements PtyStreamHost {
     this.activePing = {
       id,
       sentAt: performance.now(),
+      explicit: callbacks !== undefined,
       ...(callbacks !== undefined ? callbacks : {}),
     };
 
