@@ -1917,10 +1917,10 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
   );
   await expect(approvalCard.getByRole("button", { name: "拒绝" })).toBeVisible();
   await approvalCard.getByRole("button", { name: "更多授权方式" }).click();
-  await expect(page.getByText("允许本次会话", { exact: true })).toBeVisible();
+  await expect(page.getByText("本会话允许", { exact: true })).toBeVisible();
   await expect(page.getByText("始终允许", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
-  await approvalCard.getByRole("button", { name: "允许一次", exact: true }).click();
+  await approvalCard.getByRole("button", { name: "允许本次", exact: true }).click();
   await expect
     .poll(() => calls.at(-1))
     .toMatchObject({
@@ -1966,7 +1966,7 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
   await expect(approvalCard).not.toContainText("/bin/zsh -lc");
   await expect(approvalCard.getByRole("button", { name: "拒绝" })).toBeVisible();
   await expect(approvalCard.getByRole("button", { name: "更多授权方式" })).toBeVisible();
-  await approvalCard.getByRole("button", { name: "允许一次" }).click();
+  await approvalCard.getByRole("button", { name: "允许本次" }).click();
   await expect
     .poll(() => calls.at(-1))
     .toMatchObject({
@@ -6672,7 +6672,7 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   await card.getByRole("button", { name: "查看命令" }).click();
   await expect(card).toContainText("ls src");
   expect(await card.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-  await card.getByRole("button", { name: "允许一次" }).click({ trial: true });
+  await card.getByRole("button", { name: "允许本次" }).click({ trial: true });
   const dispatchApproval = page.getByRole("button", { name: "允许派发" });
   await card.hover();
   await page.mouse.wheel(0, 3000);
@@ -6690,10 +6690,10 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   await page.setViewportSize({ width: 1280, height: 800 });
   await card.getByRole("button", { name: "更多授权方式" }).click();
   await expect(page.getByText("始终允许", { exact: true })).toHaveCount(0);
-  await page.getByText("允许本次会话", { exact: true }).click();
+  await page.getByText("本会话允许", { exact: true }).click();
   await expect(card).toContainText("无需再次确认");
   await card.getByRole("button", { name: "取消" }).click();
-  await card.getByRole("button", { name: "允许一次" }).click();
+  await card.getByRole("button", { name: "允许本次" }).click();
   await expect(page.getByText("检查目录 · 已允许一次")).toBeVisible();
   await editor.click();
   await editor.pressSequentially("/");

@@ -40,7 +40,7 @@ export function ApprovalActions({
 }) {
   const [confirm, setConfirm] = useState<"session" | "always">();
   const scopes = (["session", "always"] as const).filter((key) => choices.includes(key));
-  const labels = { session: "允许本次会话", always: "始终允许" };
+  const labels = { session: "本会话允许", always: "始终允许" };
   if (confirm && scopes.includes(confirm) && !disabled)
     return (
       <div className="approvalActions">
@@ -91,7 +91,7 @@ export function ApprovalActions({
               {...attributes?.("once")}
               onClick={() => onChoose("once")}
             >
-              允许一次
+              允许本次
             </Button>
           )}
           {scopes.length > 0 && (
