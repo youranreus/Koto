@@ -1522,11 +1522,54 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
         editBtn?.click();
       });
       expect(requireEditor().textContent).toBe("帮我分析这张截图");
+      expect(app.calls).toContainEqual(
+        expect.objectContaining({
+          kind: "draft",
+          projectId: "p-1",
+          sessionId: "s-1",
+          prompt: "帮我分析这张截图",
+        }),
+      );
+      expect(document.body.textContent).toContain("已将文本退回编辑，原有附件需重新添加。");
+
+      // Attachment-only failed turn: 退回编辑 preserves any existing composer draft and notifies user to re-add attachments
+      app.emit({
+        ...failedTurnView,
+        revision: 2,
+        rows: [
+          {
+            id: "1",
+            kind: "user",
+            text: "shot.png",
+            body: "",
+            seq: 1,
+            timestamp: 1000,
+            attachments: [{ id: "hub-att-1", filename: "shot.png" }],
+          },
+          {
+            id: "2",
+            kind: "step",
+            text: "本次执行失败",
+            eventKind: "turn_failed",
+            errorMessage: "附件拉取失败，已中止本轮执行，请重试或退回编辑。",
+            timestamp: 1200,
+          },
+        ],
+      });
+      const attachOnlyTag = document.querySelector('[data-turn-status="technical"]');
+      const attachOnlyEditBtn = Array.from(attachOnlyTag?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "退回编辑",
+      );
+      await act(async () => {
+        attachOnlyEditBtn?.click();
+      });
+      expect(requireEditor().textContent).toBe("帮我分析这张截图");
+      expect(document.body.textContent).toContain("原有附件无法直接退回草稿，请重新添加附件。");
 
       // Expired attachment: hide 重试 so user never retries with expired/missing attachment, keep 退回编辑
       app.emit({
         ...failedTurnView,
-        revision: 2,
+        revision: 3,
         rows: [
           {
             id: "1",

@@ -1486,7 +1486,7 @@ test("LocalDesktop exposes session.harnessLoaded, localized failed.errorMessage 
   expect(editSpy).toHaveBeenCalledWith("fail-1");
   expect(editedView.error).toBeUndefined();
 
-  // retryTurn forwards attachmentIds directly even when composer draft has no staged attachments
+  // retryTurn forwards attachmentIds directly with standalone: true even when composer draft has no staged attachments
   const promptSpy = vi.spyOn(client, "promptSession").mockResolvedValueOnce(baseSession);
   const retriedView = await desktop.run({
     kind: "retryTurn",
@@ -1498,10 +1498,27 @@ test("LocalDesktop exposes session.harnessLoaded, localized failed.errorMessage 
     expect.objectContaining({
       sessionId: "s-1",
       prompt: "重试带附件消息",
+      standalone: true,
       attachmentIds: ["hub-att-1"],
     }),
   );
   expect(retriedView.error).toBeUndefined();
+
+  // Text-only retryTurn also sets standalone: true so composer draft attachments/quotes/text stay untouched
+  promptSpy.mockResolvedValueOnce(baseSession);
+  const textRetriedView = await desktop.run({
+    kind: "retryTurn",
+    sessionId: "s-1",
+    prompt: "纯文本重试",
+  });
+  expect(promptSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      sessionId: "s-1",
+      prompt: "纯文本重试",
+      standalone: true,
+    }),
+  );
+  expect(textRetriedView.error).toBeUndefined();
   desktop.close();
 });
 

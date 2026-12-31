@@ -463,9 +463,23 @@ function createRemoteConnection(
           preWire: true,
         }),
       );
+    let parsedParams: ReturnType<typeof jsonObjectSchema.parse>;
+    try {
+      parsedParams = jsonObjectSchema.parse(params);
+    } catch (error) {
+      throw new KotoTransportError(
+        createKotoError(
+          "protocol_error",
+          error instanceof Error ? error.message : "Invalid RPC params",
+          false,
+          { preWire: true },
+        ),
+        { cause: error },
+      );
+    }
     const result = await mux.request(
       "hub.machine.proxy",
-      { machineId, method, params: jsonObjectSchema.parse(params) },
+      { machineId, method, params: parsedParams },
       {
         ...(clientActionId ? { clientActionId } : {}),
         timeoutMs: params.createWorktree ? 65000 : 20000,

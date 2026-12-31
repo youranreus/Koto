@@ -165,12 +165,17 @@ async function startFakeHub(options?: {
           type: "res",
           id: frame.id,
           ok: false,
-          error: createKotoError("resync_required", "Initial snapshot", true, jsonObjectSchema.parse({
-            reason: "initial_sync",
-            expectedEpochId: epochId,
-            latestHubSeq: hubSeq,
-            snapshot: snapshot(),
-          })),
+          error: createKotoError(
+            "resync_required",
+            "Initial snapshot",
+            true,
+            jsonObjectSchema.parse({
+              reason: "initial_sync",
+              expectedEpochId: epochId,
+              latestHubSeq: hubSeq,
+              snapshot: snapshot(),
+            }),
+          ),
         });
         return;
       }
@@ -508,6 +513,21 @@ describe("connectHub Hub-direct remote model and full events stream", () => {
     expect(paramErr).toBeInstanceOf(KotoTransportError);
     expect((paramErr as KotoTransportError).code).toBe("protocol_error");
     expect((paramErr as KotoTransportError).details?.preWire).toBe(true);
+
+    // 1b. Pre-wire non-JSON params failing jsonObjectSchema.parse -> protocol_error with preWire: true
+    let schemaErr: unknown;
+    try {
+      await remoteConn.request("session.prompt", {
+        sessionId: "s-remote",
+        bad: Number.NaN,
+      });
+    } catch (err) {
+      schemaErr = err;
+    }
+    expect(schemaErr).toBeInstanceOf(KotoTransportError);
+    expect((schemaErr as KotoTransportError).code).toBe("protocol_error");
+    expect((schemaErr as KotoTransportError).details?.preWire).toBe(true);
+    expect(fake.requests.filter((r) => r.method === "hub.machine.proxy")).toHaveLength(0);
 
     // 2. Post-wire disconnect after request already went to Hub -> machine_disconnected WITHOUT preWire
     const inflight = remoteConn.request("session.prompt", { sessionId: "s-remote" }, "act-in");

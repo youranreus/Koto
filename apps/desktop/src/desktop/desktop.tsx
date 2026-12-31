@@ -877,11 +877,7 @@ export default function Desktop({
           }
           canAdd={live}
           disabled={
-            !project ||
-            busy ||
-            !!view.pending ||
-            !!view.failed?.id ||
-            !!view.strategy?.settled
+            !project || busy || !!view.pending || !!view.failed?.id || !!view.strategy?.settled
           }
         />
       </MachineIcons.Provider>
@@ -4506,19 +4502,27 @@ function ConnectedWindow({
           onEditFailedTurn:
             sessionId && !view.turnActive
               ? (turn) => {
-                  if (draftTimerRef.current !== undefined) {
-                    clearTimeout(draftTimerRef.current);
-                    draftTimerRef.current = undefined;
-                  }
-                  dirtyDraftRef.current = null;
                   const text = turn.userText;
-                  update((prev) => ({ ...prev, prompt: text }));
-                  setSelection({
-                    selectionStart: text.length,
-                    selectionEnd: text.length,
-                    expanded: false,
-                  });
+                  const hasAttachments = Boolean(turn.userAttachments?.length);
+                  if (text.trim()) {
+                    const nextDraft = { ...draft, prompt: text };
+                    update(nextDraft);
+                    scheduleDraftPersist(nextDraft);
+                    flushDirtyDraft();
+                    setSelection({
+                      selectionStart: text.length,
+                      selectionEnd: text.length,
+                      expanded: false,
+                    });
+                  }
                   requestAnimationFrame(focusComposerEnd);
+                  if (hasAttachments) {
+                    pushToast({
+                      message: text.trim()
+                        ? "已将文本退回编辑，原有附件需重新添加。"
+                        : "原有附件无法直接退回草稿，请重新添加附件。",
+                    });
+                  }
                 }
               : undefined,
           onRetryFailed: (failedId) => {

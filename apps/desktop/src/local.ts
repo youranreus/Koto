@@ -885,66 +885,52 @@ export function transcript(
     for (const call of draft.toolCalls) step(draft.turnId, call);
     for (const part of order) add(part.id, "assistant", part.text, undefined, "running");
   }
-  if (confirmedPrompts?.length) {
-    for (const item of confirmedPrompts) {
-      if (deliveredActionIds.has(item.clientActionId)) continue;
-      const confirmedTimestamp = Date.parse(item.createdAt);
-      timestamp = Number.isFinite(confirmedTimestamp) ? confirmedTimestamp : undefined;
-      const itemAttachments: { id: string; filename: string }[] = [
-        ...(item.attachments?.map((file) => ({ id: file.id, filename: file.filename })) ?? []),
-        ...(item.pastedTexts?.map((_, index) => ({
-          id: `confirmed-paste-${item.clientActionId}-${index + 1}`,
-          filename: `粘贴的文本-${index + 1}.txt`,
-        })) ?? []),
-      ];
-      const labels = item.attachments?.map((file) => file.filename) ?? [];
-      if (item.pastedTexts?.length) labels.push("粘贴的文本.txt");
-      const quotes = item.references?.map((r) => r.text.replace(/^/gm, "> ")) ?? [];
-      const itemBody = [...quotes, item.input.prompt].filter(Boolean).join("\n");
-      add(
-        `confirmed:${item.clientActionId}`,
-        "user",
-        [...quotes, item.input.prompt, ...labels].filter(Boolean).join("\n") || "附件",
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        {
-          body: itemBody,
-          ...(itemAttachments.length ? { attachments: itemAttachments } : {}),
-          ...(item.steered ? { steered: true } : {}),
-        },
-      );
-    }
-    timestamp = undefined;
-  }
-  if (pending && !pendingRendered) {
-    const pendingTimestamp = Date.parse(pending.createdAt);
-    timestamp = Number.isFinite(pendingTimestamp) ? pendingTimestamp : undefined;
-    const pendingAttachments: { id: string; filename: string }[] = [
-      ...(pending.attachments?.map((file) => ({ id: file.id, filename: file.filename })) ?? []),
-      ...(pending.pastedTexts?.map((_, index) => ({
-        id: `pending-paste-${index + 1}`,
+  function addPendingUserRow(
+    id: string,
+    item: NonNullable<LocalSnapshot["pending"]> & { steered?: boolean },
+    pastePrefix: string,
+  ) {
+    const itemTimestamp = Date.parse(item.createdAt);
+    timestamp = Number.isFinite(itemTimestamp) ? itemTimestamp : undefined;
+    const itemAttachments: { id: string; filename: string }[] = [
+      ...(item.attachments?.map((file) => ({ id: file.id, filename: file.filename })) ?? []),
+      ...(item.pastedTexts?.map((_, index) => ({
+        id: `${pastePrefix}-${index + 1}`,
         filename: `粘贴的文本-${index + 1}.txt`,
       })) ?? []),
     ];
-    const labels = pending.attachments?.map((file) => file.filename) ?? [];
-    if (pending.pastedTexts?.length) labels.push("粘贴的文本.txt");
-    const quotes = pending.references?.map((r) => r.text.replace(/^/gm, "> ")) ?? [];
-    const pendingBody = [...quotes, pending.input.prompt].filter(Boolean).join("\n");
+    const labels = item.attachments?.map((file) => file.filename) ?? [];
+    if (item.pastedTexts?.length) labels.push("粘贴的文本.txt");
+    const quotes = item.references?.map((r) => r.text.replace(/^/gm, "> ")) ?? [];
+    const itemBody = [...quotes, item.input.prompt].filter(Boolean).join("\n");
     add(
-      "pending",
+      id,
       "user",
-      [...quotes, pending.input.prompt, ...labels].filter(Boolean).join("\n") || "附件",
+      [...quotes, item.input.prompt, ...labels].filter(Boolean).join("\n") || "附件",
       undefined,
       undefined,
       undefined,
       undefined,
       {
-        body: pendingBody,
-        ...(pendingAttachments.length ? { attachments: pendingAttachments } : {}),
+        body: itemBody,
+        ...(itemAttachments.length ? { attachments: itemAttachments } : {}),
+        ...(item.steered ? { steered: true } : {}),
       },
     );
+  }
+  if (confirmedPrompts?.length) {
+    for (const item of confirmedPrompts) {
+      if (deliveredActionIds.has(item.clientActionId)) continue;
+      addPendingUserRow(
+        `confirmed:${item.clientActionId}`,
+        item,
+        `confirmed-paste-${item.clientActionId}`,
+      );
+    }
+    timestamp = undefined;
+  }
+  if (pending && !pendingRendered) {
+    addPendingUserRow("pending", pending, "pending-paste");
     timestamp = undefined;
   }
   // Only rearrange slots in the active draft. A formal reply follows the
@@ -1977,6 +1963,7 @@ export class LocalDesktop {
           await this.client.promptSession({
             sessionId: intent.sessionId,
             prompt: intent.prompt,
+            standalone: true,
             ...(intent.attachmentIds?.length ? { attachmentIds: intent.attachmentIds } : {}),
             ...options(draft),
             ...(draft?.model ? { model: draft.model } : {}),

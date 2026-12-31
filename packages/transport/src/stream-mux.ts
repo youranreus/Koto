@@ -1035,16 +1035,43 @@ export class StreamMux implements PtyStreamHost {
     const start = performance.now();
     const id = options?.id ?? `req-${++this.requestCounter}`;
     const channel = options?.channel ?? CONTROL_CHANNEL;
-    parseLogicalChannel(channel);
-
-    const reqFrame: ReqFrame = reqFrameSchema.parse({
-      type: "req",
-      id,
-      method,
-      channel,
-      ...(params !== undefined ? { params } : {}),
-      ...(options?.clientActionId !== undefined ? { clientActionId: options.clientActionId } : {}),
-    });
+    let reqFrame: ReqFrame;
+    try {
+      parseLogicalChannel(channel);
+      reqFrame = reqFrameSchema.parse({
+        type: "req",
+        id,
+        method,
+        channel,
+        ...(params !== undefined ? { params } : {}),
+        ...(options?.clientActionId !== undefined
+          ? { clientActionId: options.clientActionId }
+          : {}),
+      });
+    } catch (err) {
+      if (isKotoTransportError(err)) {
+        return Promise.reject(
+          new KotoTransportError(
+            createKotoError(err.kotoError.code, err.kotoError.message, false, {
+              ...(err.kotoError.details ?? {}),
+              preWire: true,
+            }),
+            { cause: err },
+          ),
+        );
+      }
+      return Promise.reject(
+        new KotoTransportError(
+          createKotoError(
+            "protocol_error",
+            err instanceof Error ? err.message : "Invalid request frame",
+            false,
+            { preWire: true },
+          ),
+          { cause: err },
+        ),
+      );
+    }
 
     const serialized = JSON.stringify(reqFrame);
     try {

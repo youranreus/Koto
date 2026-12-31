@@ -24,6 +24,7 @@ import {
   type SessionStrategyUpdateParams,
   sessionCancelResultSchema,
   sessionCompactResultSchema,
+  sessionCreateParamsSchema,
   sessionCreateResultSchema,
   sessionDeleteResultSchema,
   sessionGitCheckoutResultSchema,
@@ -43,6 +44,7 @@ import {
   worktreeRemoveResultSchema,
 } from "@koto/protocol";
 import { KotoTransportError } from "@koto/transport";
+import { z } from "zod";
 import type { AttachmentInput, AttachmentRef } from "./attachments.ts";
 import { DraftUploads } from "./draft-uploads.ts";
 import { pasteUploadId } from "./paste-upload-id.ts";
@@ -119,6 +121,14 @@ import type { TranscriptPageResult } from "./transcript-paging.ts";
 import type { LocalConnection } from "./types.ts";
 
 const PERSISTED_HISTORY_MAX_EVENTS = 500;
+
+const sessionPromptReceiptSchema = z.object({
+  status: z.enum(["pending", "accepted", "unknown"]),
+});
+
+function isPreWireError(error: unknown): boolean {
+  return error instanceof KotoTransportError && error.details?.preWire === true;
+}
 
 export type OfflineHistoryReader = (input: {
   readonly sessionId: string;
@@ -497,33 +507,11 @@ export class LocalClient {
     string,
     Array<PendingCreate & { sessionSeq: number; steered?: boolean }>
   >();
-  private pruneConfirmedPrompts(
+  private pendingConfirmedPrompts(
     sessionId: string,
     events: readonly EventFrame[],
     sessionSeq?: number,
   ) {
-    const list = this.confirmedPrompts.get(sessionId);
-    if (!list?.length) return;
-    const delivered = new Set<string>();
-    for (const frame of events) {
-      if (frame.event !== "session.user_message") continue;
-      if (frame.clientActionId) delivered.add(frame.clientActionId);
-      if (typeof frame.payload.clientActionId === "string")
-        delivered.add(frame.payload.clientActionId);
-    }
-    const remaining = list.filter(
-      (item) =>
-        !delivered.has(item.clientActionId) &&
-        (sessionSeq === undefined || sessionSeq < item.sessionSeq),
-    );
-    if (remaining.length) this.confirmedPrompts.set(sessionId, remaining);
-    else this.confirmedPrompts.delete(sessionId);
-  }
-  private visibleConfirmedPrompts(
-    sessionId: string | undefined,
-    events: readonly EventFrame[],
-  ): Array<PendingCreate & { steered?: boolean }> {
-    if (!sessionId) return [];
     const list = this.confirmedPrompts.get(sessionId);
     if (!list?.length) return [];
     const delivered = new Set<string>();
@@ -533,15 +521,32 @@ export class LocalClient {
       if (typeof frame.payload.clientActionId === "string")
         delivered.add(frame.payload.clientActionId);
     }
+    return list.filter(
+      (item) =>
+        !delivered.has(item.clientActionId) &&
+        (sessionSeq === undefined || sessionSeq < item.sessionSeq),
+    );
+  }
+  private pruneConfirmedPrompts(
+    sessionId: string,
+    events: readonly EventFrame[],
+    sessionSeq?: number,
+  ) {
+    if (!this.confirmedPrompts.has(sessionId)) return;
+    const remaining = this.pendingConfirmedPrompts(sessionId, events, sessionSeq);
+    if (remaining.length) this.confirmedPrompts.set(sessionId, remaining);
+    else this.confirmedPrompts.delete(sessionId);
+  }
+  private visibleConfirmedPrompts(
+    sessionId: string | undefined,
+    events: readonly EventFrame[],
+  ): Array<PendingCreate & { steered?: boolean }> {
+    if (!sessionId) return [];
     const currentSeq =
       this.feed?.session.sessionId === sessionId ? this.feed.session.sessionSeq : undefined;
-    return list
-      .filter(
-        (item) =>
-          !delivered.has(item.clientActionId) &&
-          (currentSeq === undefined || currentSeq < item.sessionSeq),
-      )
-      .map(({ sessionSeq: _sessionSeq, ...rest }) => rest);
+    return this.pendingConfirmedPrompts(sessionId, events, currentSeq).map(
+      ({ sessionSeq: _sessionSeq, ...rest }) => rest,
+    );
   }
   private readonly uploads = new DraftUploads();
   private selectedComposer() {
@@ -864,17 +869,20 @@ export class LocalClient {
       }
       if (known) this.sessions[this.sessions.indexOf(known)] = next;
       else this.sessions.push(next);
-      const selected = this.feed?.session;
-      if (selected?.sessionId === id && next.sessionSeq >= selected.sessionSeq) {
-        selected.title = next.title;
-        selected.updatedAt = next.updatedAt;
-        selected.harnessLoaded = next.harnessLoaded;
-        if (!next.activeTurnId && !selected.activeTurnId) {
-          selected.status = next.status;
-        }
-      }
+      this.syncSelectedFeedMetadata(next);
       this.publish();
     });
+  }
+  private syncSelectedFeedMetadata(updated: CodingSession | undefined) {
+    const selected = this.feed?.session;
+    if (!selected || !updated || selected.sessionId !== updated.sessionId) return;
+    if (updated.sessionSeq < selected.sessionSeq) return;
+    selected.title = updated.title;
+    selected.updatedAt = updated.updatedAt;
+    selected.harnessLoaded = updated.harnessLoaded;
+    if (!updated.activeTurnId && !selected.activeTurnId) {
+      selected.status = updated.status;
+    }
   }
   private persistDirectoryCache(connection: LocalConnection) {
     if (this.record) {
@@ -959,15 +967,7 @@ export class LocalClient {
     this.syncListedSession(this.feed?.session);
     const selected = this.feed?.session;
     if (selected) {
-      const updated = this.sessions.find((s) => s.sessionId === selected.sessionId);
-      if (updated && updated.sessionSeq >= selected.sessionSeq) {
-        selected.title = updated.title;
-        selected.updatedAt = updated.updatedAt;
-        selected.harnessLoaded = updated.harnessLoaded;
-        if (!updated.activeTurnId && !selected.activeTurnId) {
-          selected.status = updated.status;
-        }
-      }
+      this.syncSelectedFeedMetadata(this.sessions.find((s) => s.sessionId === selected.sessionId));
     }
     this.persistDirectoryCache(connection);
     const record = this.record;
@@ -977,18 +977,16 @@ export class LocalClient {
     }
     this.publish();
   }
-  private async finishDirectConnect(connection: LocalConnection) {
-    if (this.connection !== connection || !connection.connected) return;
-    if (this.record?.pending && !this.record.pending.unsent) {
-      await this.reconcile(connection).catch(() => {});
+  private attachSideViews() {
+    for (const view of this.sideViews.values()) {
+      view.ready = this.attachSide(view.client);
+      void view.ready.catch(() => view.client.disconnect());
     }
-    if (this.connection !== connection || !connection.connected) return;
-    if (this.sideViews.size) {
-      for (const view of this.sideViews.values()) {
-        view.ready = this.attachSide(view.client);
-        void view.ready.catch(() => view.client.disconnect());
-      }
-    }
+  }
+  private async resumeAfterConnect(
+    connection: LocalConnection,
+    options: { ignoreRefreshError?: boolean } = {},
+  ) {
     const parked =
       this.record?.inactive?.filter((item) => item.pending?.unsent || item.pending?.sessionId) ??
       [];
@@ -1013,7 +1011,11 @@ export class LocalClient {
         await this.subscribeSession(false).catch(() => {});
       }
     } else if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId)) {
-      await this.refreshSession().catch(() => {});
+      if (options.ignoreRefreshError) {
+        await this.refreshSession().catch(() => {});
+      } else {
+        await this.refreshSession();
+      }
     } else if (
       this.record?.pending &&
       this.record?.session &&
@@ -1030,6 +1032,17 @@ export class LocalClient {
       const actionId = item.pending?.clientActionId;
       if (actionId) await this.reconcileParkedCreation(connection, actionId).catch(() => {});
     }
+  }
+  private async finishDirectConnect(connection: LocalConnection) {
+    if (this.connection !== connection || !connection.connected) return;
+    if (this.record?.pending && !this.record.pending.unsent) {
+      await this.reconcile(connection).catch(() => {});
+    }
+    if (this.connection !== connection || !connection.connected) return;
+    if (this.sideViews.size) {
+      this.attachSideViews();
+    }
+    await this.resumeAfterConnect(connection, { ignoreRefreshError: true });
   }
   async connect(connection: LocalConnection) {
     this.disconnect();
@@ -1056,53 +1069,10 @@ export class LocalClient {
       this.terminals.connect(connection);
       if (this.sideViews.size) {
         await this.requestSessions();
-        for (const view of this.sideViews.values()) {
-          view.ready = this.attachSide(view.client);
-          void view.ready.catch(() => view.client.disconnect());
-        }
+        this.attachSideViews();
       }
       this.publish();
-      const parked =
-        this.record?.inactive?.filter((item) => item.pending?.unsent || item.pending?.sessionId) ??
-        [];
-      const parkedCreations =
-        this.record?.inactive?.filter(
-          (item) =>
-            !item.session &&
-            item.pending &&
-            !item.pending.unsent &&
-            !item.pending.sessionId &&
-            !this.sending.has(item.pending.clientActionId),
-        ) ?? [];
-      if (this.record?.pending?.unsent) {
-        await this.resumeMessage().catch(() => {});
-        if (
-          this.record?.session &&
-          this.record.epochId === connection.epochId &&
-          this.detail !== "ready" &&
-          this.connection === connection &&
-          connection.connected
-        ) {
-          await this.subscribeSession(false).catch(() => {});
-        }
-      } else if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId)) {
-        await this.refreshSession();
-      } else if (
-        this.record?.pending &&
-        this.record?.session &&
-        this.record.epochId === connection.epochId
-      ) {
-        await this.subscribeSession(false).catch(() => {});
-      }
-      for (const item of parked) {
-        if (this.connection !== connection || !connection.connected) break;
-        await this.resumeParked(connection, item).catch(() => {});
-      }
-      for (const item of parkedCreations) {
-        if (this.connection !== connection || !connection.connected) break;
-        const actionId = item.pending?.clientActionId;
-        if (actionId) await this.reconcileParkedCreation(connection, actionId).catch(() => {});
-      }
+      await this.resumeAfterConnect(connection);
     } catch (error) {
       if (this.connection === connection) this.disconnect();
       throw error;
@@ -2952,7 +2922,7 @@ export class LocalClient {
     input: Pick<
       LocalCreate,
       "prompt" | "runtimeMode" | "interactionMode" | "model" | "thinkingLevel" | "attachmentIds"
-    > & { sessionId: string; deliveryMode?: PromptDeliveryMode },
+    > & { sessionId: string; deliveryMode?: PromptDeliveryMode; standalone?: boolean },
     pastedTexts?: readonly string[],
   ) {
     const expectedTurnId =
@@ -3004,6 +2974,7 @@ export class LocalClient {
       undefined,
       input.deliveryMode,
       expectedTurnId,
+      input.standalone,
     );
   }
   async updateQueuedTurn(sessionId: string, turnId: string, prompt: string) {
@@ -3241,6 +3212,7 @@ export class LocalClient {
     failed?: PendingCreate,
     deliveryMode?: PromptDeliveryMode,
     expectedTurnId?: string,
+    standalone?: boolean,
   ) {
     const { done } = await this.prepareAndSubmit(
       input,
@@ -3249,6 +3221,7 @@ export class LocalClient {
       failed,
       deliveryMode,
       expectedTurnId,
+      standalone,
     );
     return done;
   }
@@ -3259,6 +3232,7 @@ export class LocalClient {
     failed?: PendingCreate,
     deliveryMode?: PromptDeliveryMode,
     expectedTurnId?: string,
+    standalone?: boolean,
   ): Promise<{ actionId: string; done: Promise<CodingSession> }> {
     const connection = this.online();
     if (this.activeDraftId && this.preparing.has(this.activeDraftId)) throw Error("draft_in_use");
@@ -3293,8 +3267,8 @@ export class LocalClient {
         otherDrafts(record).length !== (record.drafts?.length ?? 0))
     )
       throw Error("unresolved_failure");
-    const explicitAttachments = !failed && Boolean(input.attachmentIds?.length);
-    const selection = explicitAttachments
+    const bypassDraft = !failed && (standalone === true || Boolean(input.attachmentIds?.length));
+    const selection = bypassDraft
       ? { attachments: undefined, references: undefined, pastedTexts: undefined }
       : (failed ??
         this.draft({ projectId: record.project.projectId, sessionId: record.session?.sessionId }));
@@ -3363,6 +3337,26 @@ export class LocalClient {
     )
       throw Error("wrong_workspace");
     if (this.connection !== connection || !connection.connected) throw new Error("disconnected");
+    const wire = { ...pending.input, prompt: wirePrompt(pending) };
+    let retrySession: NonNullable<LocalRecord["session"]> | undefined;
+    let promptParams: ReturnType<typeof sessionPromptParamsSchema.parse> | undefined;
+    let createParams: ReturnType<typeof sessionCreateParamsSchema.parse> | undefined;
+    if (retry) {
+      if (!this.feed || this.feed.session.sessionId !== retry) throw new Error("wrong_session");
+      retrySession = this.feed.session;
+      promptParams = sessionPromptParamsSchema.parse({
+        ...wire,
+        sessionId: retry,
+        ...(deliveryMode ? { deliveryMode } : {}),
+        ...(expectedTurnId ? { expectedTurnId } : {}),
+      });
+    } else {
+      createParams = sessionCreateParamsSchema.parse({
+        ...wire,
+        projectId: record.project.projectId,
+        ...(reservation ? { draftWorkspaceId: reservation.sessionId } : {}),
+      });
+    }
     if (!retry) {
       const sourceDraftId = !failed ? this.activeDraftId : undefined;
       if (reservation) {
@@ -3387,21 +3381,8 @@ export class LocalClient {
     }
     const submitted = {
       ...record,
-      drafts: failed || explicitAttachments ? record.drafts : otherDrafts(record),
+      drafts: failed || bypassDraft ? record.drafts : otherDrafts(record),
     };
-    const wire = { ...pending.input, prompt: wirePrompt(pending) };
-    let retrySession: NonNullable<LocalRecord["session"]> | undefined;
-    let promptParams: ReturnType<typeof sessionPromptParamsSchema.parse> | undefined;
-    if (retry) {
-      if (!this.feed || this.feed.session.sessionId !== retry) throw new Error("wrong_session");
-      retrySession = this.feed.session;
-      promptParams = sessionPromptParamsSchema.parse({
-        ...wire,
-        sessionId: retry,
-        ...(deliveryMode ? { deliveryMode } : {}),
-        ...(expectedTurnId ? { expectedTurnId } : {}),
-      });
-    }
     const submittedSelection = this.selection;
     this.sending.set(pending.clientActionId, connection);
     this.save({ ...submitted, failed: undefined, pending });
@@ -3515,23 +3496,16 @@ export class LocalClient {
             throw new Error("wrong_session");
           return retrySession;
         }
+        if (!createParams) throw new Error("cannot_create");
         response = sessionCreateResultSchema.parse(
-          await connection.request(
-            "session.create",
-            {
-              ...wire,
-              projectId: record.project.projectId,
-              ...(reservation ? { draftWorkspaceId: reservation.sessionId } : {}),
-            },
-            pending.clientActionId,
-          ),
+          await connection.request("session.create", createParams, pending.clientActionId),
         );
       } catch (error) {
         // A transport failure does not imply rejection. Keep the original operation for reconciliation.
         // Local pre-wire failures never left the client and always settle directly into explicit failure.
         if (error instanceof KotoTransportError) {
           const sessionId = error.details?.sessionId;
-          const preWire = error.details?.preWire === true;
+          const preWire = isPreWireError(error);
           const rejected =
             preWire ||
             [
@@ -3747,38 +3721,25 @@ export class LocalClient {
         }
       }
       if (!current()) return "incomplete";
-      if (
-        receipt &&
-        typeof receipt === "object" &&
-        "status" in receipt &&
-        receipt.status === "accepted"
-      ) {
-        this.save(this.confirmed(this.record ?? record, record.session, false));
-        return "confirmed";
-      }
-      if (
-        receipt &&
-        typeof receipt === "object" &&
-        "status" in receipt &&
-        receipt.status === "pending"
-      )
-        return "incomplete";
-      const createdAtMs = Date.parse(pending.createdAt);
-      const withinIdempotencyWindow =
-        Number.isFinite(createdAtMs) && this.now() - createdAtMs < 24 * 60 * 60 * 1000;
-      if (
-        receipt &&
-        typeof receipt === "object" &&
-        "status" in receipt &&
-        receipt.status === "unknown" &&
-        withinIdempotencyWindow
-      ) {
-        if (this.sending.get(pending.clientActionId) !== connection) {
-          this.checkedPending = this.record?.pending;
-          this.checkedPendingIds.add(pending.clientActionId);
+      const parsedReceipt = sessionPromptReceiptSchema.safeParse(receipt);
+      if (parsedReceipt.success) {
+        const { status } = parsedReceipt.data;
+        if (status === "accepted") {
+          this.save(this.confirmed(this.record ?? record, record.session, false));
+          return "confirmed";
         }
-        this.publish();
-        return "missing";
+        if (status === "pending") return "incomplete";
+        const createdAtMs = Date.parse(pending.createdAt);
+        const withinIdempotencyWindow =
+          Number.isFinite(createdAtMs) && this.now() - createdAtMs < 24 * 60 * 60 * 1000;
+        if (status === "unknown" && withinIdempotencyWindow) {
+          if (this.sending.get(pending.clientActionId) !== connection) {
+            this.checkedPending = this.record?.pending;
+            this.checkedPendingIds.add(pending.clientActionId);
+          }
+          this.publish();
+          return "missing";
+        }
       }
       if (lookupFailed && !lookupUnsupported) {
         return "incomplete";
@@ -4380,11 +4341,7 @@ export class LocalClient {
               return;
             }
             if (this.feed?.receive(frame)) {
-              this.pruneConfirmedPrompts(
-                sessionId,
-                this.feed.events,
-                this.feed.session.sessionSeq,
-              );
+              this.pruneConfirmedPrompts(sessionId, this.feed.events, this.feed.session.sessionSeq);
               this.syncListedSession(this.feed.session);
               this.publish();
             }
@@ -4463,11 +4420,7 @@ export class LocalClient {
           this.historyIncomplete = false;
           this.historyExhausted = false;
           if (this.feed) {
-            this.pruneConfirmedPrompts(
-              sessionId,
-              this.feed.events,
-              this.feed.session.sessionSeq,
-            );
+            this.pruneConfirmedPrompts(sessionId, this.feed.events, this.feed.session.sessionSeq);
           }
           this.syncListedSession(this.feed?.session);
           if (this.detail === "ready") this.publish();

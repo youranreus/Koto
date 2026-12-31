@@ -110,7 +110,21 @@ export async function connectLoopback(input: DaemonDiscoveryInfo): Promise<Local
         uploadAttachment({ ...textInput(text, filename), ...(signal ? { signal } : {}) }),
       requestDrain: (params) => mux.request("machine.drain", jsonObjectSchema.parse(params)),
       async request(method, params, clientActionId) {
-        return mux.request(method, jsonObjectSchema.parse(params), {
+        let parsedParams: ReturnType<typeof jsonObjectSchema.parse>;
+        try {
+          parsedParams = jsonObjectSchema.parse(params);
+        } catch (error) {
+          throw new KotoTransportError(
+            createKotoError(
+              "protocol_error",
+              error instanceof Error ? error.message : "Invalid RPC params",
+              false,
+              { preWire: true },
+            ),
+            { cause: error },
+          );
+        }
+        return mux.request(method, parsedParams, {
           ...(clientActionId ? { clientActionId } : {}),
           ...(params.createWorktree
             ? { timeoutMs: 65000 }

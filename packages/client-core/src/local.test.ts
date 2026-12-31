@@ -3688,7 +3688,7 @@ test("failed and timed-out background creations move to attention, preserve draf
     independentDrafts: true,
     newId: () => `act-${++seq}`,
   });
-  let receiptResponse: unknown = { session, firstTurnAccepted: true };
+  const receiptResponse: unknown = { session, firstTurnAccepted: true };
   await client.connect(
     connection({
       request: async (method) => {
@@ -3881,7 +3881,12 @@ test("session.prompt confirms immediately after ack and refreshes session asynch
   const refreshGates: Array<ReturnType<typeof Promise.withResolvers<void>>> = [];
   let subscribeCalls = 0;
   let promptCalls = 0;
-  const queuedTurn = { ...turn, turnId: "t-queued", prompt: "second queued", status: "queued" as const };
+  const queuedTurn = {
+    ...turn,
+    turnId: "t-queued",
+    prompt: "second queued",
+    status: "queued" as const,
+  };
   await client.connect(
     connection({
       request: async (method) => {
@@ -4288,4 +4293,145 @@ test("long-session session.prompt.get unknown within 24h unlocks returnableId wi
   );
   expect(timeoutClient.snapshot().returnableId).toBeUndefined();
   expect(timeoutMethods).toEqual(["project.list", "session.prompt.get"]);
+});
+
+test("text-only standalone retryTurn does not leak composer draft attachments/quotes/pastes and preserves record.drafts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-standalone-retry-"));
+  try {
+    const storage = new FileLocalStorage(join(dir, "state.json"));
+    const client = new LocalClient({ storage });
+    const promptPayloads: Record<string, unknown>[] = [];
+    let uploadCalls = 0;
+    const snapWithMsg = {
+      ...snapshot,
+      session: { ...session, sessionSeq: 2 },
+      sessionSeq: 2,
+      recentEvents: [
+        {
+          type: "event" as const,
+          epochId: "epoch",
+          channel: "session:s",
+          seq: 2,
+          event: "session.assistant_message",
+          timestamp: "2026-12-23T08:01:00.000Z",
+          payload: { sessionId: "s", turnId: "t", text: "之前的一段回复" },
+        },
+      ],
+    };
+    await client.connect(
+      connection({
+        uploadAttachment: async () => {
+          uploadCalls++;
+          return { attachment: { attachmentId: `up-${uploadCalls}` } };
+        },
+        uploadText: async () => {
+          uploadCalls++;
+          return { attachment: { attachmentId: `paste-${uploadCalls}` } };
+        },
+        request: async (method, params) => {
+          if (method === "project.list") return directory;
+          if (method === "session.create") return created;
+          if (method === "session.prompt") {
+            promptPayloads.push(params);
+            return {
+              sessionId: "s",
+              epochId: "epoch",
+              sessionSeq: 2,
+              queued: false,
+              turn: { ...turn, turnId: "t-retry", prompt: String(params.prompt ?? "") },
+            };
+          }
+          throw Error(method);
+        },
+        subscribe: async (_, __, receive) => {
+          receive(snapWithMsg);
+          return () => {};
+        },
+      }),
+    );
+    client.selectProject("p");
+    await client.createSession({ prompt: "hello", harnessId: "codex" });
+
+    // Populate composer draft with text, staged attachment, quoted message, and pastedText.
+    const longPaste = "x".repeat(33 * 1024);
+    const target = { projectId: "p", sessionId: "s" };
+    client.saveDraft({ ...target, prompt: "草稿正文", pastedTexts: [longPaste] });
+    client.attachBytes(target, {
+      bytes: Buffer.from("draft-file"),
+      filename: "draft.txt",
+      mimeType: "text/plain",
+      source: "upload",
+    });
+    client.quoteMessage(target, 2);
+
+    const beforeComposer = client.snapshot().composer;
+    expect(beforeComposer?.prompt).toBe("草稿正文");
+    expect(beforeComposer?.attachments).toHaveLength(1);
+    expect(beforeComposer?.references).toHaveLength(1);
+    expect(beforeComposer?.pastedTexts).toEqual([longPaste]);
+
+    // Text-only standalone retryTurn must neither attach composer items nor clear record.drafts.
+    await client.promptSession({
+      sessionId: "s",
+      prompt: "只重试这条纯文本",
+      standalone: true,
+    });
+
+    expect(uploadCalls).toBe(0);
+    expect(promptPayloads).toHaveLength(1);
+    expect(promptPayloads[0]).toMatchObject({
+      sessionId: "s",
+      prompt: "只重试这条纯文本",
+    });
+    expect(promptPayloads[0]?.attachmentIds).toBeUndefined();
+
+    const afterComposer = client.snapshot().composer;
+    expect(afterComposer?.prompt).toBe("草稿正文");
+    expect(afterComposer?.attachments).toHaveLength(1);
+    expect(afterComposer?.references).toHaveLength(1);
+    expect(afterComposer?.pastedTexts).toEqual([longPaste]);
+    expect(storage.load()?.drafts?.length).toBeGreaterThan(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("pre-wire session.create schema validation errors never strand pending", async () => {
+  const storage = memory();
+  const client = new LocalClient({ storage });
+  let createCalls = 0;
+  await client.connect(
+    connection({
+      request: async (method) => {
+        if (method === "project.list") return directory;
+        if (method === "session.create") {
+          createCalls++;
+          throw new KotoTransportError(
+            createKotoError("protocol_error", "Invalid RPC params", false, { preWire: true }),
+          );
+        }
+        throw Error(method);
+      },
+    }),
+  );
+  client.selectProject("p");
+
+  // 1. Invalid session.create wire payload (empty title fails sessionCreateParamsSchema) rejects before persisting pending
+  await expect(
+    client.createSession({ prompt: "hello", harnessId: "codex", title: "" }),
+  ).rejects.toThrow();
+  expect(createCalls).toBe(0);
+  expect(client.snapshot().pending).toBeUndefined();
+  expect(storage.load()?.pending).toBeUndefined();
+
+  // 2. Pre-wire schema error wrapped by transport/hub settles cleanly into explicit failure rather than stranding pending
+  await expect(client.createSession({ prompt: "hello", harnessId: "codex" })).rejects.toThrow(
+    "Invalid RPC params",
+  );
+  expect(createCalls).toBe(1);
+  expect(client.snapshot().pending).toBeUndefined();
+  expect(client.snapshot().failed).toMatchObject({
+    errorCode: "protocol_error",
+    input: { prompt: "hello" },
+  });
 });

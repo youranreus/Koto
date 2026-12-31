@@ -26,9 +26,11 @@ import {
   sessionChannel,
 } from "@koto/transport";
 import { afterEach, describe, expect, it } from "vitest";
+import { AttachmentManager } from "./attachment-manager.ts";
 import { createDefaultMachineConfig, saveMachineConfig } from "./config.ts";
 import { MachineDaemon, type MachineDaemonOptions } from "./daemon.ts";
 import type { HarnessAdapter, HarnessPromptCallbacks } from "./harness/adapter.ts";
+import { SessionManager } from "./session-manager.ts";
 import { MachineStore } from "./store.ts";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
@@ -1576,5 +1578,178 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     ).rejects.toSatisfy((err: unknown) => isKotoTransportError(err));
 
     await client.conn.close();
+  });
+
+  it("handles strictSteer with local attachments cleanly, bounds slow remote Hub fetches before Hub timeout, and skips attachment fetch when no active turn matches", async () => {
+    const baseDir = makeTempDir("koto-steer-attachments-");
+    const projectDir = join(baseDir, "project");
+    const storageDir = join(baseDir, "attachments");
+    mkdirSync(projectDir, { recursive: true });
+    mkdirSync(storageDir, { recursive: true });
+
+    const store = new MachineStore({
+      dbPath: join(baseDir, "machine.sqlite"),
+      machineId: "m-steer-att",
+    });
+    const hubFetchCalls: string[] = [];
+    const slowFetchGate = Promise.withResolvers<never>();
+    const attachments = new AttachmentManager({
+      store,
+      storageDir,
+      hubBridge: {
+        notifyLocalAttachmentStored() {},
+        fetchAttachmentFromHub(id) {
+          hubFetchCalls.push(id);
+          return slowFetchGate.promise;
+        },
+      },
+    });
+    const localAtt = attachments.storeBlob({
+      data: Buffer.from("local-steer-content"),
+      filename: "steer-note.txt",
+      mimeType: "text/plain",
+    });
+
+    const steerCaps = harnessCapabilitiesSchema.parse({
+      resumeSession: true,
+      loadSession: true,
+      listSessions: false,
+      cancelTurn: true,
+      steerTurn: true,
+      requestPermission: false,
+      thinkingStream: false,
+      planStream: false,
+      diffStream: false,
+      imageInput: false,
+      embeddedContext: false,
+      rewindCheckpoint: false,
+    });
+    let releaseActiveTurn: (() => void) | undefined;
+    const steerCalls: Array<{ prompt: string; attachmentCount: number }> = [];
+    const adapter: HarnessAdapter = {
+      harnessId: "codex",
+      getDefaultCapabilities: () => steerCaps,
+      async createSession(input) {
+        return {
+          harnessId: "codex",
+          harnessSessionId: `hs-${input.sessionId}`,
+          capabilities: steerCaps,
+        };
+      },
+      async resumeSession(input) {
+        return {
+          harnessId: "codex",
+          harnessSessionId: input.harnessSessionId,
+          capabilities: steerCaps,
+        };
+      },
+      async loadSession(input) {
+        return {
+          harnessId: "codex",
+          harnessSessionId: input.harnessSessionId,
+          capabilities: steerCaps,
+        };
+      },
+      async prompt(_input, callbacks) {
+        await new Promise<void>((resolve) => {
+          releaseActiveTurn = resolve;
+        });
+        callbacks.onTextDelta("done");
+        return { stopReason: "end_turn" };
+      },
+      async steerTurn(_sessionId, _harnessSessionId, prompt, files) {
+        steerCalls.push({ prompt, attachmentCount: files?.length ?? 0 });
+      },
+      isSessionLoaded: () => true,
+      async cancel() {
+        releaseActiveTurn?.();
+      },
+      async unloadSession() {},
+      async dispose() {},
+    };
+
+    const manager = new SessionManager({
+      store,
+      attachments,
+      adapters: new Map([["codex", adapter]]),
+      getMaxRuntimeMode: () => "full-access",
+      getMindMaxRuntimeMode: () => "full-access",
+      steerAttachmentTimeoutMs: 150,
+      trackActiveTurn: (_turnId, promise) => promise,
+      onMachineEvent() {},
+      onSessionEvent() {},
+      onSessionEphemeral() {},
+    });
+
+    try {
+      const { project } = store.registerProject({ name: "SteerProj", rootPath: projectDir });
+      const created = await manager.createSession(
+        { projectId: project.projectId, harnessId: "codex", prompt: "initial turn" },
+        "create-steer-att",
+      );
+      const sessionId = created.session.sessionId;
+      const activeTurnId = created.turn!.turnId;
+      await waitFor(() => releaseActiveTurn !== undefined);
+
+      // 1. strictSteer with stale expectedTurnId must reject immediately WITHOUT fetching remote attachment
+      await expect(
+        manager.promptSession(
+          {
+            sessionId,
+            prompt: "wrong turn",
+            deliveryMode: "steer",
+            expectedTurnId: "stale-turn",
+            attachmentIds: ["remote-never-fetched"],
+          },
+          "steer-att-stale",
+        ),
+      ).rejects.toSatisfy((err: unknown) => isKotoTransportError(err) && err.code === "conflict");
+      expect(hubFetchCalls).toEqual([]);
+
+      // 2. strictSteer with local attachment succeeds immediately and passes resolved file to steerTurn
+      const localSteerRes = await manager.promptSession(
+        {
+          sessionId,
+          prompt: "steer with local file",
+          deliveryMode: "steer",
+          expectedTurnId: activeTurnId,
+          attachmentIds: [localAtt.attachmentId],
+        },
+        "steer-att-local",
+      );
+      expect(localSteerRes.steered).toBe(true);
+      expect(steerCalls).toEqual([{ prompt: "steer with local file", attachmentCount: 1 }]);
+
+      // 3. strictSteer with slow remote Hub attachment rejects cleanly within steerAttachmentTimeoutMs
+      let slowErr: unknown;
+      try {
+        await manager.promptSession(
+          {
+            sessionId,
+            prompt: "steer with slow remote",
+            deliveryMode: "steer",
+            expectedTurnId: activeTurnId,
+            attachmentIds: ["remote-slow-att"],
+          },
+          "steer-att-slow",
+        );
+      } catch (err) {
+        slowErr = err;
+      }
+      expect(isKotoTransportError(slowErr)).toBe(true);
+      expect((slowErr as import("@koto/transport").KotoTransportError).code).toBe("conflict");
+      expect((slowErr as import("@koto/transport").KotoTransportError).details?.reason).toBe(
+        "steer_attachment_timeout",
+      );
+      expect(hubFetchCalls).toEqual(["remote-slow-att"]);
+      expect(steerCalls).toHaveLength(1);
+
+      releaseActiveTurn?.();
+    } finally {
+      slowFetchGate.reject(new Error("test cleanup"));
+      await slowFetchGate.promise.catch(() => {});
+      await manager.dispose();
+      store.close();
+    }
   });
 });

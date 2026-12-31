@@ -6,7 +6,9 @@ import {
   ATTACHMENT_HUB_MAX_TOTAL_BYTES,
   ATTACHMENT_MACHINE_TTL_MS,
   ATTACHMENT_MAX_FILE_BYTES,
+  type AttachmentKind,
   type AttachmentMetadata,
+  type AttachmentSource,
   attachmentErrorResponseSchema,
   attachmentMetadataSchema,
   attachmentSourceSchema,
@@ -74,6 +76,120 @@ function delay(ms: number): Promise<void> {
   });
 }
 
+function createHubAttachmentFetchError(
+  attachmentId: string,
+  action: string,
+  err: unknown,
+): KotoTransportError {
+  return new KotoTransportError(
+    createKotoError(
+      "internal_error",
+      `Failed to ${action} "${attachmentId}" from Hub: ${err instanceof Error ? err.message : String(err)}`,
+      true,
+      {
+        reason: "hub_attachment_fetch_failed",
+        attachmentId,
+      },
+    ),
+    { cause: err },
+  );
+}
+
+function createFileTooLargeError(
+  attachmentId: string,
+  maxBytes: number,
+  actualBytes: number,
+): KotoTransportError {
+  return new KotoTransportError(
+    createKotoError(
+      "invalid_request",
+      `Hub attachment "${attachmentId}" exceeds maximum size of ${maxBytes} bytes`,
+      false,
+      {
+        reason: "file_too_large",
+        attachmentId,
+        maxBytes,
+        actualBytes,
+      },
+    ),
+  );
+}
+
+function createExpiredHubAttachmentError(
+  attachmentId: string,
+  expiredMetadata?: AttachmentMetadata,
+): KotoTransportError {
+  return new KotoTransportError(
+    createKotoError("invalid_request", `Attachment "${attachmentId}" has expired on Hub`, false, {
+      reason: "attachment_expired",
+      attachmentId,
+      source: "hub",
+      ...(expiredMetadata !== undefined
+        ? { attachment: expiredMetadata as unknown as JsonObject }
+        : {}),
+    }),
+  );
+}
+
+function createNotFoundHubAttachmentError(attachmentId: string): KotoTransportError {
+  return new KotoTransportError(
+    createKotoError("not_found", `Attachment "${attachmentId}" not found on Hub`, false, {
+      reason: "attachment_not_found",
+      attachmentId,
+      source: "hub",
+    }),
+  );
+}
+
+function createHttpStatusHubAttachmentError(
+  status: number,
+  attachmentId: string,
+  action: string,
+): KotoTransportError {
+  return new KotoTransportError(
+    createKotoError(
+      status === 401 ? "unauthorized" : "internal_error",
+      `Hub returned HTTP ${status} ${action} "${attachmentId}"`,
+      status >= 500 || status === 429,
+      {
+        reason: "hub_attachment_fetch_failed",
+        attachmentId,
+        statusCode: status,
+      },
+    ),
+  );
+}
+
+function parseAttachmentHeaders(headers: Headers): {
+  readonly mimeType: string;
+  readonly filename: string;
+  readonly kind: AttachmentKind;
+  readonly source: AttachmentSource | undefined;
+  readonly declaredSha: string | undefined;
+} {
+  const mimeType = normalizeMimeType(headers.get("content-type") ?? undefined);
+  const rawFilenameHeader = headers.get("x-koto-filename");
+  let rawFilename: string | undefined;
+  if (rawFilenameHeader !== null && rawFilenameHeader.length > 0) {
+    try {
+      rawFilename = decodeURIComponent(rawFilenameHeader);
+    } catch {
+      rawFilename = rawFilenameHeader;
+    }
+  } else {
+    rawFilename = parseFilenameFromContentDisposition(
+      headers.get("content-disposition") ?? undefined,
+    );
+  }
+  const filename = sanitizeFilename(rawFilename, mimeType);
+  const kind = inferAttachmentKind(mimeType, filename);
+  const sourceHeader = headers.get("x-koto-attachment-source");
+  const parsedSource = sourceHeader ? attachmentSourceSchema.safeParse(sourceHeader) : undefined;
+  const source = parsedSource?.success ? parsedSource.data : undefined;
+  const declaredSha = headers.get("x-koto-attachment-sha256")?.trim().toLowerCase() || undefined;
+  return { mimeType, filename, kind, source, declaredSha };
+}
+
 async function downloadCheckedFile(
   response: Response,
   maxBytes: number,
@@ -89,19 +205,7 @@ async function downloadCheckedFile(
       } catch {
         // ignore cancel error
       }
-      throw new KotoTransportError(
-        createKotoError(
-          "invalid_request",
-          `Hub attachment "${attachmentId}" exceeds maximum size of ${maxBytes} bytes`,
-          false,
-          {
-            reason: "file_too_large",
-            attachmentId,
-            maxBytes,
-            actualBytes: declared,
-          },
-        ),
-      );
+      throw createFileTooLargeError(attachmentId, maxBytes, declared);
     }
   }
 
@@ -123,19 +227,7 @@ async function downloadCheckedFile(
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel();
-        throw new KotoTransportError(
-          createKotoError(
-            "invalid_request",
-            `Hub attachment "${attachmentId}" exceeds maximum size of ${maxBytes} bytes`,
-            false,
-            {
-              reason: "file_too_large",
-              attachmentId,
-              maxBytes,
-              actualBytes: total,
-            },
-          ),
-        );
+        throw createFileTooLargeError(attachmentId, maxBytes, total);
       }
       hash.update(value);
       if (prefix.length < 8192)
@@ -563,6 +655,25 @@ export class MachineHubAttachmentBridge {
     }
   }
 
+  private async throwExpiredFromResponse(
+    response: Response,
+    attachmentId: string,
+    nowMs: number,
+  ): Promise<never> {
+    let expiredMetadata: AttachmentMetadata | undefined;
+    try {
+      const parsed = attachmentErrorResponseSchema.safeParse(await response.json());
+      if (parsed.success && parsed.data.attachment !== undefined) {
+        expiredMetadata = parsed.data.attachment;
+        this.store.upsertExpiredAttachmentPlaceholder(expiredMetadata, nowMs);
+      }
+    } catch {
+      await response.body?.cancel().catch(() => {});
+      // Non-JSON 410 body still surfaces structured attachment_expired error
+    }
+    throw createExpiredHubAttachmentError(attachmentId, expiredMetadata);
+  }
+
   private async performHubMetadataFetch(
     attachmentId: string,
     nowMs: number,
@@ -589,18 +700,7 @@ export class MachineHubAttachmentBridge {
       });
     } catch (err) {
       clearTimeout(timer);
-      throw new KotoTransportError(
-        createKotoError(
-          "internal_error",
-          `Failed to fetch attachment metadata "${attachmentId}" from Hub: ${err instanceof Error ? err.message : String(err)}`,
-          true,
-          {
-            reason: "hub_attachment_fetch_failed",
-            attachmentId,
-          },
-        ),
-        { cause: err },
-      );
+      throw createHubAttachmentFetchError(attachmentId, "fetch attachment metadata", err);
     }
 
     try {
@@ -641,64 +741,16 @@ export class MachineHubAttachmentBridge {
         const metadata = parsed.data.attachment;
         if (metadata.status === "expired") {
           this.store.upsertExpiredAttachmentPlaceholder(metadata, nowMs);
-          throw new KotoTransportError(
-            createKotoError(
-              "invalid_request",
-              `Attachment "${attachmentId}" has expired on Hub`,
-              false,
-              {
-                reason: "attachment_expired",
-                attachmentId,
-                source: "hub",
-                attachment: metadata as unknown as JsonObject,
-              },
-            ),
-          );
+          throw createExpiredHubAttachmentError(attachmentId, metadata);
         }
         if (metadata.sizeBytes > this.maxFileBytes) {
-          throw new KotoTransportError(
-            createKotoError(
-              "invalid_request",
-              `Hub attachment "${attachmentId}" exceeds maximum size of ${this.maxFileBytes} bytes`,
-              false,
-              {
-                reason: "file_too_large",
-                attachmentId,
-                maxBytes: this.maxFileBytes,
-                actualBytes: metadata.sizeBytes,
-              },
-            ),
-          );
+          throw createFileTooLargeError(attachmentId, this.maxFileBytes, metadata.sizeBytes);
         }
         return metadata;
       }
 
       if (response.status === 410) {
-        let expiredMetadata: AttachmentMetadata | undefined;
-        try {
-          const parsed = attachmentErrorResponseSchema.safeParse(await response.json());
-          if (parsed.success && parsed.data.attachment !== undefined) {
-            expiredMetadata = parsed.data.attachment;
-            this.store.upsertExpiredAttachmentPlaceholder(expiredMetadata, nowMs);
-          }
-        } catch {
-          await response.body?.cancel().catch(() => {});
-        }
-        throw new KotoTransportError(
-          createKotoError(
-            "invalid_request",
-            `Attachment "${attachmentId}" has expired on Hub`,
-            false,
-            {
-              reason: "attachment_expired",
-              attachmentId,
-              source: "hub",
-              ...(expiredMetadata !== undefined
-                ? { attachment: expiredMetadata as unknown as JsonObject }
-                : {}),
-            },
-          ),
-        );
+        return await this.throwExpiredFromResponse(response, attachmentId, nowMs);
       }
 
       if (response.status === 404) {
@@ -712,30 +764,17 @@ export class MachineHubAttachmentBridge {
           await response.body?.cancel().catch(() => {});
         }
         if (reason === "attachment_not_found") {
-          throw new KotoTransportError(
-            createKotoError("not_found", `Attachment "${attachmentId}" not found on Hub`, false, {
-              reason: "attachment_not_found",
-              attachmentId,
-              source: "hub",
-            }),
-          );
+          throw createNotFoundHubAttachmentError(attachmentId);
         }
         // Older Hub lacking GET /api/v1/attachments/:id/metadata: fall back to HEAD without downloading bytes.
         return await this.performHubHeadMetadataFallback(attachmentId, nowMs, signal);
       }
 
       await response.body?.cancel().catch(() => {});
-      throw new KotoTransportError(
-        createKotoError(
-          response.status === 401 ? "unauthorized" : "internal_error",
-          `Hub returned HTTP ${response.status} fetching attachment metadata "${attachmentId}"`,
-          response.status >= 500 || response.status === 429,
-          {
-            reason: "hub_attachment_fetch_failed",
-            attachmentId,
-            statusCode: response.status,
-          },
-        ),
+      throw createHttpStatusHubAttachmentError(
+        response.status,
+        attachmentId,
+        "fetching attachment metadata",
       );
     } finally {
       clearTimeout(timer);
@@ -762,18 +801,7 @@ export class MachineHubAttachmentBridge {
         signal,
       });
     } catch (err) {
-      throw new KotoTransportError(
-        createKotoError(
-          "internal_error",
-          `Failed to probe attachment metadata "${attachmentId}" from Hub: ${err instanceof Error ? err.message : String(err)}`,
-          true,
-          {
-            reason: "hub_attachment_fetch_failed",
-            attachmentId,
-          },
-        ),
-        { cause: err },
-      );
+      throw createHubAttachmentFetchError(attachmentId, "probe attachment metadata", err);
     }
 
     await headRes.body?.cancel().catch(() => {});
@@ -784,80 +812,26 @@ export class MachineHubAttachmentBridge {
     }
 
     if (headRes.status === 410) {
-      throw new KotoTransportError(
-        createKotoError(
-          "invalid_request",
-          `Attachment "${attachmentId}" has expired on Hub`,
-          false,
-          {
-            reason: "attachment_expired",
-            attachmentId,
-            source: "hub",
-          },
-        ),
-      );
+      throw createExpiredHubAttachmentError(attachmentId);
     }
 
     if (headRes.status === 404) {
-      throw new KotoTransportError(
-        createKotoError("not_found", `Attachment "${attachmentId}" not found on Hub`, false, {
-          reason: "attachment_not_found",
-          attachmentId,
-          source: "hub",
-        }),
-      );
+      throw createNotFoundHubAttachmentError(attachmentId);
     }
 
     if (headRes.status !== 200) {
-      throw new KotoTransportError(
-        createKotoError(
-          headRes.status === 401 ? "unauthorized" : "internal_error",
-          `Hub returned HTTP ${headRes.status} probing attachment "${attachmentId}"`,
-          headRes.status >= 500 || headRes.status === 429,
-          {
-            reason: "hub_attachment_fetch_failed",
-            attachmentId,
-            statusCode: headRes.status,
-          },
-        ),
-      );
+      throw createHttpStatusHubAttachmentError(headRes.status, attachmentId, "probing attachment");
     }
 
     const declaredSize = Number.parseInt(headRes.headers.get("content-length") ?? "0", 10);
     const sizeBytes = Number.isFinite(declaredSize) && declaredSize >= 0 ? declaredSize : 0;
     if (sizeBytes > this.maxFileBytes) {
-      throw new KotoTransportError(
-        createKotoError(
-          "invalid_request",
-          `Hub attachment "${attachmentId}" exceeds maximum size of ${this.maxFileBytes} bytes`,
-          false,
-          {
-            reason: "file_too_large",
-            attachmentId,
-            maxBytes: this.maxFileBytes,
-            actualBytes: sizeBytes,
-          },
-        ),
-      );
+      throw createFileTooLargeError(attachmentId, this.maxFileBytes, sizeBytes);
     }
 
-    const mimeType = normalizeMimeType(headRes.headers.get("content-type") ?? undefined);
-    const rawFilenameHeader = headRes.headers.get("x-koto-filename");
-    let rawFilename: string | undefined;
-    if (rawFilenameHeader !== null && rawFilenameHeader.length > 0) {
-      try {
-        rawFilename = decodeURIComponent(rawFilenameHeader);
-      } catch {
-        rawFilename = rawFilenameHeader;
-      }
-    } else {
-      rawFilename = parseFilenameFromContentDisposition(
-        headRes.headers.get("content-disposition") ?? undefined,
-      );
-    }
-    const filename = sanitizeFilename(rawFilename, mimeType);
-    const kind = inferAttachmentKind(mimeType, filename);
-    const headerSha = headRes.headers.get("x-koto-attachment-sha256")?.trim().toLowerCase();
+    const { mimeType, filename, kind, source, declaredSha } = parseAttachmentHeaders(
+      headRes.headers,
+    );
     const etagSha = headRes.headers
       .get("etag")
       ?.trim()
@@ -865,14 +839,11 @@ export class MachineHubAttachmentBridge {
       .replace(/^"|"$/g, "")
       .toLowerCase();
     const sha256 =
-      headerSha && /^[a-f0-9]{64}$/.test(headerSha)
-        ? headerSha
+      declaredSha && /^[a-f0-9]{64}$/.test(declaredSha)
+        ? declaredSha
         : etagSha && /^[a-f0-9]{64}$/.test(etagSha)
           ? etagSha
           : createHash("sha256").update(attachmentId).digest("hex");
-    const sourceHeader = headRes.headers.get("x-koto-attachment-source");
-    const parsedSource = sourceHeader ? attachmentSourceSchema.safeParse(sourceHeader) : undefined;
-    const source = parsedSource?.success ? parsedSource.data : undefined;
 
     return attachmentMetadataSchema.parse({
       attachmentId,
@@ -913,76 +884,25 @@ export class MachineHubAttachmentBridge {
       });
     } catch (err) {
       clearTimeout(timer);
-      throw new KotoTransportError(
-        createKotoError(
-          "internal_error",
-          `Failed to fetch attachment "${attachmentId}" from Hub: ${err instanceof Error ? err.message : String(err)}`,
-          true,
-          {
-            reason: "hub_attachment_fetch_failed",
-            attachmentId,
-          },
-        ),
-        { cause: err },
-      );
+      throw createHubAttachmentFetchError(attachmentId, "fetch attachment", err);
     }
 
     try {
       if (response.status === 410) {
-        let expiredMetadata: AttachmentMetadata | undefined;
-        try {
-          const parsed = attachmentErrorResponseSchema.safeParse(await response.json());
-          if (parsed.success && parsed.data.attachment !== undefined) {
-            expiredMetadata = parsed.data.attachment;
-            this.store.upsertExpiredAttachmentPlaceholder(expiredMetadata, nowMs);
-          }
-        } catch {
-          await response.body?.cancel().catch(() => {});
-          // Non-JSON 410 body still surfaces structured attachment_expired error
-        }
-
-        const details: JsonObject = {
-          reason: "attachment_expired",
-          attachmentId,
-          source: "hub",
-          ...(expiredMetadata !== undefined
-            ? { attachment: expiredMetadata as unknown as JsonObject }
-            : {}),
-        };
-        throw new KotoTransportError(
-          createKotoError(
-            "invalid_request",
-            `Attachment "${attachmentId}" has expired on Hub`,
-            false,
-            details,
-          ),
-        );
+        return await this.throwExpiredFromResponse(response, attachmentId, nowMs);
       }
 
       if (response.status === 404) {
         await response.body?.cancel().catch(() => {});
-        throw new KotoTransportError(
-          createKotoError("not_found", `Attachment "${attachmentId}" not found on Hub`, false, {
-            reason: "attachment_not_found",
-            attachmentId,
-            source: "hub",
-          }),
-        );
+        throw createNotFoundHubAttachmentError(attachmentId);
       }
 
       if (response.status !== 200) {
         await response.body?.cancel().catch(() => {});
-        throw new KotoTransportError(
-          createKotoError(
-            response.status === 401 ? "unauthorized" : "internal_error",
-            `Hub returned HTTP ${response.status} fetching attachment "${attachmentId}"`,
-            response.status >= 500 || response.status === 429,
-            {
-              reason: "hub_attachment_fetch_failed",
-              attachmentId,
-              statusCode: response.status,
-            },
-          ),
+        throw createHttpStatusHubAttachmentError(
+          response.status,
+          attachmentId,
+          "fetching attachment",
         );
       }
 
@@ -1004,8 +924,10 @@ export class MachineHubAttachmentBridge {
         }
 
         const sha256 = bytes.sha256;
-        const declaredSha = response.headers.get("x-koto-attachment-sha256")?.trim().toLowerCase();
-        if (declaredSha !== undefined && declaredSha.length > 0 && declaredSha !== sha256) {
+        const { mimeType, filename, kind, source, declaredSha } = parseAttachmentHeaders(
+          response.headers,
+        );
+        if (declaredSha !== undefined && declaredSha !== sha256) {
           throw new KotoTransportError(
             createKotoError(
               "internal_error",
@@ -1019,28 +941,7 @@ export class MachineHubAttachmentBridge {
           );
         }
 
-        const mimeType = normalizeMimeType(response.headers.get("content-type") ?? undefined);
-        const rawFilenameHeader = response.headers.get("x-koto-filename");
-        let rawFilename: string | undefined;
-        if (rawFilenameHeader !== null && rawFilenameHeader.length > 0) {
-          try {
-            rawFilename = decodeURIComponent(rawFilenameHeader);
-          } catch {
-            rawFilename = rawFilenameHeader;
-          }
-        } else {
-          rawFilename = parseFilenameFromContentDisposition(
-            response.headers.get("content-disposition") ?? undefined,
-          );
-        }
-        const filename = sanitizeFilename(rawFilename, mimeType);
-        const kind = inferAttachmentKind(mimeType, filename);
         const textPreview = kind === "text" ? extractTextPreview(bytes.prefix) : undefined;
-        const sourceHeader = response.headers.get("x-koto-attachment-source");
-        const parsedSource = sourceHeader
-          ? attachmentSourceSchema.safeParse(sourceHeader)
-          : undefined;
-        const source = parsedSource?.success ? parsedSource.data : undefined;
 
         await rename(tempPath, storagePath);
 

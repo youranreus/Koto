@@ -120,6 +120,8 @@ import type { MachineStore } from "./store.ts";
 import { generateAutoWorktreeBranch, type WorktreeManager } from "./worktree-manager.ts";
 
 export const DEFAULT_SESSION_IDLE_UNLOAD_MS = 20 * 60 * 1000; // 20 minutes per ADR-0004
+// Bound strict-steer attachment fetches safely below Hub's 15s proxy timeout.
+export const DEFAULT_STEER_ATTACHMENT_TIMEOUT_MS = 10_000;
 
 export interface SessionManagerOptions {
   readonly getMachineName?: () => string | undefined;
@@ -132,6 +134,7 @@ export interface SessionManagerOptions {
   readonly getMaxRuntimeMode: () => RuntimeMode;
   readonly getMindMaxRuntimeMode: () => RuntimeMode;
   readonly idleUnloadMs?: number;
+  readonly steerAttachmentTimeoutMs?: number;
   readonly streamThrottleIntervalMs?: number;
   readonly streamThrottleMaxBytes?: number;
   readonly trackActiveTurn: <T>(turnId: string, promise: Promise<T>) => Promise<T>;
@@ -419,6 +422,7 @@ export class SessionManager {
   private readonly getMaxRuntimeMode: () => RuntimeMode;
   private readonly getMindMaxRuntimeMode: () => RuntimeMode;
   private readonly idleUnloadMs: number;
+  private readonly steerAttachmentTimeoutMs: number;
   private readonly streamThrottleIntervalMs: number;
   private readonly streamThrottleMaxBytes: number;
   private readonly trackActiveTurn: <T>(turnId: string, promise: Promise<T>) => Promise<T>;
@@ -459,6 +463,10 @@ export class SessionManager {
     this.getMaxRuntimeMode = options.getMaxRuntimeMode;
     this.getMindMaxRuntimeMode = options.getMindMaxRuntimeMode;
     this.idleUnloadMs = options.idleUnloadMs ?? DEFAULT_SESSION_IDLE_UNLOAD_MS;
+    this.steerAttachmentTimeoutMs = Math.max(
+      100,
+      options.steerAttachmentTimeoutMs ?? DEFAULT_STEER_ATTACHMENT_TIMEOUT_MS,
+    );
     this.streamThrottleIntervalMs =
       options.streamThrottleIntervalMs ?? DEFAULT_STREAM_THROTTLE_INTERVAL_MS;
     this.streamThrottleMaxBytes =
@@ -2150,18 +2158,13 @@ export class SessionManager {
 
     let resolvedFiles: ResolvedTurnAttachment[] = [];
     let resolvedAttachmentsMeta: AttachmentMetadata[] | undefined;
-    if (attachmentIds.length > 0) {
+    if (attachmentIds.length > 0 && !strictSteer) {
       if (this.attachments === undefined) {
         throw new KotoTransportError(
           createKotoError("invalid_request", "Attachments are not enabled on this machine", false),
         );
       }
-      if (strictSteer) {
-        resolvedFiles = await this.attachments.resolveForTurn(attachmentIds);
-        resolvedAttachmentsMeta = resolvedFiles.map((r) => r.metadata);
-      } else {
-        resolvedAttachmentsMeta = await this.attachments.resolveMetadataForTurn(attachmentIds);
-      }
+      resolvedAttachmentsMeta = await this.attachments.resolveMetadataForTurn(attachmentIds);
     }
 
     const activeDraft = this.activeDrafts.get(session.sessionId);
@@ -2182,12 +2185,12 @@ export class SessionManager {
       if (activeDraft !== undefined) {
         await activeDraft.dispatchReady;
       }
-      const latestSession = this.store.getSession(session.sessionId);
-      const activeTurn = this.store.getActiveTurn(session.sessionId);
-      const draftStillActive =
+      let latestSession = this.store.getSession(session.sessionId);
+      let activeTurn = this.store.getActiveTurn(session.sessionId);
+      let draftStillActive =
         activeDraft === undefined || this.activeDrafts.get(session.sessionId) === activeDraft;
 
-      if (
+      const canSteerActiveTurn = () =>
         draftStillActive &&
         activeTurn !== undefined &&
         (strictSteer
@@ -2199,8 +2202,30 @@ export class SessionManager {
               (latestAfterModelSync.contextWindow ?? "default") &&
             !!activeTurn.fastMode === !!latestAfterModelSync.fastMode &&
             activeTurn.thinkingLevel === effectiveThinkingLevel) &&
-        latestSession?.harnessSessionId !== undefined
-      ) {
+        latestSession?.harnessSessionId !== undefined;
+
+      if (canSteerActiveTurn()) {
+        if (strictSteer && attachmentIds.length > 0) {
+          if (this.attachments === undefined) {
+            throw new KotoTransportError(
+              createKotoError(
+                "invalid_request",
+                "Attachments are not enabled on this machine",
+                false,
+              ),
+            );
+          }
+          resolvedFiles = await this.resolveSteerAttachmentsBounded(attachmentIds);
+          resolvedAttachmentsMeta = resolvedFiles.map((r) => r.metadata);
+          // Re-verify the target turn is still active after awaiting attachment download.
+          latestSession = this.store.getSession(session.sessionId);
+          activeTurn = this.store.getActiveTurn(session.sessionId);
+          draftStillActive =
+            activeDraft === undefined || this.activeDrafts.get(session.sessionId) === activeDraft;
+        }
+      }
+
+      if (canSteerActiveTurn() && activeTurn !== undefined && latestSession?.harnessSessionId) {
         if (params.mindDispatch) this.delegatedSessions.add(session.sessionId);
         this.assertRuntimeModeAllowed(
           activeTurn.runtimeMode,
@@ -4286,48 +4311,10 @@ export class SessionManager {
 
       if (draft.cancelled) {
         draft.resolveDispatchReady();
-        this.cancelPendingRuntimeRequests(session.sessionId, "turn_completed");
-        if (!this.finalizeDraft(session.sessionId, turn.turnId, draft, "cancelled")) {
-          return;
-        }
-        const completedAt = new Date().toISOString();
-        this.store.updateTurn(turn.turnId, {
+        this.completeTurnAndDrainQueue(session.sessionId, turn, draft, {
           status: "cancelled",
           stopReason: "cancelled",
-          completedAt,
         });
-        const endEv = this.store.appendSessionEvent(session.sessionId, "session.turn.cancelled", {
-          sessionId: session.sessionId,
-          turnId: turn.turnId,
-          status: "cancelled",
-          stopReason: "cancelled",
-          completedAt,
-        });
-        this.onSessionEvent(session.sessionId, endEv);
-        const remainingQueued = this.store.listQueuedTurns(session.sessionId).length;
-        const updated = this.store.updateSession(
-          session.sessionId,
-          {
-            status: "idle",
-            activeTurnId: null,
-            queuedTurnCount: remainingQueued,
-            lastActivityAt: completedAt,
-          },
-          { emitMachineEvent: true },
-        );
-        if (updated.machineEvent !== undefined) {
-          this.onMachineEvent(updated.machineEvent);
-        }
-        if (!this.disposed && remainingQueued > 0) {
-          const next = this.store.startNextQueuedTurn(session.sessionId);
-          if (next !== null) {
-            this.onSessionEvent(session.sessionId, next.sessionEvent);
-            this.onMachineEvent(next.machineEvent);
-            this.startTurnExecution(next.session, next.turn);
-            return;
-          }
-        }
-        this.scheduleIdleUnload(session.sessionId);
         return;
       }
 
@@ -4628,66 +4615,12 @@ export class SessionManager {
       draft.resolveDispatchReady();
       const result = await promptPromise;
 
-      this.cancelPendingRuntimeRequests(session.sessionId, "turn_completed");
-
       const wasCancelled = draft.cancelled || result.stopReason === "cancelled";
-      const terminalTurnStatus = wasCancelled ? "cancelled" : "completed";
-      if (!this.finalizeDraft(session.sessionId, turn.turnId, draft, terminalTurnStatus)) {
-        return;
-      }
-      const completedAt = new Date().toISOString();
-
-      this.store.updateTurn(turn.turnId, {
-        status: terminalTurnStatus,
+      this.completeTurnAndDrainQueue(session.sessionId, turn, draft, {
+        status: wasCancelled ? "cancelled" : "completed",
         stopReason: result.stopReason,
-        completedAt,
+        ...(result.fastModeUnavailable ? { fastModeUnavailable: true } : {}),
       });
-
-      const endEv = this.store.appendSessionEvent(
-        session.sessionId,
-        wasCancelled ? "session.turn.cancelled" : "session.turn.completed",
-        {
-          sessionId: session.sessionId,
-          turnId: turn.turnId,
-          status: terminalTurnStatus,
-          ...(result.fastModeUnavailable ? { fastModeUnavailable: true } : {}),
-          stopReason: result.stopReason,
-          completedAt,
-        },
-      );
-      this.onSessionEvent(session.sessionId, endEv);
-
-      const remainingQueued = this.store.listQueuedTurns(session.sessionId).length;
-      const updated = this.store.updateSession(
-        session.sessionId,
-        {
-          status: "idle",
-          ...(result.fastModeUnavailable &&
-          this.store.getSession(session.sessionId)?.model === turn.model
-            ? { fastMode: false }
-            : {}),
-          activeTurnId: null,
-          queuedTurnCount: remainingQueued,
-          lastActivityAt: completedAt,
-        },
-        { emitMachineEvent: true },
-      );
-      if (updated.machineEvent !== undefined) {
-        this.onMachineEvent(updated.machineEvent);
-      }
-
-      // Drain next queued turn in FIFO order if any
-      if (!this.disposed && remainingQueued > 0) {
-        const next = this.store.startNextQueuedTurn(session.sessionId);
-        if (next !== null) {
-          this.onSessionEvent(session.sessionId, next.sessionEvent);
-          this.onMachineEvent(next.machineEvent);
-          this.startTurnExecution(next.session, next.turn);
-          return;
-        }
-      }
-
-      this.scheduleIdleUnload(session.sessionId);
     } catch (err) {
       draft.resolveDispatchReady();
       const isProcessCrash = err instanceof HarnessProcessCrashError;
@@ -4784,6 +4717,114 @@ export class SessionManager {
       }
       // Strictly NO silent replay on crash/failure per ADR-0004
     }
+  }
+
+  private async resolveSteerAttachmentsBounded(
+    attachmentIds: readonly string[],
+  ): Promise<ResolvedTurnAttachment[]> {
+    if (this.attachments === undefined) {
+      throw new KotoTransportError(
+        createKotoError("invalid_request", "Attachments are not enabled on this machine", false),
+      );
+    }
+    const resolvePromise = this.attachments.resolveForTurn(attachmentIds);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        resolvePromise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            void resolvePromise.catch(() => {});
+            reject(
+              new KotoTransportError(
+                createKotoError(
+                  "conflict",
+                  "Attachment download timed out before steering active turn",
+                  true,
+                  {
+                    reason: "steer_attachment_timeout",
+                    timeoutMs: this.steerAttachmentTimeoutMs,
+                  },
+                ),
+              ),
+            );
+          }, this.steerAttachmentTimeoutMs);
+          timer.unref();
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  private completeTurnAndDrainQueue(
+    sessionId: string,
+    turn: SessionTurn,
+    draft: ActiveTurnDraft,
+    options: {
+      readonly status: "completed" | "cancelled";
+      readonly stopReason: string;
+      readonly fastModeUnavailable?: boolean;
+    },
+  ): void {
+    this.cancelPendingRuntimeRequests(sessionId, "turn_completed");
+    if (!this.finalizeDraft(sessionId, turn.turnId, draft, options.status)) {
+      return;
+    }
+    const completedAt = new Date().toISOString();
+
+    this.store.updateTurn(turn.turnId, {
+      status: options.status,
+      stopReason: options.stopReason,
+      completedAt,
+    });
+
+    const endEv = this.store.appendSessionEvent(
+      sessionId,
+      options.status === "cancelled" ? "session.turn.cancelled" : "session.turn.completed",
+      {
+        sessionId,
+        turnId: turn.turnId,
+        status: options.status,
+        ...(options.fastModeUnavailable ? { fastModeUnavailable: true } : {}),
+        stopReason: options.stopReason,
+        completedAt,
+      },
+    );
+    this.onSessionEvent(sessionId, endEv);
+
+    const remainingQueued = this.store.listQueuedTurns(sessionId).length;
+    const updated = this.store.updateSession(
+      sessionId,
+      {
+        status: "idle",
+        ...(options.fastModeUnavailable && this.store.getSession(sessionId)?.model === turn.model
+          ? { fastMode: false }
+          : {}),
+        activeTurnId: null,
+        queuedTurnCount: remainingQueued,
+        lastActivityAt: completedAt,
+      },
+      { emitMachineEvent: true },
+    );
+    if (updated.machineEvent !== undefined) {
+      this.onMachineEvent(updated.machineEvent);
+    }
+
+    // Drain next queued turn in FIFO order if any
+    if (!this.disposed && remainingQueued > 0) {
+      const next = this.store.startNextQueuedTurn(sessionId);
+      if (next !== null) {
+        this.onSessionEvent(sessionId, next.sessionEvent);
+        this.onMachineEvent(next.machineEvent);
+        this.startTurnExecution(next.session, next.turn);
+        return;
+      }
+    }
+
+    this.scheduleIdleUnload(sessionId);
   }
 
   private handleUnexpectedProcessExit(sessionId: string, err: Error): void {

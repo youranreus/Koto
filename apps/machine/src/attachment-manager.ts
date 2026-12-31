@@ -475,94 +475,51 @@ export class AttachmentManager {
     attachmentIds: readonly string[],
     nowMs: number = this.now(),
   ): Promise<AttachmentMetadata[]> {
-    if (attachmentIds.length === 0) {
-      return [];
-    }
-
-    if (attachmentIds.length > this.maxPerMessage) {
-      throw new KotoTransportError(
-        createKotoError(
-          "invalid_request",
-          `A single message can include at most ${this.maxPerMessage} attachments`,
-          false,
-          {
-            reason: "too_many_attachments",
-            maxCount: this.maxPerMessage,
-            actualCount: attachmentIds.length,
-          },
-        ),
-      );
-    }
-
-    const resolved: AttachmentMetadata[] = [];
-    const resolve = async (id: string): Promise<AttachmentMetadata> => {
-      if (!ATTACHMENT_ID_PATTERN.test(id)) {
-        throw new KotoTransportError(
-          createKotoError("invalid_request", `Invalid attachment ID format: "${id}"`, false, {
-            reason: "invalid_attachment_id",
-            attachmentId: id,
-          }),
-        );
-      }
-
-      const record = this.store.getAttachment(id);
-      if (record !== undefined && !this.isRecordExpiredOrMissing(record, nowMs)) {
-        return withImageInfo(record.metadata, record.storagePath);
-      }
-
-      if (this.hubBridge !== null) {
-        try {
-          if (this.hubBridge.fetchAttachmentMetadataFromHub !== undefined) {
-            return await this.hubBridge.fetchAttachmentMetadataFromHub(id, nowMs);
-          }
-          const fetched = await this.hubBridge.fetchAttachmentFromHub(id, nowMs);
-          return withImageInfo(fetched.metadata, fetched.storagePath);
-        } catch (err) {
-          if (
-            record !== undefined &&
-            err instanceof KotoTransportError &&
-            err.kotoError.code === "not_found"
-          ) {
-            this.expireRecord(record, nowMs);
-            throw new KotoTransportError(
-              createKotoError("invalid_request", `Attachment "${id}" has expired`, false, {
-                reason: "attachment_expired",
-                attachmentId: id,
-              }),
-            );
-          }
-          throw err;
+    return this.resolveAttachmentsForTurn(attachmentIds, nowMs, {
+      fromLocal: (record) => withImageInfo(record.metadata, record.storagePath),
+      fromHub: async (hubBridge, id, resolvedAtMs) => {
+        if (hubBridge.fetchAttachmentMetadataFromHub !== undefined) {
+          return hubBridge.fetchAttachmentMetadataFromHub(id, resolvedAtMs);
         }
-      }
-
-      if (record === undefined) {
-        throw new KotoTransportError(
-          createKotoError("not_found", `Attachment "${id}" not found`, false, {
-            reason: "attachment_not_found",
-            attachmentId: id,
-          }),
-        );
-      }
-
-      this.expireRecord(record, nowMs);
-      throw new KotoTransportError(
-        createKotoError("invalid_request", `Attachment "${id}" has expired`, false, {
-          reason: "attachment_expired",
-          attachmentId: id,
-        }),
-      );
-    };
-
-    for (let i = 0; i < attachmentIds.length; i += 3) {
-      resolved.push(...(await Promise.all(attachmentIds.slice(i, i + 3).map(resolve))));
-    }
-    return resolved;
+        const fetched = await hubBridge.fetchAttachmentFromHub(id, resolvedAtMs);
+        return withImageInfo(fetched.metadata, fetched.storagePath);
+      },
+    });
   }
 
   async resolveForTurn(
     attachmentIds: readonly string[],
     nowMs: number = this.now(),
   ): Promise<ResolvedTurnAttachment[]> {
+    return this.resolveAttachmentsForTurn(attachmentIds, nowMs, {
+      fromLocal: (record) => ({
+        metadata: withImageInfo(record.metadata, record.storagePath),
+        filePath: record.storagePath as string,
+      }),
+      // If missing locally (or locally expired/cleaned up) and paired with Hub,
+      // automatically fetch the attachment from Hub into ~/.koto/tmp/attachments/ for the Harness.
+      fromHub: async (hubBridge, id, resolvedAtMs) => {
+        const fetched = await hubBridge.fetchAttachmentFromHub(id, resolvedAtMs);
+        return {
+          metadata: withImageInfo(fetched.metadata, fetched.storagePath),
+          filePath: fetched.storagePath as string,
+        };
+      },
+    });
+  }
+
+  private async resolveAttachmentsForTurn<T>(
+    attachmentIds: readonly string[],
+    nowMs: number,
+    resolvers: {
+      readonly fromLocal: (record: StoredAttachmentRecord) => T;
+      readonly fromHub: (
+        hubBridge: AttachmentHubBridgeContract,
+        attachmentId: string,
+        nowMs: number,
+      ) => Promise<T>;
+    },
+  ): Promise<T[]> {
     if (attachmentIds.length === 0) {
       return [];
     }
@@ -582,8 +539,7 @@ export class AttachmentManager {
       );
     }
 
-    const resolved: ResolvedTurnAttachment[] = [];
-    const resolve = async (id: string): Promise<ResolvedTurnAttachment> => {
+    const resolveOne = async (id: string): Promise<T> => {
       if (!ATTACHMENT_ID_PATTERN.test(id)) {
         throw new KotoTransportError(
           createKotoError("invalid_request", `Invalid attachment ID format: "${id}"`, false, {
@@ -595,21 +551,12 @@ export class AttachmentManager {
 
       const record = this.store.getAttachment(id);
       if (record !== undefined && !this.isRecordExpiredOrMissing(record, nowMs)) {
-        return {
-          metadata: withImageInfo(record.metadata, record.storagePath),
-          filePath: record.storagePath as string,
-        };
+        return resolvers.fromLocal(record);
       }
 
-      // If missing locally (or locally expired/cleaned up) and paired with Hub,
-      // automatically fetch the attachment from Hub into ~/.koto/tmp/attachments/ for the Harness.
       if (this.hubBridge !== null) {
         try {
-          const fetched = await this.hubBridge.fetchAttachmentFromHub(id, nowMs);
-          return {
-            metadata: withImageInfo(fetched.metadata, fetched.storagePath),
-            filePath: fetched.storagePath as string,
-          };
+          return await resolvers.fromHub(this.hubBridge, id, nowMs);
         } catch (err) {
           if (
             record !== undefined &&
@@ -646,8 +593,9 @@ export class AttachmentManager {
       );
     };
 
+    const resolved: T[] = [];
     for (let i = 0; i < attachmentIds.length; i += 3) {
-      resolved.push(...(await Promise.all(attachmentIds.slice(i, i + 3).map(resolve))));
+      resolved.push(...(await Promise.all(attachmentIds.slice(i, i + 3).map(resolveOne))));
     }
     return resolved;
   }

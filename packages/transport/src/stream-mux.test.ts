@@ -998,3 +998,41 @@ it("checks a changed network immediately without treating suspend or adapter shu
   expect(hub.diagnostics().events.at(-1)?.reason).toBe("unknown");
   expect(JSON.stringify(history.snapshot())).not.toContain("private detail");
 });
+
+it("wraps pre-wire request schema and channel validation failures as protocol_error with preWire=true", async () => {
+  const { left, right } = createInMemoryDuplexPair();
+  const outbound: string[] = [];
+  right.onFrame((raw) => {
+    if (raw.kind === "text") outbound.push(raw.data);
+  });
+  const client = new StreamMux(left, { heartbeat: { enabled: false } });
+
+  // Empty method fails reqFrameSchema.parse before touching the wire.
+  let schemaErr: unknown;
+  try {
+    await client.request("", { hello: "world" });
+  } catch (err) {
+    schemaErr = err;
+  }
+  if (!isKotoTransportError(schemaErr)) {
+    throw new Error("Expected KotoTransportError for invalid request frame");
+  }
+  expect(schemaErr.code).toBe("protocol_error");
+  expect(schemaErr.details?.preWire).toBe(true);
+
+  // Invalid logical channel fails parseLogicalChannel before touching the wire.
+  let channelErr: unknown;
+  try {
+    await client.request("ping", {}, { channel: "bad:chan" as "control" });
+  } catch (err) {
+    channelErr = err;
+  }
+  if (!isKotoTransportError(channelErr)) {
+    throw new Error("Expected KotoTransportError for invalid channel");
+  }
+  expect(channelErr.code).toBe("protocol_error");
+  expect(channelErr.details?.preWire).toBe(true);
+
+  expect(outbound).toEqual([]);
+  client.close();
+});
