@@ -60,6 +60,9 @@ it("holds busy inputs across a reconnect and starts each exactly once in FIFO or
   const { pa, relay, sessionId, connect, token } = await chat(ctx);
   const inputs = ["one", "two", "three"].map((text) => relay.sendMindMessage({ sessionId, text }));
   expect(inputs.map((i) => i.status)).toEqual(["streaming", "queued", "queued"]);
+  expect(relay.getMindSession({ sessionId, limit: 1 })).toMatchObject({
+    activeTurnId: inputs[0]?.turnId,
+  });
   expect(relay.getMindSession({ sessionId, limit: 1 }).messages.map((m) => m.text)).toEqual([
     "three",
   ]);

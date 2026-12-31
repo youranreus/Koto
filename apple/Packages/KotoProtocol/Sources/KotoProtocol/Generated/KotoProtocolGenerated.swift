@@ -8797,6 +8797,7 @@ public struct KotoMindSessionGetParams: Codable, Sendable, Equatable {
 }
 
 public struct KotoMindSessionGetResult: Codable, Sendable, Equatable {
+    public let activeTurnId: String?
     public let activeMessages: [KotoMindMessage]?
     public let session: KotoMindSession
     public let messages: [KotoMindMessage]
@@ -8804,12 +8805,14 @@ public struct KotoMindSessionGetResult: Codable, Sendable, Equatable {
     public let pinnedFocus: [KotoMindPinnedFocusItem]?
 
     public init(
+        activeTurnId: String? = nil,
         activeMessages: [KotoMindMessage]? = nil,
         session: KotoMindSession,
         messages: [KotoMindMessage],
         unknownTurn: KotoMindUnknownTurn? = nil,
         pinnedFocus: [KotoMindPinnedFocusItem]? = nil
     ) {
+        self.activeTurnId = activeTurnId
         self.activeMessages = activeMessages
         self.session = session
         self.messages = messages

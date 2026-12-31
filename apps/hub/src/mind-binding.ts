@@ -701,6 +701,7 @@ export class MindRelay {
     const activeMessages = messages.filter((m) => m.status === "streaming");
     return {
       session,
+      activeTurnId: this.getActiveTurnId(sessionId),
       messages: [...messages.filter((m) => m.status !== "streaming"), ...queued],
       activeMessages,
       ...(session.unknownTurn ? { unknownTurn: session.unknownTurn } : {}),

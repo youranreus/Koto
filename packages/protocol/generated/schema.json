@@ -7933,6 +7933,10 @@
           },
           "type": "array"
         },
+        "activeTurnId": {
+          "minLength": 1,
+          "type": "string"
+        },
         "messages": {
           "items": {
             "$ref": "#/$defs/MindMessage"
