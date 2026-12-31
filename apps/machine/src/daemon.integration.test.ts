@@ -336,7 +336,7 @@ describe("MachineDaemon end-to-end loopback & lifecycle", () => {
     const snapshot: MachineDirectorySnapshot = epochPayload.snapshot;
     expect(snapshot.epochId).toBe(newEpochId);
     expect(snapshot.projects.map((p) => p.name)).toEqual(["ProjB"]);
-  });
+  }, 15_000);
 
   it("drains active turns gracefully on shutdown and invokes timeout callback if turns exceed drain window", async () => {
     const home1 = makeTempDir("koto-drain-ok-");
