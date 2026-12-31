@@ -302,12 +302,15 @@ import {
 } from "./machine.ts";
 import {
   mindAdmissionStatusSchema,
+  mindApprovalListResultSchema,
   mindContextReferenceInputSchema,
   mindContextReferenceKindSchema,
   mindEphemeralEventTypeSchema,
+  mindMessageAssistantPayloadSchema,
   mindMessageDeltaPayloadSchema,
   mindMessageRoleSchema,
   mindMessageSchema,
+  mindMessageUserPayloadSchema,
   mindPinnedFocusItemSchema,
   mindPromptResolveUnknownParamsSchema,
   mindPromptResolveUnknownResultSchema,
@@ -363,6 +366,19 @@ import {
   mindBindingUpdateParamsSchema,
   mindGrantSchema,
 } from "./mind-binding.ts";
+import {
+  mindApprovalDecisionSchema,
+  mindApprovalListParamsSchema,
+  mindApprovalRespondParamsSchema,
+  mindApprovalRespondResultSchema,
+  mindApprovalSchema,
+  mindApprovalStatusSchema,
+  mindApprovalUpdatedPayloadSchema,
+  mindSendModeSchema,
+  mindSkillListParamsSchema,
+  mindSkillListResultSchema,
+  mindSkillSchema,
+} from "./mind-chat.ts";
 import {
   hubPtyAttachParamsSchema,
   hubPtySpawnParamsSchema,
@@ -823,6 +839,20 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(hubSessionHandoffPreviewResultSchema, { id: "HubSessionHandoffPreviewResult" });
   registry.add(hubSessionHandoffParamsSchema, { id: "HubSessionHandoffParams" });
   registry.add(hubSessionHandoffResultSchema, { id: "HubSessionHandoffResult" });
+  registry.add(mindApprovalDecisionSchema, { id: "MindApprovalDecision" });
+  registry.add(mindApprovalStatusSchema, { id: "MindApprovalStatus" });
+  registry.add(mindApprovalSchema, { id: "MindApproval" });
+  registry.add(mindApprovalRespondParamsSchema, { id: "MindApprovalRespondParams" });
+  registry.add(mindApprovalRespondResultSchema, { id: "MindApprovalRespondResult" });
+  registry.add(mindApprovalUpdatedPayloadSchema, { id: "MindApprovalUpdatedPayload" });
+  registry.add(mindApprovalListParamsSchema, { id: "MindApprovalListParams" });
+  registry.add(mindSendModeSchema, { id: "MindSendMode" });
+  registry.add(mindSkillSchema, { id: "MindSkill" });
+  registry.add(mindSkillListParamsSchema, { id: "MindSkillListParams" });
+  registry.add(mindSkillListResultSchema, { id: "MindSkillListResult" });
+  registry.add(mindApprovalListResultSchema, { id: "MindApprovalListResult" });
+  registry.add(mindMessageAssistantPayloadSchema, { id: "MindMessageAssistantPayload" });
+  registry.add(mindMessageUserPayloadSchema, { id: "MindMessageUserPayload" });
   registry.add(mindSessionStatusSchema, { id: "MindSessionStatus" });
   registry.add(mindMessageRoleSchema, { id: "MindMessageRole" });
   registry.add(mindTurnStatusSchema, { id: "MindTurnStatus" });

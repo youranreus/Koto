@@ -1,6 +1,7 @@
 import type { RuntimeAnswer } from "@koto/client-core";
 import { FileIcon, Icon } from "@koto/design";
 import { useState } from "react";
+import { ApprovalActions, useExpandedApproval } from "../design/compact-approval.tsx";
 import { parseUnifiedDiffLines } from "../design/conversation-engine.ts";
 import { InlineDiffView } from "../design/message-views.tsx";
 import {
@@ -58,23 +59,6 @@ function formatJsonArgs(value: unknown): string | undefined {
   }
 }
 
-function scopeLabel(
-  decision: "acceptForSession" | "acceptAlways",
-  cardKind: PermissionCardKind,
-  keyword: string,
-): { label: string; kbd?: string } {
-  if (decision === "acceptForSession") {
-    return { label: "本会话允许" };
-  }
-  if (cardKind === "shell") {
-    return {
-      label: keyword ? `始终运行 ${keyword}` : "始终运行",
-      kbd: "⇧⏎",
-    };
-  }
-  return { label: "始终允许" };
-}
-
 function PermissionCard({
   request,
   queuedBehind,
@@ -91,7 +75,9 @@ function PermissionCard({
   onAnswer: (answer: RuntimeAnswer) => Promise<unknown>;
 }) {
   const [submitting, setSubmitting] = useState(false);
-  const locked = disabled || submitting || expired;
+  const [open, setOpen] = useState(false);
+  const card = useExpandedApproval(open);
+  const locked = offline || disabled || submitting || expired;
   const tool = request.toolCall;
   const data = tool?.toolData;
   const cardKind = classifyPermissionRequest(request);
@@ -125,14 +111,17 @@ function PermissionCard({
     }
   }
 
-  const declineDecision = request.decisions.find((d) => d === "decline");
-  const scopeDecisions = request.decisions.filter(
-    (d): d is "acceptForSession" | "acceptAlways" =>
-      d === "acceptForSession" || d === "acceptAlways",
+  const choices = request.decisions.flatMap((d) =>
+    d === "accept"
+      ? ["once" as const]
+      : d === "decline"
+        ? ["deny" as const]
+        : d === "acceptForSession"
+          ? ["session" as const]
+          : d === "acceptAlways"
+            ? ["always" as const]
+            : [],
   );
-  const acceptDecision = request.decisions.find((d) => d === "accept");
-  const primaryLabel = cardKind === "shell" || cardKind === "mcp" ? "运行" : "允许";
-
   const statusNote = offline
     ? "连接已断开，重连后可继续处理。"
     : expired
@@ -145,205 +134,213 @@ function PermissionCard({
 
   return (
     <section
-      className="tCard tCardPending"
+      ref={card}
+      className="tCard tCardPending compactApproval"
       data-pending-approval="current"
       data-approval-kind={cardKind}
       data-request-id={request.requestId}
       aria-label="权限请求"
     >
       <RequestOrigin request={request} />
-      {/* ① Shell Approval: Header with terminal icon + description + muted keyword + 1px divider */}
-      {cardKind === "shell" && (
-        <>
-          <div className="tCardHeader tCardHeaderDivider">
-            <span className="tCardHeaderIcon" aria-hidden="true">
-              <Icon name="terminal" size="sm" />
-            </span>
-            <div className="tCardHeaderTitleRow">
-              <span className="tCardHeaderDesc">
-                {cleanShellHeaderTitle(request.title, cleanCommand)}
-              </span>
-              {commandKeyword && <span className="tCardHeaderKeyword">{commandKeyword}</span>}
-            </div>
-            {queuedBehind > 0 && <span className="tCardQueuedHint">还有 {queuedBehind} 项</span>}
-          </div>
-          <div className="tCardContent">
-            {cleanCommand && <ShellCommandLine command={cleanCommand} />}
-            {request.message && <p className="tCardReasonInline">{request.message}</p>}
-          </div>
-        </>
-      )}
-
-      {/* ② MCP Tool Approval: Server icon + tool/server line + inline JSON args block */}
-      {cardKind === "mcp" && (
-        <div className="tCardContent">
-          <div className="tCardSummaryRow">
-            <span className="tCardHeaderIcon" aria-hidden="true">
-              <Icon name="server-rack" size="sm" />
-            </span>
-            <span className="tCardSummaryVerb">调用</span>
-            <span className="tCardSummaryStrong">{mcpTool}</span>
-            {mcpServer && <span className="tCardSummaryMuted">· {mcpServer}</span>}
-            {queuedBehind > 0 && <span className="tCardQueuedHint">还有 {queuedBehind} 项</span>}
-          </div>
-          {jsonArgs && <pre className="tCardJsonPre koto-scroll-area">{jsonArgs}</pre>}
-          {request.message && <p className="tCardReasonInline">{request.message}</p>}
-        </div>
-      )}
-
-      {/* ③ File Edit / Create / Delete Approval: File icon + path + optional inline diff */}
-      {cardKind === "fileChange" && (
-        <div className="tCardContent">
-          {changes && changes.length > 0 ? (
-            <div className="tCardChangesList">
-              {changes.map((fc, idx) => {
-                const parsed = fc.diff ? parseUnifiedDiffLines(fc.diff, 40) : undefined;
-                const verb = fc.kind === "delete" ? "删除" : fc.kind === "add" ? "创建" : "编辑";
-                return (
-                  <div key={fc.path} className="tCardChangeEntry">
-                    <div className="tCardSummaryRow">
-                      <FileIcon path={fc.path} />
-                      <span className="tCardSummaryVerb">{verb}</span>
-                      <span className="tCardSummaryStrong">{fc.path}</span>
-                      {parsed && (parsed.additions > 0 || parsed.deletions > 0) && (
-                        <span className="stepDiffCounts">
-                          {parsed.additions > 0 && (
-                            <span className="statAdd">+{parsed.additions}</span>
-                          )}
-                          {parsed.deletions > 0 && (
-                            <span className="statDel">-{parsed.deletions}</span>
-                          )}
-                        </span>
-                      )}
-                      {idx === 0 && queuedBehind > 0 && (
-                        <span className="tCardQueuedHint">还有 {queuedBehind} 项</span>
-                      )}
-                    </div>
-                    {parsed && parsed.lines.length > 0 && (
-                      <InlineDiffView lines={parsed.lines} path={fc.path} />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="tCardSummaryRow">
-              {data?.path ? (
-                <FileIcon path={data.path} />
-              ) : (
-                <span className="tCardHeaderIcon" aria-hidden="true">
-                  <Icon name={tool?.kind === "delete" ? "trash" : "pencil"} size="sm" />
-                </span>
-              )}
-              <span className="tCardSummaryVerb">{tool?.kind === "delete" ? "删除" : "编辑"}</span>
-              <span className="tCardSummaryStrong">{data?.path ?? request.title}</span>
-              {queuedBehind > 0 && <span className="tCardQueuedHint">还有 {queuedBehind} 项</span>}
-            </div>
-          )}
-          {request.message && <p className="tCardReasonInline">{request.message}</p>}
-        </div>
-      )}
-
-      {/* ④ Read / Search / External Directory / Generic Subject Approval */}
-      {cardKind === "readOrGeneric" && (
-        <>
-          {data?.grantRoot && (
-            <div className="tCardHeader tCardHeaderFlat">
-              <span className="tCardHeaderSource">工作区外访问</span>
-              {queuedBehind > 0 && <span className="tCardQueuedHint">还有 {queuedBehind} 项</span>}
-            </div>
-          )}
-          <div className={`tCardContent ${data?.grantRoot ? "tCardContentSubject" : ""}`}>
-            <div className="tCardSummaryRow">
-              {data?.path ? (
-                <FileIcon path={data.path} />
-              ) : (
-                <span className="tCardHeaderIcon" aria-hidden="true">
-                  <Icon
-                    name={
-                      tool?.kind === "search"
-                        ? "search"
-                        : data?.grantRoot
-                          ? "folder"
-                          : tool?.kind === "read"
-                            ? "file-text"
-                            : "shield-alert"
-                    }
-                    size="sm"
-                  />
-                </span>
-              )}
-              <span className="tCardSummaryStrong">
-                {data?.path ?? data?.grantRoot ?? request.title}
-              </span>
-              {!data?.grantRoot && queuedBehind > 0 && (
-                <span className="tCardQueuedHint">还有 {queuedBehind} 项</span>
-              )}
-            </div>
-            {jsonArgs && <pre className="tCardJsonPre koto-scroll-area">{jsonArgs}</pre>}
-            {request.message && <p className="tCardReasonInline">{request.message}</p>}
-          </div>
-        </>
-      )}
-
-      {/* Seamless Footer (ZERO top divider, ZERO grey bar — matches Grok Build Oi / lI.Footer) */}
-      <div className={`tCardFooter ${cardKind === "shell" ? "" : "tCardFooterEnd"}`}>
-        {statusNote ? (
-          <span className="tCardStatusNote">{statusNote}</span>
-        ) : (
-          <>
-            {cardKind === "shell" && (
-              <div className="tCardFooterLeft">
-                <span className="tCardModeHint">使用允许列表</span>
-              </div>
-            )}
-            <div className="tCardFooterRight">
-              {declineDecision && (
-                <button
-                  type="button"
-                  className="tCardBtnSkip"
-                  disabled={locked}
-                  onClick={() => void decide("decline")}
-                >
-                  {request.permanentRefusal ? "始终拒绝" : "跳过"}
-                </button>
-              )}
-              {scopeDecisions.map((decision) => {
-                const { label, kbd } = scopeLabel(decision, cardKind, commandKeyword);
-                return (
-                  <button
-                    key={decision}
-                    type="button"
-                    className="tCardBtnSecondary"
-                    disabled={locked}
-                    onClick={() => void decide(decision)}
-                  >
-                    <span>{label}</span>
-                    {kbd && (
-                      <span className="tCardBtnKbd" aria-hidden="true">
-                        {kbd}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-              {acceptDecision && (
-                <button
-                  type="button"
-                  className="tCardBtnPrimary"
-                  disabled={locked}
-                  onClick={() => void decide("accept")}
-                >
-                  <span>{primaryLabel}</span>
-                  <span className="tCardBtnKbd" aria-hidden="true">
-                    ⏎
-                  </span>
-                </button>
-              )}
-            </div>
-          </>
-        )}
+      <div className="approvalHeading">
+        <Icon name="shield-alert" size="sm" />
+        <strong>
+          {cardKind === "shell"
+            ? "运行命令"
+            : cardKind === "fileChange"
+              ? "更改文件"
+              : request.title}
+        </strong>
+        <span>{queuedBehind > 0 ? `还有 ${queuedBehind} 项` : "请求授权"}</span>
       </div>
+      <div className="approvalImpact">
+        {data?.grantRoot ??
+          data?.path ??
+          changes?.[0]?.path ??
+          (cardKind === "shell" ? commandKeyword : mcpServer)}{" "}
+        {request.message ??
+          (cardKind === "shell"
+            ? cleanShellHeaderTitle(request.title, cleanCommand)
+            : request.title)}
+      </div>
+      {open && (
+        <div className="approvalDetails">
+          {/* ① Shell Approval: Header with terminal icon + description + muted keyword + 1px divider */}
+          {cardKind === "shell" && (
+            <>
+              <div className="tCardHeader tCardHeaderDivider">
+                <span className="tCardHeaderIcon" aria-hidden="true">
+                  <Icon name="terminal" size="sm" />
+                </span>
+                <div className="tCardHeaderTitleRow">
+                  <span className="tCardHeaderDesc">
+                    {cleanShellHeaderTitle(request.title, cleanCommand)}
+                  </span>
+                  {commandKeyword && <span className="tCardHeaderKeyword">{commandKeyword}</span>}
+                </div>
+                {queuedBehind > 0 && (
+                  <span className="tCardQueuedHint">还有 {queuedBehind} 项</span>
+                )}
+              </div>
+              <div className="tCardContent">
+                {cleanCommand && <ShellCommandLine command={cleanCommand} />}
+                {request.message && <p className="tCardReasonInline">{request.message}</p>}
+              </div>
+            </>
+          )}
+
+          {/* ② MCP Tool Approval: Server icon + tool/server line + inline JSON args block */}
+          {cardKind === "mcp" && (
+            <div className="tCardContent">
+              <div className="tCardSummaryRow">
+                <span className="tCardHeaderIcon" aria-hidden="true">
+                  <Icon name="server-rack" size="sm" />
+                </span>
+                <span className="tCardSummaryVerb">调用</span>
+                <span className="tCardSummaryStrong">{mcpTool}</span>
+                {mcpServer && <span className="tCardSummaryMuted">· {mcpServer}</span>}
+                {queuedBehind > 0 && (
+                  <span className="tCardQueuedHint">还有 {queuedBehind} 项</span>
+                )}
+              </div>
+              {jsonArgs && <pre className="tCardJsonPre koto-scroll-area">{jsonArgs}</pre>}
+              {request.message && <p className="tCardReasonInline">{request.message}</p>}
+            </div>
+          )}
+
+          {/* ③ File Edit / Create / Delete Approval: File icon + path + optional inline diff */}
+          {cardKind === "fileChange" && (
+            <div className="tCardContent">
+              {changes && changes.length > 0 ? (
+                <div className="tCardChangesList">
+                  {changes.map((fc, idx) => {
+                    const parsed = fc.diff ? parseUnifiedDiffLines(fc.diff, 40) : undefined;
+                    const verb =
+                      fc.kind === "delete" ? "删除" : fc.kind === "add" ? "创建" : "编辑";
+                    return (
+                      <div key={fc.path} className="tCardChangeEntry">
+                        <div className="tCardSummaryRow">
+                          <FileIcon path={fc.path} />
+                          <span className="tCardSummaryVerb">{verb}</span>
+                          <span className="tCardSummaryStrong">{fc.path}</span>
+                          {parsed && (parsed.additions > 0 || parsed.deletions > 0) && (
+                            <span className="stepDiffCounts">
+                              {parsed.additions > 0 && (
+                                <span className="statAdd">+{parsed.additions}</span>
+                              )}
+                              {parsed.deletions > 0 && (
+                                <span className="statDel">-{parsed.deletions}</span>
+                              )}
+                            </span>
+                          )}
+                          {idx === 0 && queuedBehind > 0 && (
+                            <span className="tCardQueuedHint">还有 {queuedBehind} 项</span>
+                          )}
+                        </div>
+                        {parsed && parsed.lines.length > 0 && (
+                          <InlineDiffView lines={parsed.lines} path={fc.path} />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="tCardSummaryRow">
+                  {data?.path ? (
+                    <FileIcon path={data.path} />
+                  ) : (
+                    <span className="tCardHeaderIcon" aria-hidden="true">
+                      <Icon name={tool?.kind === "delete" ? "trash" : "pencil"} size="sm" />
+                    </span>
+                  )}
+                  <span className="tCardSummaryVerb">
+                    {tool?.kind === "delete" ? "删除" : "编辑"}
+                  </span>
+                  <span className="tCardSummaryStrong">{data?.path ?? request.title}</span>
+                  {queuedBehind > 0 && (
+                    <span className="tCardQueuedHint">还有 {queuedBehind} 项</span>
+                  )}
+                </div>
+              )}
+              {request.message && <p className="tCardReasonInline">{request.message}</p>}
+            </div>
+          )}
+
+          {/* ④ Read / Search / External Directory / Generic Subject Approval */}
+          {cardKind === "readOrGeneric" && (
+            <>
+              {data?.grantRoot && (
+                <div className="tCardHeader tCardHeaderFlat">
+                  <span className="tCardHeaderSource">工作区外访问</span>
+                  {queuedBehind > 0 && (
+                    <span className="tCardQueuedHint">还有 {queuedBehind} 项</span>
+                  )}
+                </div>
+              )}
+              <div className={`tCardContent ${data?.grantRoot ? "tCardContentSubject" : ""}`}>
+                <div className="tCardSummaryRow">
+                  {data?.path ? (
+                    <FileIcon path={data.path} />
+                  ) : (
+                    <span className="tCardHeaderIcon" aria-hidden="true">
+                      <Icon
+                        name={
+                          tool?.kind === "search"
+                            ? "search"
+                            : data?.grantRoot
+                              ? "folder"
+                              : tool?.kind === "read"
+                                ? "file-text"
+                                : "shield-alert"
+                        }
+                        size="sm"
+                      />
+                    </span>
+                  )}
+                  <span className="tCardSummaryStrong">
+                    {data?.path ?? data?.grantRoot ?? request.title}
+                  </span>
+                  {!data?.grantRoot && queuedBehind > 0 && (
+                    <span className="tCardQueuedHint">还有 {queuedBehind} 项</span>
+                  )}
+                </div>
+                {jsonArgs && <pre className="tCardJsonPre koto-scroll-area">{jsonArgs}</pre>}
+                {request.message && <p className="tCardReasonInline">{request.message}</p>}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {statusNote && <span className="tCardStatusNote">{statusNote}</span>}
+      <ApprovalActions
+        open={open}
+        toggle={() => setOpen(!open)}
+        label={
+          cardKind === "shell" ? "查看命令" : cardKind === "fileChange" ? "查看更改" : "查看详情"
+        }
+        choices={choices}
+        disabled={locked}
+        denyLabel={request.permanentRefusal ? "始终拒绝" : "拒绝"}
+        scope={
+          data?.grantRoot
+            ? `对 ${data.grantRoot} 的访问`
+            : commandKeyword
+              ? `运行 ${commandKeyword} 的同类操作`
+              : "此类操作"
+        }
+        onChoose={(choice) =>
+          void decide(
+            (
+              {
+                once: "accept",
+                deny: "decline",
+                session: "acceptForSession",
+                always: "acceptAlways",
+              } as const
+            )[choice],
+          )
+        }
+      />
     </section>
   );
 }
@@ -363,7 +360,11 @@ export function HoistedRequests({
 
   if (current.kind === "unsupported") {
     return (
-      <section className="tCard tCardPending" data-pending-approval="current" role="status">
+      <section
+        className="tCard tCardPending compactApproval"
+        data-pending-approval="current"
+        role="status"
+      >
         <div className="tCardContent">
           <div className="tCardSummaryRow">
             <span className="tCardHeaderIcon" aria-hidden="true">

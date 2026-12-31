@@ -50,11 +50,9 @@ public struct KotoApnsNotificationCategorySpec: Sendable, Equatable, Hashable {
 /// Canonical APNs notification category catalog for `KotoIOS`.
 ///
 /// Hard security red line (ADR-0005 / ADR-0008 / Invariant 9):
-/// - Registers ONLY the two approval categories emitted by Hub:
-///   `KOTO_APPROVAL_DISPATCH_PROPOSAL` and `KOTO_APPROVAL_RUNTIME_REQUEST`.
-/// - Each category exposes STRICTLY TWO actions:
-///   1. `KOTO_ACTION_OPEN_REVIEW` ("打开审阅", `[.foreground, .authenticationRequired]`)
-///   2. `KOTO_ACTION_QUICK_DECLINE` ("拒绝", `[.destructive]` — background 1-RTT REST only)
+/// - All four categories require opening the app to grant access.
+/// - Dispatch and runtime requests also support a background quick decline.
+/// - Mind approvals and questions are reviewed exclusively in the app.
 /// - Lock-screen one-tap approve is STRICTLY FORBIDDEN.
 public enum KotoApnsNotificationCatalog: Sendable {
     public static let openReviewAction = KotoApnsNotificationActionSpec(
@@ -70,6 +68,8 @@ public enum KotoApnsNotificationCatalog: Sendable {
     )
 
     public static let categories: [KotoApnsNotificationCategorySpec] = [
+        .init(identifier: KotoApnsConstants.categoryMindApproval, actions: [openReviewAction]),
+        .init(identifier: KotoApnsConstants.categoryMindQuestion, actions: [openReviewAction]),
         KotoApnsNotificationCategorySpec(
             identifier: KotoApnsConstants.categoryDispatchProposal,
             actions: [openReviewAction, quickDeclineAction]
@@ -1409,6 +1409,7 @@ public final class ApnsNotificationCoordinator {
         payload: KotoApnsApprovalNotificationPayload,
         clientActionId: String = UUID().uuidString
     ) async -> ApnsNotificationActionOutcome {
+        guard payload.kind == .runtimeRequest || payload.kind == .dispatchProposal else { return .ignored }
         do {
             let response = try await httpClient.quickDecline(
                 kind: payload.kind,
@@ -1474,6 +1475,9 @@ public final class ApnsNotificationCoordinator {
             )
             guard wakeGeneration == expectedGeneration else {
                 return .openedReview(snapshot)
+            }
+            guard snapshot.kind == target.kind, snapshot.approvalId == target.approvalId else {
+                throw KotoCoreError.wire(.init(code: .invalidRequest, message: "请求不匹配", retryable: false))
             }
             store.ingestApprovalSnapshot(snapshot)
             focusedApprovalWakePhase = .snapshotReady(snapshot)

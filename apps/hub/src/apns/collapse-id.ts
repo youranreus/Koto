@@ -22,7 +22,12 @@ function fitCollapseId(prefix: string, rawKey: string): string {
  * withdrawals always target the exact same lock-screen notification identifier.
  */
 export function buildApnsCollapseId(kind: ApprovalKind, approvalId: string): string {
-  const prefix = kind === "dispatch_proposal" ? "koto-dp-" : "koto-rr-";
+  const prefix = {
+    dispatch_proposal: "koto-dp-",
+    runtime_request: "koto-rr-",
+    mind_approval: "koto-ma-",
+    mind_question: "koto-mq-",
+  }[kind];
   return fitCollapseId(prefix, approvalId);
 }
 

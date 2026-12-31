@@ -149,7 +149,7 @@ public struct KotoIOSMindConversation: Sendable {
         if let pendingEntry, !baseTranscript.contains(where: { $0.id == pendingEntry.id }) {
             baseTranscript.append(pendingEntry)
         }
-        let ids = Set(baseTranscript.map(\.id))
+        var ids = Set(baseTranscript.map { $0.messageId.map { "msg:" + $0 } ?? $0.id })
         var isStreamingProse = false
         var activeEntryId: String?
         for row in draft?.timeline ?? [] {
@@ -174,7 +174,7 @@ public struct KotoIOSMindConversation: Sendable {
         }
         activelyStreamingProse = isStreamingProse
         streamingEntryId = activeEntryId
-        let live = (draft?.timeline ?? []).map(MindTranscriptEntry.init(from:)).filter { !ids.contains($0.id) }
+        let live = (draft?.timeline ?? []).map(MindTranscriptEntry.init(from:)).filter { ids.insert($0.id).inserted }
         messages = (baseTranscript + live).compactMap { entry in
             switch entry.kind {
             case .userMessage:
@@ -182,7 +182,7 @@ public struct KotoIOSMindConversation: Sendable {
             case .assistantMessage(let text, _, let status):
                 if !Self.hasText(text), let answer = Self.clarificationReply(entry) { return answer }
                 let isTerminalIssue = status == .error || status == .interrupted || status == .unknownOutcome
-                guard Self.hasText(text) || isTerminalIssue || entry.questionHistory != nil else { return nil }
+                guard entry.approval != nil || Self.hasText(text) || isTerminalIssue || entry.questionHistory != nil else { return nil }
                 var reply = entry
                 reply.kind = .assistantMessage(text: text, status: isTerminalIssue ? status : nil)
                 return reply

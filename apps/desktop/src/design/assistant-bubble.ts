@@ -13,6 +13,9 @@ export interface AssistantMessage {
   text: string;
   timestampMs: number;
   questionHistory?: string;
+  proposalId?: string;
+  approval?: import("@koto/protocol").MindApproval;
+  delivery?: string;
   mediaOnly?: boolean | undefined;
   imageCaption?: string | undefined;
   imageUrl?: string | undefined;

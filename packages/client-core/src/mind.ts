@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import {
+  type MindApprovalRespondParams,
   type MindBindingStatus,
   type MindContextReferenceInput,
   type MindMessage,
   type MindSession,
   type MindSessionReceiptResult,
   type MindSessionSendResult,
+  mindApprovalRespondResultSchema,
   mindBindingStatusSchema,
   mindMessageDeltaPayloadSchema,
   mindPromptResolveUnknownResultSchema,
@@ -74,6 +76,7 @@ export class MindClient {
     return this.store.state.messages;
   }
   private busy = false;
+  private activeTurnId?: string | undefined;
   private generation = 0;
   private ready = false;
   private checked = false;
@@ -86,6 +89,7 @@ export class MindClient {
     | {
         sessionId: string;
         priorMessageIds: ReadonlySet<string>;
+        messageId?: string | undefined;
         turnId?: string | undefined;
         message: MindMessage;
         references: string[];
@@ -122,17 +126,21 @@ export class MindClient {
   snapshot() {
     const { sources, archives: _archives, archiveId: _archiveId, ...state } = this.store.state;
     const byTurn = new Map(sources.map(({ turnId, uris }) => [turnId, uris]));
+    // The live timeline replays earlier segments and requests from the same turn.
+    // Once saved, history owns their latest state (including approval decisions).
+    const savedIds = new Set(this.messages.map((m) => m.messageId));
+    const timeline = this.activeMessages.filter((m) => !savedIds.has(m.messageId));
     const reply =
-      this.activeMessages.length === 1 &&
-      this.activeMessages[0]?.role === "assistant" &&
-      !this.activeMessages[0]?.questionRequest &&
-      this.activeMessages[0]?.status === "streaming"
-        ? this.activeMessages[0]
+      timeline.length === 1 &&
+      timeline[0]?.role === "assistant" &&
+      !timeline[0]?.questionRequest &&
+      timeline[0]?.status === "streaming"
+        ? timeline[0]
         : undefined;
     const persisted = this.messages.map((m) =>
       mindBubble(m, m.role === "user" && m.turnId ? (byTurn.get(m.turnId) ?? []) : []),
     );
-    const active = (reply ? [] : this.activeMessages).map((m) => mindBubble(m, []));
+    const active = (reply ? [] : timeline).map((m) => mindBubble(m, []));
     const messages = [...persisted, ...active];
     if (this.optimisticUser && this.optimisticUser.sessionId === this.session?.sessionId) {
       let insertAt = 0;
@@ -148,6 +156,7 @@ export class MindClient {
     const visible = this.archive?.messages.map((m) => mindBubble(m, [])) ?? messages;
     return structuredClone({
       ...state,
+      ...(!this.archive && this.activeTurnId && { activeTurnId: this.activeTurnId }),
       session: this.archive?.session ?? state.session,
       sessions: this.sessions.map(({ title, sessionId, createdAt }) => ({
         title,
@@ -165,7 +174,7 @@ export class MindClient {
         ? undefined
         : reply
           ? { turnId: reply.turnId, text: reply.text, reasoning: this.stream?.reasoning ?? "" }
-          : this.activeMessages.length
+          : timeline.length
             ? undefined
             : this.stream,
     });
@@ -184,6 +193,7 @@ export class MindClient {
     for (const off of this.off.splice(0)) off();
     this.stream = undefined;
     this.activeMessages = [];
+    this.activeTurnId = undefined;
     this.optimisticUser = undefined;
     this.publish();
   }
@@ -332,6 +342,9 @@ export class MindClient {
         if (this.hub !== hub) return;
         if (
           frame.event === "sync.resync_required" ||
+          frame.event === "mind.approval.updated" ||
+          frame.event === "mind.message.assistant" ||
+          frame.event === "mind.message.user" ||
           frame.event.startsWith("mind.turn.") ||
           frame.event.startsWith("mind.session.")
         )
@@ -373,6 +386,7 @@ export class MindClient {
       result.messages.some((m) => m.sessionId !== sessionId)
     )
       throw Error("wrong_session");
+    this.activeTurnId = result.session.status === "running" ? result.activeTurnId : undefined;
     if (this.questionAttempts.size) {
       const pending = new Set(
         [...result.messages, ...(result.activeMessages ?? [])].flatMap(
@@ -398,9 +412,11 @@ export class MindClient {
         this.messages.some(
           (m) =>
             m.role === "user" &&
-            (!this.optimisticUser?.priorMessageIds.has(m.messageId) ||
-              (this.optimisticUser?.turnId !== undefined &&
-                m.turnId === this.optimisticUser.turnId)),
+            (this.optimisticUser?.messageId
+              ? m.messageId === this.optimisticUser.messageId
+              : !this.optimisticUser?.priorMessageIds.has(m.messageId) ||
+                (this.optimisticUser?.turnId !== undefined &&
+                  m.turnId === this.optimisticUser.turnId)),
         ))
     )
       this.optimisticUser = undefined;
@@ -415,7 +431,7 @@ export class MindClient {
   }
   private settle(
     operation: NonNullable<MindRecord["pending"]>,
-    result: Pick<MindSessionSendResult, "status" | "turnId">,
+    result: Pick<MindSessionSendResult, "status" | "turnId" | "messageId">,
     priorMessageIds?: ReadonlySet<string>,
   ) {
     if (result.status === "error") {
@@ -436,13 +452,16 @@ export class MindClient {
       !this.messages.some(
         (m) =>
           m.role === "user" &&
-          (!priorMessageIds.has(m.messageId) ||
-            (result.turnId !== undefined && m.turnId === result.turnId)),
+          (result.messageId
+            ? m.messageId === result.messageId
+            : !priorMessageIds.has(m.messageId) ||
+              (result.turnId !== undefined && m.turnId === result.turnId)),
       )
     ) {
       this.optimisticUser = {
         sessionId,
         priorMessageIds,
+        messageId: result.messageId,
         turnId: result.turnId,
         references: uris,
         attachments: operation.input.attachments.map((file) => ({
@@ -545,6 +564,48 @@ export class MindClient {
   removeAttachment(id: string) {
     this.edit({ attachments: this.store.state.draft.attachments.filter((ref) => ref.id !== id) });
   }
+  private approvalAttempts = new Map<string, string>();
+  async respond(input: MindApprovalRespondParams) {
+    return this.exclusive(async (hub) => {
+      const { sessionId, bindingId, turnId, requestId, decision } = input;
+      const approval = this.messages.find(
+        (m) =>
+          m.approval?.requestId === requestId &&
+          m.approval.turnId === turnId &&
+          m.approval.bindingId === bindingId,
+      )?.approval;
+      if (
+        this.archive ||
+        this.session?.sessionId !== sessionId ||
+        approval?.sessionId !== sessionId ||
+        this.activeTurnId !== turnId ||
+        approval.decision ||
+        approval.status !== "pending" ||
+        !approval.actionable ||
+        !approval.choices.includes(decision) ||
+        (approval.expiresAt && Date.parse(approval.expiresAt) <= Date.now())
+      )
+        throw Error("expired_approval");
+      const key = JSON.stringify([approval.messageId, decision]);
+      const actionId = this.approvalAttempts.get(key) ?? randomUUID();
+      this.approvalAttempts.set(key, actionId);
+      this.publish();
+      try {
+        const result = mindApprovalRespondResultSchema.parse(
+          await hub.request("mind.approval.respond", { ...input }, actionId),
+        );
+        this.current(hub);
+        if (result.approval.messageId !== approval.messageId)
+          throw Error("invalid_approval_receipt");
+        this.approvalAttempts.delete(key);
+      } finally {
+        if (this.hub === hub)
+          await this.refresh().catch(() => {
+            if (this.hub === hub) this.disconnect();
+          });
+      }
+    });
+  }
   private questionAttempts = new Map<string, { payload: string; actionId: string }>();
   async answerQuestion(input: RuntimeAnswer) {
     const answer = answerSchema.parse(input);
@@ -645,10 +706,10 @@ export class MindClient {
     if (requiresConfirmation(pending.unsent.at, Date.now())) return;
     await this.submit(pending.input, true, pending.clientActionId);
   }
-  async send() {
+  async send(targetTurnId?: string) {
     const { draft, pending, failed } = this.store.state;
     if (pending || failed) throw Error("unresolved_message");
-    return this.submit(draft, false);
+    return this.submit(draft, false, undefined, targetTurnId);
   }
   async retry(clientActionId: string, confirmUnknown = false) {
     const { pending, failed } = this.store.state;
@@ -671,7 +732,7 @@ export class MindClient {
       if (!this.checked || this.store.state.pending.clientActionId !== clientActionId)
         throw Error("unresolved_message");
     }
-    return this.submit(target.input, true);
+    return this.submit(target.input, true, pending?.clientActionId, target.targetTurnId);
   }
   discard(clientActionId: string) {
     const { pending, failed } = this.store.state;
@@ -726,7 +787,15 @@ export class MindClient {
   invalidateUploads() {
     this.generation++;
   }
-  private async submit(input: MindDraft, retry: boolean, queuedId?: string) {
+  private async submit(input: MindDraft, retry: boolean, queuedId?: string, targetTurnId?: string) {
+    if (
+      targetTurnId &&
+      (this.activeTurnId !== targetTurnId ||
+        input.attachments.length ||
+        input.references.length ||
+        input.text.trim().startsWith("/"))
+    )
+      throw Error("invalid_steer");
     if (this.archive || this.session?.unknownTurn || this.session?.status === "unknown_turn")
       throw Error("unavailable");
     const text = outbound(input);
@@ -734,6 +803,7 @@ export class MindClient {
       const generation = this.generation;
       const operation = {
         clientActionId: queuedId ?? randomUUID(),
+        ...(targetTurnId && { targetTurnId }),
         input,
         sessionId: this.session?.sessionId,
       };
@@ -788,6 +858,7 @@ export class MindClient {
             "mind.session.send",
             {
               sessionId,
+              ...(targetTurnId && { mode: "steer", targetTurnId }),
               text: wireAttachmentLinks(text, input.attachments, ids),
               ...(ids.length ? { attachmentIds: ids } : {}),
               ...(input.references.length ? { references: input.references } : {}),

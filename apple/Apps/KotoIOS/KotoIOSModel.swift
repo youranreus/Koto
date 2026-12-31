@@ -88,6 +88,7 @@ final class KotoIOSModel {
     // MARK: - Mind Session State
 
     struct MindSubmissionPayload {
+        var steerTurn: String? = nil
         let entryId: String
         let clientActionId: String
         let draftKey: String
@@ -210,6 +211,7 @@ final class KotoIOSModel {
     var isExecutingHandoff: Bool = false
     var handoffErrorMessage: String?
 
+    var selectedMindQuestionId: String?
     var questionCards: [QuestionKey: QuestionCardState] = [:]
     // Only an authoritative detail can retire a draft. During resync the pending
     // list can temporarily be empty, even if the question is still open.
@@ -555,7 +557,7 @@ final class KotoIOSModel {
     var approvalOrbPresentation: KotoIOSApprovalOrbPresentation {
         KotoIOSApprovalOrbPresentation(
             pendingDispatchProposalCount: store.pendingDispatchProposalCount,
-            pendingRuntimeRequestCount: store.pendingRuntimeRequestCount
+            pendingRuntimeRequestCount: store.pendingRuntimeRequestCount + store.pendingMindApprovalCount
         )
     }
 
@@ -1215,13 +1217,27 @@ final class KotoIOSModel {
         }
     }
 
-    func sendMindMessage() {
+    func sendMindMessage(steerTurn: String? = nil) {
         guard mindComposerGate.canSend else { return }
         let draftKey = activeMindDraftKey
         let draftText = store.composerDraft(for: draftKey)
         let stagedRefs = mindStagedReferencesByKey[draftKey] ?? []
         let pendingAttachments = mindPendingAttachmentsByKey[draftKey] ?? []
 
+        if draftText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") {
+            guard store.isMindOnline && !waitingForHub else { showFeedback("恢复连接后才能使用指令"); return }
+            guard pendingAttachments.isEmpty, activeMindUploads.isEmpty, stagedRefs.isEmpty else {
+                showFeedback("请移除附件和引用后再使用指令")
+                return
+            }
+        }
+        if let steerTurn {
+            guard !waitingForHub, store.isMindOnline, activeMindSessionDetail?.activeDraft?.turnId == steerTurn,
+                  pendingAttachments.isEmpty, activeMindUploads.isEmpty, stagedRefs.isEmpty else {
+                showFeedback("当前无法立即补充，草稿已保留")
+                return
+            }
+        }
         guard let outboundText = KotoMindComposerGateState.resolvedOutboundText(
             draftText: draftText,
             attachmentCount: pendingAttachments.count + activeMindUploads.count,
@@ -1246,6 +1262,7 @@ final class KotoIOSModel {
             return
         }
         let payload = MindSubmissionPayload(
+            steerTurn: steerTurn,
             entryId: entryId,
             clientActionId: clientActionId,
             draftKey: draftKey,
@@ -1294,6 +1311,7 @@ final class KotoIOSModel {
         let nextEntryId = KotoStore.actionEntryId(nextActionId)
         if let saved {
             let nextPayload = MindSubmissionPayload(
+                steerTurn: saved.steerTurn,
                 entryId: nextEntryId,
                 clientActionId: nextActionId,
                 draftKey: targetSessionId.map { "mind:\($0)" } ?? Self.newMindDraftKey,
@@ -1505,6 +1523,7 @@ final class KotoIOSModel {
                     linkedTaskId: payload.linkedTaskId,
                     references: referencesParam,
                     clientActionId: payload.clientActionId,
+                    targetTurnId: payload.steerTurn,
                     clearDraft: false
                 )
                 mindFailedSubmissionsByEntryId.removeValue(forKey: payload.entryId)

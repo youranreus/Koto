@@ -75,6 +75,8 @@ import {
   type MachineStatus,
   type MindEphemeralEventType,
   machinePolicyUpdateParamsSchema,
+  mindApprovalListParamsSchema,
+  mindApprovalRespondParamsSchema,
   mindBindingDisconnectParamsSchema,
   mindBindingUpdateParamsSchema,
   mindPromptResolveUnknownParamsSchema,
@@ -86,6 +88,7 @@ import {
   mindSessionReceiptParamsSchema,
   mindSessionSendParamsSchema,
   mindSessionSendResultSchema,
+  mindSkillListParamsSchema,
   mindTurnCompletedPayloadSchema,
   PROTOCOL_VERSION,
   panicClearParamsSchema,
@@ -129,6 +132,7 @@ import {
   MachineProxyRouter,
 } from "./machine-proxy.ts";
 import type { MindRelay } from "./mind-binding.ts";
+import { requestStatus } from "./mind-requests.ts";
 import { EnrollRateLimiter, resolveRequestOrigin } from "./network-security.ts";
 import { PtyRelay } from "./pty-relay.ts";
 import { SessionRelay } from "./session-relay.ts";
@@ -702,6 +706,25 @@ export class HubDaemon {
         version: this.config.version,
         now: this.now,
       });
+      this.mindRelay.requestChanged = (m, created) => {
+        if (!this.apnsService || !m.turnId) return;
+        const item = this.mindRelay?.requests.snapshot(
+          m.approval ? "mind_approval" : "mind_question",
+          m.messageId,
+        );
+        if (!item) return;
+        const input = {
+          kind: m.approval ? ("mind_approval" as const) : ("mind_question" as const),
+          approvalId: m.messageId,
+          machineId: item.bindingId,
+          machineName: item.displayName,
+          sessionId: m.sessionId,
+          turnId: m.turnId,
+          status: requestStatus(m),
+        };
+        if (created) this.apnsService.notifyMindRequest(input, m.approval?.expiresAt);
+        else if (input.status !== "pending") this.apnsService.withdrawApproval(input);
+      };
       this.mindRelay.stream = (id, payload) =>
         this.broadcastMindEphemeral(id, "mind.message.delta", payload);
       this.wssAdapter = new WssServerAdapter({
@@ -1690,6 +1713,12 @@ export class HubDaemon {
       }
 
       const input = parsed.data;
+      if (input.kind === "mind_approval" || input.kind === "mind_question") {
+        this.sendJson(res, 403, {
+          error: createKotoError("forbidden", "请打开应用处理这项请求", false),
+        });
+        return;
+      }
       const store = this.getStore();
       const collapseId = buildApnsCollapseId(input.kind, input.approvalId);
 
@@ -2046,6 +2075,45 @@ export class HubDaemon {
     const kind = kindParsed.data;
     const collapseId = buildApnsCollapseId(kind, approvalId);
 
+    if (kind === "mind_approval" || kind === "mind_question") {
+      const item = this.mindRelay?.requests.snapshot(kind, approvalId);
+      if (!item) {
+        this.sendJson(res, 404, { error: createKotoError("not_found", "找不到这项请求", false) });
+        return;
+      }
+      const current = this.mindRelay?.getStatus();
+      const online = current?.bindingId === item.bindingId && current?.status === "online";
+      const expiresAt = item.message.approval?.expiresAt;
+      const status = requestStatus(item.message);
+      this.sendJson(
+        res,
+        200,
+        approvalSnapshotResponseSchema.parse({
+          kind,
+          approvalId,
+          status,
+          collapseId,
+          expiresAt,
+          ...(expiresAt
+            ? {
+                remainingTtlMs:
+                  status === "pending" ? Math.max(0, Date.parse(expiresAt) - nowMs) : 0,
+              }
+            : {}),
+          machineId: item.bindingId,
+          machineName: item.displayName,
+          machineStatus: online ? "online" : "offline",
+          machineOnline: online,
+          sessionId: item.message.sessionId,
+          sessionTitle: item.displayName,
+          mindMessage: item.message,
+          epochId: store.getEpochId(),
+          hubSeq: store.getLatestSeq(),
+          fetchedAt,
+        }),
+      );
+      return;
+    }
     if (kind === "dispatch_proposal") {
       this.dispatchEngine?.expireDueProposals();
       const proposal = store.getDispatchProposal(approvalId);
@@ -3337,6 +3405,23 @@ export class HubDaemon {
         return req.method === "mind.binding.get"
           ? (this.mindRelay.clientStatus() as unknown as JsonObject)
           : this.mindRelay.issue();
+      }
+      case "mind.skill.list": {
+        assertDeviceRole(device, "client", req.method);
+        const { sessionId } = parseRpcParams(mindSkillListParamsSchema, req.params, req.method);
+        return jsonObjectSchema.parse(await this.requireMindService().listSkills(sessionId));
+      }
+      case "mind.approval.list": {
+        assertDeviceRole(device, "client", req.method);
+        parseRpcParams(mindApprovalListParamsSchema, req.params, req.method);
+        return jsonObjectSchema.parse(this.requireMindService().listApprovals());
+      }
+      case "mind.approval.respond": {
+        assertDeviceRole(device, "client", req.method);
+        const params = parseRpcParams(mindApprovalRespondParamsSchema, req.params, req.method);
+        return this.executeWithClientActionIdempotency(device.deviceId, req, async () =>
+          jsonObjectSchema.parse(this.requireMindService().respond(params)),
+        );
       }
       case "mind.session.create": {
         assertDeviceRole(device, "client", req.method);

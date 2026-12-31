@@ -1898,6 +1898,9 @@ extension MultiMachineMindKanbanStoreTests {
             func setPersistedMessages(_ messages: [KotoMindMessage]) { lock.withLock { persistedMessages = messages } }
             func readPersistedMessages() -> [KotoMindMessage] { lock.withLock { persistedMessages } }
         }
+        let approval = KotoMindApproval(requestId: "read", title: "读取", target: "目录", impact: "列出文件",
+            command: "ls", choices: [.deny, .once], bindingId: "b", sessionId: "mind-new", turnId: "running",
+            messageId: "approval", createdAt: "2026-12-31T00:00:00Z", status: .pending, actionable: true)
         let box = Box()
 
         let hubDialer = MockLoopbackDialer { _, _, _ in
@@ -1958,7 +1961,24 @@ extension MultiMachineMindKanbanStoreTests {
                             createdAt: "2026-12-11T10:00:00Z", updatedAt: "2026-12-11T10:01:00Z"
                         )
                         c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(KotoMindSessionGetResult(session: s, messages: msgs, pinnedFocus: [])))))
+                    case "mind.approval.list":
+                        let res = KotoMindApprovalListResult(approvals: [approval], questions: [])
+                        c.pushServerFrame(.res(.init(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
+                    case "mind.approval.respond":
+                        let params = try! KotoJSONCodec.decode(KotoMindApprovalRespondParams.self, from: req.params ?? [:])
+                        #expect(params == .init(bindingId: "b", sessionId: "mind-new", turnId: "running", requestId: "read", decision: .once))
+                        var fields = try! KotoJSONCodec.encodeToObject(approval)
+                        fields["decision"] = .string("once")
+                        fields["actionable"] = .bool(false)
+                        c.pushServerFrame(.res(.init(id: req.id, ok: true, result: .object(["approval": .object(fields)]))))
+                    case "mind.skill.list":
+                        let result = KotoMindSkillListResult(skills: [.init(name: "audit")])
+                        c.pushServerFrame(.res(.init(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(result))))
                     case "mind.session.send":
+                        if req.clientActionId == "steer" {
+                            let params = try! KotoJSONCodec.decode(KotoMindSessionSendParams.self, from: req.params ?? [:])
+                            #expect(params.mode == .steer && params.targetTurnId == "running" && params.text == "补充")
+                        }
                         if let actionId = req.clientActionId {
                             box.recordSentActionId(actionId)
                         }
@@ -2162,6 +2182,54 @@ extension MultiMachineMindKanbanStoreTests {
         #expect(await waitUntilMain { store.mindSessionDetailsById[sid]?.pendingQuestions.isEmpty == true })
         #expect(store.mindSessionDetailsById[sid]?.transcript.first?.questionHistory?.responsePayload?["a"] == .string("甲"))
 
+        store.mindBinding = .init(status: "online", displayName: "A", bindingId: "b", sessionId: sid)
+        try await store.refreshMindApprovals()
+        #expect(store.canRespond(approval))
+        await #expect(throws: KotoCoreError.self) {
+            try await store.respondToMindApproval(approval, decision: .always)
+        }
+        try await store.respondToMindApproval(approval, decision: .once)
+        #expect(!store.canRespond(approval))
+        #expect(store.mindRequests.first { $0.messageId == "approval" }?.approval?.status == .pending)
+        #expect(try await store.mindSkills(sessionId: sid).map(\.name) == ["audit"])
+        _ = try await store.sendMindMessage(sessionId: sid, text: "补充", clientActionId: "steer", targetTurnId: "running")
+        active.restore([question(.pending)])
+        running.activeDraft = active
+        running.transcript = [MindTranscriptEntry(from: question(.resolved))]
+        #expect(running.pendingQuestions.isEmpty)
+
         await store.stop()
+    }
+}
+
+extension MultiMachineMindKanbanStoreTests {
+    @Test @MainActor func liveSegmentsAndQueuedInputsKeepOrderAcrossReplay() throws {
+        let store = KotoStore(cache: nil)
+        store.applyMindSessionsList([makeMindSession(status: .running)])
+        for (i, id) in ["intro", "queue", "intro", "progress"].enumerated() {
+            let user = id == "queue"
+            let row = KotoMindMessage(messageId: id, sessionId: "mind-1", role: user ? .user : .assistant,
+                                      text: id, status: user ? .queued : .complete, turnId: user ? "next" : "now", createdAt: "2026-12-31T00:00:00Z")
+            store.applyHubEvent(.init(channel: "events", event: user ? "mind.message.user" : "mind.message.assistant",
+                                      seq: i + 1, epochId: "epoch", timestamp: row.createdAt,
+                                      payload: try KotoJSONCodec.encodeToObject(KotoMindMessageAssistantPayload(message: row))))
+        }
+        #expect(store.mindSessionDetailsById["mind-1"]?.transcript.map(\.messageId) == ["intro", "queue", "progress"])
+    }
+}
+
+extension MultiMachineMindKanbanStoreTests {
+    @Test @MainActor func approvalCounterAndHistoryIgnoreStalePendingReplay() throws {
+        let store = KotoStore(cache: nil)
+        store.mindBinding = .init(status: "online", displayName: "A", bindingId: "b", sessionId: "s")
+        for (i, status) in [KotoMindApprovalStatus.pending, .approved, .pending].enumerated() {
+            let approval = KotoMindApproval(requestId: "r", title: "读取", target: "目录", impact: "列出文件",
+                command: "ls", choices: [.once], bindingId: "b", sessionId: "s", turnId: "t",
+                messageId: "id", createdAt: "2026-12-31T00:00:00Z", status: status, actionable: true)
+            store.applyHubEvent(.init(channel: "events", event: "mind.approval.updated", seq: i + 1, epochId: "e",
+                timestamp: approval.createdAt, payload: try KotoJSONCodec.encodeToObject(KotoMindApprovalUpdatedPayload(approval: approval))))
+            #expect(store.totalPendingApprovalCount == (i == 0 ? 1 : 0))
+        }
+        #expect(store.mindSessionDetailsById["s"]?.transcript.first?.approval?.status == .approved)
     }
 }

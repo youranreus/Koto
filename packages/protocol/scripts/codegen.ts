@@ -290,7 +290,9 @@ function renderStruct(
   const requiredFields = new Set(node.required ?? []);
   const propEntries = Object.entries(properties);
   if (propEntries.length === 0) {
-    throw new Error(`Object schema "${defName}" must define properties`);
+    return `public struct ${typeName}: Codable, Sendable, Equatable {
+    public init() {}
+}`;
   }
 
   const fields = propEntries.map(([name, propNode]) => {

@@ -2989,27 +2989,6 @@
   font-size: 13px;
 }
 
-.m7DispatchPendingHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  color: var(--koto-text-secondary);
-}
-
-.m7DispatchCard {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: var(--koto-radius-xl, 14px);
-  border: 1px solid
-    color-mix(in srgb, var(--koto-status-attention) 36%, var(--koto-border-secondary));
-  background: var(--koto-bg-elevated);
-}
-
 .m7DispatchCardHead {
   display: flex;
   align-items: center;
@@ -3064,43 +3043,6 @@
   gap: 10px;
   font-size: 13px;
   color: var(--koto-text-secondary);
-}
-
-.m7DispatchActions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.m7DispatchResolved {
-  border-radius: var(--koto-radius-lg, 10px);
-  border: 1px solid var(--koto-border-tertiary);
-  background: var(--koto-bg-pane);
-  padding: 8px 12px;
-  font-size: 13px;
-  color: var(--koto-text-secondary);
-}
-
-.m7DispatchResolved summary {
-  cursor: pointer;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.m7DispatchResolvedList {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.m7DispatchResolvedRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-top: 6px;
-  border-top: 1px solid var(--koto-border-tertiary);
 }
 
 .m7RecoveryStack {

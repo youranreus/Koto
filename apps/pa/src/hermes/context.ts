@@ -73,6 +73,8 @@ export function serveContext(
   home: string,
   send: (frame: MindConnectorFrame) => void,
   source: (session: string) => Tool["source"] | undefined,
+  beforeTool?: () => void,
+  skill?: () => { skill: string; args: string } | undefined,
 ) {
   const sockets = new Map<string, Socket>();
   const path = join(homedir(), ".koto-pa", `${randomUUID()}.sock`);
@@ -103,6 +105,18 @@ export function serveContext(
                 turnId: origin.turnId,
               }
             : undefined);
+        if (name === "chatTurn") {
+          socket.end(
+            JSON.stringify(identity?.kind === "koto" ? { active: true, skill: skill?.() } : {}) +
+              "\n",
+          );
+          return;
+        }
+        if (name === "beforeTool") {
+          if (identity?.kind === "koto") beforeTool?.();
+          socket.end("{}\n");
+          return;
+        }
         const frame = mindConnectorFrameSchema.parse({
           type: "tool",
           source: identity,

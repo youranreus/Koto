@@ -1270,6 +1270,7 @@ extension KotoIOSModel {
         Task {
             defer { isHydratingApprovals = false }
             _ = try? await store.refreshDispatchProposals(limit: 100)
+            try? await store.refreshMindApprovals()
             await store.hydratePendingRuntimeRequests()
         }
     }

@@ -5,6 +5,7 @@ import type { DesktopBridge, HubStatus, View } from "../access.ts";
 import type { AssistantAction } from "../assistant-actions.ts";
 import { useAssistantName } from "../assistant-name.tsx";
 import { AssistantSettingsForm } from "../assistant-settings.tsx";
+import { useExpandedApproval } from "../design/compact-approval.tsx";
 import { machineIcon } from "../design/machine-icon.ts";
 import { resolveRuntimeModeForHarness } from "../harness-permissions.ts";
 import { runtimeNames } from "../session-actions.ts";
@@ -219,7 +220,7 @@ export function AssistantPinnedFocusBar({
   );
 }
 
-function DispatchProposalCard({
+export function DispatchProposalCard({
   item,
   view,
   assistantName,
@@ -247,10 +248,13 @@ function DispatchProposalCard({
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
+    if (item.status !== "pending") return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [item.status]);
 
+  const [open, setOpen] = useState(false);
+  const card = useExpandedApproval(open);
   const seconds = Math.max(0, Math.ceil((Date.parse(item.expiresAt) - now) / 1000));
   const blocked = !view.connected || seconds === 0 || view.pending.includes(item.proposalId);
   const machine = view.machines.find((m) => m.machineId === item.targetMachineId);
@@ -269,9 +273,22 @@ function DispatchProposalCard({
   const dirtyLabel =
     item.dirty === undefined ? "工作区状态未知" : item.dirty ? "有未提交更改" : "工作区干净";
 
+  if (item.status !== "pending" || seconds === 0)
+    return (
+      <div className="approvalReceipt" role="status">
+        <Icon name="corner-up-right" size="sm" />
+        <strong>{item.title ?? item.targetProjectName}</strong> ·{" "}
+        {item.status === "pending"
+          ? "已过期"
+          : item.status === "approved"
+            ? "已允许派发"
+            : DISPATCH_STATUS_LABELS[item.status]}
+      </div>
+    );
   return (
     <article
-      className="m7DispatchCard"
+      ref={card}
+      className="compactApproval"
       data-dispatch-proposal={item.proposalId}
       aria-label={`${assistantName}派发请求`}
     >
@@ -298,6 +315,12 @@ function DispatchProposalCard({
         <span>{dirtyLabel}</span>
       </div>
       {!interrupt && (
+        <div className="approvalImpact">
+          {runtimeNames[runtimeMode]} · {prompt.slice(0, 90)}
+          {prompt.length > 90 ? "…" : ""}
+        </div>
+      )}
+      {!interrupt && open && (
         <div className="m7DispatchFields">
           <TextArea
             aria-label="任务内容"
@@ -330,11 +353,11 @@ function DispatchProposalCard({
               </Select.Content>
             </Select.Root>
           </div>
-          {permissionBlockedReason && (
-            <div className="m7InlineAlert" role="alert">
-              {permissionBlockedReason}
-            </div>
-          )}
+        </div>
+      )}
+      {permissionBlockedReason && (
+        <div className="m7InlineAlert" role="alert">
+          {permissionBlockedReason}
         </div>
       )}
       {(!machine?.online || locked) && (
@@ -342,33 +365,41 @@ function DispatchProposalCard({
           {locked ? "设备已锁定" : "目标设备离线"}，暂时无法批准。
         </div>
       )}
-      <div className="m7DispatchActions">
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={
-            blocked ||
-            !machine?.online ||
-            locked ||
-            Boolean(permissionBlockedReason) ||
-            (!interrupt && !prompt.trim())
-          }
-          data-collaboration-target={targetKey}
-          data-dispatch-action={JSON.stringify(approve)}
-          onClick={() => void run(approve)}
-        >
-          批准
-        </Button>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={blocked}
-          data-collaboration-target={targetKey}
-          data-dispatch-action={JSON.stringify(reject)}
-          onClick={() => void run(reject)}
-        >
-          拒绝
-        </Button>
+      <div className="approvalActions">
+        {!interrupt && (
+          <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? "收起" : "查看任务"}
+            <Icon name={open ? "chevron-up" : "chevron-down"} size="xs" />
+          </Button>
+        )}
+        <div className="approvalChoices">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={blocked}
+            data-collaboration-target={targetKey}
+            data-dispatch-action={JSON.stringify(reject)}
+            onClick={() => void run(reject)}
+          >
+            拒绝
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={
+              blocked ||
+              !machine?.online ||
+              locked ||
+              Boolean(permissionBlockedReason) ||
+              (!interrupt && !prompt.trim())
+            }
+            data-collaboration-target={targetKey}
+            data-dispatch-action={JSON.stringify(approve)}
+            onClick={() => void run(approve)}
+          >
+            允许派发
+          </Button>
+        </div>
       </div>
     </article>
   );
@@ -376,31 +407,14 @@ function DispatchProposalCard({
 
 export function AssistantDispatchSection({
   view,
-  assistantName,
-  targetKey,
-  showResolved = false,
   onManageLock,
   run,
-  onOpenSession,
 }: {
   view: DispatchViewData;
-  assistantName: string;
-  targetKey?: string | undefined;
-  showResolved?: boolean | undefined;
-  onManageLock?: (() => void) | undefined;
+  onManageLock: () => void;
   run: (action: DispatchAction) => Promise<boolean>;
-  onOpenSession: (machineId: string, projectId: string, sessionId: string) => void;
 }) {
-  const pending = view.proposals.filter((p) => p.status === "pending");
-  const resolved = showResolved ? view.proposals.filter((p) => p.status !== "pending") : [];
-  const hasAny =
-    pending.length > 0 ||
-    resolved.length > 0 ||
-    (!view.connected && Boolean(view.notice)) ||
-    view.globalLocked;
-
-  if (!hasAny) return null;
-
+  if (!view.globalLocked && (view.connected || !view.notice)) return null;
   return (
     <section className="m7DispatchSection" aria-label="待审批派发" data-dispatch-section="true">
       {view.globalLocked && (
@@ -425,56 +439,6 @@ export function AssistantDispatchSection({
             刷新派发
           </Button>
         </div>
-      )}
-      {pending.length > 0 && (
-        <div className="m7DispatchPendingHead">
-          <strong>待审批派发（{pending.length}）</strong>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!view.connected}
-            onClick={() => void run({ kind: "refresh", token: view.token })}
-          >
-            刷新派发
-          </Button>
-        </div>
-      )}
-      {pending.map((proposal) => (
-        <DispatchProposalCard
-          key={`${view.token}:${proposal.proposalId}`}
-          item={proposal}
-          view={view}
-          assistantName={assistantName}
-          targetKey={targetKey}
-          run={run}
-        />
-      ))}
-      {showResolved && resolved.length > 0 && (
-        <details className="m7DispatchResolved">
-          <summary>近期派发（{resolved.length}）</summary>
-          <div className="m7DispatchResolvedList">
-            {resolved.map((p) => {
-              const sessionId = p.dispatchedSessionId ?? p.targetSessionId;
-              return (
-                <div key={p.proposalId} className="m7DispatchResolvedRow">
-                  <span>
-                    {p.targetMachineName} / {p.title ?? p.targetProjectName} ·{" "}
-                    {DISPATCH_STATUS_LABELS[p.status]}
-                  </span>
-                  {sessionId && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => onOpenSession(p.targetMachineId, p.targetProjectId, sessionId)}
-                    >
-                      打开会话
-                    </Button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </details>
       )}
     </section>
   );

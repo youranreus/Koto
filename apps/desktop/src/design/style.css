@@ -5486,3 +5486,95 @@ button.inlineMentionTag[data-mention-kind="quote"] {
   background-color: var(--koto-accent-link-hover);
   color: var(--koto-accent-text);
 }
+
+.compactApproval {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 12px;
+  border-radius: var(--koto-radius-xl);
+  border: 1px solid var(--koto-border-primary);
+  background: var(--koto-bg-pane);
+  color: var(--koto-text-primary);
+  font-size: var(--koto-font-size-sm);
+  overflow-wrap: anywhere;
+}
+.compactApproval {
+  scroll-margin-bottom: 150px;
+}
+.assistantRowGroup .compactApproval {
+  width: min(100%, 480px);
+  margin-block: 8px;
+}
+.approvalHeading,
+.approvalActions,
+.approvalReceipt,
+.approvalChoices,
+.approvalGrant {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.approvalHeading strong,
+.approvalReceipt strong {
+  flex: 1;
+  min-width: 0;
+}
+.approvalReceipt strong {
+  flex: 0 1 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.approvalReceipt,
+.approvalImpact,
+.approvalHeading span {
+  font-size: var(--koto-font-size-sm);
+  color: var(--koto-text-secondary);
+}
+.approvalHeading span {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.approvalCommand,
+.approvalDetails {
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: min(32vh, 320px);
+  overflow-wrap: anywhere;
+}
+.approvalDetails {
+  white-space: normal;
+}
+.approvalCommand {
+  background: var(--koto-bg-elevated);
+  padding: 10px;
+  margin: 0;
+  border-radius: var(--koto-radius-base);
+}
+.approvalActions,
+.approvalChoices {
+  flex-wrap: wrap;
+}
+.approvalChoices {
+  margin-left: auto;
+}
+.approvalGrant {
+  gap: 1px;
+}
+.approvalGrant button:first-child:not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.approvalGrant button:last-child:not(:first-child) {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+@media (pointer: coarse) {
+  .approvalActions button {
+    min-height: 44px;
+  }
+}

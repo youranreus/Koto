@@ -681,7 +681,7 @@ export function Navigation({
           {connected?.assistantSidebar && connected.assistantSidebar.pendingProposals > 0 && (
             <span
               className="mindStatusBadge attention"
-              title={`${connected.assistantSidebar.pendingProposals} 条待审批派发`}
+              title={`${connected.assistantSidebar.pendingProposals} 项待审批`}
             >
               {connected.assistantSidebar.pendingProposals}
             </span>

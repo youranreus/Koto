@@ -10,7 +10,10 @@ import {
 import {
   extractInlineKotoReferenceUris,
   type MindBindingStatus,
+  type MindSkill,
   mindBindingStatusSchema,
+  mindSkillListResultSchema,
+  parseMindCommand,
 } from "@koto/protocol";
 import type { CollaborationIntent } from "./assistant-actions.ts";
 import { attachmentError } from "./attachment-error.ts";
@@ -238,6 +241,7 @@ export class AssistantDesktop {
   private applyBinding(binding: MindBindingStatus | undefined) {
     this.confirmed = true;
     const switched = binding?.bindingId !== this.binding?.bindingId;
+    if (switched || binding?.status !== "online") this.skills = undefined;
     this.binding = binding;
     if (binding) {
       try {
@@ -295,9 +299,33 @@ export class AssistantDesktop {
   invalidate() {
     this.mind.invalidateUploads();
   }
+  private skills?: MindSkill[] | undefined;
+  private async discoverSkills() {
+    const services = this.services;
+    const sessionId = this.binding?.sessionId;
+    if (
+      !services ||
+      !sessionId ||
+      !this.binding?.capabilities.includes("skills") ||
+      !this.view().connected
+    )
+      throw Error("offline");
+    const result = mindSkillListResultSchema.parse(
+      await services.request("mind.skill.list", { sessionId }),
+    );
+    if (
+      services !== this.services ||
+      sessionId !== this.binding?.sessionId ||
+      !this.view().connected
+    )
+      throw Error("offline");
+    this.skills = result.skills;
+    return result.skills;
+  }
   view() {
     const {
       connected,
+      activeTurnId,
       sessions,
       busy,
       checked,
@@ -337,6 +365,8 @@ export class AssistantDesktop {
         this.binding?.status === "online" &&
         this.binding.sessionId === session?.sessionId,
       ...(this.binding && { binding: this.binding }),
+      ...(activeTurnId && { activeTurnId }),
+      ...(this.skills && { skills: this.skills }),
       ...(sessions.length > 1 && { sessions }),
       busy,
       checked,
@@ -385,6 +415,13 @@ export class AssistantDesktop {
     if (["retry", "interrupt", "answerQuestion"].includes(a.kind) && !this.view().connected)
       throw Error("offline");
     switch (a.kind) {
+      case "skills":
+        await this.discoverSkills();
+        return;
+      case "approve":
+        if (!this.view().connected || a.input.bindingId !== this.binding?.bindingId)
+          throw Error("expired_approval");
+        return mind.respond(a.input);
       case "selectSession":
         return mind.selectSession(a.id);
       case "answerQuestion":
@@ -400,6 +437,37 @@ export class AssistantDesktop {
         return mind.saveDraft(a.text);
       case "send": {
         const { text, attachments, references } = mind.snapshot().draft;
+        if (
+          a.targetTurnId &&
+          (!this.view().connected || !this.binding?.capabilities.includes("steer"))
+        )
+          throw Error("invalid_steer");
+        if (text.trim().startsWith("/")) {
+          const command = parseMindCommand(text);
+          if (
+            !command ||
+            attachments.length ||
+            extractInlineKotoReferenceUris(text).length ||
+            references.length ||
+            !this.view().connected ||
+            (command.name === "skill"
+              ? !this.binding?.capabilities.includes("skills")
+              : !this.binding?.capabilities.includes("commands"))
+          )
+            throw Error("invalid_command");
+          if (
+            command.name === "skill" &&
+            !(await this.discoverSkills()).some((s) => s.name === command.skill)
+          )
+            throw Error("invalid_command");
+          const currentDraft = mind.snapshot().draft;
+          if (
+            currentDraft.text !== text ||
+            currentDraft.attachments.length ||
+            currentDraft.references.length
+          )
+            throw Error("draft_changed");
+        }
         const inlineUris = extractInlineKotoReferenceUris(text);
         const mergedRefs = Array.from(
           new Set([...inlineUris, ...references.map((item) => item.uri)]),
@@ -429,7 +497,7 @@ export class AssistantDesktop {
             throw Error("offline");
           return mind.queueMessage(this.binding.bindingId);
         }
-        return mind.send();
+        return mind.send(a.targetTurnId);
       }
       case "interrupt":
         return mind.interrupt();
@@ -480,6 +548,10 @@ export class AssistantDesktop {
 }
 export function assistantFailure(error: unknown) {
   const message = error instanceof Error ? error.message : "";
+  if (message === "invalid_command")
+    return "无法发送这条指令。请在联网后输入 / 查看可用指令，只发送文字。";
+  if (message === "invalid_steer") return "无法补充到原任务，请核对任务状态和消息内容。";
+  if (message === "expired_approval") return "这项请求已失效或已由其他设备处理。";
   if (message === "draft_changed") return "草稿已经变化，请核对后再发送。";
   if (message === "draft_in_use") return "已有新草稿，无法覆盖。请先清空输入框后再退回编辑。";
   if (message === "attachment_changed" || message === "unsafe_attachment_file")

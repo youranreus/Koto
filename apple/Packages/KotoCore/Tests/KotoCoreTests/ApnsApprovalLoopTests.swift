@@ -278,14 +278,16 @@ struct ApnsApprovalLoopTests {
         await coordinator.bootstrap()
 
         let categories = notificationCenter.registeredCategories
-        #expect(categories.count == 2)
+        #expect(categories.count == 4)
         #expect(Set(categories.map(\.identifier)) == Set([
             KotoApnsConstants.categoryDispatchProposal,
             KotoApnsConstants.categoryRuntimeRequest,
+            KotoApnsConstants.categoryMindApproval, KotoApnsConstants.categoryMindQuestion,
         ]))
 
         for category in categories {
-            #expect(category.actions.count == 2)
+            let inAppOnly = [KotoApnsConstants.categoryMindApproval, KotoApnsConstants.categoryMindQuestion].contains(category.identifier)
+            #expect(category.actions.count == (inAppOnly ? 1 : 2))
 
             let openAction = category.actions[0]
             #expect(openAction.identifier == KotoApnsConstants.actionOpenReview)
@@ -293,6 +295,7 @@ struct ApnsApprovalLoopTests {
             #expect(openAction.options.contains(.foreground))
             #expect(openAction.options.contains(.authenticationRequired))
             #expect(!openAction.options.contains(.destructive))
+            if inAppOnly { continue }
 
             let declineAction = category.actions[1]
             #expect(declineAction.identifier == KotoApnsConstants.actionQuickDecline)
@@ -1712,5 +1715,34 @@ private final class SharedAtomicCasHubHarness: @unchecked Sendable {
             )
             return .won(updated, hubSeq)
         }
+    }
+}
+
+extension ApnsApprovalLoopTests {
+    @Test @MainActor func notificationWithdrawalRetiresOnlyTargetAndRejectsLateSnapshot() throws {
+        let store = KotoStore(cache: nil)
+        store.mindBinding = .init(status: "online", displayName: "A", bindingId: "b", sessionId: "s")
+        let date = "2026-12-31T00:00:00Z"
+        func snapshot(_ id: String) -> KotoApprovalSnapshotResponse {
+            let approval = KotoMindApproval(requestId: id, title: "读取", target: "目录", impact: "列出文件",
+                command: "ls", choices: [.once], bindingId: "b", sessionId: "s", turnId: "t",
+                messageId: id, createdAt: date, status: .pending, actionable: true)
+            return .init(mindMessage: .init(messageId: id, sessionId: "s", role: .assistant, approval: approval,
+                text: "", turnId: "t", createdAt: date), kind: .mindApproval, approvalId: id, status: .pending,
+                collapseId: "koto-ma-" + id, machineId: "b", machineStatus: .online, machineOnline: true,
+                epochId: "e", hubSeq: 2, fetchedAt: date)
+        }
+        store.ingestApprovalSnapshot(snapshot("one"))
+        store.ingestApprovalSnapshot(snapshot("two"))
+        #expect(store.totalPendingApprovalCount == 2)
+        store.ingestApnsWithdrawalPayload(.init(action: .withdraw, kind: .mindApproval, approvalId: "one",
+            collapseId: "koto-ma-one", machineId: "b", category: KotoApnsConstants.categoryMindApproval,
+            status: .expired, timestamp: date))
+        store.ingestApprovalSnapshot(snapshot("one"))
+        #expect(store.totalPendingApprovalCount == 1)
+        #expect(store.mindRequests.first { $0.messageId == "one" }?.approval?.status == .expired)
+        #expect(store.mindRequests.first { $0.messageId == "two" }?.approval?.status == .pending)
+        #expect(try KotoApnsConstants.wireKindSegment(for: .mindQuestion) == "mind_question")
+        #expect(KotoApnsConstants.buildCollapseId(kind: .mindQuestion, approvalId: "two") == "koto-mq-two")
     }
 }

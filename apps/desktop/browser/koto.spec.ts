@@ -1911,13 +1911,16 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
   await expect(approvalCard).toBeVisible();
   await expect(approvalCard).toHaveAttribute("data-approval-kind", "fileChange");
   await expect(approvalCard).toContainText("src/demo.ts");
+  await approvalCard.getByRole("button", { name: "查看更改" }).click();
   await expect(approvalCard.locator("[data-inline-diff='true']")).toContainText(
     "export const b = 2;",
   );
-  await expect(approvalCard.getByRole("button", { name: "跳过" })).toBeVisible();
-  await expect(approvalCard.getByRole("button", { name: "本会话允许" })).toBeVisible();
-  await expect(approvalCard.getByRole("button", { name: "始终允许" })).toBeVisible();
-  await approvalCard.getByRole("button", { name: "允许", exact: true }).click();
+  await expect(approvalCard.getByRole("button", { name: "拒绝" })).toBeVisible();
+  await approvalCard.getByRole("button", { name: "更多授权方式" }).click();
+  await expect(page.getByText("本会话允许", { exact: true })).toBeVisible();
+  await expect(page.getByText("始终允许", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await approvalCard.getByRole("button", { name: "允许本次", exact: true }).click();
   await expect
     .poll(() => calls.at(-1))
     .toMatchObject({
@@ -1958,11 +1961,12 @@ test("M2 真实工具流、实时预览、审批与自由回答、停止中止�
   });
 
   await expect(approvalCard).toHaveAttribute("data-approval-kind", "shell");
+  await approvalCard.getByRole("button", { name: "查看命令" }).click();
   await expect(approvalCard).toContainText("pnpm add hono");
   await expect(approvalCard).not.toContainText("/bin/zsh -lc");
-  await expect(approvalCard.getByRole("button", { name: "跳过" })).toBeVisible();
-  await expect(approvalCard.getByRole("button", { name: /始终运行 pnpm/ })).toBeVisible();
-  await approvalCard.getByRole("button", { name: /^运行/ }).click();
+  await expect(approvalCard.getByRole("button", { name: "拒绝" })).toBeVisible();
+  await expect(approvalCard.getByRole("button", { name: "更多授权方式" })).toBeVisible();
+  await approvalCard.getByRole("button", { name: "允许本次" }).click();
   await expect
     .poll(() => calls.at(-1))
     .toMatchObject({
@@ -6084,7 +6088,16 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
         status: "online",
         displayName: "小琴",
         sessionId: "mind-primary",
-        capabilities: ["kanban", "context", "dispatch", "interrupt"],
+        capabilities: [
+          "kanban",
+          "context",
+          "dispatch",
+          "interrupt",
+          "commands",
+          "skills",
+          "steer",
+          "approvals",
+        ],
       },
       connected: true,
       busy: false,
@@ -6312,6 +6325,47 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
     };
 
     Object.assign(window, {
+      __startMindTurn: () => {
+        Object.assign(assistant, {
+          activeTurnId: "t",
+          status: "running",
+          skills: [{ name: "review", description: "审查更改" }],
+        });
+        assistant.groups.push({
+          role: "assistant",
+          messages: [
+            Object.assign(
+              {
+                messageId: "approval",
+                sessionId: "mind-primary",
+                role: "assistant",
+                text: "",
+                status: "complete",
+                createdAt: new Date().toISOString(),
+                references: [],
+                attachments: [],
+              },
+              {
+                approval: {
+                  messageId: "approval",
+                  sessionId: "mind-primary",
+                  bindingId: "b",
+                  turnId: "t",
+                  requestId: "r",
+                  title: "检查目录",
+                  target: "src",
+                  impact: "只读",
+                  command: `ls src/${"a".repeat(220)}`,
+                  choices: ["deny", "once", "session"],
+                  actionable: true,
+                  status: "pending",
+                },
+              },
+            ),
+          ],
+        });
+        emit();
+      },
       __emitM7System: (event: unknown) => systemListener?.(event),
       kotoDevRuntime: {
         getInfo: () => Promise.reject(new Error("simulate-daily-instance")),
@@ -6332,6 +6386,11 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
             window as unknown as { recordM7Intent: (i: unknown) => Promise<void> }
           ).recordM7Intent(intent);
           if (intent.kind === "assistant" && intent.action) {
+            if (intent.action.kind === "approve") {
+              const last = assistant.groups.at(-1)?.messages[0];
+              if (last && "approval" in last && last.approval && typeof last.approval === "object")
+                Object.assign(last.approval, { status: "approved", decision: "once" });
+            }
             if (intent.action.kind === "answerQuestion") {
               assistant.questions = [];
               assistant.questionHistory["m-a-2"] = "目标平台\n手机端";
@@ -6601,6 +6660,62 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   );
   await expect(assistantComposerBox).toHaveAttribute("data-compact", "true");
 
+  await page.evaluate(() =>
+    (window as unknown as { __startMindTurn: () => void }).__startMindTurn(),
+  );
+  const card = page.getByRole("region", { name: "操作请求" });
+  await expect(card).toContainText("src · 只读");
+  await expect(page.getByText("来源已失效或尚未同步，请刷新后重试。")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("approval.png") });
+  await expect(card).not.toContainText("ls src");
+  await page.setViewportSize({ width: 760, height: 720 });
+  await card.getByRole("button", { name: "查看命令" }).click();
+  await expect(card).toContainText("ls src");
+  expect(await card.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await card.getByRole("button", { name: "允许本次" }).click({ trial: true });
+  const dispatchApproval = page.getByRole("button", { name: "允许派发" });
+  await card.hover();
+  await page.mouse.wheel(0, 3000);
+  await dispatchApproval.click({ trial: true });
+  await page.screenshot({ path: test.info().outputPath("approval-narrow.png") });
+  await dispatchApproval.click();
+  await expect
+    .poll(() => intents.filter((intent) => (intent as { kind?: string }).kind === "dispatch"))
+    .toEqual([
+      expect.objectContaining({
+        kind: "dispatch",
+        action: expect.objectContaining({ kind: "approve", proposalId: "prop-1" }),
+      }),
+    ]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await card.getByRole("button", { name: "更多授权方式" }).click();
+  await expect(page.getByText("始终允许", { exact: true })).toHaveCount(0);
+  await page.getByText("本会话允许", { exact: true }).click();
+  await expect(card).toContainText("无需再次确认");
+  await card.getByRole("button", { name: "取消" }).click();
+  await card.getByRole("button", { name: "允许本次" }).click();
+  await expect(page.getByText("检查目录 · 已允许一次")).toBeVisible();
+  await editor.click();
+  await editor.fill("/missing");
+  await expect(page.getByText("未找到命令或技能")).toBeVisible();
+  await editor.fill("/");
+  await expect(mentionListbox).toContainText("/status");
+  await page.screenshot({ path: test.info().outputPath("commands.png") });
+  await mentionListbox.getByText("/review", { exact: true }).click();
+  await expect(assistantComposerBox.getByText("立即补充")).toHaveCount(0);
+  await assistantComposerBox.getByRole("button", { name: "排队发送" }).click();
+  await expect(sentUserMsg).toContainText("/review");
+  await editor.click();
+  await editor.pressSequentially("只看前端");
+  await assistantComposerBox.getByText("立即补充").click();
+  await expect
+    .poll(() => intents)
+    .toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        action: expect.objectContaining({ kind: "send", targetTurnId: "t", text: "只看前端" }),
+      }),
+    );
   // Top floating identity capsule toggles Assistant Inspector Drawer (Grok Bot style), resizable sash present, Esc closes & returns focus
   await page.locator("[data-assistant-drawer-toggle='true']").click();
   const drawer = page.locator("[data-assistant-drawer='true']");
@@ -7016,17 +7131,23 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
   await expect(page.locator("[data-dispatch-section='true']")).toContainText("已全局紧急停止");
   await expect(
     page
-      .locator("[data-dispatch-section='true'] [data-dispatch-proposal='prop-2']")
-      .getByRole("button", { name: "批准" }),
+      .locator("[data-transcript-kind='assistant'] [data-dispatch-proposal='prop-2']")
+      .getByRole("button", { name: "允许派发" }),
   ).toBeDisabled();
 
   // Unlock global panic stop inside drawer
   await inspector.locator("[data-emergency-trigger='true']").click();
   await inspector.getByRole("button", { name: "确认解除锁定" }).click();
   const approveBtn = page
-    .locator("[data-dispatch-section='true'] [data-dispatch-proposal='prop-2']")
-    .getByRole("button", { name: "批准" });
+    .locator("[data-transcript-kind='assistant'] [data-dispatch-proposal='prop-2']")
+    .getByRole("button", { name: "允许派发" });
   await expect(approveBtn).toBeEnabled();
+  const proposal = page.locator(
+    "[data-transcript-kind='assistant'] [data-dispatch-proposal='prop-2']",
+  );
+  await proposal.getByRole("button", { name: "查看任务" }).click();
+  await proposal.getByLabel("任务内容").fill("检查构建失败原因");
+  await expect(approveBtn).toHaveAttribute("data-dispatch-action", /检查构建失败原因/);
   await expect(approveBtn).toHaveAttribute("data-collaboration-target", "tk-m7-2");
   await expect(approveBtn).toHaveAttribute("data-dispatch-action", /"kind":"approve"/);
   await approveBtn.click();
@@ -7034,7 +7155,9 @@ test("M7：派发审批、紧急停止、跨机交接、派发来源跳转、助
   await expect(page.getByRole("region", { name: "通知提示" }).getByRole("status")).toHaveText(
     "已批准并派发。",
   );
-  // Recent dispatches live cleanly inside the right-side Inspector Drawer (not in the main chat transcript)
+  await expect(page.locator("[data-transcript-kind='assistant']")).toContainText(
+    "修复构建脚本 · 已允许派发",
+  );
   await expect(page.locator(".chat .lane")).not.toContainText("近期派发");
   await expect(inspector.locator("[data-drawer-recent-dispatches='true']")).toContainText(
     "近期派发（1）",

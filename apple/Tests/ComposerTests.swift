@@ -58,6 +58,36 @@ final class ComposerTests: XCTestCase {
         XCTAssertTrue(ready, file: file, line: line)
     }
 
+    func testMindCommandsReplaceOnlyTheActiveSlashAndKeepDraft() async throws {
+        let model = try makeModel()
+        model.store.mindBinding = .init(status: "online", displayName: "助理", capabilities: ["commands"])
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let composer = KotoIOSMindFloatingComposer(model: model, focus: .constant(true))
+        window.rootViewController = UIHostingController(rootView: composer)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await waitUntil { model.mindSelection.editor != nil }
+        let input = try XCTUnwrap(model.mindSelection.editor)
+        XCTAssertTrue(input.becomeFirstResponder())
+        input.insertText("/")
+        try await waitUntil { input.handlePickerKey != nil }
+        XCTAssertEqual(input.handlePickerKey?(.keyboardDownArrow), true)
+        input.insertText("\n")
+        try await waitUntil { model.currentMindDraftText == "/compress " && input.handlePickerKey == nil }
+        input.insertText("重点")
+        XCTAssertEqual(model.currentMindDraftText, "/compress 重点")
+        XCTAssertTrue(input.isFirstResponder)
+        input.selectAll(nil)
+        input.insertText("  /st")
+        try await waitUntil { input.handlePickerKey != nil }
+        input.insertText("\n")
+        try await waitUntil { model.currentMindDraftText == "  /status " && input.handlePickerKey == nil }
+        input.insertText("/")
+        try await waitUntil { model.mindSelection.trigger?.kind == .slash }
+        XCTAssertNil(input.handlePickerKey)
+    }
+
     func testModelAndFastOpenSettingsWithoutChangingStrategy() async throws {
         for command in ["/model", "/fast"] {
             try await checkSettingsCommand(command)

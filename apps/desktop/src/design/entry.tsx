@@ -2277,6 +2277,8 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                         ) : (
                           <AssistantTranscriptView
                             messages={w.assistantMessages}
+                            onApproval={connected?.onAssistantApprove}
+                            renderDispatch={connected?.renderDispatch}
                             waitingVariant={w.assistantWaiting}
                             assistantName={name}
                             callbacks={richCallbacks}

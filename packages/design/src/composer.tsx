@@ -741,7 +741,7 @@ function Editor({
                 ? "正在查找…"
                 : trigger.kind === "file"
                   ? (completeEmptyMessages?.file ?? "未找到文件或目录")
-                  : slash
+                  : trigger.kind === "slash"
                     ? "未找到命令或技能"
                     : (completeEmptyMessages?.skill ?? "未找到技能")}
             </span>

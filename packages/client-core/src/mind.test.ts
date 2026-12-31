@@ -347,3 +347,132 @@ test("a large primary assistant transcript keeps the newest messages in the offl
   expect(next.snapshot().messages.at(-1)?.messageId).toBe("17");
   expect(next.historyBytes()).toBeLessThanOrEqual(8 * 1024 * 1024);
 });
+
+test("only submits supported approvals for the current request and waits for the connector", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-mind-approve-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const client = new MindClient(dir, "hub-1", "dev-1");
+  const session = { ...mindSession, status: "running" };
+  const identity = { sessionId: session.sessionId, bindingId: "b", turnId: "t", requestId: "r" };
+  const approval = {
+    ...identity,
+    messageId: "m",
+    title: "读取目录",
+    target: "src",
+    command: "ls src",
+    impact: "只读",
+    status: "pending",
+    choices: ["deny", "once"],
+    createdAt: now,
+    actionable: true,
+  };
+  const sent: unknown[] = [];
+  await client.connect(
+    makeHub(async (method, params) => {
+      if (method === "mind.session.list")
+        return { epochId: "epoch-1", hubSeq: 1, sessions: [session] };
+      if (method === "mind.session.get")
+        return {
+          session,
+          activeTurnId: "t",
+          messages: [
+            { ...identity, role: "assistant", messageId: "m", text: "", createdAt: now, approval },
+          ],
+        };
+      if (method === "mind.approval.respond") {
+        sent.push(params);
+        approval.actionable = false;
+        return { approval };
+      }
+      throw Error(method);
+    }),
+  );
+  await expect(client.respond({ ...identity, decision: "always" })).rejects.toThrow();
+  await client.respond({ ...identity, decision: "once" });
+  expect(sent).toEqual([{ ...identity, decision: "once" }]);
+  expect(client.snapshot().messages[0]?.approval).toMatchObject({
+    actionable: false,
+    status: "pending",
+  });
+});
+
+test("queues by default, targets supplements and rejects a stale turn", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-mind-steer-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const client = new MindClient(dir, "hub-1", "dev-1");
+  const session = { ...mindSession, status: "running" };
+  const sent: unknown[] = [];
+  await client.connect(
+    makeHub(async (method, params) => {
+      if (method === "mind.session.list")
+        return { epochId: "epoch-1", hubSeq: 1, sessions: [session] };
+      if (method === "mind.session.get") return { session, activeTurnId: "t", messages: [] };
+      if (method === "mind.session.send") {
+        sent.push(params);
+        return {
+          sessionId: "mind-1",
+          turnId: "t",
+          status: params.mode === "steer" ? "steered" : "queued",
+        };
+      }
+      throw Error(method);
+    }),
+  );
+  client.saveDraft("next");
+  await client.send();
+  client.saveDraft("now");
+  await expect(client.send("old")).rejects.toThrow();
+  await client.send("t");
+  expect(sent).toEqual([
+    { sessionId: "mind-1", text: "next" },
+    { sessionId: "mind-1", text: "now", mode: "steer", targetTurnId: "t" },
+  ]);
+});
+
+test("the live timeline never repeats a saved segment or replaces it with a later delta", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-mind-segment-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const client = new MindClient(dir, "hub-1", "dev-1");
+  const session = { ...mindSession, status: "running" };
+  const segment = {
+    sessionId: "mind-1",
+    turnId: "t",
+    role: "assistant",
+    messageId: "first",
+    text: "先看目录",
+    status: "complete",
+    createdAt: now,
+  };
+  const hub = makeHub(async (method) => {
+    if (method === "mind.session.list")
+      return { epochId: "epoch-1", hubSeq: 1, sessions: [session] };
+    if (method === "mind.session.get") return { session, activeTurnId: "t", messages: [segment] };
+    throw Error(method);
+  });
+  let emit: Parameters<HubServices["subscribeMind"]>[1] = () => {};
+  hub.subscribeMind = async (_, fn) => {
+    emit = fn;
+    return () => {};
+  };
+  await client.connect(hub);
+  emit({
+    type: "ephemeral",
+    channel: "session:mind-1",
+    event: "mind.message.delta",
+    payload: {
+      sessionId: "mind-1",
+      turnId: "t",
+      delta: "已找到",
+      timeline: [segment, { ...segment, messageId: "second", status: "streaming", text: "已找到" }],
+    },
+  });
+  const snapshot = client.snapshot();
+  expect(snapshot.messages.map((m) => m.text)).toEqual(["先看目录"]);
+  expect(snapshot.stream?.text).toBe("已找到");
+});

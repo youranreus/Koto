@@ -1,5 +1,7 @@
 import {
   APNS_CATEGORY_DISPATCH_PROPOSAL,
+  APNS_CATEGORY_MIND_APPROVAL,
+  APNS_CATEGORY_MIND_QUESTION,
   APNS_CATEGORY_RUNTIME_REQUEST,
   APNS_CATEGORY_TURN_NOTIFICATION,
   APNS_TERMINAL_NOTIFICATION_FRESHNESS_MS,
@@ -406,6 +408,47 @@ export class ApnsPushService {
     }
     const collapseId = buildApnsTurnCollapseId("mind", input.sessionId, input.turnId);
     this.enqueueByCollapseId(collapseId, () => this.sendMindSessionTurnEnded(input, collapseId));
+  }
+
+  notifyMindRequest(input: ApnsWithdrawApprovalInput, expiresAt?: string) {
+    if (this.client === null) return;
+    const { kind, approvalId } = input;
+    const collapseId = buildApnsCollapseId(kind, approvalId);
+    this.enqueueByCollapseId(collapseId, async () => {
+      const tokens = this.filterAlertTokens(this.listActiveTokensSafe(), "approval");
+      if (!tokens.length) return;
+      const now = this.now();
+      if (expiresAt && Date.parse(expiresAt) <= now) return;
+      this.store.markApnsApprovalPushed(collapseId, kind, approvalId, now);
+      const category =
+        kind === "mind_approval" ? APNS_CATEGORY_MIND_APPROVAL : APNS_CATEGORY_MIND_QUESTION;
+      const summary = kind === "mind_approval" ? "有一项权限请求待处理" : "有一组问题待回复";
+      const koto = apnsApprovalNotificationPayloadSchema.parse({
+        ...input,
+        collapseId,
+        category,
+        summary,
+        action: "notify",
+        expiresAt,
+        timestamp: new Date(now).toISOString(),
+      });
+      await this.deliverToTokens(tokens, {
+        pushType: "alert",
+        priority: 10,
+        collapseId,
+        ...(expiresAt ? { expirationEpochSeconds: Math.floor(Date.parse(expiresAt) / 1000) } : {}),
+        payload: {
+          aps: {
+            alert: { title: input.machineName, body: summary },
+            category,
+            sound: "default",
+            "interruption-level": "time-sensitive",
+            "thread-id": "koto-approval-session-" + input.sessionId,
+          },
+          koto,
+        },
+      });
+    });
   }
 
   /**
@@ -1573,10 +1616,12 @@ export class ApnsPushService {
       return;
     }
 
-    const category =
-      input.kind === "dispatch_proposal"
-        ? APNS_CATEGORY_DISPATCH_PROPOSAL
-        : APNS_CATEGORY_RUNTIME_REQUEST;
+    const category = {
+      dispatch_proposal: APNS_CATEGORY_DISPATCH_PROPOSAL,
+      runtime_request: APNS_CATEGORY_RUNTIME_REQUEST,
+      mind_approval: APNS_CATEGORY_MIND_APPROVAL,
+      mind_question: APNS_CATEGORY_MIND_QUESTION,
+    }[input.kind];
 
     const kotoPayload = apnsApprovalNotificationPayloadSchema.parse({
       action: "withdraw",

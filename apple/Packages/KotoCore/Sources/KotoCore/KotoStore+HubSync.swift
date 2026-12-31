@@ -939,6 +939,7 @@ extension KotoStore {
             }
 
         case .mindSessionCreated,
+             .mindApprovalUpdated, .mindMessageAssistant, .mindMessageUser,
              .mindSessionUpdated,
              .mindSessionDeleted,
              .mindSessionPinsUpdated,

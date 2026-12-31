@@ -1390,3 +1390,36 @@ private func reencodeAsJSONValue<T: Encodable>(_ value: T) throws -> KotoJSONVal
     #expect(try patch(.init(avatar: .null, bindingId: "b")) == ["avatar": .null, "bindingId": .string("b")])
     #expect(try patch(.init(displayName: "小满")) == ["displayName": .string("小满")])
 }
+
+@Test func mindChatRetainsApprovalIdentityAndExistingSendCompatibility() throws {
+    let decoder = JSONDecoder()
+    let encoder = JSONEncoder()
+    let wire = Data("""
+    {
+      "messageId":"m", "sessionId":"s", "turnId":"t", "role":"assistant", "text":"",
+      "createdAt":"2026-12-31T00:00:00Z",
+      "approval":{
+        "messageId":"m", "bindingId":"b", "sessionId":"s", "turnId":"t", "requestId":"r",
+        "title":"Read", "target":"file", "impact":"Read only", "command":"cat file",
+        "choices":["deny","once","future_scope"], "status":"pending",
+        "createdAt":"2026-12-31T00:00:00Z", "actionable":true
+      }
+    }
+    """.utf8)
+    let message = try decoder.decode(KotoMindMessage.self, from: wire)
+    let approval = try #require(message.approval)
+    #expect(approval.choices == [.deny, .once, .unknown("future_scope")])
+    #expect(try decoder.decode(KotoMindMessage.self, from: encoder.encode(message)) == message)
+    let response = KotoMindApprovalRespondParams(
+        bindingId: approval.bindingId, sessionId: approval.sessionId,
+        turnId: approval.turnId, requestId: approval.requestId, decision: .once
+    )
+    let fields = try decoder.decode([String: String].self, from: encoder.encode(response))
+    #expect(fields == ["bindingId":"b", "sessionId":"s", "turnId":"t", "requestId":"r", "decision":"once"])
+    let legacy = Data(#"{"sessionId":"s","text":"hello"}"#.utf8)
+    let send = try decoder.decode(KotoMindSessionSendParams.self, from: legacy)
+    #expect(send.mode == nil && send.targetTurnId == nil)
+    let steer = KotoMindSessionSendParams(mode: .steer, targetTurnId: "t", sessionId: "s", text: "hello")
+    #expect(try decoder.decode(KotoMindSessionSendParams.self, from: encoder.encode(steer)) == steer)
+    #expect(try encoder.encode(KotoMindApprovalListParams()) == Data("{}".utf8))
+}

@@ -293,6 +293,19 @@ it("enforces trusted button gestures on dispatch approval, panic stop, handoff, 
     confirmUnknown: true,
   };
 
+  const mindApproval = {
+    kind: "approve" as const,
+    input: {
+      bindingId: "b",
+      sessionId: "m",
+      turnId: "t",
+      requestId: "r",
+      decision: "once" as const,
+    },
+  };
+  await expect(
+    bridge.local({ kind: "assistant", targetKey: "tk-1", action: mindApproval }),
+  ).rejects.toThrow("拒绝访问");
   // Unprompted calls must be rejected
   await expect(
     bridge.local({ kind: "dispatch", targetKey: "tk-1", action: approveAction }),
@@ -313,6 +326,12 @@ it("enforces trusted button gestures on dispatch approval, panic stop, handoff, 
   retryBtn.dataset.assistantAction = JSON.stringify(retryAction);
   document.body.append(approveBtn, retryBtn);
   try {
+    retryBtn.dataset.assistantAction = JSON.stringify(mindApproval);
+    fireTrustedClick(retryBtn);
+    await expect(
+      bridge.local({ kind: "assistant", targetKey: "tk-1", action: mindApproval }),
+    ).resolves.toBeDefined();
+    retryBtn.dataset.assistantAction = JSON.stringify(retryAction);
     fireTrustedClick(approveBtn);
     await expect(
       bridge.local({

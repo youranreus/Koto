@@ -600,7 +600,9 @@
       "$id": "#/$defs/ApprovalKind",
       "enum": [
         "dispatch_proposal",
-        "runtime_request"
+        "runtime_request",
+        "mind_approval",
+        "mind_question"
       ],
       "type": "string"
     },
@@ -757,6 +759,9 @@
         },
         "machineStatus": {
           "$ref": "#/$defs/MachineStatus"
+        },
+        "mindMessage": {
+          "$ref": "#/$defs/MindMessage"
         },
         "projectId": {
           "minLength": 1,
@@ -3660,6 +3665,9 @@
         "mind.session.updated",
         "mind.session.deleted",
         "mind.session.pins.updated",
+        "mind.approval.updated",
+        "mind.message.user",
+        "mind.message.assistant",
         "mind.turn.started",
         "mind.turn.completed",
         "mind.turn.unknown",
@@ -6717,6 +6725,213 @@
       ],
       "type": "string"
     },
+    "MindApproval": {
+      "$id": "#/$defs/MindApproval",
+      "additionalProperties": false,
+      "properties": {
+        "actionable": {
+          "type": "boolean"
+        },
+        "bindingId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "choices": {
+          "items": {
+            "$ref": "#/$defs/MindApprovalDecision"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array"
+        },
+        "command": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "createdAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "decision": {
+          "$ref": "#/$defs/MindApprovalDecision"
+        },
+        "expiresAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "impact": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "messageId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "requestId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "resolvedAt": {
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+          "type": "string"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/MindApprovalStatus"
+        },
+        "target": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "title",
+        "target",
+        "impact",
+        "command",
+        "choices",
+        "bindingId",
+        "sessionId",
+        "turnId",
+        "messageId",
+        "createdAt",
+        "status"
+      ],
+      "type": "object"
+    },
+    "MindApprovalDecision": {
+      "$id": "#/$defs/MindApprovalDecision",
+      "enum": [
+        "deny",
+        "once",
+        "session",
+        "always"
+      ],
+      "type": "string"
+    },
+    "MindApprovalListParams": {
+      "$id": "#/$defs/MindApprovalListParams",
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "MindApprovalListResult": {
+      "$id": "#/$defs/MindApprovalListResult",
+      "additionalProperties": false,
+      "properties": {
+        "approvals": {
+          "items": {
+            "$ref": "#/$defs/MindApproval"
+          },
+          "type": "array"
+        },
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/MindMessage"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "approvals",
+        "questions"
+      ],
+      "type": "object"
+    },
+    "MindApprovalRespondParams": {
+      "$id": "#/$defs/MindApprovalRespondParams",
+      "additionalProperties": false,
+      "properties": {
+        "bindingId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "decision": {
+          "$ref": "#/$defs/MindApprovalDecision"
+        },
+        "requestId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sessionId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "turnId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "bindingId",
+        "sessionId",
+        "turnId",
+        "requestId",
+        "decision"
+      ],
+      "type": "object"
+    },
+    "MindApprovalRespondResult": {
+      "$id": "#/$defs/MindApprovalRespondResult",
+      "additionalProperties": false,
+      "properties": {
+        "approval": {
+          "$ref": "#/$defs/MindApproval"
+        }
+      },
+      "required": [
+        "approval"
+      ],
+      "type": "object"
+    },
+    "MindApprovalStatus": {
+      "$id": "#/$defs/MindApprovalStatus",
+      "enum": [
+        "pending",
+        "approved",
+        "denied",
+        "expired",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "MindApprovalUpdatedPayload": {
+      "$id": "#/$defs/MindApprovalUpdatedPayload",
+      "additionalProperties": false,
+      "properties": {
+        "approval": {
+          "$ref": "#/$defs/MindApproval"
+        }
+      },
+      "required": [
+        "approval"
+      ],
+      "type": "object"
+    },
     "MindAvatar": {
       "$id": "#/$defs/MindAvatar",
       "additionalProperties": false,
@@ -6905,11 +7120,16 @@
               "questions",
               "kanban",
               "context",
-              "dispatch"
+              "dispatch",
+              "approvals",
+              "segments",
+              "steer",
+              "commands",
+              "skills"
             ],
             "type": "string"
           },
-          "maxItems": 6,
+          "maxItems": 11,
           "type": "array"
         },
         "displayName": {
@@ -7129,6 +7349,9 @@
       "$id": "#/$defs/MindMessage",
       "additionalProperties": false,
       "properties": {
+        "approval": {
+          "$ref": "#/$defs/MindApproval"
+        },
         "createdAt": {
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
@@ -7179,6 +7402,19 @@
       ],
       "type": "object"
     },
+    "MindMessageAssistantPayload": {
+      "$id": "#/$defs/MindMessageAssistantPayload",
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "$ref": "#/$defs/MindMessage"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
     "MindMessageDeltaPayload": {
       "$id": "#/$defs/MindMessageDeltaPayload",
       "additionalProperties": false,
@@ -7226,6 +7462,19 @@
         "tool"
       ],
       "type": "string"
+    },
+    "MindMessageUserPayload": {
+      "$id": "#/$defs/MindMessageUserPayload",
+      "additionalProperties": false,
+      "properties": {
+        "message": {
+          "$ref": "#/$defs/MindMessage"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
     },
     "MindPinnedFocusItem": {
       "$id": "#/$defs/MindPinnedFocusItem",
@@ -7447,6 +7696,14 @@
       ],
       "type": "object"
     },
+    "MindSendMode": {
+      "$id": "#/$defs/MindSendMode",
+      "enum": [
+        "queue",
+        "steer"
+      ],
+      "type": "string"
+    },
     "MindSession": {
       "$id": "#/$defs/MindSession",
       "additionalProperties": false,
@@ -7634,6 +7891,7 @@
         "mind.session.updated",
         "mind.session.deleted",
         "mind.session.pins.updated",
+        "mind.approval.updated",
         "mind.message.user",
         "mind.message.assistant",
         "mind.turn.started",
@@ -7674,6 +7932,10 @@
             "$ref": "#/$defs/MindMessage"
           },
           "type": "array"
+        },
+        "activeTurnId": {
+          "minLength": 1,
+          "type": "string"
         },
         "messages": {
           "items": {
@@ -8126,6 +8388,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "mode": {
+          "$ref": "#/$defs/MindSendMode"
+        },
         "questionResponse": {
           "$ref": "#/$defs/MindQuestionResponse"
         },
@@ -8137,6 +8402,10 @@
           "type": "array"
         },
         "sessionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "targetTurnId": {
           "minLength": 1,
           "type": "string"
         },
@@ -8156,6 +8425,10 @@
       "additionalProperties": false,
       "properties": {
         "admissionId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "messageId": {
           "minLength": 1,
           "type": "string"
         },
@@ -8203,6 +8476,54 @@
       },
       "required": [
         "session"
+      ],
+      "type": "object"
+    },
+    "MindSkill": {
+      "$id": "#/$defs/MindSkill",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[\\p{L}\\p{N}_][\\p{L}\\p{N}_.-]{0,127}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "MindSkillListParams": {
+      "$id": "#/$defs/MindSkillListParams",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "MindSkillListResult": {
+      "$id": "#/$defs/MindSkillListResult",
+      "additionalProperties": false,
+      "properties": {
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/MindSkill"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "skills"
       ],
       "type": "object"
     },

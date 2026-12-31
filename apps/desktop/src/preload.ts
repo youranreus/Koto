@@ -381,7 +381,7 @@ contextBridge.exposeInMainWorld("koto", {
       (intent.kind === "dispatch" &&
         !["refresh", "prepare", "options"].includes(intent.action.kind)) ||
       (intent.kind === "assistant" &&
-        ["resolveUnknown", "discard", "retry"].includes(intent.action.kind))
+        ["approve", "resolveUnknown", "discard", "retry"].includes(intent.action.kind))
     ) {
       const current = activation;
       activation = undefined;

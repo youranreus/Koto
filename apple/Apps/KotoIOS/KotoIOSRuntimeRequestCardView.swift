@@ -31,7 +31,8 @@ struct KotoIOSRuntimeRequestCardView: View {
 
     @State private var supplementalNote: String = ""
     @State private var selectedOptionId: String?
-    @State private var showSupplementalInput: Bool = false
+    @State private var expanded = false
+    @State private var confirmAlways = false
 
     private var isReadOnly: Bool {
         !isHubConnected || !isTargetMachineOnline
@@ -83,7 +84,7 @@ struct KotoIOSRuntimeRequestCardView: View {
                     .textSelection(.enabled)
             }
 
-            if let toolCall = request.toolCall {
+            if let toolCall = request.toolCall, expanded || request.kind == .elicitation {
                 KotoToolCallDisclosure(toolCall: toolCall, initiallyExpanded: true)
             }
 
@@ -175,98 +176,39 @@ struct KotoIOSRuntimeRequestCardView: View {
 
     // MARK: - Permission Controls
 
+    private func supported(_ decision: KotoRuntimeRequestDecision) -> Bool {
+        request.options.isEmpty ? (decision == .accept || decision == .decline)
+            : KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: decision) != nil
+    }
+
+    private func submit(_ decision: KotoRuntimeRequestDecision, confirmedAlways: Bool = false) {
+        guard supported(decision), !isDisabled else { return }
+        guard let decision = KotoRuntimeRequestPolicy.confirmedDecision(decision, confirmedAlways: confirmedAlways) else {
+            confirmAlways = true
+            return
+        }
+        onRespond(decision, KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: decision),
+                  decision == .decline ? KotoRuntimeRequestPolicy.declineResponsePayload(note: supplementalNote) : nil)
+    }
+
     private var permissionControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if showSupplementalInput {
-                TextField("补充指令或拒绝原因（可选）…", text: $supplementalNote, axis: .vertical)
-                    .font(KotoDesignTokens.Typography.bodyCompact)
-                    .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                    .lineLimit(1...3)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                            .fill(KotoDesignTokens.Colors.canvasBackground)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                            .strokeBorder(KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5)
-                    )
-                    .disabled(isDisabled)
+        VStack(alignment: .leading, spacing: 6) {
+            if expanded && supported(.decline) {
+                TextField("拒绝原因（选填）", text: $supplementalNote, axis: .vertical)
+                    .lineLimit(1...3).disabled(isDisabled)
             }
-
-            HStack(spacing: 8) {
-                Button {
-                    onRespond(
-                        .accept,
-                        KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: .accept),
-                        nil
-                    )
-                } label: {
-                    Text("允许本次")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(KotoDesignTokens.accentColor)
-                .disabled(isDisabled)
-
-                Button {
-                    onRespond(
-                        .acceptForSession,
-                        KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: .acceptForSession),
-                        nil
-                    )
-                } label: {
-                    Text("本会话允许")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                }
-                .buttonStyle(.bordered)
-                .tint(KotoDesignTokens.accentColor)
-                .disabled(isDisabled)
+            CompactReviewActions(title: request.toolCall == nil ? "添加备注" : "查看命令", expanded: $expanded) {
+                CompactPermissionActions(
+                    reject: supported(.decline) ? { submit(.decline) } : nil,
+                    once: supported(.accept) ? { submit(.accept) } : nil,
+                    session: supported(.acceptForSession) ? { submit(.acceptForSession) } : nil,
+                    always: supported(.acceptAlways) ? { submit(.acceptAlways) } : nil
+                ).disabled(isDisabled)
             }
-
-            HStack(spacing: 8) {
-                Button(role: .destructive) {
-                    let payload = KotoRuntimeRequestPolicy.declineResponsePayload(note: supplementalNote)
-                    onRespond(
-                        .decline,
-                        KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: .decline),
-                        payload
-                    )
-                } label: {
-                    Text(supplementalNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "拒绝" : "附带指令拒绝")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                }
-                .buttonStyle(.bordered)
-                .disabled(isDisabled)
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        showSupplementalInput.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        KotoIcon(.messageSquareText, size: KotoDesignTokens.Icon.Size.xs)
-                        Text(showSupplementalInput ? "收起备注" : "附带指令")
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(
-                            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base, style: .continuous)
-                                .fill(KotoDesignTokens.Colors.surfaceSubtle)
-                        )
-                }
-                .buttonStyle(.plain)
-                .disabled(isDisabled)
-            }
+        }.font(.footnote)
+        .confirmationDialog("今后遇到同类操作时将自动允许", isPresented: $confirmAlways, titleVisibility: .visible) {
+            Button("始终允许同类操作") { submit(.acceptAlways, confirmedAlways: true) }
+            Button("取消", role: .cancel) {}
         }
     }
 

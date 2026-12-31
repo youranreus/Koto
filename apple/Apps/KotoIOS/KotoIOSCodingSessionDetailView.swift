@@ -1233,11 +1233,6 @@ private struct KotoIOSCodingFloatingComposer: View {
                         readOnly: gate.isReadOnly
                     )
 
-                    if let session = model.activeCodingSession,
-                       let info = model.activeSessionModelPickerPresentation?.groups.first?.models.first(where: { $0.id == session.model }),
-                       let window = info.contextWindows?.first(where: { $0.value == session.contextWindow && !$0.isDefault }) {
-                        Text(window.label).font(.caption).foregroundStyle(.secondary)
-                    }
                     // Smart Send / Interrupt button
                     if case .interrupt = actionState {
                         smartActionButton(actionState)

@@ -395,6 +395,8 @@ public struct MindTranscriptEntry: Codable, Sendable, Equatable, Identifiable {
     public var turnId: String?
     public var timestamp: String
     public var kind: MindTranscriptEntryKind
+    public var approval: KotoMindApproval?
+    public var inputStatus: KotoMindTurnStatus?
     public var questionRequest: KotoRuntimeRequest?
 
     public var questionHistory: KotoRuntimeRequest? {
@@ -422,6 +424,11 @@ public struct MindTranscriptEntry: Codable, Sendable, Equatable, Identifiable {
         self.messageId = message.messageId
         self.turnId = message.turnId
         self.timestamp = message.createdAt
+        if message.role == .user { inputStatus = message.status }
+        if message.role == .assistant, let a = message.approval,
+           a.messageId == message.messageId, a.sessionId == message.sessionId, a.turnId == message.turnId {
+            approval = a
+        }
         if message.role == .assistant, message.questionRequest?.sessionId == message.sessionId {
             self.questionRequest = message.questionRequest
         }
@@ -519,8 +526,9 @@ public struct MindActiveTurnDraft: Codable, Sendable, Equatable {
 public struct MindSessionDetailState: Codable, Sendable, Equatable {
     public let sessionId: String
     public var pendingQuestions: [KotoRuntimeRequest] {
-        (transcript + (activeDraft?.timeline ?? []).map(MindTranscriptEntry.init(from:))).compactMap { entry in
-            guard let request = entry.questionRequest, request.status == .pending,
+        var seen = Set<String>()
+        return (transcript + (activeDraft?.timeline ?? []).map(MindTranscriptEntry.init(from:))).compactMap { entry in
+            guard let request = entry.questionRequest, seen.insert(entry.id).inserted, request.status == .pending,
                   request.sessionId == sessionId, request.questionGroup != nil else { return nil }
             return request
         }
