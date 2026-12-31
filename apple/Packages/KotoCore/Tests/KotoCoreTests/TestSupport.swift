@@ -166,6 +166,7 @@ final class MockLoopbackConnection: LoopbackWebSocketConnection, @unchecked Send
     private let lock = NSLock()
     private var _sentFrames: [KotoWireFrame] = []
     private var _sentBinaryFrames: [Data] = []
+    private var _pingCount = 0
     private var _closed = false
     private var _onClientFrame: (@Sendable (KotoWireFrame, MockLoopbackConnection) async -> Void)?
     private var _onBeforeClose: (@Sendable () async -> Void)?
@@ -176,6 +177,10 @@ final class MockLoopbackConnection: LoopbackWebSocketConnection, @unchecked Send
 
     var sentBinaryFrames: [Data] {
         lock.withLock { _sentBinaryFrames }
+    }
+
+    var pingCount: Int {
+        lock.withLock { _pingCount }
     }
 
     var isClosed: Bool {
@@ -218,6 +223,7 @@ final class MockLoopbackConnection: LoopbackWebSocketConnection, @unchecked Send
     var pingDelay: Duration = .zero
 
     func sendPing() async throws {
+        lock.withLock { _pingCount += 1 }
         if pingDelay > .zero { try await Task.sleep(for: pingDelay) }
         if isClosed {
             throw KotoCoreError.transportClosed("Mock connection closed")

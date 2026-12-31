@@ -2710,3 +2710,76 @@ test("non-blocking new session enters sessionCreations immediately and allows sw
     replacesId: `creation:mac:${actionId}`,
   });
 });
+
+test("actively probes a connected Hub on network change and wake, reusing healthy sockets and reconnecting dead ones with a concurrency guard", async ({
+  onTestFinished,
+}) => {
+  const { dir, open } = profile(onTestFinished);
+  const p = open();
+  p.save({ ...p.current, mode: "remote" });
+  p.pair(auth);
+
+  const probes: Array<() => Promise<boolean>> = [];
+  const closed: number[] = [];
+  const probeCalls: number[] = [];
+
+  const makeHub = (index: number): HubClient => {
+    const base = hub();
+    return {
+      ...base,
+      probe: async () => {
+        probeCalls.push(index);
+        const handler = probes.shift();
+        return handler ? handler() : true;
+      },
+      close() {
+        closed.push(index);
+        base.close();
+      },
+    };
+  };
+
+  let opened = 0;
+  const io = services();
+  io.open = vi.fn(async () => {
+    opened += 1;
+    return makeHub(opened);
+  });
+
+  const app = new DesktopWorkspace(dir, p, io, vi.fn());
+  onTestFinished(() => app.close());
+  app.start();
+
+  await vi.waitFor(() => expect(app.currentView().hubStatus).toBe("connected"));
+  expect(io.open).toHaveBeenCalledTimes(1);
+
+  // 1. Healthy Hub + rapid concurrent network events -> single in-flight probe, socket reused.
+  let finishHealthyProbe: ((ok: boolean) => void) | undefined;
+  probes.push(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finishHealthyProbe = resolve;
+      }),
+  );
+  app.connectionEvent("network");
+  app.connectionEvent("network");
+  await vi.waitFor(() => expect(probeCalls).toEqual([1]));
+  expect(finishHealthyProbe).toBeDefined();
+  finishHealthyProbe?.(true);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  expect(probeCalls).toEqual([1]);
+  expect(closed).toEqual([]);
+  expect(io.open).toHaveBeenCalledTimes(1);
+  expect(app.currentView().hubStatus).toBe("connected");
+
+  // 2. Suspend then wake ("network") on a dead Hub -> closes dead socket and immediately reconnects.
+  probes.push(async () => false);
+  app.connectionEvent("suspended");
+  app.connectionEvent("network");
+
+  await vi.waitFor(() => expect(io.open).toHaveBeenCalledTimes(2));
+  expect(probeCalls).toEqual([1, 1]);
+  expect(closed).toEqual([1]);
+  await vi.waitFor(() => expect(app.currentView().hubStatus).toBe("connected"));
+});

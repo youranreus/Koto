@@ -6,6 +6,7 @@ import {
   hubEnrollRequestSchema,
   hubEnrollResponseSchema,
   hubMachinesListResultSchema,
+  hubStatusResultSchema,
   jsonObjectSchema,
   type MachineState,
   machineStateSchema,
@@ -48,10 +49,13 @@ export interface HubClient {
   directory(): HubDirectorySnapshot;
   onLocalPresence?(id: string, listener: (machine: MachineState | undefined) => void): void;
   onDirectory(listener: (snapshot: HubDirectorySnapshot) => void): () => void;
+  probe?(options?: { timeoutMs?: number }): Promise<boolean>;
   openMachine(machineId: string): Promise<LocalConnection>;
   onClose(listener: () => void): () => void;
   close(): void;
 }
+const HUB_PROBE_TIMEOUT_MS = 850;
+const HUB_PROBE_ATTEMPTS = 2;
 function invalid() {
   return new KotoTransportError(
     createKotoError("protocol_error", "Invalid Hub identity or endpoint", false),
@@ -188,6 +192,7 @@ export async function connectHub(
     const listeners = new Set<(snapshot: HubDirectorySnapshot) => void>();
     const localPresenceListeners = new Set<(update: LocalPresenceUpdate) => void>();
     let closed = false;
+    let activeProbe: Promise<boolean> | undefined;
     const close = () => {
       if (closed) return;
       closed = true;
@@ -381,6 +386,42 @@ export async function connectHub(
       onDirectory(listener) {
         listeners.add(listener);
         return () => listeners.delete(listener);
+      },
+      probe(probeOptions) {
+        if (closed || mux.state !== "open") return Promise.resolve(false);
+        if (activeProbe) return activeProbe;
+        const timeoutMs = probeOptions?.timeoutMs ?? HUB_PROBE_TIMEOUT_MS;
+        const task = (async () => {
+          for (let attempt = 0; attempt < HUB_PROBE_ATTEMPTS; attempt++) {
+            if (closed || mux.state !== "open") return false;
+            try {
+              const raw = await mux.request("hub.status", {}, { timeoutMs });
+              if (closed || mux.state !== "open") return false;
+              const parsed = hubStatusResultSchema.safeParse(raw);
+              if (!parsed.success) continue;
+              if (
+                parsed.data.hub.hubId !== auth.hubId ||
+                parsed.data.hub.epochId !== snapshot.epochId
+              ) {
+                close();
+                return false;
+              }
+              if (parsed.data.hub.hubSeq > snapshot.hubSeq) {
+                latest = Math.max(latest, parsed.data.hub.hubSeq);
+                void refresh(true);
+              }
+              return true;
+            } catch {
+              // Retry once before declaring the Hub socket dead.
+            }
+          }
+          close();
+          return false;
+        })().finally(() => {
+          if (activeProbe === task) activeProbe = undefined;
+        });
+        activeProbe = task;
+        return task;
       },
       async openMachine(machineId) {
         const target = snapshot.machines.find((m) => m.machineId === machineId);

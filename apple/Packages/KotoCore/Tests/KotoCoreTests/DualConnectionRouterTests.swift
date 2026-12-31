@@ -1,6 +1,7 @@
 import Foundation
 import KotoProtocol
 import Network
+import os
 import Testing
 @testable import KotoCore
 
@@ -709,5 +710,124 @@ extension DualConnectionRouterTests {
         #expect(timing?.hubMs == 23)
         #expect(timing?.machineMs == 13)
         #expect(await router.requestTiming(for: "other") == nil)
+    }
+
+    @Test func hubHeartbeatSkipsPingsWhileInboundFramesArrive() async throws {
+        let connectionBox = OSAllocatedUnfairLock<MockLoopbackConnection?>(initialState: nil)
+        let dialer = MockLoopbackDialer { _, _, _ in
+            let conn = MockLoopbackConnection { frame, conn in
+                if case .hello(let hello) = frame {
+                    conn.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: hello.protocolVersion, role: .hub, capabilities: [],
+                        epochId: "hub", heartbeatIntervalMs: 50)))
+                }
+            }
+            connectionBox.withLock { $0 = conn }
+            return conn
+        }
+        let router = HubConnectionRouter(
+            credentialStore: InMemoryHubCredentialStore(initialCredential: makeHubCredential(deviceId: UUID().uuidString)),
+            dialer: dialer)
+        await router.start()
+        defer { Task { await router.stop() } }
+        let connected = await waitUntil { await router.state.isConnected }
+        try #require(connected)
+        let connection = try #require(connectionBox.withLock { $0 })
+
+        // Keep sending inbound events every 15ms (well within 50ms interval): must not send any pings.
+        for seq in 1...10 {
+            try await Task.sleep(for: .milliseconds(15))
+            connection.pushServerFrame(.event(KotoEventFrame(
+                channel: "events",
+                event: "hub.status_changed",
+                seq: seq,
+                epochId: "hub",
+                timestamp: "2026-12-31T00:00:00Z",
+                payload: [:]
+            )))
+        }
+
+        #expect(connection.pingCount == 0)
+        #expect(await router.diagnostics().samples.isEmpty)
+        #expect(await router.diagnostics().reconnects1h == 0)
+
+        // Once traffic goes idle, heartbeat probe activates.
+        let probed = await waitUntil { connection.pingCount >= 1 }
+        #expect(probed)
+    }
+
+    @Test func hubHeartbeatResetsSilenceCountOnInboundFrameDuringStalledPing() async throws {
+        let firstConnectionBox = OSAllocatedUnfairLock<MockLoopbackConnection?>(initialState: nil)
+        let dialer = MockLoopbackDialer { _, _, attempt in
+            let conn = MockLoopbackConnection { frame, conn in
+                if case .hello(let hello) = frame {
+                    conn.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: hello.protocolVersion, role: .hub, capabilities: [],
+                        epochId: "hub", heartbeatIntervalMs: 30)))
+                }
+            }
+            if attempt <= 1 {
+                conn.pingDelay = .seconds(10)
+                firstConnectionBox.withLock { $0 = conn }
+            }
+            return conn
+        }
+        let router = HubConnectionRouter(
+            credentialStore: InMemoryHubCredentialStore(initialCredential: makeHubCredential(deviceId: UUID().uuidString)),
+            dialer: dialer)
+        await router.start()
+        defer { Task { await router.stop() } }
+        let connected = await waitUntil { await router.state.isConnected }
+        try #require(connected)
+        let firstConnection = try #require(firstConnectionBox.withLock { $0 })
+
+        // Wait for idle probe to start and stall inside sendPing().
+        let pingStarted = await waitUntil { firstConnection.pingCount >= 1 }
+        try #require(pingStarted)
+
+        // Keep pushing inbound frames faster than the 30ms period for ~160ms (> 3 * 30ms):
+        // silence count must keep resetting so the connection stays open.
+        for seq in 1...10 {
+            try await Task.sleep(for: .milliseconds(15))
+            firstConnection.pushServerFrame(.event(KotoEventFrame(
+                channel: "events",
+                event: "hub.status_changed",
+                seq: seq,
+                epochId: "hub",
+                timestamp: "2026-12-31T00:00:00Z",
+                payload: [:]
+            )))
+        }
+
+        #expect(!firstConnection.isClosed)
+        #expect(await router.diagnostics().reconnects1h == 0)
+
+        // Once inbound frames stop completely, watchdog closes after 3 silent periods.
+        let recovered = await waitUntil { await router.diagnostics().reconnects1h == 1 }
+        #expect(recovered)
+        let snapshot = await router.diagnostics()
+        #expect(snapshot.events.contains { $0.reason == .heartbeat_timeout })
+    }
+
+    @Test func hubHeartbeatFallsBackToDefaultIntervalWhenHelloAckOmitsIt() async throws {
+        #expect(HubConnectionRouterConfiguration().defaultHeartbeatIntervalMs == 15_000)
+
+        let dialer = MockLoopbackDialer { _, _, _ in
+            MockLoopbackConnection { frame, conn in
+                if case .hello(let hello) = frame {
+                    conn.pushServerFrame(.helloAck(KotoHelloAckFrame(
+                        protocolVersion: hello.protocolVersion, role: .hub, capabilities: [],
+                        epochId: "hub", heartbeatIntervalMs: nil)))
+                }
+            }
+        }
+        let router = HubConnectionRouter(
+            credentialStore: InMemoryHubCredentialStore(initialCredential: makeHubCredential(deviceId: UUID().uuidString)),
+            dialer: dialer,
+            configuration: HubConnectionRouterConfiguration(defaultHeartbeatIntervalMs: 20))
+        await router.start()
+        defer { Task { await router.stop() } }
+        let measured = await waitUntil { await router.diagnostics().samples.count >= 2 }
+        #expect(measured)
     }
 }
