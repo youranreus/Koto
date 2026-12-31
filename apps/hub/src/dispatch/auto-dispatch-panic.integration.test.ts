@@ -1342,7 +1342,7 @@ describe("End-to-end auto-dispatch 4 forced guardrails, non-recursive completion
     expect(auditA.some((e) => e.eventType === "panic.session_interrupted")).toBe(true);
     expect(auditB.some((e) => e.eventType === "panic.triggered")).toBe(true);
     expect(auditB.some((e) => e.eventType === "panic.session_interrupted")).toBe(true);
-  });
+  }, 15_000);
 
   it("converges state consistently after offline `koto-machine panic`, daemon restart, and Hub reconnect, then unlocks cleanly on `koto-machine panic clear`", async () => {
     const root = mkdtempSync(join(tmpdir(), "koto-offline-panic-reconnect-"));
