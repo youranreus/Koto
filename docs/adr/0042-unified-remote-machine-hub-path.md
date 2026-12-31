@@ -1,6 +1,6 @@
 # 桌面端与移动端统一远端 Machine 访问链路
 
-2026-12-31 确认设计，[Spec #200](https://github.com/youranreus/Koto/issues/200) 已发布，尚未实施。覆盖 macOS 桌面 **Client**、iOS 移动 **Client**、**Hub** 与 **Machine**，修订 [ADR 0001](0001-hybrid-topology-and-outbound-wss-transport.md) 与 [ADR 0008](0008-wire-protocol-and-realtime-sync-engine.md) 中桌面端按 `excludeMachineIds` 过滤 **Hub** 事件流及跨机附件同步拉取的旧约定。此前桌面端为每台远端 **Machine** 额外封装虚拟单机连接，并配合 `excludeMachineIds`、`2.5s × 2` 心跳、同步刷新与待确认阻塞订阅，导致弱网下频繁自断、本机活动触发目录重拉并本地拒写，以及未确认消息冻结整条 **Session Timeline**。为让桌面端与移动端对远端 **Machine** 保持同构、轻快且抗抖动的访问路径，统一收敛如下。
+2026-12-31 确认设计，[Spec #200](https://github.com/youranreus/Koto/issues/200) 已实施。覆盖 macOS 桌面 **Client**、iOS 移动 **Client**、**Hub** 与 **Machine**，修订 [ADR 0001](0001-hybrid-topology-and-outbound-wss-transport.md) 与 [ADR 0008](0008-wire-protocol-and-realtime-sync-engine.md) 中桌面端按 `excludeMachineIds` 过滤 **Hub** 事件流及跨机附件同步拉取的旧约定。此前桌面端为每台远端 **Machine** 额外封装虚拟单机连接，并配合 `excludeMachineIds`、`2.5s × 2` 心跳、同步刷新与待确认阻塞订阅，导致弱网下频繁自断、本机活动触发目录重拉并本地拒写，以及未确认消息冻结整条 **Session Timeline**。为让桌面端与移动端对远端 **Machine** 保持同构、轻快且抗抖动的访问路径，统一收敛如下。
 
 ## 远端直通 Hub 与全量目录订阅
 
