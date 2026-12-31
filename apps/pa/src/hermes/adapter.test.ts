@@ -396,3 +396,13 @@ it("分条已显示正文时仍能收到结尾提问", async () => {
     { type: "result", text: "" },
   ]);
 });
+
+it("中断创建中的 /new 时保留原会话", async () => {
+  const { handle, frames, save } = await connect();
+  handle({ ...turn, type: "prompt", text: "/new", command: { name: "new" } });
+  handle({ ...turn, type: "interrupt" });
+  await vi.waitFor(() =>
+    expect(frames.at(-1)).toMatchObject({ type: "result", status: "interrupted" }),
+  );
+  expect(save).not.toHaveBeenCalled();
+});
