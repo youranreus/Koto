@@ -156,5 +156,7 @@ export async function subscribeDirectory(mux: StreamMux, base?: Directory) {
       })
       .catch(fail);
   });
-  return replay ?? hubDirectorySnapshotSchema.parse(await mux.request("hub.directory.snapshot", {}));
+  return (
+    replay ?? hubDirectorySnapshotSchema.parse(await mux.request("hub.directory.snapshot", {}))
+  );
 }

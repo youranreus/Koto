@@ -55,7 +55,11 @@ function session(machineId: string, projectId = "p", sessionId = `s-${machineId}
   };
 }
 
-function connection(machineId: string, epochId = "e", onRequest?: (method: string) => void): LocalConnection {
+function connection(
+  machineId: string,
+  epochId = "e",
+  onRequest?: (method: string) => void,
+): LocalConnection {
   const listeners = new Set<() => void>();
   let connected = true;
   return {
