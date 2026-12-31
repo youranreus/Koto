@@ -1552,6 +1552,7 @@ export class DesktopWorkspace {
       if (
         ![
           "prompt",
+          "retryTurn",
           "draft",
           "send",
           "answer",

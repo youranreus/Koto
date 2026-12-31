@@ -1485,6 +1485,23 @@ test("LocalDesktop exposes session.harnessLoaded, localized failed.errorMessage 
   });
   expect(editSpy).toHaveBeenCalledWith("fail-1");
   expect(editedView.error).toBeUndefined();
+
+  // retryTurn forwards attachmentIds directly even when composer draft has no staged attachments
+  const promptSpy = vi.spyOn(client, "promptSession").mockResolvedValueOnce(undefined);
+  const retriedView = await desktop.run({
+    kind: "retryTurn",
+    sessionId: "s-1",
+    prompt: "重试带附件消息",
+    attachmentIds: ["hub-att-1"],
+  });
+  expect(promptSpy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      sessionId: "s-1",
+      prompt: "重试带附件消息",
+      attachmentIds: ["hub-att-1"],
+    }),
+  );
+  expect(retriedView.error).toBeUndefined();
   desktop.close();
 });
 

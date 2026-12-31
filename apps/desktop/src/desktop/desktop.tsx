@@ -944,6 +944,8 @@ export interface ConnectedDesktop {
   onAssistantDraftChange?: ((text: string) => void) | undefined;
   onAssistantSend?: (() => void) | undefined;
   onAssistantStop?: (() => void) | undefined;
+  onRetryTurn?: ((turn: CodingTurn) => void) | undefined;
+  onEditFailedTurn?: ((turn: CodingTurn) => void) | undefined;
   onRetryFailed?: ((failedId: string) => void) | undefined;
   onEditFailed?: ((failedId: string) => void) | undefined;
   onDiscardFailed?: ((failedId: string) => void) | undefined;
@@ -1172,6 +1174,7 @@ export function turns(
           id: att.id,
           offsets: att.offsets,
           name: att.filename,
+          ...(att.expired ? { expired: true } : {}),
           ...(!att.imageVersion &&
           opts.files &&
           view.targetKey &&
@@ -4493,6 +4496,39 @@ function ConnectedWindow({
           onAssistantDraftChange: handleAssistantDraftChange,
           onAssistantSend: handleAssistantSend,
           onAssistantStop: () => void handleAssistantAction({ kind: "interrupt" }),
+          onRetryTurn:
+            sessionId && !view.turnActive && !busy && view.connected
+              ? (turn) => {
+                  const attachmentIds = (turn.userAttachments ?? [])
+                    .filter((att) => !att.expired && !att.image?.expired)
+                    .map((att) => att.id);
+                  if (!turn.userText.trim() && attachmentIds.length === 0) return;
+                  void run({
+                    kind: "retryTurn",
+                    sessionId,
+                    prompt: turn.userText,
+                    ...(attachmentIds.length ? { attachmentIds } : {}),
+                  });
+                }
+              : undefined,
+          onEditFailedTurn:
+            sessionId && !view.turnActive
+              ? (turn) => {
+                  if (draftTimerRef.current !== undefined) {
+                    clearTimeout(draftTimerRef.current);
+                    draftTimerRef.current = undefined;
+                  }
+                  dirtyDraftRef.current = null;
+                  const text = turn.userText;
+                  update((prev) => ({ ...prev, prompt: text }));
+                  setSelection({
+                    selectionStart: text.length,
+                    selectionEnd: text.length,
+                    expanded: false,
+                  });
+                  requestAnimationFrame(focusComposerEnd);
+                }
+              : undefined,
           onRetryFailed: (failedId) => {
             void run({ ...target, kind: "retryFailed", failedId });
           },

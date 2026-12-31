@@ -205,6 +205,33 @@ export function minRuntimeMode(...modes: Array<RuntimeMode | undefined>): Runtim
   return lowest;
 }
 
+class TurnAttachmentResolutionError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "TurnAttachmentResolutionError";
+  }
+}
+
+function formatTurnAttachmentError(err: unknown): string {
+  const reason = err instanceof KotoTransportError ? err.kotoError.details?.reason : undefined;
+  switch (reason) {
+    case "attachment_expired":
+      return "附件已过期，已中止本轮执行，请重新添加附件后重试。";
+    case "attachment_not_found":
+      return "找不到附件，已中止本轮执行，请重新添加附件后重试。";
+    case "attachment_integrity_mismatch":
+      return "附件校验未通过，已中止本轮执行，请重试或退回编辑。";
+    case "file_too_large":
+      return "附件超过大小限制，已中止本轮执行，请调整后重试。";
+    case "empty_attachment":
+      return "附件内容为空，已中止本轮执行，请重新添加附件后重试。";
+    case "attachments_disabled":
+      return "当前设备未启用附件功能，已中止本轮执行。";
+    default:
+      return "附件拉取失败，已中止本轮执行，请重试或退回编辑。";
+  }
+}
+
 function isWindowRejection(message: string) {
   return /上下文长度|model_context_window|(?:unsupported|invalid|denied|unavailable).*(?:context[ _-]?window|\[1m\])|context[ _-]?window.*(?:not supported|invalid|unavailable)/i.test(
     message,
@@ -2129,8 +2156,12 @@ export class SessionManager {
           createKotoError("invalid_request", "Attachments are not enabled on this machine", false),
         );
       }
-      resolvedFiles = await this.attachments.resolveForTurn(attachmentIds);
-      resolvedAttachmentsMeta = resolvedFiles.map((r) => r.metadata);
+      if (strictSteer) {
+        resolvedFiles = await this.attachments.resolveForTurn(attachmentIds);
+        resolvedAttachmentsMeta = resolvedFiles.map((r) => r.metadata);
+      } else {
+        resolvedAttachmentsMeta = await this.attachments.resolveMetadataForTurn(attachmentIds);
+      }
     }
 
     const activeDraft = this.activeDrafts.get(session.sessionId);
@@ -4222,6 +4253,84 @@ export class SessionManager {
         }
       }
 
+      let harnessAttachments: HarnessPromptAttachment[] | undefined;
+      if (turn.attachments !== undefined && turn.attachments.length > 0) {
+        if (this.attachments === undefined) {
+          throw new TurnAttachmentResolutionError(
+            formatTurnAttachmentError(
+              new KotoTransportError(
+                createKotoError(
+                  "invalid_request",
+                  "Attachments are not enabled on this machine",
+                  false,
+                  { reason: "attachments_disabled" },
+                ),
+              ),
+            ),
+          );
+        }
+        let resolved: ResolvedTurnAttachment[];
+        try {
+          resolved = await this.attachments.resolveForTurn(
+            turn.attachments.map((a) => a.attachmentId),
+          );
+        } catch (err) {
+          throw new TurnAttachmentResolutionError(formatTurnAttachmentError(err), { cause: err });
+        }
+        if (this.activeDrafts.get(session.sessionId) !== draft) {
+          draft.resolveDispatchReady();
+          return;
+        }
+        harnessAttachments = resolved.map(harnessAttachment);
+      }
+
+      if (draft.cancelled) {
+        draft.resolveDispatchReady();
+        this.cancelPendingRuntimeRequests(session.sessionId, "turn_completed");
+        if (!this.finalizeDraft(session.sessionId, turn.turnId, draft, "cancelled")) {
+          return;
+        }
+        const completedAt = new Date().toISOString();
+        this.store.updateTurn(turn.turnId, {
+          status: "cancelled",
+          stopReason: "cancelled",
+          completedAt,
+        });
+        const endEv = this.store.appendSessionEvent(session.sessionId, "session.turn.cancelled", {
+          sessionId: session.sessionId,
+          turnId: turn.turnId,
+          status: "cancelled",
+          stopReason: "cancelled",
+          completedAt,
+        });
+        this.onSessionEvent(session.sessionId, endEv);
+        const remainingQueued = this.store.listQueuedTurns(session.sessionId).length;
+        const updated = this.store.updateSession(
+          session.sessionId,
+          {
+            status: "idle",
+            activeTurnId: null,
+            queuedTurnCount: remainingQueued,
+            lastActivityAt: completedAt,
+          },
+          { emitMachineEvent: true },
+        );
+        if (updated.machineEvent !== undefined) {
+          this.onMachineEvent(updated.machineEvent);
+        }
+        if (!this.disposed && remainingQueued > 0) {
+          const next = this.store.startNextQueuedTurn(session.sessionId);
+          if (next !== null) {
+            this.onSessionEvent(session.sessionId, next.sessionEvent);
+            this.onMachineEvent(next.machineEvent);
+            this.startTurnExecution(next.session, next.turn);
+            return;
+          }
+        }
+        this.scheduleIdleUnload(session.sessionId);
+        return;
+      }
+
       const contextWindow = this.resolveContextWindow(
         session.harnessId,
         turn.model ?? session.model,
@@ -4243,18 +4352,6 @@ export class SessionManager {
       }
       if (session.harnessSessionId === undefined) {
         throw new Error("Harness session ID is missing after load/resume");
-      }
-
-      let harnessAttachments: HarnessPromptAttachment[] | undefined;
-      if (
-        turn.attachments !== undefined &&
-        turn.attachments.length > 0 &&
-        this.attachments !== undefined
-      ) {
-        const resolved = await this.attachments.resolveForTurn(
-          turn.attachments.map((a) => a.attachmentId),
-        );
-        harnessAttachments = resolved.map(harnessAttachment);
       }
 
       const turnModel = turn.model ?? session.model;
@@ -4615,13 +4712,16 @@ export class SessionManager {
       const terminalStatus = isProcessCrash ? "interrupted" : "failed";
       const completedAt = new Date().toISOString();
       const windowFailure = isWindowRejection(err instanceof Error ? err.message : String(err));
-      const errorMessage = windowFailure
-        ? "无法使用所选上下文长度，请检查模型配置后重试。"
-        : err instanceof HarnessUnresumableContextError
-          ? `无法恢复原智能体上下文，已停止续聊，请新建会话继续。（${err.message}）`
-          : err instanceof Error
-            ? err.message
-            : String(err);
+      const errorMessage =
+        err instanceof TurnAttachmentResolutionError
+          ? err.message
+          : windowFailure
+            ? "无法使用所选上下文长度，请检查模型配置后重试。"
+            : err instanceof HarnessUnresumableContextError
+              ? `无法恢复原智能体上下文，已停止续聊，请新建会话继续。（${err.message}）`
+              : err instanceof Error
+                ? err.message
+                : String(err);
 
       this.store.updateTurn(turn.turnId, {
         status: terminalStatus,

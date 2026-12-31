@@ -45,10 +45,18 @@ class FakeHubServer {
   readonly attachments = new Map<string, FakeHubAttachmentEntry>();
   readonly uploadRequests: Array<{ readonly attachmentId?: string; readonly sizeBytes: number }> =
     [];
+  readonly metadataRequests: string[] = [];
+  readonly headRequests: string[] = [];
   readonly downloadRequests: string[] = [];
+  readonly downloadGates = new Map<string, Promise<void>>();
+  readonly downloadFailures = new Map<
+    string,
+    { readonly status?: number; readonly corruptSha256?: boolean; readonly destroySocket?: boolean }
+  >();
 
   uploadDelayMs = 0;
   failNextUploads = 0;
+  disableMetadataEndpoint = false;
   oversizedResponseForId: string | null = null;
   oversizedResponseBytes = 0;
 
@@ -241,9 +249,99 @@ class FakeHubServer {
       return;
     }
 
-    if (req.method === "GET" && url.pathname.startsWith("/api/v1/attachments/")) {
-      const attachmentId = decodeURIComponent(url.pathname.slice("/api/v1/attachments/".length));
+    if (
+      (req.method === "GET" || req.method === "HEAD") &&
+      url.pathname.startsWith("/api/v1/attachments/")
+    ) {
+      const rest = url.pathname.slice("/api/v1/attachments/".length);
+      if (req.method === "GET" && rest.endsWith("/metadata")) {
+        if (this.disableMetadataEndpoint) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: createKotoError("not_found", `Route GET ${url.pathname} not found`, false),
+            }),
+          );
+          return;
+        }
+        const attachmentId = decodeURIComponent(rest.slice(0, -"/metadata".length));
+        this.metadataRequests.push(attachmentId);
+        const entry = this.attachments.get(attachmentId);
+        if (entry === undefined) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: createKotoError("not_found", `Attachment "${attachmentId}" not found`, false, {
+                reason: "attachment_not_found",
+                attachmentId,
+              }),
+            }),
+          );
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ attachment: entry.metadata }));
+        return;
+      }
+
+      const attachmentId = decodeURIComponent(rest);
+      if (req.method === "HEAD") {
+        this.headRequests.push(attachmentId);
+        const entry = this.attachments.get(attachmentId);
+        if (entry === undefined) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        if (entry.metadata.status === "expired" || entry.data === null) {
+          res.writeHead(410, {
+            "X-Koto-Attachment-Id": entry.metadata.attachmentId,
+            "X-Koto-Attachment-Status": "expired",
+          });
+          res.end();
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": entry.metadata.mimeType,
+          "Content-Length": String(entry.data.length),
+          "X-Koto-Filename": encodeURIComponent(entry.metadata.filename),
+          "X-Koto-Attachment-Id": entry.metadata.attachmentId,
+          "X-Koto-Attachment-Sha256": entry.metadata.sha256,
+          "X-Koto-Attachment-Status": "available",
+          ETag: `"${entry.metadata.sha256}"`,
+        });
+        res.end();
+        return;
+      }
+
       this.downloadRequests.push(attachmentId);
+
+      const gate = this.downloadGates.get(attachmentId);
+      if (gate !== undefined) {
+        await gate;
+      }
+
+      const failure = this.downloadFailures.get(attachmentId);
+      if (failure?.destroySocket) {
+        req.socket.destroy();
+        return;
+      }
+      if (failure?.status !== undefined) {
+        res.writeHead(failure.status, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            error: createKotoError(
+              failure.status === 404 ? "not_found" : "internal_error",
+              `Injected download failure ${failure.status}`,
+              failure.status >= 500,
+              failure.status === 404
+                ? { reason: "attachment_not_found", attachmentId }
+                : { reason: "hub_attachment_fetch_failed", attachmentId },
+            ),
+          }),
+        );
+        return;
+      }
 
       if (this.oversizedResponseForId === attachmentId) {
         const big = Buffer.alloc(this.oversizedResponseBytes, 0x58);
@@ -289,13 +387,14 @@ class FakeHubServer {
         return;
       }
 
+      const shaHeader = failure?.corruptSha256 ? "0".repeat(64) : entry.metadata.sha256;
       res.writeHead(200, {
         "Content-Type": entry.metadata.mimeType,
         "Content-Length": String(entry.data.length),
         "X-Koto-Filename": encodeURIComponent(entry.metadata.filename),
         "X-Koto-Attachment-Id": entry.metadata.attachmentId,
-        "X-Koto-Attachment-Sha256": entry.metadata.sha256,
-        ETag: `"${entry.metadata.sha256}"`,
+        "X-Koto-Attachment-Sha256": shaHeader,
+        ETag: `"${shaHeader}"`,
       });
       res.end(entry.data);
       return;
@@ -689,5 +788,469 @@ describe("koto-machine Hub attachment async backup & cross-machine outbound fetc
     // Daemon stays healthy & responsive after all error cases
     expect(daemon.getStatus()).toBe("online");
     expect(discovery.port).toBeGreaterThan(0);
+  });
+
+  it("acknowledges session.prompt immediately after metadata validation without waiting for slow Hub blob downloads, then delivers attachments asynchronously for active and queued turns", async () => {
+    const hub = new FakeHubServer();
+    await hub.start();
+    cleanups.push(() => hub.stop());
+
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x09, 0x08]);
+    const queuedBytes = Buffer.from("queued turn attachment body", "utf8");
+    hub.seedAttachment({
+      attachmentId: "hub-att-async-1",
+      filename: "async-shot.png",
+      mimeType: "image/png",
+      data: pngBytes,
+    });
+    hub.seedAttachment({
+      attachmentId: "hub-att-async-2",
+      filename: "queued-log.txt",
+      mimeType: "text/plain",
+      data: queuedBytes,
+    });
+
+    const gate1 = Promise.withResolvers<void>();
+    const gate2 = Promise.withResolvers<void>();
+    hub.downloadGates.set("hub-att-async-1", gate1.promise);
+    hub.downloadGates.set("hub-att-async-2", gate2.promise);
+    cleanups.push(() => {
+      gate1.resolve();
+      gate2.resolve();
+    });
+
+    const baseDir = createTempDir("koto-mach-async-att-");
+    const projectDir = join(baseDir, "repo");
+    mkdirSync(projectDir, { recursive: true });
+    writeTestHubCredentials(baseDir, hub);
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shellCapturer: async () => ({}),
+      attachmentCleanupIntervalMs: 0,
+      acpOptions: {
+        command: process.execPath,
+        args: [FAKE_ACP_SERVER],
+      },
+    });
+    cleanups.push(() => daemon.shutdown({ drainTimeoutMs: 500 }));
+
+    const discovery = await daemon.start();
+    await daemon.waitForHubSynced(5_000);
+
+    const adapter = new LocalLoopbackAdapter({
+      url: discovery.wsUrl,
+      token: discovery.loopbackToken,
+      handshake: { role: "client", capabilities: ["stream-mux", "sessions", "attachments"] },
+    });
+    const conn = await adapter.connect();
+    const mux = new StreamMux(conn.channel);
+    cleanups.push(() => {
+      mux.close();
+      conn.close();
+    });
+
+    const regRes = (await mux.request(
+      "project.register",
+      { rootPath: projectDir, name: "Async Attachment Repo" },
+      { clientActionId: "act-reg-async" },
+    )) as { project: { projectId: string } };
+    const createRes = sessionCreateResultSchema.parse(
+      await mux.request(
+        "session.create",
+        {
+          projectId: regRes.project.projectId,
+          harnessId: "antigravity",
+          title: "Async Attachment Session",
+        },
+        { clientActionId: "act-create-async" },
+      ),
+    );
+    const sessionId = createRes.session.sessionId;
+    await mux.subscribe({ id: "sub-async", channel: sessionChannel(sessionId) });
+
+    const assistantReplies = new Map<string, string>();
+    const completedTurnIds: string[] = [];
+    mux.onEvent((frame) => {
+      if (frame.channel !== sessionChannel(sessionId)) return;
+      if (frame.event === "session.assistant_message") {
+        assistantReplies.set(String(frame.payload.turnId ?? ""), String(frame.payload.text ?? ""));
+      }
+      if (frame.event === "session.turn.completed") {
+        completedTurnIds.push(String(frame.payload.turnId ?? ""));
+      }
+    });
+
+    // Turn 1: blob download is completely blocked by gate1, yet session.prompt MUST ack promptly!
+    const t0 = Date.now();
+    const prompt1 = sessionPromptResultSchema.parse(
+      await mux.request(
+        "session.prompt",
+        {
+          sessionId,
+          prompt: "ECHO_ATTACHMENTS first async turn",
+          attachmentIds: ["hub-att-async-1"],
+        },
+        { clientActionId: "act-async-1", timeoutMs: 3_000 },
+      ),
+    );
+    expect(Date.now() - t0).toBeLessThan(1_500);
+    expect(prompt1.queued).toBe(false);
+    expect(prompt1.turn.attachments).toHaveLength(1);
+    expect(prompt1.turn.attachments?.[0]?.filename).toBe("async-shot.png");
+    // Blob has NOT been saved locally yet because gate1 is still held
+    expect(daemon.getStore().getAttachment("hub-att-async-1")).toBeUndefined();
+
+    // Turn 2: queued behind Turn 1 with another gated Hub attachment — MUST also ack immediately!
+    const t1 = Date.now();
+    const prompt2 = sessionPromptResultSchema.parse(
+      await mux.request(
+        "session.prompt",
+        {
+          sessionId,
+          prompt: "ECHO_ATTACHMENTS queued async turn",
+          attachmentIds: ["hub-att-async-2"],
+        },
+        { clientActionId: "act-async-2", timeoutMs: 3_000 },
+      ),
+    );
+    expect(Date.now() - t1).toBeLessThan(1_500);
+    expect(prompt2.queued).toBe(true);
+    expect(prompt2.turn.attachments).toHaveLength(1);
+    expect(prompt2.turn.attachments?.[0]?.filename).toBe("queued-log.txt");
+    expect(hub.downloadRequests).not.toContain("hub-att-async-2");
+
+    // Release gate1 -> Turn 1 downloads blob asynchronously and passes it to Harness
+    gate1.resolve();
+    await waitForCondition(() => completedTurnIds.includes(prompt1.turn.turnId), 5_000);
+    const reply1 = assistantReplies.get(prompt1.turn.turnId) ?? "";
+    expect(reply1.startsWith("ATTACHMENTS:")).toBe(true);
+    const blocks1 = JSON.parse(reply1.slice("ATTACHMENTS:".length)) as Array<
+      Record<string, unknown>
+    >;
+    expect(blocks1).toContainEqual(
+      expect.objectContaining({ type: "image", mimeType: "image/png" }),
+    );
+
+    // Release gate2 -> Queued Turn 2 dequeues, downloads blob asynchronously, and passes it to Harness
+    gate2.resolve();
+    await waitForCondition(() => completedTurnIds.includes(prompt2.turn.turnId), 5_000);
+    const reply2 = assistantReplies.get(prompt2.turn.turnId) ?? "";
+    expect(reply2.startsWith("ATTACHMENTS:")).toBe(true);
+    const blocks2 = JSON.parse(reply2.slice("ATTACHMENTS:".length)) as Array<
+      Record<string, unknown>
+    >;
+    expect(blocks2).toContainEqual(
+      expect.objectContaining({
+        type: "resource",
+        mimeType: "text/plain",
+        hasText: true,
+        textLength: queuedBytes.length,
+      }),
+    );
+    expect(hub.metadataRequests).toEqual(["hub-att-async-1", "hub-att-async-2"]);
+  });
+
+  it("aborts turn explicitly with readable Chinese error and never invokes Harness when async attachment download fails (HTTP 503, checksum mismatch, expired, network drop)", async () => {
+    const hub = new FakeHubServer();
+    await hub.start();
+    cleanups.push(() => hub.stop());
+
+    const payload = Buffer.from("sensitive-attachment-body", "utf8");
+    hub.seedAttachment({
+      attachmentId: "hub-att-fail-503",
+      filename: "fail-503.txt",
+      mimeType: "text/plain",
+      data: payload,
+    });
+    hub.seedAttachment({
+      attachmentId: "hub-att-fail-sha",
+      filename: "fail-sha.txt",
+      mimeType: "text/plain",
+      data: payload,
+    });
+    hub.seedAttachment({
+      attachmentId: "hub-att-fail-expired",
+      filename: "fail-expired.txt",
+      mimeType: "text/plain",
+      data: payload,
+    });
+    hub.seedAttachment({
+      attachmentId: "hub-att-fail-net",
+      filename: "fail-net.txt",
+      mimeType: "text/plain",
+      data: payload,
+    });
+
+    hub.downloadFailures.set("hub-att-fail-503", { status: 503 });
+    hub.downloadFailures.set("hub-att-fail-sha", { corruptSha256: true });
+    hub.downloadFailures.set("hub-att-fail-net", { destroySocket: true });
+
+    const baseDir = createTempDir("koto-mach-async-fail-");
+    const projectDir = join(baseDir, "repo");
+    mkdirSync(projectDir, { recursive: true });
+    writeTestHubCredentials(baseDir, hub);
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shellCapturer: async () => ({}),
+      attachmentCleanupIntervalMs: 0,
+      acpOptions: {
+        command: process.execPath,
+        args: [FAKE_ACP_SERVER],
+      },
+    });
+    cleanups.push(() => daemon.shutdown({ drainTimeoutMs: 500 }));
+
+    const discovery = await daemon.start();
+    await daemon.waitForHubSynced(5_000);
+
+    const adapter = new LocalLoopbackAdapter({
+      url: discovery.wsUrl,
+      token: discovery.loopbackToken,
+      handshake: { role: "client", capabilities: ["stream-mux", "sessions", "attachments"] },
+    });
+    const conn = await adapter.connect();
+    const mux = new StreamMux(conn.channel);
+    cleanups.push(() => {
+      mux.close();
+      conn.close();
+    });
+
+    const regRes = (await mux.request(
+      "project.register",
+      { rootPath: projectDir, name: "Async Fail Repo" },
+      { clientActionId: "act-reg-fail" },
+    )) as { project: { projectId: string } };
+    const createRes = sessionCreateResultSchema.parse(
+      await mux.request(
+        "session.create",
+        {
+          projectId: regRes.project.projectId,
+          harnessId: "antigravity",
+          title: "Async Fail Session",
+        },
+        { clientActionId: "act-create-fail" },
+      ),
+    );
+    const sessionId = createRes.session.sessionId;
+    await mux.subscribe({ id: "sub-fail", channel: sessionChannel(sessionId) });
+
+    const failedEvents = new Map<string, string>();
+    const assistantTurns: string[] = [];
+    mux.onEvent((frame) => {
+      if (frame.channel !== sessionChannel(sessionId)) return;
+      if (frame.event === "session.assistant_message") {
+        assistantTurns.push(String(frame.payload.turnId ?? ""));
+      }
+      if (frame.event === "session.turn.failed") {
+        failedEvents.set(
+          String(frame.payload.turnId ?? ""),
+          String(frame.payload.errorMessage ?? ""),
+        );
+      }
+    });
+
+    // Helper: assert Chinese user-facing copy compliant with docs/agents/ui-copy.md
+    const assertReadableChineseError = (msg: string) => {
+      expect(msg).toMatch(/[\u4e00-\u9fff]/);
+      expect(msg).not.toMatch(
+        /HTTP|Failed to|Integrity|SHA-256|hub_attachment|Harness|Machine|attachment_/i,
+      );
+    };
+
+    // Case 1: HTTP 503 during async download
+    const res503 = sessionPromptResultSchema.parse(
+      await mux.request(
+        "session.prompt",
+        {
+          sessionId,
+          prompt: "ECHO_ATTACHMENTS should abort on 503",
+          attachmentIds: ["hub-att-fail-503"],
+        },
+        { clientActionId: "act-fail-503" },
+      ),
+    );
+    await waitForCondition(() => failedEvents.has(res503.turn.turnId), 5_000);
+    const msg503 = failedEvents.get(res503.turn.turnId) ?? "";
+    assertReadableChineseError(msg503);
+    expect(msg503).toContain("附件拉取失败");
+    expect(assistantTurns).not.toContain(res503.turn.turnId);
+
+    // Case 2: SHA-256 checksum mismatch during async download
+    const resSha = sessionPromptResultSchema.parse(
+      await mux.request(
+        "session.prompt",
+        {
+          sessionId,
+          prompt: "ECHO_ATTACHMENTS should abort on sha mismatch",
+          attachmentIds: ["hub-att-fail-sha"],
+        },
+        { clientActionId: "act-fail-sha" },
+      ),
+    );
+    await waitForCondition(() => failedEvents.has(resSha.turn.turnId), 5_000);
+    const msgSha = failedEvents.get(resSha.turn.turnId) ?? "";
+    assertReadableChineseError(msgSha);
+    expect(msgSha).toContain("校验");
+    expect(assistantTurns).not.toContain(resSha.turn.turnId);
+
+    // Case 3: Attachment expires on Hub right between metadata check and async blob download
+    const expireGate = Promise.withResolvers<void>();
+    hub.downloadGates.set("hub-att-fail-expired", expireGate.promise);
+    cleanups.push(() => expireGate.resolve());
+    const resExpired = sessionPromptResultSchema.parse(
+      await mux.request(
+        "session.prompt",
+        {
+          sessionId,
+          prompt: "ECHO_ATTACHMENTS should abort on expire",
+          attachmentIds: ["hub-att-fail-expired"],
+        },
+        { clientActionId: "act-fail-expired" },
+      ),
+    );
+    // Expire on Hub before releasing the download gate
+    hub.seedAttachment({
+      attachmentId: "hub-att-fail-expired",
+      filename: "fail-expired.txt",
+      mimeType: "text/plain",
+      data: null,
+      status: "expired",
+    });
+    expireGate.resolve();
+    await waitForCondition(() => failedEvents.has(resExpired.turn.turnId), 5_000);
+    const msgExpired = failedEvents.get(resExpired.turn.turnId) ?? "";
+    assertReadableChineseError(msgExpired);
+    expect(msgExpired).toContain("过期");
+    expect(assistantTurns).not.toContain(resExpired.turn.turnId);
+
+    // Case 4: Network drop during async download
+    const resNet = sessionPromptResultSchema.parse(
+      await mux.request(
+        "session.prompt",
+        {
+          sessionId,
+          prompt: "ECHO_ATTACHMENTS should abort on network drop",
+          attachmentIds: ["hub-att-fail-net"],
+        },
+        { clientActionId: "act-fail-net" },
+      ),
+    );
+    await waitForCondition(() => failedEvents.has(resNet.turn.turnId), 5_000);
+    const msgNet = failedEvents.get(resNet.turn.turnId) ?? "";
+    assertReadableChineseError(msgNet);
+    expect(msgNet).toContain("附件拉取失败");
+    expect(assistantTurns).not.toContain(resNet.turn.turnId);
+
+    // Harness was NEVER invoked for any of the four failed turns
+    expect(assistantTurns).toHaveLength(0);
+    expect(daemon.getStore().getSession(sessionId)?.status).toBe("failed");
+    expect(daemon.getStore().getTurn(res503.turn.turnId)?.status).toBe("failed");
+    expect(daemon.getStore().getTurn(resSha.turn.turnId)?.status).toBe("failed");
+    expect(daemon.getStore().getTurn(resExpired.turn.turnId)?.status).toBe("failed");
+    expect(daemon.getStore().getTurn(resNet.turn.turnId)?.status).toBe("failed");
+  });
+
+  it("falls back to HEAD metadata probe without downloading bytes when an older Hub lacks /metadata", async () => {
+    const hub = new FakeHubServer();
+    hub.disableMetadataEndpoint = true;
+    await hub.start();
+    cleanups.push(() => hub.stop());
+
+    const textBytes = Buffer.from("legacy hub head fallback body", "utf8");
+    hub.seedAttachment({
+      attachmentId: "hub-att-legacy-head",
+      filename: "legacy-note.txt",
+      mimeType: "text/plain",
+      data: textBytes,
+    });
+    const gate = Promise.withResolvers<void>();
+    hub.downloadGates.set("hub-att-legacy-head", gate.promise);
+    cleanups.push(() => gate.resolve());
+
+    const baseDir = createTempDir("koto-mach-legacy-hub-");
+    const projectDir = join(baseDir, "repo");
+    mkdirSync(projectDir, { recursive: true });
+    writeTestHubCredentials(baseDir, hub);
+
+    const daemon = new MachineDaemon({
+      baseDir,
+      port: 0,
+      shellCapturer: async () => ({}),
+      attachmentCleanupIntervalMs: 0,
+      acpOptions: {
+        command: process.execPath,
+        args: [FAKE_ACP_SERVER],
+      },
+    });
+    cleanups.push(() => daemon.shutdown({ drainTimeoutMs: 500 }));
+
+    const discovery = await daemon.start();
+    await daemon.waitForHubSynced(5_000);
+
+    const adapter = new LocalLoopbackAdapter({
+      url: discovery.wsUrl,
+      token: discovery.loopbackToken,
+      handshake: { role: "client", capabilities: ["stream-mux", "sessions", "attachments"] },
+    });
+    const conn = await adapter.connect();
+    const mux = new StreamMux(conn.channel);
+    cleanups.push(() => {
+      mux.close();
+      conn.close();
+    });
+
+    const regRes = (await mux.request(
+      "project.register",
+      { rootPath: projectDir, name: "Legacy Hub Repo" },
+      { clientActionId: "act-reg-legacy" },
+    )) as { project: { projectId: string } };
+    const createRes = sessionCreateResultSchema.parse(
+      await mux.request(
+        "session.create",
+        {
+          projectId: regRes.project.projectId,
+          harnessId: "antigravity",
+          title: "Legacy Hub Session",
+        },
+        { clientActionId: "act-create-legacy" },
+      ),
+    );
+    const sessionId = createRes.session.sessionId;
+    await mux.subscribe({ id: "sub-legacy", channel: sessionChannel(sessionId) });
+
+    let completed = false;
+    let assistantText = "";
+    mux.onEvent((frame) => {
+      if (frame.channel !== sessionChannel(sessionId)) return;
+      if (frame.event === "session.assistant_message") {
+        assistantText = String(frame.payload.text ?? "");
+      }
+      if (frame.event === "session.turn.completed") {
+        completed = true;
+      }
+    });
+
+    const promptRes = sessionPromptResultSchema.parse(
+      await mux.request(
+        "session.prompt",
+        {
+          sessionId,
+          prompt: "ECHO_ATTACHMENTS legacy hub fallback",
+          attachmentIds: ["hub-att-legacy-head"],
+        },
+        { clientActionId: "act-legacy-prompt", timeoutMs: 3_000 },
+      ),
+    );
+    expect(promptRes.turn.attachments?.[0]?.filename).toBe("legacy-note.txt");
+    expect(hub.headRequests).toEqual(["hub-att-legacy-head"]);
+    expect(daemon.getStore().getAttachment("hub-att-legacy-head")).toBeUndefined();
+
+    gate.resolve();
+    await waitForCondition(() => completed, 5_000);
+    expect(assistantText.startsWith("ATTACHMENTS:")).toBe(true);
   });
 });

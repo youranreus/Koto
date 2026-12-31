@@ -70,6 +70,7 @@ export type Intent = { targetKey?: string } & (
   | SessionIntent
   | ComposerAction
   | ({ kind: "prompt" } & Followup)
+  | { kind: "retryTurn"; sessionId: string; prompt: string; attachmentIds?: string[] }
   | {
       kind:
         | "read"
@@ -253,6 +254,7 @@ export function parseIntent(request: unknown): Intent {
         "connectionDetails",
         "reconnectHub",
         "prompt",
+        "retryTurn",
         "attachFile",
         "pasteAttachment",
         "retryAttachment",
@@ -455,6 +457,21 @@ function parsePayload(request: Record<string, unknown>): Intent {
           ...(referenceSeqs ? { referenceSeqs } : {}),
           ...(pastedTexts ? { pastedTexts } : {}),
           ...(deliveryMode ? { deliveryMode } : {}),
+        };
+      break;
+    }
+    case "retryTurn": {
+      if (
+        keys.every((key) => ["kind", "sessionId", "prompt", "attachmentIds"].includes(key)) &&
+        nonempty(sessionId) &&
+        typeof prompt === "string" &&
+        (nonempty(prompt) || attachmentIds)
+      )
+        return {
+          kind,
+          sessionId,
+          prompt,
+          ...(attachmentIds ? { attachmentIds } : {}),
         };
       break;
     }

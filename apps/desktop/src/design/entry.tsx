@@ -2326,40 +2326,64 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                             onRetry={historyAutoLoad.onManualRetry}
                           />
                         )}
-                        {w.codingTurns.map((turn) => (
-                          <CodingTurnView
-                            key={turn.id}
-                            sessionId={active}
-                            turn={turn}
-                            foldOverrides={foldOverrides}
-                            onToggleFold={(key, next, sourceIds) =>
-                              setFoldOverrides((prev) => {
-                                const updated = { ...prev, [key]: next };
-                                if (sourceIds) {
-                                  for (const sid of sourceIds) {
-                                    updated[`src:${sid}`] = next;
+                        {w.codingTurns.map((turn, turnIndex) => {
+                          const isLatestTurn = turnIndex === w.codingTurns.length - 1;
+                          const canRecoverFailedTurn =
+                            live &&
+                            isLatestTurn &&
+                            Boolean(turn.errorKind) &&
+                            turn.errorKind !== "unresumable";
+                          const hasExpiredAttachment = Boolean(
+                            turn.userAttachments?.some((att) => att.expired || att.image?.expired),
+                          );
+                          return (
+                            <CodingTurnView
+                              key={turn.id}
+                              sessionId={active}
+                              turn={turn}
+                              foldOverrides={foldOverrides}
+                              onToggleFold={(key, next, sourceIds) =>
+                                setFoldOverrides((prev) => {
+                                  const updated = { ...prev, [key]: next };
+                                  if (sourceIds) {
+                                    for (const sid of sourceIds) {
+                                      updated[`src:${sid}`] = next;
+                                    }
                                   }
-                                }
-                                return updated;
-                              })
-                            }
-                            agentFontSize={p.agent}
-                            callbacks={richCallbacks}
-                            onOpenReview={
-                              live
-                                ? liveWb?.available
-                                  ? () => liveWb.openDiff()
+                                  return updated;
+                                })
+                              }
+                              agentFontSize={p.agent}
+                              callbacks={richCallbacks}
+                              onOpenReview={
+                                live
+                                  ? liveWb?.available
+                                    ? () => liveWb.openDiff()
+                                    : undefined
+                                  : () => updateWorkbench((prev) => openDiffTab(prev, "main"))
+                              }
+                              onRetry={
+                                live
+                                  ? canRecoverFailedTurn &&
+                                    !hasExpiredAttachment &&
+                                    connected?.onRetryTurn
+                                    ? () => connected.onRetryTurn?.(turn)
+                                    : undefined
+                                  : retryLatestTurn
+                              }
+                              onEditTurn={
+                                canRecoverFailedTurn && connected?.onEditFailedTurn
+                                  ? () => connected.onEditFailedTurn?.(turn)
                                   : undefined
-                                : () => updateWorkbench((prev) => openDiffTab(prev, "main"))
-                            }
-                            onRetry={live ? undefined : retryLatestTurn}
-                            onRetryFailed={connected?.onRetryFailed}
-                            onEditFailed={connected?.onEditFailed}
-                            onDiscardFailed={connected?.onDiscardFailed}
-                            onQuoteMessage={connected?.quoteMessage}
-                            animateEnter={enteringTurn === turn.id}
-                          />
-                        ))}
+                              }
+                              onRetryFailed={connected?.onRetryFailed}
+                              onEditFailed={connected?.onEditFailed}
+                              onDiscardFailed={connected?.onDiscardFailed}
+                              onQuoteMessage={connected?.quoteMessage}
+                              animateEnter={enteringTurn === turn.id}
+                            />
+                          );
+                        })}
                       </div>
                     )))
                   )}
