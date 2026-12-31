@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, type KeyObject, verify } from "node:crypto";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createSecureServer, type Http2SecureServer, type ServerHttp2Stream } from "node:http2";
 import type { AddressInfo } from "node:net";
@@ -10,11 +11,15 @@ import {
   APNS_CATEGORY_RUNTIME_REQUEST,
   type ApprovalQuickDeclineResponse,
   type ApprovalSnapshotResponse,
+  approvalSnapshotResponseSchema,
   type CodingSession,
   type DispatchProposal,
   type EventFrame,
   type JsonObject,
   type MachineState,
+  mindApprovalListResultSchema,
+  mindBindingPairResultSchema,
+  mindSessionSendResultSchema,
   type Project,
   type RuntimeRequest,
 } from "@koto/protocol";
@@ -26,7 +31,8 @@ import {
   type TransportConnection,
   WssOutboundAdapter,
 } from "@koto/transport";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import WebSocket from "ws";
 import { HubDaemon } from "../daemon.ts";
 import { buildApnsCollapseId } from "./collapse-id.ts";
 
@@ -309,6 +315,134 @@ describe("Hub APNs Push, Collapse-ID Withdrawal & 1-RTT Approval APIs (#55)", ()
     for (const fn of cleanups.splice(0).reverse()) {
       await fn();
     }
+  });
+
+  it("routes Mind requests to exact mobile snapshots while two devices compete", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "koto-mind-apns-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const apns = await startMockApnsServer(dir);
+    cleanups.push(() => apns.close());
+    const daemon = new HubDaemon({
+      dataDir: dir,
+      host: "127.0.0.1",
+      port: 0,
+      apns: {
+        teamId: "TEAM123456",
+        keyId: "KEY1234567",
+        bundleId: "dev.koto.ios",
+        environment: "production",
+        privateKeyPem: apns.privateKeyPem,
+        endpoint: apns.endpoint,
+        ca: apns.ca,
+      },
+    });
+    const listen = await daemon.start();
+    cleanups.push(() => daemon.shutdown({ drainTimeoutMs: 500 }).then(() => undefined));
+    async function connect(name: string) {
+      const device = await enrollDevice(listen.httpUrl, daemon, "client", name);
+      const peer = await connectWsPeer({ wsUrl: listen.wsUrl, role: "client", ...device });
+      cleanups.push(() => peer.adapter.close());
+      return { ...device, mux: peer.mux };
+    }
+    const phone = await connect("iPhone");
+    const mac = await connect("Mac");
+    const headers = {
+      Authorization: "Bearer " + phone.credential,
+      "Content-Type": "application/json",
+    };
+    await fetch(listen.httpUrl + "/api/v1/apns/devices", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ deviceToken: "aa".repeat(32), environment: "production" }),
+    });
+    const { code } = mindBindingPairResultSchema.parse(
+      await phone.mux.request("mind.binding.pair", {}),
+    );
+    const pa = new WebSocket(new URL("/mind", listen.wsUrl));
+    cleanups.push(() => pa.terminate());
+    await once(pa, "open");
+    const send = (o: object) => pa.send(JSON.stringify(o));
+    send({ type: "pair", adapter: "demo", code, capabilities: ["approvals", "questions"] });
+    const { bindingId, sessionId } = JSON.parse(String((await once(pa, "message"))[0]));
+    const received: Record<string, unknown>[] = [];
+    pa.on("message", (data) => received.push(JSON.parse(String(data))));
+    const { turnId } = mindSessionSendResultSchema.parse(
+      await phone.mux.request(
+        "mind.session.send",
+        { sessionId, text: "check" },
+        { clientActionId: "send" },
+      ),
+    );
+    if (!turnId) throw Error("missing turn");
+    send({
+      type: "approval",
+      sessionId,
+      turnId,
+      eventId: "a",
+      requestId: "one",
+      title: "读取目录",
+      target: "work",
+      command: "ls private",
+      impact: "read",
+      choices: ["deny", "once"],
+    });
+    send({
+      type: "question",
+      sessionId,
+      turnId,
+      eventId: "q",
+      requestId: "two",
+      mode: "sync",
+      group: { questions: [{ id: "id", question: "private question" }], dismissible: true },
+    });
+    await vi.waitFor(() => expect(apns.pushes).toHaveLength(2));
+    expect(JSON.stringify(apns.pushes)).not.toContain("private");
+    const { approvals, questions } = mindApprovalListResultSchema.parse(
+      await mac.mux.request("mind.approval.list", {}),
+    );
+    const a = requireDefined(approvals[0], "approval");
+    const q = requireDefined(questions[0], "question");
+    const snapshot = async (kind: string, id: string) => {
+      const response = await fetch(listen.httpUrl + "/api/v1/approvals/" + kind + "/" + id, {
+        headers,
+      });
+      return approvalSnapshotResponseSchema.parse(await response.json());
+    };
+    const before = await snapshot("mind_approval", a.messageId);
+    expect(before.mindMessage?.approval?.actionable).toBe(true);
+    const respond = (client: typeof phone, decision: string) =>
+      client.mux.request(
+        "mind.approval.respond",
+        { bindingId, sessionId, turnId, requestId: "one", decision },
+        { clientActionId: decision },
+      );
+    const race = await Promise.allSettled([respond(phone, "once"), respond(mac, "deny")]);
+    expect(race.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    await vi.waitFor(() =>
+      expect(received.filter((f) => f.type === "approvalDecision")).toHaveLength(1),
+    );
+    const decision = received.at(-1)?.decision;
+    send({
+      type: "approvalClosed",
+      sessionId,
+      turnId,
+      eventId: "c",
+      requestId: "one",
+      decision,
+      status: decision === "deny" ? "denied" : "approved",
+    });
+    send({ type: "result", sessionId, turnId, eventId: "r", status: "interrupted", text: "" });
+    await vi.waitFor(() =>
+      expect(apns.pushes.filter((p) => p.body.koto.action === "withdraw")).toHaveLength(2),
+    );
+    expect((await snapshot("mind_approval", a.messageId)).status).toBe(
+      decision === "deny" ? "rejected" : "approved",
+    );
+    expect((await snapshot("mind_question", q.messageId)).status).toBe("cancelled");
+    for (const id of [a.messageId, q.messageId])
+      expect(
+        apns.pushes.filter((p) => p.body.koto.approvalId === id).map((p) => p.body.koto.action),
+      ).toEqual(["notify", "withdraw"]);
   });
 
   it("gracefully disables APNs when unconfigured without affecting Hub startup or zero-fingerprint /healthz", async () => {
