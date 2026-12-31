@@ -357,12 +357,6 @@ struct ProjectCompletions: View {
 
     let commands: KotoSessionCommands
     let run: (KotoSessionCommands.Action) -> Void
-    @State private var highlight: String?
-
-    private struct PickerContent: Equatable {
-        let trigger: KotoComposerActiveTrigger
-        let choices: [KotoComposerPickerItem]
-    }
 
     private struct Request: Equatable {
         let machine: String
@@ -407,6 +401,51 @@ struct ProjectCompletions: View {
         }
     }
 
+    var body: some View {
+        let matches = items
+        let choices = commands.items(trigger.kind, query: trigger.query, skills: matches ?? [])
+        let key = request
+        ComposerCompletionPicker(
+            trigger: trigger, selection: selection, choices: choices,
+            loading: key.fileQuery != nil && matches == nil,
+            emptyLabel: key.fileQuery != nil ? "没有找到文件" : (matches == nil ? nil : "没有匹配项"),
+            disabled: { item in
+                if case .command = item { return commands.action(for: item) == nil }
+                return false
+            },
+            opensSettings: { commands.action(for: $0) == .sessionSettings },
+            choose: choose
+        )
+        .task(id: key) {
+            if let query = key.fileQuery {
+                let files = await model.store.searchProjectFiles(machineId: key.machine, cwd: key.cwd, query: query)
+                guard !Task.isCancelled else { return }
+                response = (key, files.map(\.composerItem))
+            } else {
+                _ = await model.store.fetchHarnessSkills(machineId: key.machine, harnessId: key.harness, cwd: key.cwd)
+            }
+        }
+    }
+}
+
+struct ComposerCompletionPicker: View {
+    let trigger: KotoComposerActiveTrigger
+    let selection: ComposerSelection
+    let choices: [KotoComposerPickerItem]
+    var loading = false
+    var emptyLabel: String?
+    var notice: String? = nil
+    var disabled: (KotoComposerPickerItem) -> Bool = { _ in false }
+    var opensSettings: (KotoComposerPickerItem) -> Bool = { _ in false }
+    let choose: (KotoComposerPickerItem) -> Void
+
+    @State private var highlight: String?
+
+    private struct PickerContent: Equatable {
+        let trigger: KotoComposerActiveTrigger
+        let choices: [KotoComposerPickerItem]
+    }
+
     private func keyPressed(_ code: UIKeyboardHIDUsage, choices: [KotoComposerPickerItem]) -> Bool {
         guard selection.editor?.activeTrigger == trigger, !choices.isEmpty else { return false }
         let index = choices.firstIndex { $0.id == highlight } ?? 0
@@ -417,7 +456,7 @@ struct ProjectCompletions: View {
         case .keyboardEscape:
             _ = selection.insert("")
         case .keyboardRightArrow:
-            guard commands.action(for: choices[index]) == .sessionSettings else { return false }
+            guard opensSettings(choices[index]) else { return false }
             choose(choices[index])
         case .keyboardReturnOrEnter, .keypadEnter: choose(choices[index])
         default: return false
@@ -426,19 +465,14 @@ struct ProjectCompletions: View {
     }
 
     var body: some View {
-        let matches = items
-        let choices = commands.items(trigger.kind, query: trigger.query, skills: matches ?? [])
-        let key = request
         let selected = choices.first { $0.id == highlight } ?? choices.first
         ComposerSuggestions(
             items: choices,
-            loading: key.fileQuery != nil && matches == nil,
-            emptyLabel: key.fileQuery != nil ? "没有找到文件" : (matches == nil ? nil : "没有匹配项"),
+            loading: loading,
+            emptyLabel: notice ?? emptyLabel,
+            notice: notice,
             highlighted: selected?.id,
-            disabled: { item in
-                if case .command = item { return commands.action(for: item) == nil }
-                return false
-            },
+            disabled: disabled,
             select: choose
         ) { choice in
             switch choice {
@@ -459,15 +493,6 @@ struct ProjectCompletions: View {
             selection.editor?.handlePickerKey = { keyPressed($0, choices: choices) }
         }
         .onDisappear { selection.editor?.handlePickerKey = nil }
-        .task(id: key) {
-            if let query = key.fileQuery {
-                let files = await model.store.searchProjectFiles(machineId: key.machine, cwd: key.cwd, query: query)
-                guard !Task.isCancelled else { return }
-                response = (key, files.map(\.composerItem))
-            } else {
-                _ = await model.store.fetchHarnessSkills(machineId: key.machine, harnessId: key.harness, cwd: key.cwd)
-            }
-        }
     }
 }
 
@@ -475,6 +500,7 @@ struct ComposerSuggestions<Item: Identifiable, Row: View>: View {
     let items: [Item]
     var loading = false
     var emptyLabel: String? = nil
+    var notice: String? = nil
     var highlighted: Item.ID? = nil
     var disabled: (Item) -> Bool = { _ in false }
     let select: (Item) -> Void
@@ -497,6 +523,9 @@ struct ComposerSuggestions<Item: Identifiable, Row: View>: View {
                         ScrollViewReader { proxy in
                             ScrollView {
                                 LazyVStack(spacing: 0) {
+                                    if let notice {
+                                        Text(notice).font(.footnote).foregroundStyle(.secondary)
+                                    }
                                     ForEach(items) { item in
                                         Button { select(item) } label: {
                                             HStack(spacing: 12) { row(item) }

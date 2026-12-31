@@ -626,7 +626,6 @@ struct KotoIOSMindFloatingComposer: View {
 
         VStack(alignment: .leading, spacing: 8) {
 
-            MindCommands(model: model)
             if model.isActiveMindSessionRunning && gate.canSend && model.store.isMindOnline {
                 HStack {
                     Text("发送后排队").foregroundStyle(.secondary)
@@ -677,7 +676,13 @@ struct KotoIOSMindFloatingComposer: View {
         .padding(3)
         .kotoFloatingComposerGlass(cornerRadius: 23)
         .overlay(alignment: .top) {
-            if !mentionCandidates.isEmpty {
+            if !gate.isReadOnly, model.store.isMindOnline,
+               let trigger = selection.trigger, trigger.kind == .slash,
+               NSMaxRange(trigger.replaceUTF16Range) == model.currentMindDraftText.utf16.count,
+               model.currentMindDraftText.drop(while: { $0.isWhitespace }) == "/" + trigger.query {
+                MindCommands(model: model, trigger: trigger)
+                    .id(model.activeMindSessionId)
+            } else if !mentionCandidates.isEmpty {
                 mentionAutocompleteBar(mentionCandidates)
             }
         }
@@ -995,7 +1000,8 @@ struct KotoIOSComposerInput: View {
 
 private struct MindCommands: View {
     let model: KotoIOSModel
-    @State private var skills: [KotoMindSkill] = []
+    let trigger: KotoComposerActiveTrigger
+    @State private var skills: [KotoMindSkill]?
     @State private var failed = false
     private var builtins: [KotoMindSkill] {
         guard model.store.mindBinding?.capabilities.contains("commands") == true else { return [] }
@@ -1005,42 +1011,34 @@ private struct MindCommands: View {
                 .init(name: "context", description: "查看上下文占用"),
                 .init(name: "usage", description: "查看用量")]
     }
+
     var body: some View {
-        let query = model.currentMindDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if query.hasPrefix("/") && model.store.isMindOnline {
-            let commands = (builtins + skills).filter { ("/" + $0.name).hasPrefix(query) }
-            if !query.contains(where: \.isWhitespace) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        ForEach(commands, id: \.name) { item in
-                            Button {
-                                model.handleMindDraftChange("/" + item.name + " ")
-                            } label: {
-                                VStack(alignment: .leading) {
-                                    Text("/" + item.name).font(.subheadline.bold())
-                                    if let detail = item.description { Text(detail).font(.caption).lineLimit(1) }
-                                }.frame(maxWidth: 200, minHeight: 44).padding(.horizontal, 8)
-                            }.buttonStyle(.plain)
-                        }
-                        if failed { Text("未能加载技能").font(.footnote) }
-                    }
-                }.task(id: model.activeMindSessionId) { await loadSkills() }
-            } else {
-                Color.clear.frame(height: 0).task(id: model.activeMindSessionId) { await loadSkills() }
-            }
+        let session = model.store.mindBinding?.capabilities.contains("skills") == true ? model.activeMindSessionId : nil
+        let choices = (builtins + (skills ?? [])).filter { $0.name.hasPrefix(trigger.query) }.map {
+            KotoComposerPickerItem.command(id: $0.name, title: "/" + $0.name, subtitle: $0.description ?? "")
         }
+        ComposerCompletionPicker(
+            trigger: trigger, selection: model.mindSelection, choices: choices,
+            emptyLabel: skills == nil && session != nil ? nil : "没有匹配项",
+            notice: failed ? "未能加载技能" : nil
+        ) { item in
+            guard case .command(let name, _, _) = item, model.mindSelection.trigger == trigger else { return }
+            _ = model.mindSelection.insert("/" + name + " ")
+        }
+        .task(id: session) { await loadSkills(session) }
     }
 
-    private func loadSkills() async {
-        skills = []
+    private func loadSkills(_ session: String?) async {
+        skills = nil
         failed = false
-        guard let id = model.activeMindSessionId,
-              model.store.mindBinding?.capabilities.contains("skills") == true else { return }
+        guard let id = session else { return }
         do {
             let result = try await model.store.mindSkills(sessionId: id)
             guard !Task.isCancelled else { return }
             let reserved: Set<String> = ["new", "compress", "status", "context", "usage"]
             skills = result.filter { !reserved.contains($0.name) }
-        } catch { failed = true }
+        } catch {
+            if !Task.isCancelled { failed = true }
+        }
     }
 }
