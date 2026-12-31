@@ -6,6 +6,7 @@ import {
   computeActivityGroupSummary,
   computeTailStatus,
   computeWorkDurationMs,
+  createTailStatusHysteresisState,
   extractPendingApprovals,
   formatThinkingDuration,
   formatWorkDuration,
@@ -13,9 +14,13 @@ import {
   groupActivities,
   parseThinkingHeader,
   parseUnifiedDiffLines,
+  reconcileTailStatusHysteresis,
   resolveFoldOpen,
   stripAnsi,
   summarizeActivities,
+  TAIL_STATUS_ENTER_DELAY_MS,
+  TAIL_STATUS_MIN_DWELL_MS,
+  type TailStatusResult,
   type TurnItem,
 } from "./conversation-engine.ts";
 
@@ -73,7 +78,7 @@ function cmd(
   };
 }
 
-function think(id: string, text = "分析刻度与边界"): TurnItem {
+function think(id: string, text = "分析刻度与边界"): ActivityTurnItem {
   return {
     id,
     kind: "thinking",
@@ -705,5 +710,164 @@ describe("conversation-engine: Grok Build thinking headers, kL summaries, tool v
       count: 1,
       item: { id: "p5", kind: "plan", planKind: "prose", label: "计划" },
     });
+  });
+
+  test("computeActivityGroupSummary counts only settled tool items once any tool has settled", () => {
+    const search = (id: string, status: "done" | "running" = "done"): ActivityTurnItem => ({
+      id,
+      kind: "search",
+      label: `搜索 ${id}`,
+      status,
+      startMs: 1,
+      ...(status === "done" ? { completedAtMs: 2 } : {}),
+    });
+
+    // Mixed settled + running explore group: running 3rd search is excluded from completedDetails
+    const mixedExplore = computeActivityGroupSummary([
+      search("s1", "done"),
+      search("s2", "done"),
+      cmd("c1", "pnpm test", "done"),
+      search("s3", "running"),
+    ]);
+    expect(mixedExplore.hasSettledTools).toBe(true);
+    expect(mixedExplore.completedAction).toBe("已探索");
+    expect(mixedExplore.completedDetails).toBe("2 次搜索, 已运行 1 条命令");
+
+    // Shell-only group with 1 done + 1 running command stays at 1 settled command
+    const mixedShell = computeActivityGroupSummary([
+      cmd("c1", "pnpm lint", "done"),
+      cmd("c2", "pnpm test", "running"),
+    ]);
+    expect(mixedShell.hasSettledTools).toBe(true);
+    expect(mixedShell.completedAction).toBe("已运行");
+    expect(mixedShell.completedDetails).toBe("pnpm lint");
+
+    // Edit-led group excludes in-flight edits from file count and diff stats
+    const mixedEdit = computeActivityGroupSummary([
+      edit("e1", "src/a.ts", 5, 2, { status: "done" }),
+      edit("e2", "src/b.ts", 9, 4, { status: "running" }),
+    ]);
+    expect(mixedEdit.hasSettledTools).toBe(true);
+    expect(mixedEdit.completedAction).toBe("已编辑");
+    expect(mixedEdit.completedDetails).toBe("a.ts");
+    expect(mixedEdit.completedFileChangeStats).toEqual({ additions: 5, deletions: 2 });
+
+    // All-running group (0 settled tools) reports hasSettledTools: false so header shows loadingAction
+    const allRunning = computeActivityGroupSummary([think("t1"), search("s1", "running")]);
+    expect(allRunning.hasSettledTools).toBe(false);
+    expect(allRunning.isPureThinking).toBe(false);
+    expect(allRunning.loadingAction).toBe("正在探索");
+  });
+
+  test("reconcileTailStatusHysteresis suppresses sub-120ms flashes, enforces 250ms dwell, and interrupts immediately", () => {
+    const planning: TailStatusResult = {
+      priority: "planning",
+      phase: "planning",
+      label: "正在规划下一步",
+      placement: "tail",
+    };
+    const runningA: TailStatusResult = {
+      priority: "running",
+      phase: "running",
+      label: "正在搜索 rg foo",
+      placement: "tail",
+      activatesGroupKey: "ag:1",
+    };
+    const runningB: TailStatusResult = {
+      priority: "running",
+      phase: "running",
+      label: "正在读取 bar.ts",
+      placement: "tail",
+      activatesGroupKey: "ag:1",
+    };
+    const thinking: TailStatusResult = {
+      priority: "generating",
+      phase: "generating",
+      label: "思考中",
+      placement: "tail",
+      activatesGroupKey: "ag:1",
+    };
+    const suppressed: TailStatusResult = {
+      priority: "generating",
+      phase: "generating",
+      label: "",
+      placement: "suppressed",
+    };
+    const starting: TailStatusResult = {
+      priority: "planning",
+      phase: "starting",
+      label: "正在启动 Codex",
+      placement: "tail",
+    };
+    const stopping: TailStatusResult = {
+      priority: "planning",
+      phase: "stopping",
+      label: "正在停止…",
+      placement: "tail",
+    };
+
+    // 1. Sub-120ms tool pulse (17ms) never leaves planning
+    let s = createTailStatusHysteresisState(planning, 0);
+    let r = reconcileTailStatusHysteresis(s, runningA, 100);
+    expect(r.state.displayed).toEqual(planning);
+    expect(r.nextWakeMs).toBe(100 + TAIL_STATUS_ENTER_DELAY_MS);
+    r = reconcileTailStatusHysteresis(r.state, planning, 117);
+    expect(r.state.displayed).toEqual(planning);
+    expect(r.nextWakeMs).toBeNull();
+
+    // 2. Sub-120ms thinking pulse never leaves planning
+    r = reconcileTailStatusHysteresis(r.state, thinking, 200);
+    expect(r.state.displayed).toEqual(planning);
+    expect(r.nextWakeMs).toBe(200 + TAIL_STATUS_ENTER_DELAY_MS);
+    r = reconcileTailStatusHysteresis(r.state, planning, 250);
+    expect(r.state.displayed).toEqual(planning);
+    expect(r.nextWakeMs).toBeNull();
+
+    // 3. Tool crossing 120ms promotes, then dwells at least 250ms before returning to planning
+    r = reconcileTailStatusHysteresis(r.state, runningA, 1000);
+    expect(r.state.displayed).toEqual(planning);
+    r = reconcileTailStatusHysteresis(r.state, runningA, 1000 + TAIL_STATUS_ENTER_DELAY_MS);
+    expect(r.state.displayed).toEqual(runningA);
+    expect(r.nextWakeMs).toBeNull();
+
+    // Tool finishes 10ms later -> held until 1120 + 250 = 1370
+    r = reconcileTailStatusHysteresis(r.state, planning, 1130);
+    expect(r.state.displayed).toEqual(runningA);
+    expect(r.nextWakeMs).toBe(1120 + TAIL_STATUS_MIN_DWELL_MS);
+
+    // Parallel/back-to-back fast tool B during dwell does not flash
+    r = reconcileTailStatusHysteresis(r.state, runningB, 1140);
+    expect(r.state.displayed).toEqual(runningA);
+    r = reconcileTailStatusHysteresis(r.state, planning, 1157);
+    expect(r.state.displayed).toEqual(runningA);
+    expect(r.nextWakeMs).toBe(1120 + TAIL_STATUS_MIN_DWELL_MS);
+
+    // At 1370ms dwell finishes -> returns to planning
+    r = reconcileTailStatusHysteresis(r.state, planning, 1120 + TAIL_STATUS_MIN_DWELL_MS);
+    expect(r.state.displayed).toEqual(planning);
+    expect(r.nextWakeMs).toBeNull();
+
+    // 4. High-priority / interrupting states bypass dwell immediately
+    r = reconcileTailStatusHysteresis(r.state, runningA, 2000);
+    r = reconcileTailStatusHysteresis(r.state, runningA, 2120);
+    expect(r.state.displayed).toEqual(runningA);
+    // Streaming prose (`suppressed`) interrupts immediately
+    const interruptedByProse = reconcileTailStatusHysteresis(r.state, suppressed, 2130);
+    expect(interruptedByProse.state.displayed).toEqual(suppressed);
+    expect(interruptedByProse.nextWakeMs).toBeNull();
+    // Stopping interrupts immediately
+    const interruptedByStop = reconcileTailStatusHysteresis(r.state, stopping, 2130);
+    expect(interruptedByStop.state.displayed).toEqual(stopping);
+    expect(interruptedByStop.nextWakeMs).toBeNull();
+    // Turn completion (`null`) interrupts immediately
+    const interruptedByEnd = reconcileTailStatusHysteresis(r.state, null, 2130);
+    expect(interruptedByEnd.state.displayed).toBeNull();
+    expect(interruptedByEnd.nextWakeMs).toBeNull();
+
+    // 5. Cold-start `starting` yields immediately on first activity
+    s = createTailStatusHysteresisState(starting, 3000);
+    r = reconcileTailStatusHysteresis(s, runningA, 3010);
+    expect(r.state.displayed).toEqual(runningA);
+    expect(r.nextWakeMs).toBeNull();
   });
 });

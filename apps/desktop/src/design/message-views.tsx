@@ -33,16 +33,21 @@ import {
   computeActivityGroupSummary,
   computeTailStatus,
   computeWorkDurationMs,
+  createTailStatusHysteresisState,
   estimateChangeSummaryHeight,
   type FileChangeEntry,
   formatThinkingDuration,
   formatWorkDuration,
   type GroupedRow,
+  getTailStatusKey,
   getToolVerbAndTarget,
   type InlineDiffLine,
   parseThinkingHeader,
   parseUnifiedDiffLines,
+  reconcileTailStatusHysteresis,
   resolveFoldOpen,
+  type TailStatusHysteresisState,
+  type TailStatusResult,
   type TurnItem,
 } from "./conversation-engine.ts";
 import {
@@ -1263,6 +1268,111 @@ function ActivityStepRow({
 
 const STEP_PEEK_MAX_HEIGHT = 144;
 
+function resolveActivityGroupVisibility(params: {
+  row: Extract<GroupedRow, { type: "activityGroup" }>;
+  foldKey: string;
+  foldOverrides: Record<string, boolean>;
+  collapseToolCalls?: boolean | undefined;
+}) {
+  const { row, foldKey, foldOverrides, collapseToolCalls } = params;
+  const isSingleThinking =
+    row.channel === "thinking" && row.items.length === 1 && Boolean(row.items[0]);
+  const sourceIds = row.items.map((item) => item.id);
+  const sourceOverrides = sourceIds.map((sid) => foldOverrides[`src:${sid}`]);
+  const hasError = row.items.some((item) => item.status === "error");
+  const isRunning = row.items.some(
+    (item) => item.status === "running" || item.status === "pending",
+  );
+  const isActiveTail = Boolean(row.activeTail);
+  const isOpen = resolveFoldOpen({
+    overrides: sourceOverrides,
+    groupOverride: foldOverrides[foldKey],
+    defaultOpen: hasError,
+  });
+  const manuallyCollapsed = foldOverrides[foldKey] === false;
+
+  // Grok Build zL: keep 144px auto-scrolling live preview open while tools are running OR while
+  // this group remains the active tail of an in-progress turn, avoiding collapse/expand flapping
+  // during brief inter-tool pauses.
+  const showLoadingPreview =
+    !(collapseToolCalls && row.channel !== "thinking") &&
+    !isSingleThinking &&
+    (isRunning || isActiveTail) &&
+    !isOpen &&
+    !manuallyCollapsed;
+
+  return {
+    isSingleThinking,
+    sourceIds,
+    isRunning,
+    isActiveTail,
+    isOpen,
+    showLoadingPreview,
+  };
+}
+
+function useSmoothedTailStatus(
+  raw: TailStatusResult | null,
+  resetKey: string,
+): TailStatusResult | null {
+  const rawKey = getTailStatusKey(raw);
+  const [state, setState] = useState<{
+    resetKey: string;
+    rawKey: string;
+    hysteresis: TailStatusHysteresisState;
+    nextWakeMs: number | null;
+  }>(() => ({
+    resetKey,
+    rawKey,
+    hysteresis: createTailStatusHysteresisState(raw, Date.now()),
+    nextWakeMs: null,
+  }));
+
+  const rawRef = useRef(raw);
+
+  if (state.resetKey !== resetKey) {
+    setState({
+      resetKey,
+      rawKey,
+      hysteresis: createTailStatusHysteresisState(raw, Date.now()),
+      nextWakeMs: null,
+    });
+  } else if (state.rawKey !== rawKey) {
+    const res = reconcileTailStatusHysteresis(state.hysteresis, raw, Date.now());
+    setState({
+      resetKey,
+      rawKey,
+      hysteresis: res.state,
+      nextWakeMs: res.nextWakeMs,
+    });
+  }
+
+  useEffect(() => {
+    rawRef.current = raw;
+  }, [raw]);
+
+  useEffect(() => {
+    if (state.nextWakeMs === null) return;
+    const wakeAt = state.nextWakeMs;
+    const delay = Math.max(0, wakeAt - Date.now());
+    const timer = window.setTimeout(() => {
+      setState((curr) => {
+        if (curr.nextWakeMs !== wakeAt) return curr;
+        const now = Math.max(Date.now(), wakeAt);
+        const res = reconcileTailStatusHysteresis(curr.hysteresis, rawRef.current, now);
+        return {
+          ...curr,
+          hysteresis: res.state,
+          nextWakeMs: res.nextWakeMs,
+        };
+      });
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [state.nextWakeMs]);
+
+  return state.hysteresis.displayed;
+}
+
 function ActivityGroupView({
   row,
   sessionId,
@@ -1287,31 +1397,17 @@ function ActivityGroupView({
   const peekRef = useRef<HTMLElement>(null);
   const [peekOverflow, setPeekOverflow] = useState(false);
 
-  const isSingleThinking =
-    row.channel === "thinking" && row.items.length === 1 && Boolean(row.items[0]);
-  const sourceIds = row.items.map((item) => item.id);
-  const sourceOverrides = sourceIds.map((sid) => foldOverrides[`src:${sid}`]);
   const summary = computeActivityGroupSummary(row.items);
-  const isRunning = row.items.some(
-    (item) => item.status === "running" || item.status === "pending",
-  );
-  const isActiveTail = Boolean(row.activeTail);
-  const isOpen = resolveFoldOpen({
-    overrides: sourceOverrides,
-    groupOverride: foldOverrides[foldKey],
-    defaultOpen: summary.hasError,
-  });
-  const manuallyCollapsed = foldOverrides[foldKey] === false;
-
-  // Grok Build zL: keep 144px auto-scrolling live preview open while tools are running OR while
-  // this group remains the active tail of an in-progress turn, avoiding collapse/expand flapping
-  // during brief inter-tool pauses.
-  const showLoadingPreview =
-    !(callbacks.collapseToolCalls && row.channel !== "thinking") &&
-    !isSingleThinking &&
-    (isRunning || isActiveTail) &&
-    !isOpen &&
-    !manuallyCollapsed;
+  const { isSingleThinking, sourceIds, isRunning, isActiveTail, isOpen, showLoadingPreview } =
+    resolveActivityGroupVisibility({
+      row,
+      foldKey,
+      foldOverrides,
+      collapseToolCalls: callbacks.collapseToolCalls,
+    });
+  // ADR 0027 (2026-12-31): once at least one tool item in the group has settled, keep the header
+  // as a static cumulative ledger instead of flashing back to shimmering "正在探索" on each new tool.
+  const showRunningHeader = isRunning && (!summary.hasSettledTools || summary.isPureThinking);
   const scrollTrigger = row.items.reduce(
     (acc, it) => acc + 1 + (it.output?.length ?? 0) + (it.detail?.length ?? 0),
     trailingPlanningLabel ? 1 : 0,
@@ -1359,7 +1455,7 @@ function ActivityGroupView({
       className="activityGroup"
       data-activity-group="true"
       data-open={isOpen ? "true" : "false"}
-      data-loading={isRunning ? "true" : "false"}
+      data-loading={showRunningHeader ? "true" : "false"}
       data-active-tail={isActiveTail ? "true" : "false"}
       style={{ fontSize: `${agentFontSize}px` }}
     >
@@ -1370,14 +1466,14 @@ function ActivityGroupView({
         disabled={!summary.expandable && !isRunning && !isActiveTail}
         onClick={() => onToggleFold(foldKey, !isOpen, sourceIds)}
       >
-        <span className={`stepLabelInline ${isRunning ? "shimmerText" : ""}`}>
+        <span className={`stepLabelInline ${showRunningHeader ? "shimmerText" : ""}`}>
           <span className="stepVerb">
-            {isRunning ? summary.loadingAction : summary.completedAction}
+            {showRunningHeader ? summary.loadingAction : summary.completedAction}
           </span>
-          {!isRunning && summary.completedDetails && (
+          {!showRunningHeader && summary.completedDetails && (
             <span className="stepMutedTarget">{summary.completedDetails}</span>
           )}
-          {!isRunning && summary.completedFileChangeStats && (
+          {!showRunningHeader && summary.completedFileChangeStats && (
             <span className="stepDiffCounts">
               {summary.completedFileChangeStats.additions > 0 && (
                 <span className="statAdd">+{summary.completedFileChangeStats.additions}</span>
@@ -1550,23 +1646,23 @@ export function CodingTurnView({
     isGenerating: turn.isGenerating,
   });
 
-  // Compute which top-level ActivityGroups are currently expanded (for Grok Build Pit & IY rules)
+  // Compute which top-level ActivityGroups are currently visible (manually expanded OR live stepPeek)
+  // so running/thinking steps already shown inside stepPeek are not duplicated in the tail status row.
   const expandedGroupKeys = new Set<string>();
   for (const row of rows) {
     if (row.type === "activityGroup") {
       const foldKey = `${sessionId}::${turn.id}::${row.id}`;
-      const sourceOverrides = row.items.map((item) => foldOverrides[`src:${item.id}`]);
-      const hasErr = row.items.some((item) => item.status === "error");
-      const open = resolveFoldOpen({
-        overrides: sourceOverrides,
-        groupOverride: foldOverrides[foldKey],
-        defaultOpen: hasErr,
+      const { isOpen, showLoadingPreview } = resolveActivityGroupVisibility({
+        row,
+        foldKey,
+        foldOverrides,
+        collapseToolCalls: callbacks.collapseToolCalls,
       });
-      if (open) expandedGroupKeys.add(row.id);
+      if (isOpen || showLoadingPreview) expandedGroupKeys.add(row.id);
     }
   }
 
-  const tailStatus = computeTailStatus({
+  const rawTailStatus = computeTailStatus({
     isGenerating:
       turn.isGenerating && !turn.stoppedByUser && !turn.errorKind && !turn.failedDelivery,
     isStopping: turn.isStopping,
@@ -1578,6 +1674,8 @@ export function CodingTurnView({
     hasVisibleBlockingCard: Boolean(turn.pendingApprovalTitle || turn.pendingQuestionTitle),
     expandedGroupKeys,
   });
+
+  const tailStatus = useSmoothedTailStatus(rawTailStatus, `${sessionId}::${turn.id}`);
 
   const planningInGroup =
     tailStatus?.placement === "in-group" && tailStatus.targetGroupKey
@@ -1664,36 +1762,27 @@ export function CodingTurnView({
           );
         })}
 
-        {tailStatus &&
-          tailStatus.placement === "tail" &&
-          (tailStatus.activatesGroupKey ? (
-            <button
-              type="button"
-              className="tailStatusRow tailStatusInteractive"
-              data-tail-status={tailStatus.priority}
-              style={{ fontSize: `${agentFontSize}px` }}
-              onClick={() => {
-                const targetId = tailStatus.activatesGroupKey;
-                const matched = rows.find((r) => r.type === "activityGroup" && r.id === targetId);
-                const sids =
-                  matched?.type === "activityGroup" ? matched.items.map((it) => it.id) : undefined;
-                if (targetId) onToggleFold(`${sessionId}::${turn.id}::${targetId}`, true, sids);
-              }}
-            >
-              <span role="status" className="shimmerText">
-                {tailStatus.label}
-              </span>
-            </button>
-          ) : (
-            <div
-              className="tailStatusRow"
-              data-tail-status={tailStatus.priority}
-              role="status"
-              style={{ fontSize: `${agentFontSize}px` }}
-            >
-              <span className="shimmerText">{tailStatus.label}</span>
-            </div>
-          ))}
+        {tailStatus && tailStatus.placement === "tail" && (
+          <button
+            type="button"
+            className={`tailStatusRow ${tailStatus.activatesGroupKey ? "tailStatusInteractive" : ""}`}
+            data-tail-status={tailStatus.priority}
+            disabled={!tailStatus.activatesGroupKey}
+            style={{ fontSize: `${agentFontSize}px` }}
+            onClick={() => {
+              const targetId = tailStatus.activatesGroupKey;
+              if (!targetId) return;
+              const matched = rows.find((r) => r.type === "activityGroup" && r.id === targetId);
+              const sids =
+                matched?.type === "activityGroup" ? matched.items.map((it) => it.id) : undefined;
+              onToggleFold(`${sessionId}::${turn.id}::${targetId}`, true, sids);
+            }}
+          >
+            <span role="status" className="tailStatusText shimmerText" title={tailStatus.label}>
+              {tailStatus.label}
+            </span>
+          </button>
+        )}
 
         {turn.stoppedByUser && (
           <div

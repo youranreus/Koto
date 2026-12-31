@@ -2389,20 +2389,39 @@ body {
 /* Grok Build TailStatus Row (kit / qY / IY) */
 .tailStatusRow {
   display: inline-flex;
+  overflow: clip;
   align-items: center;
   gap: 6px;
   color: var(--koto-text-secondary);
   padding: 2px 0;
   margin-left: 0;
   width: fit-content;
+  max-width: 100%;
+  min-width: 0;
   text-align: left;
   background: transparent;
+  cursor: default;
+}
+.tailStatusRow:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.tailStatusRow:hover {
+  background: transparent;
+}
+.tailStatusText {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tailStatusInteractive {
   cursor: pointer;
   transition: color var(--koto-motion-fast) ease-out;
 }
-.tailStatusInteractive:hover {
+.tailStatusInteractive:hover:not(:disabled) {
   color: var(--koto-text-primary);
   background: transparent;
 }

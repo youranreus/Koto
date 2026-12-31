@@ -896,9 +896,14 @@ export interface ActivityGroupSummary {
   completedDetails?: string | undefined;
   completedFileChangeStats?: { additions: number; deletions: number } | undefined;
   isPureThinking: boolean;
+  hasSettledTools: boolean;
   expandable: boolean;
   hasError: boolean;
   hasAborted: boolean;
+}
+
+function isSettledActivityItem(item: ActivityTurnItem): boolean {
+  return item.status !== "running" && item.status !== "pending";
 }
 
 function conciseCommandLabel(item: ActivityTurnItem): string | undefined {
@@ -912,6 +917,9 @@ export function computeActivityGroupSummary(
   items: readonly ActivityTurnItem[],
 ): ActivityGroupSummary {
   const toolSteps = items.filter((item) => item.kind !== "thinking");
+  const settledToolSteps = toolSteps.filter(isSettledActivityItem);
+  const hasSettledTools = settledToolSteps.length > 0;
+  const summarySteps = hasSettledTools ? settledToolSteps : toolSteps;
   const hasError = items.some((item) => item.status === "error");
   const hasAborted = items.some((item) => item.status === "aborted");
 
@@ -932,6 +940,7 @@ export function computeActivityGroupSummary(
       completedAction: useHeader ? parsed.title : "思考了",
       ...(details ? { completedDetails: details } : {}),
       isPureThinking: true,
+      hasSettledTools: false,
       expandable: !headerOnly && combined.trim().length > 0,
       hasError,
       hasAborted,
@@ -939,12 +948,13 @@ export function computeActivityGroupSummary(
   }
 
   // 2. l3e: All browser actions
-  if (toolSteps.every((i) => i.kind === "browser")) {
+  if (summarySteps.every((i) => i.kind === "browser")) {
     return {
       loadingAction: "正在浏览",
       completedAction: "已浏览",
-      completedDetails: `${toolSteps.length} 次浏览操作`,
+      completedDetails: `${summarySteps.length} 次浏览操作`,
       isPureThinking: false,
+      hasSettledTools,
       expandable: true,
       hasError,
       hasAborted,
@@ -952,12 +962,10 @@ export function computeActivityGroupSummary(
   }
 
   // 3. OL: Shell-only group
-  if (toolSteps.every((i) => i.kind === "command")) {
-    const anyRan = toolSteps.some(
-      (i) => i.status === "done" || i.status === "running" || i.status === "error",
-    );
-    const anyAborted = toolSteps.some((i) => i.status === "aborted");
-    const anySkipped = toolSteps.some((i) => i.status === "skipped");
+  if (summarySteps.every((i) => i.kind === "command")) {
+    const anyRan = summarySteps.some((i) => i.status === "done" || i.status === "error");
+    const anyAborted = summarySteps.some((i) => i.status === "aborted");
+    const anySkipped = summarySteps.some((i) => i.status === "skipped");
     const completedAction = anyRan
       ? "已运行"
       : anyAborted
@@ -965,10 +973,8 @@ export function computeActivityGroupSummary(
         : anySkipped
           ? "已跳过"
           : "已运行";
-    const ranSteps = toolSteps.filter(
-      (i) => i.status === "done" || i.status === "running" || i.status === "error",
-    );
-    const effective = ranSteps.length > 0 ? ranSteps : toolSteps;
+    const ranSteps = summarySteps.filter((i) => i.status === "done" || i.status === "error");
+    const effective = ranSteps.length > 0 ? ranSteps : summarySteps;
     const singleLabel =
       effective.length === 1 && effective[0] ? conciseCommandLabel(effective[0]) : undefined;
     return {
@@ -976,6 +982,7 @@ export function computeActivityGroupSummary(
       completedAction,
       completedDetails: singleLabel ?? `${effective.length} 条命令`,
       isPureThinking: false,
+      hasSettledTools,
       expandable: true,
       hasError,
       hasAborted,
@@ -983,12 +990,13 @@ export function computeActivityGroupSummary(
   }
 
   // 3b. v3e: Pure images group
-  if (toolSteps.every((i) => i.kind === "image")) {
+  if (summarySteps.every((i) => i.kind === "image")) {
     return {
       loadingAction: "正在生成图片",
       completedAction: "已生成",
-      completedDetails: `${toolSteps.length} 张图片`,
+      completedDetails: `${summarySteps.length} 张图片`,
       isPureThinking: false,
+      hasSettledTools,
       expandable: true,
       hasError,
       hasAborted,
@@ -996,8 +1004,8 @@ export function computeActivityGroupSummary(
   }
 
   // 4. f3e: All skipped
-  if (toolSteps.every((i) => i.status === "skipped")) {
-    const paths = new Set(toolSteps.map((i) => i.path).filter((p): p is string => Boolean(p)));
+  if (summarySteps.every((i) => i.status === "skipped")) {
+    const paths = new Set(summarySteps.map((i) => i.path).filter((p): p is string => Boolean(p)));
     const [singlePath] = paths;
     return {
       loadingAction: "已跳过",
@@ -1007,8 +1015,9 @@ export function computeActivityGroupSummary(
           ? basenameOf(singlePath)
           : paths.size > 1
             ? `${paths.size} 个文件`
-            : `${toolSteps.length} 项操作`,
+            : `${summarySteps.length} 项操作`,
       isPureThinking: false,
+      hasSettledTools,
       expandable: true,
       hasError,
       hasAborted,
@@ -1017,16 +1026,19 @@ export function computeActivityGroupSummary(
 
   // 4b. v3e: Failed / declined / aborted MCP-only group
   if (
-    toolSteps.every((i) => i.kind === "mcp") &&
-    toolSteps.every((i) => i.status === "error" || i.status === "aborted" || i.status === "skipped")
+    summarySteps.every((i) => i.kind === "mcp") &&
+    summarySteps.every(
+      (i) => i.status === "error" || i.status === "aborted" || i.status === "skipped",
+    )
   ) {
-    const anyAborted = toolSteps.some((i) => i.status === "aborted");
-    const anyError = toolSteps.some((i) => i.status === "error");
+    const anyAborted = summarySteps.some((i) => i.status === "aborted");
+    const anyError = summarySteps.some((i) => i.status === "error");
     return {
       loadingAction: "正在调用",
       completedAction: anyAborted ? "已中止" : anyError ? "调用失败" : "已跳过",
-      completedDetails: `${toolSteps.length} 次工具调用`,
+      completedDetails: `${summarySteps.length} 次工具调用`,
       isPureThinking: false,
+      hasSettledTools,
       expandable: true,
       hasError,
       hasAborted,
@@ -1052,7 +1064,7 @@ export function computeActivityGroupSummary(
   let otherCount = 0;
   let pendingApprovals = 0;
 
-  for (const item of toolSteps) {
+  for (const item of summarySteps) {
     if (item.kind === "approval" && item.status === "pending") {
       pendingApprovals++;
       continue;
@@ -1129,13 +1141,14 @@ export function computeActivityGroupSummary(
   const isDeleteOnly = editedFiles.size === 0 && deletedFiles.size > 0;
 
   // All edit/delete items failed
-  const allEditOrDelete = toolSteps.every((i) => i.kind === "edit" || i.kind === "delete");
+  const allEditOrDelete = summarySteps.every((i) => i.kind === "edit" || i.kind === "delete");
   if (allEditOrDelete && !isEditLed) {
-    const anyDelete = toolSteps.some((i) => i.kind === "delete" || i.deleted);
+    const anyDelete = summarySteps.some((i) => i.kind === "delete" || i.deleted);
     return {
       loadingAction: anyDelete ? "正在删除" : "正在编辑",
       completedAction: anyDelete ? "删除失败" : "编辑失败",
       isPureThinking: false,
+      hasSettledTools,
       expandable: true,
       hasError: true,
       hasAborted,
@@ -1215,6 +1228,7 @@ export function computeActivityGroupSummary(
     ...(parts.length > 0 ? { completedDetails: parts.join(", ") } : {}),
     ...(stats ? { completedFileChangeStats: stats } : {}),
     isPureThinking: false,
+    hasSettledTools,
     expandable: true,
     hasError,
     hasAborted,
@@ -1224,10 +1238,19 @@ export function computeActivityGroupSummary(
 /* ---------- Grok Build TailStatus Priority Ladder (kit / qY / Mit / Pit / IY) ---------- */
 
 export type TailStatusPriority = "blocking" | "running" | "generating" | "planning";
+export type TailStatusPhase =
+  | "blocking"
+  | "stopping"
+  | "reconnecting"
+  | "starting"
+  | "running"
+  | "generating"
+  | "planning";
 export type TailStatusPlacement = "tail" | "in-group" | "suppressed";
 
 export interface TailStatusResult {
   priority: TailStatusPriority;
+  phase: TailStatusPhase;
   label: string;
   detail?: string | undefined;
   placement: TailStatusPlacement;
@@ -1255,6 +1278,7 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
   if (input.pendingApprovalTitle) {
     return {
       priority: "blocking",
+      phase: "blocking",
       label: "等待审批",
       detail: input.pendingApprovalTitle,
       placement: input.hasVisibleBlockingCard ? "suppressed" : "tail",
@@ -1263,6 +1287,7 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
   if (input.pendingQuestionTitle) {
     return {
       priority: "blocking",
+      phase: "blocking",
       label: "等待回复",
       detail: input.pendingQuestionTitle,
       placement: input.hasVisibleBlockingCard ? "suppressed" : "tail",
@@ -1273,6 +1298,7 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
   if (input.isStopping) {
     return {
       priority: "planning",
+      phase: "stopping",
       label: "正在停止…",
       placement: "tail",
     };
@@ -1282,6 +1308,7 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
   if (input.isReconnecting) {
     return {
       priority: "planning",
+      phase: "reconnecting",
       label: "正在重新连接…",
       placement: "tail",
     };
@@ -1291,6 +1318,7 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
   if (input.startingLabel && input.rows.length === 0) {
     return {
       priority: "planning",
+      phase: "starting",
       label: input.startingLabel,
       placement: "tail",
     };
@@ -1306,6 +1334,7 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
   ) {
     return {
       priority: "generating",
+      phase: "generating",
       label: "",
       placement: "suppressed",
     };
@@ -1372,6 +1401,7 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
       (foundRunning.inGroupId !== undefined && input.expandedGroupKeys.has(foundRunning.inGroupId));
     return {
       priority: "running",
+      phase: "running",
       label,
       placement: isExpanded ? "suppressed" : "tail",
       ...(!isExpanded && foundRunning.inGroupId
@@ -1387,6 +1417,7 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
         input.expandedGroupKeys.has(foundThinking.inGroupId));
     return {
       priority: "generating",
+      phase: "generating",
       label: "思考中",
       placement: isExpanded ? "suppressed" : "tail",
       ...(!isExpanded && foundThinking.inGroupId
@@ -1400,6 +1431,7 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
   if (lastRow?.type === "activityGroup" && input.expandedGroupKeys.has(lastRow.id)) {
     return {
       priority: "planning",
+      phase: "planning",
       label: "正在规划下一步",
       placement: "in-group",
       targetGroupKey: lastRow.id,
@@ -1408,8 +1440,196 @@ export function computeTailStatus(input: ComputeTailStatusInput): TailStatusResu
 
   return {
     priority: "planning",
+    phase: "planning",
     label: "正在规划下一步",
     placement: "tail",
+  };
+}
+
+export const TAIL_STATUS_ENTER_DELAY_MS = 120;
+export const TAIL_STATUS_MIN_DWELL_MS = 250;
+
+export interface TailStatusHysteresisState {
+  displayed: TailStatusResult | null;
+  displayedActivitySinceMs: number | null;
+  pendingActivity: TailStatusResult | null;
+  pendingActivitySinceMs: number | null;
+  pendingPlanning: TailStatusResult | null;
+}
+
+export interface TailStatusHysteresisOptions {
+  enterDelayMs?: number | undefined;
+  minDwellMs?: number | undefined;
+}
+
+function isTailActivity(status: TailStatusResult | null): status is TailStatusResult {
+  return (
+    status !== null &&
+    status.placement === "tail" &&
+    (status.phase === "running" || status.phase === "generating")
+  );
+}
+
+function isTailPlanning(status: TailStatusResult | null): status is TailStatusResult {
+  return status !== null && status.placement === "tail" && status.phase === "planning";
+}
+
+export function getTailStatusKey(status: TailStatusResult | null): string {
+  if (!status) return "null";
+  return [
+    status.priority,
+    status.phase,
+    status.placement,
+    status.label,
+    status.detail ?? "",
+    status.activatesGroupKey ?? "",
+    status.targetGroupKey ?? "",
+  ].join("\u001f");
+}
+
+export function createTailStatusHysteresisState(
+  initial: TailStatusResult | null,
+  nowMs = 0,
+): TailStatusHysteresisState {
+  return {
+    displayed: initial,
+    displayedActivitySinceMs: isTailActivity(initial) ? nowMs : null,
+    pendingActivity: null,
+    pendingActivitySinceMs: null,
+    pendingPlanning: null,
+  };
+}
+
+/**
+ * Presentation-layer hysteresis for tail status transitions (ADR 0027 2026-12-31):
+ * - Entering `running`/`generating` from `planning` (or switching to a different activity) waits
+ *   `enterDelayMs` (120ms) so sub-120ms tool calls never flash a single frame.
+ * - Once shown, an activity holds for at least `minDwellMs` (250ms) before falling back to
+ *   `planning`, avoiding boundary-duration 1-frame flashes.
+ * - High-priority / interrupting states (`null`, `suppressed`, `in-group`, `blocking`, `stopping`,
+ *   `reconnecting`, `starting`) apply immediately with zero delay.
+ */
+export function reconcileTailStatusHysteresis(
+  prev: TailStatusHysteresisState,
+  raw: TailStatusResult | null,
+  nowMs: number,
+  options?: TailStatusHysteresisOptions,
+): { state: TailStatusHysteresisState; nextWakeMs: number | null } {
+  const enterDelayMs = options?.enterDelayMs ?? TAIL_STATUS_ENTER_DELAY_MS;
+  const minDwellMs = options?.minDwellMs ?? TAIL_STATUS_MIN_DWELL_MS;
+
+  // 1. Immediate / interrupting states bypass hysteresis completely.
+  if (!isTailActivity(raw) && !isTailPlanning(raw)) {
+    return {
+      state: {
+        displayed: raw,
+        displayedActivitySinceMs: null,
+        pendingActivity: null,
+        pendingActivitySinceMs: null,
+        pendingPlanning: null,
+      },
+      nextWakeMs: null,
+    };
+  }
+
+  // 2. Falling back to tail `planning` ("正在规划下一步").
+  if (isTailPlanning(raw)) {
+    if (!isTailActivity(prev.displayed)) {
+      return {
+        state: {
+          displayed: raw,
+          displayedActivitySinceMs: null,
+          pendingActivity: null,
+          pendingActivitySinceMs: null,
+          pendingPlanning: null,
+        },
+        nextWakeMs: null,
+      };
+    }
+    const since = prev.displayedActivitySinceMs ?? nowMs;
+    const dwellEnd = since + minDwellMs;
+    if (nowMs >= dwellEnd) {
+      return {
+        state: {
+          displayed: raw,
+          displayedActivitySinceMs: null,
+          pendingActivity: null,
+          pendingActivitySinceMs: null,
+          pendingPlanning: null,
+        },
+        nextWakeMs: null,
+      };
+    }
+    return {
+      state: {
+        displayed: prev.displayed,
+        displayedActivitySinceMs: since,
+        pendingActivity: null,
+        pendingActivitySinceMs: null,
+        pendingPlanning: raw,
+      },
+      nextWakeMs: dwellEnd,
+    };
+  }
+
+  // 3. Entering or updating tail `activity` (`running` / `generating`).
+  // Leaving an immediate state (e.g. cold-start `starting`, `null`, `suppressed`, `blocking`)
+  // adopts the activity immediately without holding stale starting/blocking copy.
+  if (!isTailPlanning(prev.displayed) && !isTailActivity(prev.displayed)) {
+    return {
+      state: {
+        displayed: raw,
+        displayedActivitySinceMs: nowMs,
+        pendingActivity: null,
+        pendingActivitySinceMs: null,
+        pendingPlanning: null,
+      },
+      nextWakeMs: null,
+    };
+  }
+
+  // Already displaying the exact same activity: cancel any pending switch/fallback and keep dwell clock.
+  if (
+    isTailActivity(prev.displayed) &&
+    getTailStatusKey(prev.displayed) === getTailStatusKey(raw)
+  ) {
+    return {
+      state: {
+        displayed: raw,
+        displayedActivitySinceMs: prev.displayedActivitySinceMs ?? nowMs,
+        pendingActivity: null,
+        pendingActivitySinceMs: null,
+        pendingPlanning: null,
+      },
+      nextWakeMs: null,
+    };
+  }
+
+  // Entering activity from `planning`, or switching to a different activity: wait `enterDelayMs`.
+  const pendingSince = prev.pendingActivitySinceMs ?? nowMs;
+  const enterEnd = pendingSince + enterDelayMs;
+  if (nowMs >= enterEnd) {
+    return {
+      state: {
+        displayed: raw,
+        displayedActivitySinceMs: nowMs,
+        pendingActivity: null,
+        pendingActivitySinceMs: null,
+        pendingPlanning: null,
+      },
+      nextWakeMs: null,
+    };
+  }
+
+  return {
+    state: {
+      displayed: prev.displayed,
+      displayedActivitySinceMs: prev.displayedActivitySinceMs,
+      pendingActivity: raw,
+      pendingActivitySinceMs: pendingSince,
+      pendingPlanning: null,
+    },
+    nextWakeMs: enterEnd,
   };
 }
 

@@ -449,7 +449,9 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
         "正在启动 Codex",
       );
 
-      // First content/activity event while harnessLoaded is still false transitions immediately to activity state
+      // First content/activity event while harnessLoaded is still false transitions immediately to activity state.
+      // When stepPeek is visible (default collapseToolCalls: false), the running thinking item is shown
+      // inside stepPeek without duplicating a second tail status row below it.
       app.emit({
         ...unloadedView,
         revision: 3,
@@ -478,7 +480,10 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
           },
         ],
       });
-      expect(document.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe("思考中");
+      expect(document.querySelector('[data-step-peek="true"] .shimmerText')?.textContent).toBe(
+        "思考中",
+      );
+      expect(document.querySelector(".tailStatusRow")).toBeNull();
 
       // harnessLoaded flips true with no reply items yet -> transitions to 正在规划下一步
       app.emit({

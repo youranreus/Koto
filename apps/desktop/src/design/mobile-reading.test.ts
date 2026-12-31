@@ -323,9 +323,12 @@ test("移动端编程行透传启动态、停止中、重连中、思考中、�
       { id: "th1", kind: "thinking", text: "分析代码" },
     ],
   });
-  expect(thinkingInGroup.querySelector(".tailStatusRow .shimmerText")?.textContent).toBe("思考中");
+  expect(thinkingInGroup.querySelector('[data-step-peek="true"] .shimmerText')?.textContent).toBe(
+    "思考中",
+  );
+  expect(thinkingInGroup.querySelector(".tailStatusRow")).toBeNull();
 
-  const collapsedRunningTool = render({
+  const previewRunningTool = render({
     id: "tool-running",
     mode: "coding",
     running: true,
@@ -343,9 +346,10 @@ test("移动端编程行透传启动态、停止中、重连中、思考中、�
       },
     ],
   });
-  expect(collapsedRunningTool.querySelector(".tailStatusRow .shimmerText")?.textContent).toContain(
-    "pnpm test",
-  );
+  expect(
+    previewRunningTool.querySelector('[data-step-peek="true"] .shimmerText')?.textContent,
+  ).toContain("pnpm test");
+  expect(previewRunningTool.querySelector(".tailStatusRow")).toBeNull();
 
   const blocked = render({
     id: "blocked",

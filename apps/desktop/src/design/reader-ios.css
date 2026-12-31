@@ -26,6 +26,9 @@ body {
   max-width: 100%;
   white-space: normal;
 }
+.readerRow .tailStatusRow {
+  white-space: nowrap;
+}
 .readerRow pre:not(.codePre) {
   max-width: 100%;
   overflow: auto;
