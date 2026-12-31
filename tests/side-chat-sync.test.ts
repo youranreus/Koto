@@ -96,7 +96,7 @@ it("restores three concurrent streams across reconnect and repeated Hub panel ch
   main.disconnect();
   expect(active.size).toBe(0);
   push("A", "-offline");
-  await main.connect(wrap(await f.auth.openMachine(f.b.machineId)));
+  await main.connect(wrap(f.auth.remoteConnection(f.b.machineId)));
   await expect.poll(() => a.client.snapshot().draft?.text, until).toBe(`${marker("A")}-offline`);
   await expect.poll(() => active.size, until).toBe(3);
   a.release();

@@ -317,11 +317,11 @@ it("confirms an optimistic list edit and keeps the newer remote title over its d
   expect(row(hubClient)?.status).toBe("idle");
 });
 
-it("shares monotone read progress with a second Client excluding local Machine events", async () => {
+it("shares monotone read progress with a second Client", async () => {
   const { b, auth, server, streamId, streams, done } = await fixture();
   const second = await connectHub(
     await enrollHub(server.issueLocalEnrollCode({ role: "client" }).enrollUri, "reader", options),
-    { ...options, excludeMachineIds: [b.machineId] },
+    options,
   );
   cleanup.push(() => second.close());
   const seen: unknown[] = [];

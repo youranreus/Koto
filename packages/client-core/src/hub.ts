@@ -577,6 +577,7 @@ function createRemoteConnection(
     }
     async function refresh() {
       running = true;
+      let nextSchedule: boolean | undefined;
       try {
         const snapshot = sessionSnapshotSchema.parse(
           await request("session.snapshot", { sessionId }),
@@ -599,7 +600,7 @@ function createRemoteConnection(
         ) {
           if (!streams || !previous) throw invalid();
           dirty = false;
-          schedule(false);
+          nextSchedule = false;
           return;
         }
         seq = snapshot.sessionSeq;
@@ -618,10 +619,11 @@ function createRemoteConnection(
         // Older Hubs only broadcast directory changes and require draft sampling.
         if (dirty) {
           dirty = false;
-          schedule(false);
-        } else if (!streams && snapshot.session.activeTurnId) schedule(true);
+          nextSchedule = false;
+        } else if (!streams && snapshot.session.activeTurnId) nextSchedule = true;
       } finally {
         running = false;
+        if (nextSchedule !== undefined) schedule(nextSchedule);
       }
     }
     try {

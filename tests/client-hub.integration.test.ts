@@ -136,19 +136,45 @@ async function attach(server: HubDaemon, dir: string, label: string, adapter?: H
   await local.request("project.register", { rootPath: project }, crypto.randomUUID());
   return { machineId, machine, project, local, discovery };
 }
-it("filters local identity on initial and live directories and revokes only an offline target", async () => {
+it("isolates local identity on initial and live directories and revokes only an offline target", async () => {
   const { server, enrollUri, dir } = await setup();
   const a = await attach(server, dir, "a");
   const credentials = await enrollHub(enrollUri, "test", options);
-  const hub = await connectHub(credentials, { ...options, excludeMachineIds: [a.machineId] });
-  cleanup.push(() => hub.close());
-  expect(hub.directory().machines).toEqual([]);
-  expect(hub.directory().excludedMachineIds).toEqual([a.machineId]);
-  await expect(hub.openMachine(a.machineId)).rejects.toThrow();
+  const local = new LocalClient({ storage: new FileLocalStorage(join(dir, "local-profile")) });
+  const routes = new DualClient({
+    mode: "dual",
+    local,
+    remote: (_hubId, machineId) =>
+      new LocalClient({ storage: new FileLocalStorage(join(dir, `remote-${machineId}`)) }),
+  });
+  cleanup.push(() => routes.disconnect());
+  await routes.connectLocal(a.local);
+  let hub: Awaited<ReturnType<typeof connectHub>> | undefined;
+  await routes.connectHub(credentials.hubId, async () => {
+    hub = await connectHub(credentials, options);
+    return hub;
+  });
+  if (!hub) throw Error("missing hub");
+  expect(hub.directory().excludedMachineIds).toBeUndefined();
+  expect(hub.directory().machines.map((m) => m.machineId)).toEqual([a.machineId]);
+  expect(routes.snapshot().machines).toMatchObject([
+    { machineId: a.machineId, local: true, hubPresence: "online", connected: true },
+  ]);
+  expect(routes.connection(a.machineId)).toBeUndefined();
   const b = await attach(server, dir, "b");
-  await expect.poll(() => hub.directory().projects.map((p) => p.rootPath)).toEqual([b.project]);
-  expect(hub.directory().machines.map((m) => m.machineId)).toEqual([b.machineId]);
-  const client = await hub.openMachine(b.machineId);
+  await expect
+    .poll(() => routes.snapshot().machines.map((m) => m.machineId))
+    .toEqual([a.machineId, b.machineId]);
+  await expect
+    .poll(() =>
+      routes
+        .select(b.machineId)
+        .snapshot()
+        .projects.map((p) => p.rootPath),
+    )
+    .toEqual([b.project]);
+  const client = routes.connection(b.machineId);
+  if (!client) throw Error("missing remote connection");
   expect(await client.request("project.list", {})).toMatchObject({
     projects: [{ rootPath: b.project }],
   });
@@ -156,17 +182,18 @@ it("filters local identity on initial and live directories and revokes only an o
   await b.machine.shutdown({ drainTimeoutMs: 1000 });
   await expect.poll(() => client.connected).toBe(false);
   await expect(client.request("project.list", {})).rejects.toThrow();
+  expect(() => hub?.remoteConnection(b.machineId)).toThrow();
+  expect(routes.connection(b.machineId)).toBeUndefined();
   expect(a.local.connected).toBe(true);
 });
 
-it("applies live and replayed directory events, including filtered sequence gaps", async () => {
+it("applies live and replayed full directory events and reloads on resync_required", async () => {
   const { server, dir, enrollUri } = await setup();
   const b = await attach(server, dir, "replay");
   const auth = await enrollHub(enrollUri, "test", options);
-  const scoped = { ...options, excludeMachineIds: ["direct"] };
   const subscribe = vi.spyOn(StreamMux.prototype, "subscribe");
   cleanup.push(() => subscribe.mockRestore());
-  const first = await connectHub(auth, scoped);
+  const first = await connectHub(auth, options);
   cleanup.push(() => first.close());
   const machine = first.directory().machines.find((m) => m.machineId === b.machineId);
   if (!machine) throw Error("missing machine");
@@ -180,38 +207,39 @@ it("applies live and replayed directory events, including filtered sequence gaps
   await expect.poll(() => first.directory().machines[0]?.name).toBe("live");
   const cursor = first.directory().hubSeq;
   first.close();
-  change("filtered", "direct");
+  change("other", "direct");
   change("replayed");
-  const second = await connectHub(auth, scoped);
+  const second = await connectHub(auth, options);
   cleanup.push(() => second.close());
   expect(subscribe.mock.calls.at(-1)?.[0]).toMatchObject({
     epochId: first.directory().epochId,
     afterSeq: cursor,
-    excludeMachineIds: ["direct"],
   });
-  expect(second.directory().machines.map((m) => m.name)).toEqual(["replayed"]);
+  expect(subscribe.mock.calls.at(-1)?.[0].excludeMachineIds).toBeUndefined();
+  expect(second.directory().machines.find((m) => m.machineId === b.machineId)?.name).toBe(
+    "replayed",
+  );
+  expect(second.directory().machines.find((m) => m.machineId === "direct")?.name).toBe("other");
   change("local", "direct");
-  change("after gap");
-  await expect.poll(() => second.directory().machines.map((m) => m.name)).toEqual(["after gap"]);
+  change("after replay");
+  await expect
+    .poll(() => second.directory().machines.find((m) => m.machineId === b.machineId)?.name)
+    .toBe("after replay");
   second.close();
-  const filtered = change("hidden", "direct");
-  const third = await connectHub(auth, scoped);
-  cleanup.push(() => third.close());
-  expect(third.directory().hubSeq).toBe(filtered.seq);
-  expect(third.directory().machines.map((m) => m.name)).toEqual(["after gap"]);
-  third.close();
-  const unchanged = await connectHub(auth, scoped);
+  const unchanged = await connectHub(auth, options);
   cleanup.push(() => unchanged.close());
-  expect(unchanged.directory().machines.map((m) => m.name)).toEqual(["after gap"]);
+  expect(unchanged.directory().machines.find((m) => m.machineId === b.machineId)?.name).toBe(
+    "after replay",
+  );
   server.publishEvent("sync.resync_required", {});
   await expect
     .poll(() => unchanged.directory().machines.map((m) => m.name))
     .toEqual([machine.name]);
   unchanged.close();
-  const unfiltered = await connectHub(auth, options);
-  cleanup.push(() => unfiltered.close());
+  const fresh = await connectHub({ ...auth }, options);
+  cleanup.push(() => fresh.close());
   expect(subscribe.mock.calls.at(-1)?.[0].afterSeq).toBeUndefined();
-  expect(unfiltered.directory().machines.map((m) => m.name)).toEqual([machine.name]);
+  expect(fresh.directory().machines.map((m) => m.name)).toEqual([machine.name]);
 });
 
 it("discards a reconnect cursor after a Hub restore rotates the epoch", async () => {
@@ -251,7 +279,7 @@ it.each(["other", "same"])(
     const hub = await connectHub(auth, { ...options, refreshMs: 15 });
     cleanup.push(() => hub.close());
     await expect.poll(() => hub.directory().sessions?.length).toBe(2);
-    const remote = await hub.openMachine(b.machineId);
+    const remote = hub.remoteConnection(b.machineId);
     const titles: string[] = [];
     const stop = await remote.subscribe(
       a,
@@ -358,7 +386,7 @@ it("pairs a pure remote client, replays the active draft and sends Hub attachmen
   cleanup.push(() => finish.resolve());
   const client = await connectHub(credential, { ...options, refreshMs: 15 });
   cleanup.push(() => client.close());
-  const machine = await client.openMachine(b.machineId);
+  const machine = client.remoteConnection(b.machineId);
   const first = new LocalClient({ storage: new FileLocalStorage(join(dir, "profile")) });
   await first.connect(machine);
   const project = first.snapshot().projects[0];
@@ -454,7 +482,7 @@ it("pairs a pure remote client, replays the active draft and sends Hub attachmen
   ).toHaveLength(2);
   reopened.saveDraft(draft);
   await expect(reopened.promptSession(draft)).rejects.toThrow();
-  await reopened.connect(await next.openMachine(b.machineId));
+  await reopened.connect(next.remoteConnection(b.machineId));
   expect(reopened.snapshot().composer).toEqual(draft);
   expect(
     reopened.snapshot().events.filter((e) => e.event === "session.assistant_message"),
@@ -475,11 +503,16 @@ it("keeps the other machine writable when either half of a live dual connection 
   });
   cleanup.push(() => routes.disconnect());
   let subscriptions = 0;
-  const login = async (excludeMachineIds: readonly string[]) => {
+  const login = async () => {
     subscriptions++;
-    const hub = await connectHub(credentials, { ...options, excludeMachineIds });
-    expect(hub.directory().excludedMachineIds).toEqual([a.machineId]);
-    expect(hub.directory().machines.map((m) => m.machineId)).toEqual([b.machineId]);
+    const hub = await connectHub(credentials, options);
+    expect(hub.directory().excludedMachineIds).toBeUndefined();
+    expect(
+      hub
+        .directory()
+        .machines.map((m) => m.machineId)
+        .sort(),
+    ).toEqual([a.machineId, b.machineId].sort());
     return hub;
   };
   await routes.connectHub(credentials.hubId, login);
@@ -489,10 +522,12 @@ it("keeps the other machine writable when either half of a live dual connection 
   await expect
     .poll(() => routes.snapshot().machines)
     .toMatchObject([
-      { local: true, hubPresence: "online", name: a.local.machineName },
-      { local: false, hubPresence: "online", connected: false },
+      { local: true, hubPresence: "online", name: a.local.machineName, connected: true },
+      { local: false, hubPresence: "online", connected: true },
     ]);
-  const remote = await routes.open(b.machineId);
+  expect(routes.connection(a.machineId)).toBeUndefined();
+  expect(routes.connection(b.machineId)?.connected).toBe(true);
+  const remote = routes.select(b.machineId);
   expect(remote.snapshot().projects.map((p) => p.rootPath)).toEqual([b.project]);
   const target = { machineId: b.machineId, targetKey: "indirect" };
   const { machine, projects } = await remote.projectSettings(
@@ -519,18 +554,24 @@ it("keeps the other machine writable when either half of a live dual connection 
     projects: [{ projectInstructions: "  remote rules  " }],
   });
   expect(JSON.stringify(await a.local.request("project.list", {}))).not.toContain("remote rules");
-  expect((await routes.open(a.machineId)).snapshot().projects.map((p) => p.rootPath)).toEqual([
-    a.project,
-  ]);
+  expect(routes.select(a.machineId)).toBe(local);
+  expect(
+    routes
+      .select(a.machineId)
+      .snapshot()
+      .projects.map((p) => p.rootPath),
+  ).toEqual([a.project]);
   a.local.close();
   await expect.poll(() => local.snapshot().connected).toBe(false);
-  await expect(routes.open(a.machineId)).rejects.toThrow();
+  expect(routes.connection(a.machineId)).toBeUndefined();
+  await expect(local.registerProject(join(dir, "offline-local"))).rejects.toThrow();
   const second = join(dir, "second-project");
   mkdirSync(second);
   expect((await remote.registerProject(second)).machineId).toBe(b.machineId);
   await routes.connectLocal(await connectLoopback(a.discovery));
   routes.disconnectHub();
   expect(remote.snapshot().connected).toBe(false);
+  expect(routes.connection(b.machineId)).toBeUndefined();
   await expect(remote.registerProject(second)).rejects.toThrow();
   const localPath = join(dir, "direct-project");
   mkdirSync(localPath);
@@ -612,11 +653,8 @@ it("routes desktop pairing, first sends and follow-ups, retaining offline histor
           if (!confirmed) throw Error("not confirmed");
           return enrollHub(enrollUri, "test", options);
         },
-        open: (auth, excludeMachineIds) =>
-          connectHub(invalid ? { ...auth, credential: crypto.randomUUID() } : auth, {
-            ...options,
-            excludeMachineIds,
-          }),
+        open: (auth) =>
+          connectHub(invalid ? { ...auth, credential: crypto.randomUUID() } : auth, options),
       },
       () => {},
     );
@@ -642,6 +680,13 @@ it("routes desktop pairing, first sends and follow-ups, retaining offline histor
   if (!projectId || !paired.targetKey) throw Error("missing remote project");
   const targetKey = paired.targetKey;
   await app.run({ kind: "select", projectId, targetKey });
+  await expect
+    .poll(async () =>
+      (await read()).harnesses.some(
+        (h) => h.id === "codex" && h.models.some((m) => m.id === "fixture"),
+      ),
+    )
+    .toBe(true);
   const sent = await app.run({
     kind: "send",
     projectId,
@@ -692,7 +737,7 @@ it("round-trips clipboard bytes over the paired Hub and rejects a closed target"
   const credentials = await enrollHub(enrollUri, "test", options);
   const hub = await connectHub(credentials, options);
   cleanup.push(() => hub.close());
-  const connection = await hub.openMachine(remote.machineId);
+  const connection = hub.remoteConnection(remote.machineId);
   const vault = new AttachmentVault(join(dir, "vault"));
   const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
   const ref = vault.importBytes({
@@ -764,7 +809,7 @@ async function pairedApproval(mode: "allow" | "decline" | "stop") {
     // Delay background samples to isolate explicit result reconciliation.
     const hub = await connectHub(auth, { ...options, refreshMs: 60000 });
     cleanup.push(() => hub.close());
-    const remote = await hub.openMachine(machineId);
+    const remote = hub.remoteConnection(machineId);
     await second.connect(remote);
     return remote;
   }
@@ -911,7 +956,7 @@ it.each(["loopback", "hub"])(
     cleanup.push(() => hub.close());
     const client = new LocalClient({ storage: new FileLocalStorage(join(dir, "profile")) });
     cleanup.push(() => client.disconnect());
-    await client.connect(route === "hub" ? await hub.openMachine(target.machineId) : target.local);
+    await client.connect(route === "hub" ? hub.remoteConnection(target.machineId) : target.local);
     const projectId = client.snapshot().projects[0]?.projectId;
     if (!projectId) throw Error("missing project");
     client.startSession(projectId);
@@ -1038,7 +1083,7 @@ it("reads complete matching revisions from the selected local and remote workspa
       storage: new FileLocalStorage(join(dir, machine.machineId, "profile")),
     });
     cleanup.push(() => client.disconnect());
-    const connection = machine === direct ? direct.local : await hub.openMachine(machine.machineId);
+    const connection = machine === direct ? direct.local : hub.remoteConnection(machine.machineId);
     await client.connect(connection);
     client.startSession(client.snapshot().projects[0]?.projectId ?? "");
     const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "ready" });
@@ -1090,7 +1135,7 @@ it.each(["loopback", "hub"])(
     const client = new LocalClient({ storage: new FileLocalStorage(join(dir, "profile")) });
     cleanup.push(() => client.disconnect());
     await client.connect(
-      route === "loopback" ? target.local : await hub.openMachine(target.machineId),
+      route === "loopback" ? target.local : hub.remoteConnection(target.machineId),
     );
     client.startSession(client.snapshot().projects[0]?.projectId ?? "");
     const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "ready" });
@@ -1127,7 +1172,7 @@ it("applies only confirmed versioned changes in a temporary Git workspace", asyn
   cleanup.push(() => hub.close());
   const client = new LocalClient({ storage: new FileLocalStorage(join(dir, "profile")) });
   cleanup.push(() => client.disconnect());
-  await client.connect(await hub.openMachine(target.machineId));
+  await client.connect(hub.remoteConnection(target.machineId));
   client.startSession(client.snapshot().projects[0]?.projectId ?? "");
   const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "ready" });
   await vi.waitFor(() => expect(client.snapshot().session?.status).toBe("idle"));
@@ -1208,8 +1253,8 @@ it.each(["loopback", "hub"])(
     const target = await attach(server, dir, "pty", codingHarness());
     const hub = await connectHub(await enrollHub(enrollUri, "test", options), options);
     cleanup.push(() => hub.close());
-    const dial = () =>
-      route === "hub" ? hub.openMachine(target.machineId) : connectLoopback(target.discovery);
+    const dial = async () =>
+      route === "hub" ? hub.remoteConnection(target.machineId) : connectLoopback(target.discovery);
     const profile = join(dir, "profile");
     const create = async () => {
       const client = new LocalClient({ storage: new FileLocalStorage(profile) });
@@ -1523,11 +1568,11 @@ it("restores pinned worktree files and review across a desktop restart without k
         clipboard: unavailable,
         confirm: unavailable,
         enroll: unavailable,
-        open: async (auth, excludeMachineIds) => {
+        open: async (auth) => {
           if (failure === "offline") throw Error("offline");
           return connectHub(
             failure === "rejected" ? { ...auth, credential: crypto.randomUUID() } : auth,
-            { ...options, excludeMachineIds },
+            options,
           );
         },
       },

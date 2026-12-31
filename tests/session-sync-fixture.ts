@@ -170,7 +170,7 @@ export async function fixture(
   const streamId = await create("stream");
   const auth = await connectHub(credential, options);
   cleanup.push(() => auth.close());
-  const remote = await auth.openMachine(b.machineId);
+  const remote = auth.remoteConnection(b.machineId);
   return {
     b,
     credential,

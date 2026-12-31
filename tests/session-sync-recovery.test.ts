@@ -66,7 +66,7 @@ async function viewer(f: Sync, name: string, credential: HubCredentials) {
   const storage = new FileLocalStorage(join(f.dir, name));
   const client = new LocalClient({ storage });
   cleanup.push(() => client.disconnect());
-  await client.connect(await hub.openMachine(f.b.machineId));
+  await client.connect(hub.remoteConnection(f.b.machineId));
   await client.requestSessions();
   if (!client.snapshot().session) await client.selectSession(f.streamId);
   return { hub, client };
@@ -162,7 +162,7 @@ it.each(process.env.KOTO_SYNC_LONG ? [2000, 30000] : [2000])(
     const direct = await connectHub(credential, options);
     const directoryMs = performance.now() - resumed;
     cleanup.push(() => direct.close());
-    await client.connect(await direct.openMachine(f.b.machineId));
+    await client.connect(direct.remoteConnection(f.b.machineId));
     await expect.poll(() => client.snapshot().draft?.text, eventually).toBe("before-during-");
     const caughtUpMs = performance.now() - resumed;
     push("after");
@@ -195,7 +195,7 @@ it("reconciles an offline viewer beyond the 500-event relay window", {
   push("中");
   const restored = await connectHub(credential, options);
   cleanup.push(() => restored.close());
-  await client.connect(await restored.openMachine(f.b.machineId));
+  await client.connect(restored.remoteConnection(f.b.machineId));
   push("后");
   await expect.poll(() => client.snapshot().draft?.text, eventually).toBe("前中后");
   await complete(f, "前中后", fast.client, client);
@@ -331,7 +331,7 @@ it.each(process.env.KOTO_SYNC_LONG ? [2000, 30000, "overflow"] : [2000, "overflo
     const direct = await connectHub(credential, options);
     const directoryMs = performance.now() - resumed;
     cleanup.push(() => direct.close());
-    await client.connect(await direct.openMachine(f.b.machineId));
+    await client.connect(direct.remoteConnection(f.b.machineId));
     await complete(f, "draft✅", client, fast.client);
     record(`completed-${scenario}`, {
       directoryMs,
