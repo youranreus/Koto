@@ -378,3 +378,27 @@ it("completes a previewed reply without appending an empty message", async (ctx)
     timeline: [messages[1]],
   });
 });
+
+it("drains the queue when an async question follows the final preview", async (ctx) => {
+  const { relay, sessionId, send, received } = await chat(ctx);
+  const { turnId } = relay.sendMindMessage({ sessionId, text: "check" });
+  relay.sendMindMessage({ sessionId, text: "next" });
+  send({ type: "segment", sessionId, turnId, eventId: "s", text: "done" });
+  send({
+    type: "question",
+    sessionId,
+    turnId,
+    mode: "async",
+    eventId: "q",
+    requestId: "q",
+    group: { questions: [{ id: "id", question: "continue?" }], dismissible: true },
+  });
+  send({ type: "result", sessionId, turnId, eventId: "r", text: "", status: "complete" });
+  await vi.waitFor(() => expect(received[1]).toMatchObject({ type: "prompt", text: "next" }));
+  expect(relay.getMindSession({ sessionId }).messages.map((m) => m.text)).toEqual([
+    "check",
+    "done",
+    "",
+    "next",
+  ]);
+});

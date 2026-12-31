@@ -1054,10 +1054,14 @@ export class MindRelay {
     // A completed segment or an answered request does not end the turn.
     const row = this.db
       .prepare(
-        "SELECT turn_id, role, json_extract(message,'$.status') AS status FROM mind_visible_messages WHERE session_id=? ORDER BY rowid DESC LIMIT 1",
+        `SELECT prompt.turn_id, json_extract(reply.message,'$.status') AS status
+         FROM mind_visible_messages prompt
+         LEFT JOIN mind_visible_messages reply
+           ON reply.session_id=prompt.session_id AND reply.turn_id=prompt.turn_id AND reply.role='assistant'
+         WHERE prompt.session_id=? AND prompt.role='user' ORDER BY prompt.rowid DESC LIMIT 1`,
       )
       .get(sessionId);
-    if (row && (row.role !== "assistant" || row.status === "streaming")) return String(row.turn_id);
+    if (row && (row.status == null || row.status === "streaming")) return String(row.turn_id);
   }
 
   interruptMindSession({ sessionId }: { sessionId: string }) {
