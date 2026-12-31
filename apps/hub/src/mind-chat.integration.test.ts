@@ -402,3 +402,37 @@ it("drains the queue when an async question follows the final preview", async (c
     "next",
   ]);
 });
+
+it("corrects local expiry from the exact upstream receipt without reopening on replay", async (ctx) => {
+  const { relay, sessionId, bindingId, send, pa, connect, token, received } = await chat(ctx);
+  const { turnId } = relay.sendMindMessage({ sessionId, text: "check" });
+  const key = { sessionId, turnId, requestId: "read" };
+  send({
+    ...key,
+    type: "approval",
+    eventId: "a",
+    title: "权限请求",
+    target: "workspace",
+    impact: "read",
+    command: "ls",
+    choices: ["once", "deny"],
+    expiresAt: new Date(Date.now() + 400).toISOString(),
+  });
+  const approval = () => relay.listApprovals().approvals[0];
+  await vi.waitFor(() => expect(approval()?.actionable).toBe(true));
+  relay.respond({ ...key, bindingId, decision: "once" });
+  await vi.waitFor(() => expect(received[1]?.type).toBe("approvalDecision"));
+  pa.close();
+  await once(pa, "close");
+  await vi.waitFor(() => expect(approval()?.status).toBe("expired"));
+  const next = await connect(token);
+  const receipt = { ...key, type: "approvalClosed", status: "approved", decision: "once" };
+  next.send({ ...receipt, eventId: "other", requestId: "other" });
+  next.send({ ...receipt, eventId: "unsupported", decision: "always" });
+  next.send({ ...receipt, eventId: "correct" });
+  next.send({ type: "approvals", sessionId, turnId, eventId: "snapshot", requestIds: ["read"] });
+  await vi.waitFor(() =>
+    expect(approval()).toMatchObject({ status: "approved", decision: "once", actionable: false }),
+  );
+  expect(next.received.map((f) => f.type)).toEqual(["recover"]);
+});

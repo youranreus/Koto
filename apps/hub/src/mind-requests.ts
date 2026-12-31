@@ -212,22 +212,44 @@ export class MindRequests {
       this.schedule(m);
       return;
     }
-    if (frame.type === "approvals") this.recoveringTurn = undefined;
+    if (frame.type === "approvalClosed") {
+      const row = this.db
+        .prepare(
+          "SELECT message FROM mind_visible_messages WHERE session_id=? AND turn_id=? AND role=?",
+        )
+        .get(sessionId, turnId, "approval:" + frame.requestId);
+      if (!row) return;
+      const m = mindMessageSchema.parse(JSON.parse(String(row.message)));
+      const a = m.approval;
+      if (
+        !a ||
+        a.bindingId !== bindingId ||
+        a.sessionId !== sessionId ||
+        a.turnId !== turnId ||
+        a.requestId !== frame.requestId
+      )
+        return;
+      // Local deadlines can pass while the upstream receipt is in transit.
+      const lateDecision =
+        a.status === "expired" &&
+        a.expiresAt &&
+        Date.parse(a.expiresAt) <= this.now() &&
+        (frame.status === "approved" || frame.status === "denied");
+      if (a.status !== "pending" && !lateDecision) return;
+      if (frame.decision && !a.choices.includes(frame.decision)) return;
+      if (frame.decision) a.decision = frame.decision;
+      this.finish(m, frame.status);
+      return;
+    }
+    this.recoveringTurn = undefined;
     for (const m of this.messages(sessionId, true)) {
       const a = m.approval;
-      if (!a || a.turnId !== turnId) continue;
-      if (frame.type === "approvals") {
-        if (!frame.requestIds.includes(a.requestId)) this.finish(m, "cancelled");
-        else if (!this.checked.has(m.messageId)) {
-          this.checked.add(m.messageId);
-          this.update(this.annotate(m));
-          if (!a.expiresAt || Date.parse(a.expiresAt) > this.now()) this.submit(a);
-        }
-      }
-      if (frame.type === "approvalClosed" && a.requestId === frame.requestId) {
-        if (frame.decision && !a.choices.includes(frame.decision)) continue;
-        if (frame.decision) a.decision = frame.decision;
-        this.finish(m, frame.status);
+      if (!a || a.turnId !== turnId || a.bindingId !== bindingId) continue;
+      if (!frame.requestIds.includes(a.requestId)) this.finish(m, "cancelled");
+      else if (!this.checked.has(m.messageId)) {
+        this.checked.add(m.messageId);
+        this.update(this.annotate(m));
+        if (!a.expiresAt || Date.parse(a.expiresAt) > this.now()) this.submit(a);
       }
     }
   }
