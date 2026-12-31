@@ -134,6 +134,7 @@ export interface ComposerPanelProps {
         path: string;
         isWorktree?: boolean | undefined;
         canStop: boolean;
+        onSupplement?: (() => void) | undefined;
         disableRunningSend?: boolean | undefined;
         disableAttachments?: boolean | undefined;
         canSendOverride?: boolean | undefined;
@@ -1191,12 +1192,20 @@ export function ComposerPanel(props: ComposerPanelProps) {
   const sendMessage = () => {
     if (composingRef.current) return;
     if (isRunning) {
-      if (allowRunningSend && !disabled && connected?.canSendOverride !== false) onSteer();
+      if (allowRunningSend && !disabled && connected?.canSendOverride !== false) {
+        if (connected?.assistant) onSend();
+        else onSteer();
+      }
     } else if (canSendNow) onSend();
   };
 
   const primaryActions = (
     <div className="composerActionBtns">
+      {isRunning && connected?.onSupplement && (
+        <Button type="button" variant="secondary" size="sm" onClick={connected.onSupplement}>
+          立即补充
+        </Button>
+      )}
       {isRunning && (
         <Button
           type="button"
@@ -1212,24 +1221,37 @@ export function ComposerPanel(props: ComposerPanelProps) {
           <Icon name="stop" size="sm" />
         </Button>
       )}
-      {(!isRunning || allowRunningSend) && (
+      {isRunning && allowRunningSend && connected?.assistant ? (
         <Button
           type="button"
+          size="sm"
           variant="primary"
-          shape="circle"
-          className="composerSendBtn"
           data-send-button=""
-          aria-label={connected?.sendButtonLabel ?? "发送"}
-          title={`${connected?.sendButtonLabel ?? "发送"}（${sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"}）`}
-          disabled={
-            isRunning
-              ? !hasContent || disabled || connected?.canSendOverride === false
-              : !canSendNow
-          }
+          disabled={!canSendNow || disabled}
           onClick={sendMessage}
         >
-          <Icon name={isRunning ? "undo-2" : "arrow-up"} size="sm" />
+          排队发送
         </Button>
+      ) : (
+        (!isRunning || allowRunningSend) && (
+          <Button
+            type="button"
+            variant="primary"
+            shape="circle"
+            className="composerSendBtn"
+            data-send-button=""
+            aria-label={connected?.sendButtonLabel ?? "发送"}
+            title={`${connected?.sendButtonLabel ?? "发送"}（${sendShortcut === "enter" ? "Enter" : "⌘/Ctrl+Enter"}）`}
+            disabled={
+              isRunning
+                ? !hasContent || disabled || connected?.canSendOverride === false
+                : !canSendNow
+            }
+            onClick={sendMessage}
+          >
+            <Icon name={isRunning && !connected?.assistant ? "undo-2" : "arrow-up"} size="sm" />
+          </Button>
+        )
       )}
     </div>
   );

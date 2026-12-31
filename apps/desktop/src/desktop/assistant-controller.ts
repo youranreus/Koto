@@ -193,6 +193,13 @@ export function mapAssistantTranscript(
         messages.push({
           id: `msg:${message.messageId}`,
           role: "user",
+          ...(message.status === "queued"
+            ? { delivery: "排队中" }
+            : message.status === "steered"
+              ? { delivery: "已补充" }
+              : message.status === "error"
+                ? { delivery: "未送达" }
+                : {}),
           text: message.text,
           timestampMs: ts,
           ...(mappedAttachments ? { attachments: mappedAttachments } : {}),
@@ -238,6 +245,7 @@ export function mapAssistantTranscript(
 
       if (
         !hasText &&
+        !message.approval &&
         !questionHistory &&
         !mappedAttachments &&
         message.references.length === 0 &&
@@ -252,6 +260,7 @@ export function mapAssistantTranscript(
         role: "assistant",
         text: message.text,
         timestampMs: ts,
+        ...(message.approval && { approval: message.approval }),
         ...(questionHistory && { questionHistory }),
         streaming: message.status === "streaming",
         ...(isStopped ? { stopped: true } : {}),
@@ -270,6 +279,18 @@ export function mapAssistantTranscript(
     }
   }
 
+  for (const proposal of assistant.dispatch.proposals) {
+    if (proposal.sourceMindSessionId !== assistant.sessionId) continue;
+    const timestampMs = proposal.createdAt ? Date.parse(proposal.createdAt) : Date.now();
+    const at = messages.findIndex((m) => m.timestampMs > timestampMs);
+    messages.splice(at < 0 ? messages.length : at, 0, {
+      id: `dispatch:${proposal.proposalId}`,
+      role: "assistant",
+      proposalId: proposal.proposalId,
+      text: "",
+      timestampMs,
+    });
+  }
   const persistedUserCount = messages.filter((msg) => msg.role === "user").length;
   const isSendingPending = Boolean(assistant.busy && assistant.pending);
   if (
@@ -373,7 +394,9 @@ export function mapAssistantTranscript(
   const isRunning =
     assistant.status === "running" || Boolean(stream) || isSendingPending || isOptimisticSending;
   const waitingVariant: AssistantWaitingVariant =
-    !isRunning || activelyStreamingProse ? "none" : "working";
+    !isRunning || activelyStreamingProse || messages.some((m) => m.approval?.status === "pending")
+      ? "none"
+      : "working";
 
   return { messages, waitingVariant };
 }
@@ -466,7 +489,10 @@ export function summarizeAssistantSidebar(view: View): AssistantSidebarSummary {
   const online =
     paired && view.assistant?.binding?.status === "online" && view.hubStatus === "connected";
   const pendingProposals =
-    view.assistant?.dispatch.proposals.filter((p) => p.status === "pending").length ?? 0;
+    (view.assistant?.dispatch.proposals.filter((p) => p.status === "pending").length ?? 0) +
+    (view.assistant?.groups
+      .flatMap((g) => g.messages)
+      .filter((m) => m.approval?.status === "pending" && !m.approval.decision).length ?? 0);
   const globalLocked = Boolean(view.assistant?.dispatch.globalLocked);
   const running = Boolean(view.assistant?.status === "running" || view.assistant?.stream);
   const attention =

@@ -1,12 +1,21 @@
 import type { RuntimeAnswer, TaskAction } from "@koto/client-core";
+import { type MindApprovalRespondParams, mindApprovalRespondParamsSchema } from "@koto/protocol";
 import { validPastes } from "./paste.ts";
 
 export type AssistantAction =
+  | { kind: "approve"; input: MindApprovalRespondParams }
+  | { kind: "skills" }
   | { kind: "answerQuestion"; answer: RuntimeAnswer }
   | { kind: "refresh" | "reconcile" | "interrupt" | "attachFile" | "pasteAttachment" }
   | { kind: "draft"; text: string }
   | { kind: "pasteText"; text: string }
-  | { kind: "send"; text: string; attachmentIds: string[]; references: string[] }
+  | {
+      kind: "send";
+      targetTurnId?: string;
+      text: string;
+      attachmentIds: string[];
+      references: string[];
+    }
   | { kind: "selectSession" | "removeAttachment"; id: string }
   | { kind: "addReference" | "removeReference" | "pin" | "unpin"; uri: string }
   | { kind: "retry" | "discard" | "editFailed"; id: string; confirmUnknown: boolean }
@@ -24,6 +33,11 @@ export function assistantAction(input: Record<string, unknown>): AssistantAction
   const { kind, text, uri, confirmUnknown, admissionId, executionGeneration } = input;
   const count = Object.keys(input).length;
   switch (kind) {
+    case "approve": {
+      const parsed = mindApprovalRespondParamsSchema.safeParse(input.input);
+      return count === 2 && parsed.success ? { kind, input: parsed.data } : undefined;
+    }
+    case "skills":
     case "interrupt":
     case "reconcile":
     case "refresh":
@@ -33,7 +47,7 @@ export function assistantAction(input: Record<string, unknown>): AssistantAction
     case "send": {
       const { attachmentIds, references } = input;
       if (
-        count === 4 &&
+        (count === 4 || (count === 5 && id(input.targetTurnId))) &&
         typeof text === "string" &&
         text.length <= 1024 * 1024 &&
         Array.isArray(attachmentIds) &&
@@ -43,7 +57,13 @@ export function assistantAction(input: Record<string, unknown>): AssistantAction
         references.length <= 20 &&
         references.every(id)
       )
-        return { kind, text, attachmentIds, references };
+        return {
+          kind,
+          text,
+          attachmentIds,
+          references,
+          ...(id(input.targetTurnId) && { targetTurnId: input.targetTurnId }),
+        };
       return;
     }
     case "draft":

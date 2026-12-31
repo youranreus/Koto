@@ -860,7 +860,13 @@ export function getToolVerbAndTarget(item: ActivityTurnItem): ToolVerbAndTarget 
               ? "已拒绝"
               : item.status === "aborted" || item.approvalDecision === "cancelled"
                 ? "已取消"
-                : "已允许",
+                : item.approvalDecision === "acceptForSession"
+                  ? "已允许本次会话"
+                  : item.approvalDecision === "acceptAlways"
+                    ? "已允许同类操作"
+                    : item.approvalDecision === "accept"
+                      ? "已允许一次"
+                      : "已允许",
         target: item.approvalTitle || item.label,
       };
 

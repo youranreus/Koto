@@ -87,6 +87,7 @@ export function parseDispatchAction(raw: unknown): DispatchAction {
 function card({
   proposalId,
   sourceMindSessionId,
+  createdAt,
   status,
   action,
   prompt,
@@ -107,6 +108,7 @@ function card({
   return {
     proposalId,
     sourceMindSessionId,
+    ...(createdAt && { createdAt }),
     status,
     action,
     prompt: editedPrompt ?? prompt,

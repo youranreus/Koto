@@ -111,6 +111,7 @@ import {
   AssistantSettingsPanel,
   AssistantUnpairedView,
   CrossMachineHandoffModal,
+  DispatchProposalCard,
 } from "./assistant-panels.tsx";
 import {
   AdvancedSettings,
@@ -919,6 +920,7 @@ export interface ConnectedDesktop {
   assistantSidebar?: AssistantSidebarSummary | undefined;
   onSelectAssistant?: (() => void) | undefined;
   onSelectKanban?: (() => void) | undefined;
+  renderDispatch?: (id: string) => ReactNode;
   assistantTopSlot?: ReactNode;
   assistantBottomSlot?: ReactNode;
   assistantDrawerOpen?: boolean | undefined;
@@ -937,6 +939,7 @@ export interface ConnectedDesktop {
   assistantAboveComposer?: ReactNode;
   assistantComposer?: NonNullable<ComposerPanelProps["connected"]> | undefined;
   onAssistantDraftChange?: ((text: string) => void) | undefined;
+  onAssistantApprove?: import("../design/compact-approval.tsx").ApprovalHandler | undefined;
   onAssistantSend?: (() => void) | undefined;
   onAssistantStop?: (() => void) | undefined;
   onRetryTurn?: ((turn: CodingTurn) => void) | undefined;
@@ -4002,7 +4005,7 @@ function ConnectedWindow({
     !pendingAssistantPastes &&
       view.assistant &&
       !assistantComposerDisabled &&
-      !assistantRunning &&
+      (!assistantRunning || view.assistant.connected) &&
       !(assistantComposerProblem && assistantEdit) &&
       !view.assistant.unknown &&
       !view.assistant.failed &&
@@ -4065,69 +4068,73 @@ function ConnectedWindow({
     [assistantDraftText, handleAssistantDraftChange],
   );
 
-  const handleAssistantSend = useCallback(() => {
-    if (assistantSendingRef.current || !assistantSendable || !view.assistant) return;
-    assistantSendingRef.current = true;
-    setAssistantComposerProblem("");
-    const textToSend = assistantDraftText;
-    const attachmentIds = assistantAttachments.map((file) => file.id);
-    const mergedRefs = Array.from(
-      new Set([
-        ...extractInlineKotoReferenceUris(textToSend),
-        ...assistantRefs.map((ref) => ref.uri),
-      ]),
-    );
-    const priorUserCount = view.assistant.groups
-      .filter((group) => group.role === "user")
-      .reduce((count, group) => count + group.messages.length, 0);
-    setAssistantSubmission({
-      text: textToSend,
-      references: mergedRefs,
-      attachments: assistantAttachments,
-      timestampMs: Date.now(),
-      priorUserCount,
-    });
-    const serverDraftText = view.assistant.draft.text;
-    void (async () => {
-      if (assistantDraftSyncRef.current) {
-        const synced = await assistantDraftSyncRef.current;
-        if (!synced) return;
-      }
-      if (assistantDraftSyncedTextRef.current !== textToSend && serverDraftText !== textToSend) {
-        const saved = await runCollaboration({
-          kind: "assistant",
-          action: { kind: "draft", text: textToSend },
-        });
-        if (!saved) return;
-        assistantDraftSyncedTextRef.current = textToSend;
-      }
-      const { ok, next } = await runCollaborationResult({
-        kind: "assistant",
-        action: {
-          kind: "send",
-          text: textToSend,
-          attachmentIds,
-          references: mergedRefs,
-        },
+  const handleAssistantSend = useCallback(
+    (targetTurnId?: string) => {
+      if (assistantSendingRef.current || !assistantSendable || !view.assistant) return;
+      assistantSendingRef.current = true;
+      setAssistantComposerProblem("");
+      const textToSend = assistantDraftText;
+      const attachmentIds = assistantAttachments.map((file) => file.id);
+      const mergedRefs = Array.from(
+        new Set([
+          ...extractInlineKotoReferenceUris(textToSend),
+          ...assistantRefs.map((ref) => ref.uri),
+        ]),
+      );
+      const priorUserCount = view.assistant.groups
+        .filter((group) => group.role === "user")
+        .reduce((count, group) => count + group.messages.length, 0);
+      setAssistantSubmission({
+        text: textToSend,
+        references: mergedRefs,
+        attachments: assistantAttachments,
+        timestampMs: Date.now(),
+        priorUserCount,
       });
-      if (ok || next?.assistant?.failed || next?.assistant?.pending) {
-        assistantDraftSyncedTextRef.current = "";
-        setAssistantEdit(undefined);
-        setAssistantExpanded(false);
-      }
-    })().finally(() => {
-      assistantSendingRef.current = false;
-      setAssistantSubmission(undefined);
-    });
-  }, [
-    assistantSendable,
-    view.assistant,
-    runCollaboration,
-    runCollaborationResult,
-    assistantDraftText,
-    assistantAttachments,
-    assistantRefs,
-  ]);
+      const serverDraftText = view.assistant.draft.text;
+      void (async () => {
+        if (assistantDraftSyncRef.current) {
+          const synced = await assistantDraftSyncRef.current;
+          if (!synced) return;
+        }
+        if (assistantDraftSyncedTextRef.current !== textToSend && serverDraftText !== textToSend) {
+          const saved = await runCollaboration({
+            kind: "assistant",
+            action: { kind: "draft", text: textToSend },
+          });
+          if (!saved) return;
+          assistantDraftSyncedTextRef.current = textToSend;
+        }
+        const { ok, next } = await runCollaborationResult({
+          kind: "assistant",
+          action: {
+            kind: "send",
+            ...(targetTurnId && { targetTurnId }),
+            text: textToSend,
+            attachmentIds,
+            references: mergedRefs,
+          },
+        });
+        if (ok || next?.assistant?.failed || next?.assistant?.pending) {
+          assistantDraftSyncedTextRef.current = "";
+          setAssistantEdit(undefined);
+          setAssistantExpanded(false);
+        }
+      })().finally(() => {
+        assistantSendingRef.current = false;
+        setAssistantSubmission(undefined);
+      });
+    },
+    [
+      assistantSendable,
+      view.assistant,
+      runCollaboration,
+      runCollaborationResult,
+      assistantDraftText,
+      assistantAttachments,
+      assistantRefs,
+    ],
+  );
 
   const handleAssistantPaste = useCallback<PasteHandler>(
     (event, reserve) => {
@@ -4185,8 +4192,40 @@ function ConnectedWindow({
       },
       skillLabels: new Map<string, string>(),
       complete: async ({ kind, query }) => {
-        if (kind !== "file") return [];
         const q = query.trim().toLowerCase();
+        if (kind === "slash" && view.assistant?.connected) {
+          const capabilities = view.assistant.binding?.capabilities ?? [];
+          const items = capabilities.includes("commands")
+            ? [
+                ["new", "开始新上下文，保留历史消息"],
+                ["compress", "压缩当前上下文"],
+                ["status", "查看会话状态"],
+                ["context", "查看上下文占用"],
+                ["usage", "查看用量"],
+              ]
+            : [];
+          if (capabilities.includes("skills")) {
+            const { next } = await runCollaborationResult({
+              kind: "assistant",
+              action: { kind: "skills" },
+            });
+            for (const skill of next?.assistantError ? [] : (next?.assistant?.skills ?? []))
+              items.push([skill.name, skill.description ?? "使用技能"]);
+          }
+          return items.flatMap(([name, detail]) =>
+            name && name.toLowerCase().startsWith(q)
+              ? [
+                  {
+                    kind: "command" as const,
+                    label: `/${name}`,
+                    token: `/${name}`,
+                    detail: detail ?? "",
+                  },
+                ]
+              : [],
+          );
+        }
+        if (kind !== "file") return [];
         return collaborationSources
           .filter(accepts)
           .filter((source) => !q || source.title.toLowerCase().includes(q))
@@ -4281,9 +4320,19 @@ function ConnectedWindow({
         view.assistant.connected &&
         !assistantComposerDisabled &&
         !!view.assistant.binding?.capabilities.includes("interrupt"),
-      disableRunningSend: true,
+      onSupplement:
+        view.assistant.connected &&
+        view.assistant.activeTurnId &&
+        view.assistant.binding?.capabilities.includes("steer") &&
+        assistantSendable &&
+        !assistantDraftText.trim().startsWith("/") &&
+        !assistantAttachments.length &&
+        !assistantRefs.length &&
+        !extractInlineKotoReferenceUris(assistantDraftText).length
+          ? () => handleAssistantSend(view.assistant?.activeTurnId)
+          : undefined,
       canSendOverride: assistantSendable,
-      sendButtonLabel: `发送给${assistantName}`,
+      sendButtonLabel: assistantRunning ? "排队发送" : `发送给${assistantName}`,
       stopButtonLabel: `停止${assistantName}回复`,
     };
   }, [
@@ -4299,6 +4348,10 @@ function ConnectedWindow({
     assistantComposerDisabled,
     assistantComposerProblem,
     assistantSendable,
+    assistantRunning,
+    assistantRefs,
+    handleAssistantSend,
+    runCollaborationResult,
   ]);
 
   const aboutSettings = (
@@ -4390,18 +4443,28 @@ function ConnectedWindow({
           onCloseAssistantDrawer: () => setTaskDrawerOpen(false),
           onOpenSource: openCollaborationSource,
           resolveSourceLabel,
+          renderDispatch: (id) => {
+            const dispatch = view.assistant?.dispatch;
+            const item = dispatch?.proposals.find((p) => p.proposalId === id);
+            return dispatch && item ? (
+              <DispatchProposalCard
+                key={dispatch.token}
+                item={item}
+                view={dispatch}
+                assistantName={assistantName}
+                targetKey={view.targetKey}
+                run={(action) => runCollaboration({ kind: "dispatch", action })}
+              />
+            ) : null;
+          },
           assistantTopSlot: view.assistant ? (
             <AssistantDispatchSection
               view={view.assistant.dispatch}
-              assistantName={assistantName}
-              targetKey={view.targetKey}
-              showResolved={false}
               onManageLock={() => {
                 setAssistantDrawerTab("overview");
                 setTaskDrawerOpen(true);
               }}
               run={(action) => runCollaboration({ kind: "dispatch", action })}
-              onOpenSession={openSessionRoute}
             />
           ) : null,
           assistantBottomSlot: view.assistant ? (
@@ -4482,7 +4545,14 @@ function ConnectedWindow({
           ) : null,
           assistantComposer: assistantComposerConfig,
           onAssistantDraftChange: handleAssistantDraftChange,
-          onAssistantSend: handleAssistantSend,
+          onAssistantApprove:
+            view.assistant?.connected && !view.assistant.busy
+              ? {
+                  targetKey: view.targetKey,
+                  submit: (input) => void handleAssistantAction({ kind: "approve", input }),
+                }
+              : undefined,
+          onAssistantSend: () => handleAssistantSend(),
           onAssistantStop: () => void handleAssistantAction({ kind: "interrupt" }),
           onRetryTurn:
             sessionId && !view.turnActive && !busy && view.connected

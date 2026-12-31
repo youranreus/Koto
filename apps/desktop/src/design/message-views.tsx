@@ -650,7 +650,10 @@ export function UserMessageBubble({
   );
 }
 
+import { type ApprovalHandler, CommandApproval } from "./compact-approval.tsx";
 export function AssistantTranscriptView({
+  renderDispatch,
+  onApproval,
   messages,
   waitingVariant,
   assistantName = "助理",
@@ -662,6 +665,8 @@ export function AssistantTranscriptView({
   resolveSourceLabel,
   nowMs = Date.now(),
 }: {
+  renderDispatch?: ((id: string) => import("react").ReactNode) | undefined;
+  onApproval?: ApprovalHandler | undefined;
   messages: readonly AssistantMessage[];
   waitingVariant: AssistantWaitingVariant;
   assistantName?: string;
@@ -683,6 +688,18 @@ export function AssistantTranscriptView({
         const meta = layout[idx];
         const showSep = meta?.showSeparatorBefore ?? false;
 
+        if (msg.proposalId)
+          return (
+            <div className="assistantRowGroup" key={msg.id} data-rail-item={msg.id}>
+              {renderDispatch?.(msg.proposalId)}
+            </div>
+          );
+        if (msg.approval)
+          return (
+            <div className="assistantRowGroup" key={msg.id} data-rail-item={msg.id}>
+              <CommandApproval approval={msg.approval} onApproval={onApproval} />
+            </div>
+          );
         if (msg.role === "user") {
           return (
             <div key={msg.id} className="assistantRowGroup" data-rail-item={msg.id}>
@@ -709,6 +726,11 @@ export function AssistantTranscriptView({
                 onRetryFailed={onRetryFailed}
                 onEditFailed={onEditFailed}
               />
+              {msg.delivery && (
+                <div className="approvalImpact" style={{ textAlign: "right" }}>
+                  {msg.delivery}
+                </div>
+              )}
             </div>
           );
         }

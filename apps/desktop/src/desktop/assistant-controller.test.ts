@@ -838,3 +838,51 @@ describe("assistant avatar priority", () => {
     ).toBe("sleep");
   });
 });
+
+it("keeps stages, command approvals and busy input receipts separate", () => {
+  const base = {
+    sessionId: "mind-1",
+    turnId: "t",
+    createdAt: "2026-12-31T00:00:00Z",
+    references: [],
+    attachments: [],
+  };
+  const approval = {
+    ...base,
+    bindingId: "b",
+    messageId: "a",
+    requestId: "r",
+    title: "读取目录",
+    target: "src",
+    impact: "只读",
+    command: "ls src",
+    status: "pending" as const,
+    choices: ["deny" as const],
+  };
+  const { messages } = mapAssistantTranscript(
+    makeAssistant({
+      groups: [
+        {
+          role: "assistant",
+          messages: [
+            { ...base, messageId: "s", text: "我先核对目录", role: "assistant" },
+            { ...base, messageId: "a", text: "", role: "assistant", approval },
+          ],
+        },
+        {
+          role: "user",
+          messages: [
+            { ...base, messageId: "q", text: "继续", role: "user", status: "queued" },
+            { ...base, messageId: "e", text: "修改", role: "user", status: "steered" },
+          ],
+        },
+      ],
+    }),
+  );
+  expect(messages).toMatchObject([
+    { text: "我先核对目录" },
+    { approval: { command: "ls src" } },
+    { delivery: "排队中" },
+    { delivery: "已补充" },
+  ]);
+});
