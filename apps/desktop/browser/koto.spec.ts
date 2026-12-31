@@ -6673,7 +6673,20 @@ test("M7：助理主对话、推理步骤、引用与固定上下文、恢复重
   await expect(card).toContainText("ls src");
   expect(await card.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   await card.getByRole("button", { name: "允许一次" }).click({ trial: true });
+  const dispatchApproval = page.getByRole("button", { name: "允许派发" });
+  await card.hover();
+  await page.mouse.wheel(0, 3000);
+  await dispatchApproval.click({ trial: true });
   await page.screenshot({ path: test.info().outputPath("approval-narrow.png") });
+  await dispatchApproval.click();
+  await expect
+    .poll(() => intents.filter((intent) => (intent as { kind?: string }).kind === "dispatch"))
+    .toEqual([
+      expect.objectContaining({
+        kind: "dispatch",
+        action: expect.objectContaining({ kind: "approve", proposalId: "prop-1" }),
+      }),
+    ]);
   await page.setViewportSize({ width: 1280, height: 800 });
   await card.getByRole("button", { name: "更多授权方式" }).click();
   await expect(page.getByText("始终允许", { exact: true })).toHaveCount(0);
