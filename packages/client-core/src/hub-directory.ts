@@ -12,8 +12,8 @@ import { DEFAULT_RPC_TIMEOUT_MS, EVENTS_CHANNEL, type StreamMux } from "@koto/tr
 
 type Directory = HubDirectorySnapshot;
 
-export function sameScope(ids: string[] | undefined, excluded: ReadonlySet<string>) {
-  return (ids?.length ?? 0) === excluded.size && [...excluded].every((id) => ids?.includes(id));
+export function hasNoExclusions(ids: string[] | undefined) {
+  return (ids?.length ?? 0) === 0;
 }
 
 function advance(base: Directory, hubSeq: number): Directory {
@@ -86,13 +86,8 @@ export function applyDirectoryEvent(base: Directory, frame: EventFrame): Directo
   return next;
 }
 
-export async function subscribeDirectory(
-  mux: StreamMux,
-  excluded: ReadonlySet<string>,
-  base?: Directory,
-) {
+export async function subscribeDirectory(mux: StreamMux, base?: Directory) {
   const id = crypto.randomUUID();
-  const excludeMachineIds = [...excluded];
   const replay = await new Promise<Directory | undefined>((resolve, reject) => {
     let offEvent = () => {};
     const timer = setTimeout(() => fail(Error("hub_subscription_timeout")), DEFAULT_RPC_TIMEOUT_MS);
@@ -110,18 +105,16 @@ export async function subscribeDirectory(
           return finish(result.snapshot);
         }
         const ack = hubSubscribeAckResultSchema.parse(frame.result);
-        if (!base || ack.epochId !== base.epochId || !sameScope(ack.excludedMachineIds, excluded))
+        if (!base || ack.epochId !== base.epochId || !hasNoExclusions(ack.excludedMachineIds))
           throw Error("invalid_hub_cursor");
         let remaining = ack.replayCount ?? 0;
         const distance = ack.hubSeq - base.hubSeq;
         if (
           distance < remaining ||
           (ack.mode === "up_to_date" ? distance !== 0 : ack.replayCount === undefined) ||
-          (!excluded.size && distance !== remaining)
+          distance !== remaining
         )
           throw Error("invalid_hub_replay");
-        // Exclusions filter frames, not the Hub's global sequence. Even an
-        // empty replay can advance the cursor across hidden events.
         if (!remaining) return finish(advance(base, ack.hubSeq));
         let seq = base.hubSeq;
         let next: Directory | undefined = base;
@@ -160,14 +153,8 @@ export async function subscribeDirectory(
         id,
         channel: EVENTS_CHANNEL,
         ...(base ? { epochId: base.epochId, afterSeq: base.hubSeq } : {}),
-        ...(excludeMachineIds.length ? { excludeMachineIds } : {}),
       })
       .catch(fail);
   });
-  return (
-    replay ??
-    hubDirectorySnapshotSchema.parse(
-      await mux.request("hub.directory.snapshot", { excludeMachineIds }),
-    )
-  );
+  return replay ?? hubDirectorySnapshotSchema.parse(await mux.request("hub.directory.snapshot", {}));
 }

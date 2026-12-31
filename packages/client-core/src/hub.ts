@@ -5,12 +5,10 @@ import {
   hubDirectorySnapshotSchema,
   hubEnrollRequestSchema,
   hubEnrollResponseSchema,
-  hubMachinesListResultSchema,
   hubStatusResultSchema,
   jsonObjectSchema,
   type MachineState,
   machineStateSchema,
-  machineStatusResultSchema,
   PROTOCOL_VERSION,
   parseKotoUri,
   sessionEventsPageResultSchema,
@@ -26,8 +24,8 @@ import {
 } from "@koto/transport";
 import { imageReader } from "./attachment-image.ts";
 import type { AttachmentInput } from "./attachments.ts";
-import { applyDirectoryEvent, sameScope, subscribeDirectory } from "./hub-directory.ts";
-import { type HubServices, hubServices, type LocalPresenceUpdate } from "./hub-services.ts";
+import { applyDirectoryEvent, hasNoExclusions, subscribeDirectory } from "./hub-directory.ts";
+import { type HubServices, hubServices } from "./hub-services.ts";
 import { subscriptions } from "./loopback.ts";
 import { postAttachment, postFileParts, textInput } from "./pastes.ts";
 import { fetchHubTranscriptPage } from "./transcript-paging.ts";
@@ -38,7 +36,6 @@ interface PairOptions {
   allowInsecureLoopback?: boolean;
 }
 export interface HubOptions extends PairOptions {
-  excludeMachineIds?: readonly string[];
   refreshMs?: number;
 }
 export interface HubClient {
@@ -47,10 +44,9 @@ export interface HubClient {
   readonly services?: HubServices;
   onAssistantName?(listener: (name: string | undefined) => void): void;
   directory(): HubDirectorySnapshot;
-  onLocalPresence?(id: string, listener: (machine: MachineState | undefined) => void): void;
   onDirectory(listener: (snapshot: HubDirectorySnapshot) => void): () => void;
   probe?(options?: { timeoutMs?: number }): Promise<boolean>;
-  openMachine(machineId: string): Promise<LocalConnection>;
+  remoteConnection(machineId: string): LocalConnection;
   onClose(listener: () => void): () => void;
   close(): void;
 }
@@ -144,7 +140,6 @@ export async function connectHub(
     const streams = connection.handshake.negotiatedCapabilities.includes("sessionResumeV2")
       ? new Map<string, () => void>()
       : undefined;
-    const excluded = new Set(options.excludeMachineIds);
     let latest = 0;
     let committed = 0;
     const invalidations = new Map<string, number>();
@@ -155,8 +150,7 @@ export async function connectHub(
       if (frame.epochId !== connection.handshake?.epochId) return connection.close();
       if (frame.seq <= committed) return;
       // An earlier missing disconnect can arrive in replay after we have
-      // already seen a newer live event. Revoke even an in-flight open.
-
+      // already seen a newer live event. Close stale handles so subscribers re-bind.
       const machine = machineStateSchema.safeParse(frame.payload.machine);
       if (
         machine.success &&
@@ -175,10 +169,10 @@ export async function connectHub(
       saved &&
       saved.hub.hubId === auth.hubId &&
       saved.epochId === connection.handshake.epochId &&
-      sameScope(saved.excludedMachineIds, excluded)
+      hasNoExclusions(saved.excludedMachineIds)
         ? saved
         : undefined;
-    let snapshot = await subscribeDirectory(mux, excluded, baseline);
+    let snapshot = await subscribeDirectory(mux, baseline);
     if (snapshot.hub.protocolVersion !== PROTOCOL_VERSION)
       throw new KotoTransportError(
         createKotoError("protocol_incompatible", "Incompatible Hub", false),
@@ -190,15 +184,17 @@ export async function connectHub(
     )
       throw invalid();
     const listeners = new Set<(snapshot: HubDirectorySnapshot) => void>();
-    const localPresenceListeners = new Set<(update: LocalPresenceUpdate) => void>();
     let closed = false;
     let activeProbe: Promise<boolean> | undefined;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryDelay = 500;
     const close = () => {
       if (closed) return;
       closed = true;
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
       for (const member of members) member.close();
       listeners.clear();
-      localPresenceListeners.clear();
       void adapter.close();
     };
     connection.onClose(close);
@@ -206,16 +202,13 @@ export async function connectHub(
       if (
         next.hub.hubId !== auth.hubId ||
         next.hub.protocolVersion !== PROTOCOL_VERSION ||
-        !sameScope(next.excludedMachineIds, excluded) ||
+        !hasNoExclusions(next.excludedMachineIds) ||
         next.hub.hubSeq !== next.hubSeq ||
         new Set(next.machines.map((m) => m.machineId)).size !== next.machines.length ||
         next.epochId !== snapshot.epochId ||
         next.hub.epochId !== next.epochId ||
         next.hubSeq < snapshot.hubSeq ||
-        next.hubSeq < (baseline?.hubSeq ?? 0) ||
-        next.machines.some((m) => excluded.has(m.machineId)) ||
-        next.projects.some((p) => excluded.has(p.machineId)) ||
-        next.sessions?.some((s) => excluded.has(s.machineId))
+        next.hubSeq < (baseline?.hubSeq ?? 0)
       )
         throw invalid();
     };
@@ -236,21 +229,33 @@ export async function connectHub(
     async function refresh(replay: boolean) {
       if (loading || closed) return;
       loading = true;
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
       try {
         do {
           const requested = latest;
           const next = replay
-            ? await subscribeDirectory(mux, excluded, snapshot)
-            : hubDirectorySnapshotSchema.parse(
-                await mux.request("hub.directory.snapshot", { excludeMachineIds: [...excluded] }),
-              );
+            ? await subscribeDirectory(mux, snapshot)
+            : hubDirectorySnapshotSchema.parse(await mux.request("hub.directory.snapshot", {}));
           if (closed) return;
           if (next.hubSeq < requested) throw invalid();
           publish(next);
+          retryDelay = 500;
           replay = true;
         } while (latest > snapshot.hubSeq);
-      } catch {
-        close();
+      } catch (error) {
+        if (closed) return;
+        if (isFatalDirectoryError(error)) {
+          close();
+          return;
+        }
+        const wait = retryDelay;
+        retryDelay = Math.min(10_000, retryDelay * 2);
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          void refresh(true);
+        }, wait);
+        retryTimer.unref?.();
       } finally {
         loading = false;
       }
@@ -262,8 +267,9 @@ export async function connectHub(
         const next = applyDirectoryEvent(snapshot, frame);
         if (next) publish(next);
         else void refresh(false);
-      } catch {
-        close();
+      } catch (error) {
+        if (isFatalDirectoryError(error)) close();
+        else void refresh(false);
       }
     };
     if (latest > snapshot.hubSeq) void refresh(true);
@@ -287,11 +293,6 @@ export async function connectHub(
         snapshot.epochId,
         () => !closed,
         connection.handshake.negotiatedCapabilities.includes("readProgressV1"),
-        (listener) => {
-          if (closed) return () => {};
-          localPresenceListeners.add(listener);
-          return () => localPresenceListeners.delete(listener);
-        },
       ),
       onAssistantName(listener) {
         // Read settings without blocking machine discovery. A live change takes
@@ -337,51 +338,6 @@ export async function connectHub(
         connection.onClose(off);
         void read();
       },
-      // The directory subscription excludes loopback, including its events.
-      // Read only the machine list, keeping local projects out of remote routing.
-      onLocalPresence(id, listener) {
-        if (!excluded.has(id)) return;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        let polled = false;
-        let last: MachineState | undefined;
-        async function refreshPresence() {
-          let local: MachineState | undefined;
-          let valid = false;
-          try {
-            const result = hubMachinesListResultSchema.parse(
-              await mux.request("hub.machines.list", {}),
-            );
-            if (result.epochId === snapshot.epochId) {
-              local = result.machines.find((m) => m.machineId === id);
-              valid = true;
-            }
-          } catch {
-            /* A failed read leaves the link unknown. */
-          }
-          if (closed) return;
-          listener(local);
-          if (valid) {
-            const changed =
-              !polled ||
-              local?.machineId !== last?.machineId ||
-              local?.status !== last?.status ||
-              local?.panicLocked !== last?.panicLocked ||
-              local?.name !== last?.name ||
-              local?.formFactor !== last?.formFactor ||
-              local?.epochId !== last?.epochId;
-            polled = true;
-            last = local;
-            if (changed) {
-              for (const notify of localPresenceListeners)
-                notify({ machineId: id, machine: local ? structuredClone(local) : undefined });
-            }
-          }
-          timer = setTimeout(refreshPresence, 15000);
-          timer.unref();
-        }
-        connection.onClose(() => clearTimeout(timer));
-        void refreshPresence();
-      },
       directory: () => structuredClone(snapshot),
       onDirectory(listener) {
         listeners.add(listener);
@@ -423,30 +379,24 @@ export async function connectHub(
         activeProbe = task;
         return task;
       },
-      async openMachine(machineId) {
+      remoteConnection(machineId) {
         const target = snapshot.machines.find((m) => m.machineId === machineId);
-        if (target?.status !== "online" || excluded.has(machineId) || closed || loading)
-          throw invalid();
+        if (target?.status !== "online" || closed || mux.state !== "open") throw invalid();
         const presence = invalidations.get(machineId);
         const current = () =>
           presence === invalidations.get(machineId) &&
           !closed &&
           mux.state === "open" &&
           snapshot.machines.some((m) => sameMachine(m, target));
-        const member = await remoteMachine(
+        const member = createRemoteConnection(
           mux,
           target,
           current,
           auth,
           options.refreshMs ?? 80,
           snapshot.epochId,
-          () => !loading,
           streams,
         );
-        if (!current()) {
-          member.close();
-          throw invalid();
-        }
         members.add(member);
         member.onClose(() => members.delete(member));
         return member;
@@ -459,6 +409,20 @@ export async function connectHub(
     throw error;
   }
 }
+function isFatalDirectoryError(error: unknown) {
+  if (error instanceof KotoTransportError) {
+    return error.code === "protocol_error" || error.code === "protocol_incompatible";
+  }
+  if (error instanceof Error) {
+    return (
+      error.message === "hub_disconnected" ||
+      error.message === "invalid_hub_snapshot" ||
+      error.message === "invalid_hub_cursor" ||
+      error.message === "invalid_hub_replay"
+    );
+  }
+  return false;
+}
 function sameMachine(a: MachineState, b: MachineState) {
   return (
     a.status === "online" &&
@@ -467,16 +431,15 @@ function sameMachine(a: MachineState, b: MachineState) {
     a.startedAt === b.startedAt
   );
 }
-async function remoteMachine(
+function createRemoteConnection(
   mux: StreamMux,
   target: MachineState,
   current: () => boolean,
   auth: HubCredentials,
   refreshMs: number,
   hubEpoch: string,
-  synchronized: () => boolean,
   streams: Map<string, () => void> | undefined,
-): Promise<LocalConnection> {
+): LocalConnection {
   const { machineId, epochId } = target;
   let closed = false;
   const listeners = new Set<() => void>();
@@ -488,30 +451,22 @@ async function remoteMachine(
     listeners.clear();
   }
   async function request(method: string, params: Record<string, unknown>, clientActionId?: string) {
-    if (!connected() || (clientActionId && !synchronized()) || Object.hasOwn(params, "machineId"))
-      throw invalid();
-    try {
-      const result = await mux.request(
-        "hub.machine.proxy",
-        { machineId, method, params: jsonObjectSchema.parse(params) },
-        {
-          ...(clientActionId ? { clientActionId } : {}),
-          timeoutMs: params.createWorktree ? 65000 : 20000,
-        },
-      );
-      if (!connected()) throw invalid();
-      return result;
-    } catch (error) {
-      if (error instanceof KotoTransportError && error.code === "machine_disconnected") close();
-      throw error;
-    }
+    if (!connected() || Object.hasOwn(params, "machineId")) throw invalid();
+    const result = await mux.request(
+      "hub.machine.proxy",
+      { machineId, method, params: jsonObjectSchema.parse(params) },
+      {
+        ...(clientActionId ? { clientActionId } : {}),
+        timeoutMs: params.createWorktree ? 65000 : 20000,
+      },
+    );
+    if (!connected()) throw invalid();
+    return result;
   }
-  const { machine } = machineStatusResultSchema.parse(await request("machine.status", {}));
-  if (!sameMachine(machine, target)) throw invalid();
   async function uploadAttachment(input: AttachmentInput) {
-    if (!connected() || !synchronized()) throw invalid();
+    if (!connected()) throw invalid();
     const uploaded: unknown = await postAttachment(auth.hubUrl, auth.credential, input);
-    if (!connected() || !synchronized()) throw invalid();
+    if (!connected()) throw invalid();
     return uploaded;
   }
   const subscribe: LocalConnection["subscribe"] = async (
@@ -584,7 +539,9 @@ async function remoteMachine(
           sampling = false;
           timer = undefined;
           void refresh().catch(() => {
-            if (!stopped) close();
+            if (stopped || !connected()) return;
+            delay = Math.min(5000, Math.max(refreshMs, delay * 2));
+            schedule(true);
           });
         },
         sample ? delay : refreshMs,
@@ -592,50 +549,52 @@ async function remoteMachine(
     }
     async function refresh() {
       running = true;
-      const snapshot = sessionSnapshotSchema.parse(
-        await request("session.snapshot", { sessionId }),
-      );
-      if (stopped || !connected()) return;
-      if (
-        snapshot.epochId !== epochId ||
-        snapshot.session.machineId !== machineId ||
-        snapshot.session.sessionId !== sessionId
-      )
-        throw invalid();
-      // A delta can overtake the snapshot RPC. Never replace newer state with an older response.
-      if (
-        snapshot.sessionSeq < seq ||
-        (streams &&
-          snapshot.sessionSeq === seq &&
-          draftTurn !== undefined &&
-          draftTurn === snapshot.session.activeTurnId &&
-          (snapshot.draftSnapshot?.chunkIndex ?? 0) < draftIndex)
-      ) {
-        if (!streams || !previous) throw invalid();
+      try {
+        const snapshot = sessionSnapshotSchema.parse(
+          await request("session.snapshot", { sessionId }),
+        );
+        if (stopped || !connected()) return;
+        if (
+          snapshot.epochId !== epochId ||
+          snapshot.session.machineId !== machineId ||
+          snapshot.session.sessionId !== sessionId
+        )
+          throw invalid();
+        // A delta can overtake the snapshot RPC. Never replace newer state with an older response.
+        if (
+          snapshot.sessionSeq < seq ||
+          (streams &&
+            snapshot.sessionSeq === seq &&
+            draftTurn !== undefined &&
+            draftTurn === snapshot.session.activeTurnId &&
+            (snapshot.draftSnapshot?.chunkIndex ?? 0) < draftIndex)
+        ) {
+          if (!streams || !previous) throw invalid();
+          dirty = false;
+          schedule(false);
+          return;
+        }
+        seq = snapshot.sessionSeq;
+        draftTurn = snapshot.session.activeTurnId;
+        draftIndex = snapshot.draftSnapshot?.chunkIndex ?? 0;
+        // Renames update session metadata without appending a session event.
+        const revision = JSON.stringify([
+          seq,
+          snapshot.session,
+          snapshot.draftSnapshot?.chunkIndex,
+          snapshot.draftSnapshot?.updatedAt,
+        ]);
+        if (previous !== revision) onSnapshot(snapshot);
+        delay = previous === revision ? Math.min(2000, delay * 2) : refreshMs;
+        previous = revision;
+        // Older Hubs only broadcast directory changes and require draft sampling.
+        if (dirty) {
+          dirty = false;
+          schedule(false);
+        } else if (!streams && snapshot.session.activeTurnId) schedule(true);
+      } finally {
         running = false;
-        dirty = false;
-        schedule(false);
-        return;
       }
-      seq = snapshot.sessionSeq;
-      draftTurn = snapshot.session.activeTurnId;
-      draftIndex = snapshot.draftSnapshot?.chunkIndex ?? 0;
-      // Renames update session metadata without appending a session event.
-      const revision = JSON.stringify([
-        seq,
-        snapshot.session,
-        snapshot.draftSnapshot?.chunkIndex,
-        snapshot.draftSnapshot?.updatedAt,
-      ]);
-      if (previous !== revision) onSnapshot(snapshot);
-      delay = previous === revision ? Math.min(2000, delay * 2) : refreshMs;
-      previous = revision;
-      running = false;
-      // Older Hubs only broadcast directory changes and require draft sampling.
-      if (dirty) {
-        dirty = false;
-        schedule(false);
-      } else if (!streams && snapshot.session.activeTurnId) schedule(true);
     }
     try {
       await refresh();
@@ -680,7 +639,7 @@ async function remoteMachine(
   };
   return {
     machineId,
-    formFactor: machine.formFactor,
+    formFactor: target.formFactor,
     epochId,
     get connected() {
       return connected();

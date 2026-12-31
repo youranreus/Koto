@@ -7204,18 +7204,36 @@ test("跨设备切换先选中设备与项目并允许输入，分支展示加�
             window as Window &
               typeof globalThis & { recordRemoteSwitchIntent: (i: Intent) => Promise<void> }
           ).recordRemoteSwitchIntent(intent);
-          if (intent.kind === "startMachineSession") {
+          if (intent.kind === "startMachineSession" || intent.kind === "startSession") {
             view = {
               ...view,
               revision: view.revision + 1,
               machineId: "remote",
               remote: true,
-              connected: false,
-              connectingRemote: true,
+              connected: true,
               targetKey: "remote",
-              projects: [],
-              projectId: undefined,
+              directory: {
+                items: [],
+                locations: [
+                  {
+                    machineId: "local",
+                    machine: "本机",
+                    online: true,
+                    projects: [{ id: "p", name: "Koto", path: "/test/koto" }],
+                  },
+                  {
+                    machineId: "remote",
+                    machine: "virtues.local",
+                    online: true,
+                    projects: [{ id: "rp", name: "Koto", path: "/home/virtues/Koto" }],
+                  },
+                ],
+              },
+              projects: [{ id: "rp", name: "Koto", path: "/home/virtues/Koto" }],
+              projectId: "rp",
+              composerTarget: { projectId: "rp" },
               harnesses: [],
+              catalogStatus: "loading",
               workspaceOptions: undefined,
               workspaceOptionsStatus: "loading",
             };
@@ -7223,31 +7241,10 @@ test("跨设备切换先选中设备与项目并允许输入，分支展示加�
               view = {
                 ...view,
                 revision: view.revision + 1,
-                connected: true,
-                connectingRemote: false,
-                directory: {
-                  items: [],
-                  locations: [
-                    {
-                      machineId: "local",
-                      machine: "本机",
-                      online: true,
-                      projects: [{ id: "p", name: "Koto", path: "/test/koto" }],
-                    },
-                    {
-                      machineId: "remote",
-                      machine: "virtues.local",
-                      online: true,
-                      projects: [{ id: "rp", name: "Koto", path: "/home/virtues/Koto" }],
-                    },
-                  ],
-                },
-                projects: [{ id: "rp", name: "Koto", path: "/home/virtues/Koto" }],
-                projectId: "rp",
-                composerTarget: { projectId: "rp" },
                 harnesses: [
                   { id: "codex", name: "Codex", models: [{ id: "m", name: "测试模型" }] },
                 ],
+                catalogStatus: "ready",
                 workspaceOptionsStatus: "error",
               };
               listener(view);
@@ -7281,7 +7278,7 @@ test("跨设备切换先选中设备与项目并允许输入，分支展示加�
   await page.getByRole("menuitem", { name: "virtues.local" }).click();
 
   await expect(page.getByLabel("选择设备")).toContainText("virtues.local");
-  await expect(page.getByLabel("选择项目")).toContainText("加载项目中…");
+  await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/home/virtues/Koto");
   await expect(page.locator("[data-branch-loading='true']")).toContainText("加载分支中…");
   await expect(page.locator(".warning")).toHaveCount(0);
 
@@ -7290,7 +7287,6 @@ test("跨设备切换先选中设备与项目并允许输入，分支展示加�
   await expect(input).toHaveText("连接期间先打字");
   await expect(page.locator("[data-send-button]")).toBeDisabled();
 
-  await expect(page.getByLabel("选择项目")).toHaveAttribute("title", "/home/virtues/Koto");
   await expect(page.locator("[data-branch-error='true']")).toContainText("分支加载失败 · 重试");
   await expect(page.locator("[data-send-button]")).toBeEnabled();
 

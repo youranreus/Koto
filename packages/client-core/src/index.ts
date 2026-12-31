@@ -739,6 +739,230 @@ export class LocalClient {
     )
       await this.refreshSession(this.snapshot().historyTruncated);
   }
+  private applyEpochTransition(connection: LocalConnection) {
+    const selected = this.record;
+    if (selected && selected.epochId !== connection.epochId) {
+      if (this.feed)
+        this.savedHistory = {
+          session: this.feed.session,
+          events: this.feed.events,
+          plan: this.feed.plan,
+          epochId: selected.epochId,
+        };
+      this.feed = undefined;
+      this.detail = "idle";
+      if (
+        !selected.pending &&
+        !selected.session &&
+        !selected.failed?.sessionId &&
+        this.listed(selected)
+      )
+        this.save({ ...selected, epochId: connection.epochId });
+    }
+  }
+  private attachSessionUpdates(connection: LocalConnection) {
+    return connection.onSessionUpdate?.((event, revision) => {
+      if (this.connection !== connection) return;
+      for (const fn of this.updates) fn(event, revision);
+      if (event.event === "session.deleted") {
+        const { machineId, sessionId } = event.payload;
+        if (machineId !== connection.machineId || typeof sessionId !== "string") return;
+        this.revisions.set(sessionId, Number.POSITIVE_INFINITY);
+        this.recent.get(sessionId)?.close();
+        this.sessions = this.sessions.filter((s) => s.sessionId !== sessionId);
+        if (this.feed?.session.sessionId === sessionId) {
+          this.clearFeed();
+          this.detail = "failed";
+        }
+        this.publish();
+        return;
+      }
+      const parsed = codingSessionSchema.safeParse(event.payload.session);
+      if (!parsed.success || parsed.data.machineId !== connection.machineId) return;
+      const next = parsed.data;
+      const id = next.sessionId;
+      if (this.revisions.get(id) === Number.POSITIVE_INFINITY) return;
+      const known = this.sessions.find((s) => s.sessionId === id);
+      if (known && (known.projectId !== next.projectId || next.sessionSeq < known.sessionSeq))
+        return;
+      if (!known && !this.projects.some((project) => project.projectId === next.projectId)) {
+        if (event.event === "session.created") void this.requestSessions().catch(() => {});
+        return;
+      }
+      if (revision !== undefined) {
+        if (revision <= (this.revisions.get(id) ?? -1)) return;
+        this.revisions.set(id, revision);
+      } else if (known && next.updatedAt < known.updatedAt) return;
+      if (event.clientActionId && this.optimistic.get(id)?.id === event.clientActionId)
+        this.optimistic.delete(id);
+      if (event.event === "session.created" && event.clientActionId) {
+        const hasMatchingCreation =
+          (this.record &&
+            !this.record.session &&
+            (this.record.pending?.clientActionId === event.clientActionId ||
+              this.record.failed?.clientActionId === event.clientActionId)) ||
+          this.record?.inactive?.some(
+            (item) =>
+              !item.session &&
+              (item.pending?.clientActionId === event.clientActionId ||
+                item.failed?.clientActionId === event.clientActionId),
+          );
+        if (hasMatchingCreation) this.creationSessions.set(event.clientActionId, id);
+      }
+      if (known) this.sessions[this.sessions.indexOf(known)] = next;
+      else this.sessions.push(next);
+      const selected = this.feed?.session;
+      if (selected?.sessionId === id && next.sessionSeq >= selected.sessionSeq) {
+        selected.title = next.title;
+        selected.updatedAt = next.updatedAt;
+        selected.harnessLoaded = next.harnessLoaded;
+        if (!next.activeTurnId && !selected.activeTurnId) {
+          selected.status = next.status;
+        }
+      }
+      this.publish();
+    });
+  }
+  private persistDirectoryCache(connection: LocalConnection) {
+    if (this.record) {
+      this.storage.save({ ...this.record, directory: this.projects, sessions: this.sessions });
+    } else {
+      this.storage.directoryCache?.save({
+        machineId: connection.machineId,
+        epochId: connection.epochId,
+        projects: this.projects,
+        sessions: this.sessions,
+      });
+    }
+  }
+  connectDirect(
+    connection: LocalConnection,
+    directory: {
+      readonly projects: readonly Project[];
+      readonly sessions?: readonly CodingSession[];
+    },
+  ) {
+    this.disconnect();
+    if (
+      !connection.connected ||
+      !connection.machineId ||
+      !connection.epochId ||
+      (this.directoryIdentity && this.directoryIdentity.machineId !== connection.machineId) ||
+      (this.record && this.record.project.machineId !== connection.machineId)
+    ) {
+      connection.close();
+      throw new Error("local_identity_mismatch");
+    }
+    this.connection = connection;
+    this.stopClose = connection.onClose(() => {
+      if (this.connection === connection) this.disconnect();
+    });
+    const projects = directory.projects.filter((p) => p.machineId === connection.machineId);
+    const projectIds = new Set(projects.map((p) => p.projectId));
+    const sessions = (directory.sessions ?? []).filter(
+      (s) => s.machineId === connection.machineId && projectIds.has(s.projectId),
+    );
+    this.directoryGeneration++;
+    this.projects = projects;
+    this.sessions = sessions;
+    this.directoryIdentity = { machineId: connection.machineId, epochId: connection.epochId };
+    this.syncedDirectory = true;
+    this.applyEpochTransition(connection);
+    this.persistDirectoryCache(connection);
+    this.ready = true;
+    this.stopUpdates = this.attachSessionUpdates(connection);
+    this.terminals.connect(connection);
+    this.publish();
+    void this.finishDirectConnect(connection);
+  }
+  syncDirectory(directory: {
+    readonly projects: readonly Project[];
+    readonly sessions?: readonly CodingSession[];
+  }) {
+    const connection = this.connection;
+    if (!connection || !this.ready) return;
+    const projects = directory.projects.filter((p) => p.machineId === connection.machineId);
+    const projectIds = new Set(projects.map((p) => p.projectId));
+    const rawSessions = (directory.sessions ?? []).filter(
+      (s) =>
+        s.machineId === connection.machineId &&
+        projectIds.has(s.projectId) &&
+        this.revisions.get(s.sessionId) !== Number.POSITIVE_INFINITY,
+    );
+    const nextSessions = rawSessions.map((row) => {
+      const existing = this.sessions.find((s) => s.sessionId === row.sessionId);
+      if (existing && existing.projectId === row.projectId && existing.sessionSeq > row.sessionSeq)
+        return existing;
+      return row;
+    });
+    const changed =
+      !this.syncedDirectory ||
+      JSON.stringify(this.projects) !== JSON.stringify(projects) ||
+      JSON.stringify(this.sessions) !== JSON.stringify(nextSessions);
+    if (!changed) return;
+    this.projects = projects;
+    this.sessions = nextSessions;
+    this.syncedDirectory = true;
+    this.syncListedSession(this.feed?.session);
+    const selected = this.feed?.session;
+    if (selected) {
+      const updated = this.sessions.find((s) => s.sessionId === selected.sessionId);
+      if (updated && updated.sessionSeq >= selected.sessionSeq) {
+        selected.title = updated.title;
+        selected.updatedAt = updated.updatedAt;
+        selected.harnessLoaded = updated.harnessLoaded;
+        if (!updated.activeTurnId && !selected.activeTurnId) {
+          selected.status = updated.status;
+        }
+      }
+    }
+    this.persistDirectoryCache(connection);
+    const record = this.record;
+    if (record?.session && (!this.sessionListed(record.session) || !this.listed(record))) {
+      this.endSubscription();
+      this.detail = "failed";
+    }
+    this.publish();
+  }
+  private async finishDirectConnect(connection: LocalConnection) {
+    if (this.connection !== connection || !connection.connected) return;
+    if (this.record?.pending && !this.record.pending.unsent) {
+      await this.reconcile(connection).catch(() => {});
+    }
+    if (this.connection !== connection || !connection.connected) return;
+    if (this.sideViews.size) {
+      for (const view of this.sideViews.values()) {
+        view.ready = this.attachSide(view.client);
+        void view.ready.catch(() => view.client.disconnect());
+      }
+    }
+    const parked =
+      this.record?.inactive?.filter((item) => item.pending?.unsent || item.pending?.sessionId) ??
+      [];
+    const parkedCreations =
+      this.record?.inactive?.filter(
+        (item) =>
+          !item.session &&
+          item.pending &&
+          !item.pending.unsent &&
+          !item.pending.sessionId &&
+          !this.sending.has(item.pending.clientActionId),
+      ) ?? [];
+    if (this.record?.pending?.unsent) {
+      await this.resumeMessage().catch(() => {});
+    } else if (!this.record?.pending && (this.record?.session || this.record?.failed?.sessionId)) {
+      await this.refreshSession().catch(() => {});
+    }
+    for (const item of parked) {
+      if (this.connection !== connection || !connection.connected) break;
+      await this.resumeParked(connection, item).catch(() => {});
+    }
+    for (const item of parkedCreations) {
+      if (this.connection !== connection || !connection.connected) break;
+      const actionId = item.pending?.clientActionId;
+      if (actionId) await this.reconcileParkedCreation(connection, actionId).catch(() => {});
+    }
+  }
   async connect(connection: LocalConnection) {
     this.disconnect();
     this.connection = connection;
@@ -756,89 +980,11 @@ export class LocalClient {
         throw new Error("local_identity_mismatch");
       await this.loadDirectory(connection);
       if (this.connection !== connection || !connection.connected) throw Error("disconnected");
-      const selected = this.record;
-      if (selected && selected.epochId !== connection.epochId) {
-        if (this.feed)
-          this.savedHistory = {
-            session: this.feed.session,
-            events: this.feed.events,
-            plan: this.feed.plan,
-            epochId: selected.epochId,
-          };
-        this.feed = undefined;
-        this.detail = "idle";
-        if (
-          !selected.pending &&
-          !selected.session &&
-          !selected.failed?.sessionId &&
-          this.listed(selected)
-        )
-          this.save({ ...selected, epochId: connection.epochId });
-      }
+      this.applyEpochTransition(connection);
       if (this.record?.pending && !this.record.pending.unsent) await this.reconcile(connection);
       if (this.connection !== connection || !connection.connected) throw new Error("disconnected");
       this.ready = true;
-      this.stopUpdates = connection.onSessionUpdate?.((event, revision) => {
-        if (this.connection !== connection) return;
-        for (const fn of this.updates) fn(event, revision);
-        if (event.event === "session.deleted") {
-          const { machineId, sessionId } = event.payload;
-          if (machineId !== connection.machineId || typeof sessionId !== "string") return;
-          this.revisions.set(sessionId, Number.POSITIVE_INFINITY);
-          this.recent.get(sessionId)?.close();
-          this.sessions = this.sessions.filter((s) => s.sessionId !== sessionId);
-          if (this.feed?.session.sessionId === sessionId) {
-            this.clearFeed();
-            this.detail = "failed";
-          }
-          this.publish();
-          return;
-        }
-        const parsed = codingSessionSchema.safeParse(event.payload.session);
-        if (!parsed.success || parsed.data.machineId !== connection.machineId) return;
-        const next = parsed.data;
-        const id = next.sessionId;
-        if (this.revisions.get(id) === Number.POSITIVE_INFINITY) return;
-        const known = this.sessions.find((s) => s.sessionId === id);
-        if (known && (known.projectId !== next.projectId || next.sessionSeq < known.sessionSeq))
-          return;
-        if (!known && !this.projects.some((project) => project.projectId === next.projectId)) {
-          if (event.event === "session.created") void this.requestSessions().catch(() => {});
-          return;
-        }
-        if (revision !== undefined) {
-          if (revision <= (this.revisions.get(id) ?? -1)) return;
-          this.revisions.set(id, revision);
-        } else if (known && next.updatedAt < known.updatedAt) return;
-        if (event.clientActionId && this.optimistic.get(id)?.id === event.clientActionId)
-          this.optimistic.delete(id);
-        if (event.event === "session.created" && event.clientActionId) {
-          const hasMatchingCreation =
-            (this.record &&
-              !this.record.session &&
-              (this.record.pending?.clientActionId === event.clientActionId ||
-                this.record.failed?.clientActionId === event.clientActionId)) ||
-            this.record?.inactive?.some(
-              (item) =>
-                !item.session &&
-                (item.pending?.clientActionId === event.clientActionId ||
-                  item.failed?.clientActionId === event.clientActionId),
-            );
-          if (hasMatchingCreation) this.creationSessions.set(event.clientActionId, id);
-        }
-        if (known) this.sessions[this.sessions.indexOf(known)] = next;
-        else this.sessions.push(next);
-        const selected = this.feed?.session;
-        if (selected?.sessionId === id && next.sessionSeq >= selected.sessionSeq) {
-          selected.title = next.title;
-          selected.updatedAt = next.updatedAt;
-          selected.harnessLoaded = next.harnessLoaded;
-          if (!next.activeTurnId && !selected.activeTurnId) {
-            selected.status = next.status;
-          }
-        }
-        this.publish();
-      });
+      this.stopUpdates = this.attachSessionUpdates(connection);
       this.terminals.connect(connection);
       if (this.sideViews.size) {
         await this.requestSessions();
@@ -4146,7 +4292,7 @@ export * from "./dispatch-client.ts";
 export { DualClient } from "./dual.ts";
 export * from "./history-auto-load.ts";
 export * from "./hub.ts";
-export type { HubServices, LocalPresenceUpdate } from "./hub-services.ts";
+export type { HubServices } from "./hub-services.ts";
 export * from "./mind.ts";
 export { FileLocalStorage, PrivateJsonFile } from "./storage.ts";
 export * from "./tasks.ts";

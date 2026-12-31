@@ -15,7 +15,7 @@ interface DualOptions {
     | readonly { machineId: string; name: string; formFactor?: MachineState["formFactor"] }[]
     | undefined;
 }
-type OpenHub = (excluded: readonly string[]) => Promise<HubClient>;
+type OpenHub = () => Promise<HubClient>;
 
 // A paused service cannot authenticate. Reserve its last identity for local
 // reads while allowing the Hub to connect to the remaining machines.
@@ -31,13 +31,14 @@ export class DualClient {
   private assistantName: string | undefined;
   private generation = 0;
   private closed = false;
+  private receiving = false;
   private readonly formFactors = new Map<string, MachineFormFactor>();
   private readonly remoteListeners = new Map<string, () => void>();
   private readonly names = new Map<string, string>();
   private readonly presence = new Map<string, MachineState["status"]>();
   private readonly online = new Map<string, MachineState>();
   private readonly clients = new Map<string, LocalClient>();
-  private readonly opening = new Map<string, Promise<LocalClient>>();
+  private readonly remoteConnections = new Map<string, LocalConnection>();
   private readonly listeners = new Set<(changedMachine?: string) => void>();
   private readonly unlisten: Set<() => void> = new Set();
 
@@ -65,6 +66,11 @@ export class DualClient {
   }
   services() {
     return this.hub?.services;
+  }
+  connection(machineId: string) {
+    if (machineId === this.localId) return undefined;
+    const conn = this.remoteConnections.get(machineId);
+    return conn?.connected ? conn : undefined;
   }
   subscribe(fn: (changedMachine?: string) => void) {
     this.listeners.add(fn);
@@ -120,23 +126,30 @@ export class DualClient {
       connection.close();
       throw Error("wrong_local_target");
     }
-    // Loopback authentication precedes project discovery. Exclude the verified
-    // identity even if the local project index is slow or unavailable.
+    // Loopback authentication precedes project discovery. Establish the verified
+    // local identity even if the local project index is slow or unavailable.
     if (!connection.connected || !connection.machineId || !connection.epochId) {
       connection.close();
       throw Error("offline");
     }
     // A resumed service may be the first to establish an identity after reset.
-    // Invalidate Hub opens made without that exclusion before binding it locally.
-    if (!this.localId && this.options.localPaused) this.disconnectHub();
+    // Re-filter the Hub directory if Hub had already attached before localId was known.
+    const newlyIdentified = !this.localId && this.options.localPaused;
     this.localId = connection.machineId;
     this.localName = connection.machineName;
     if (connection.formFactor) this.formFactors.set(this.localId, connection.formFactor);
     this.identified = true;
+    this.remoteListeners.get(this.localId)?.();
+    this.remoteListeners.delete(this.localId);
+    this.remoteConnections.get(this.localId)?.close();
+    this.remoteConnections.delete(this.localId);
     this.clients.get(this.localId)?.disconnect();
     this.clients.delete(this.localId);
     this.names.delete(this.localId);
-    this.publish();
+    this.presence.delete(this.localId);
+    this.online.delete(this.localId);
+    if (newlyIdentified && this.hub) this.receive(this.hub.directory());
+    else this.publish();
     // An unavailable Hub must not delay local readiness.
     if (this.waiting && this.hubId)
       void this.connectHub(this.hubId, this.waiting).catch(() => this.publish());
@@ -152,7 +165,7 @@ export class DualClient {
       return;
     }
     const generation = this.generation;
-    const hub = await open(this.localId ? [this.localId] : []);
+    const hub = await open();
     if (generation !== this.generation || hub.directory().hub.hubId !== hubId) {
       hub.close();
       throw Error("wrong_hub");
@@ -165,12 +178,6 @@ export class DualClient {
       if (this.hub === hub) this.receive(directory);
     });
     this.receive(hub.directory());
-    if (this.localId)
-      hub.onLocalPresence?.(this.localId, (machine) => {
-        if (this.hub !== hub || (machine && machine.machineId !== this.localId)) return;
-        this.hubLocal = machine;
-        this.publish();
-      });
     hub.onAssistantName?.((name) => {
       if (this.hub !== hub || this.assistantName === name) return;
       this.assistantName = name;
@@ -182,20 +189,23 @@ export class DualClient {
       this.disconnectHub();
       return;
     }
+    const hub = this.hub;
     const previous = new Map(this.online);
     this.presence.clear();
     this.online.clear();
+    let foundLocal = false;
     for (const machine of directory.machines) {
       if (machine.machineId === this.localId) {
         this.hubLocal = machine;
+        foundLocal = true;
         continue;
       }
       this.names.set(machine.machineId, machine.name);
       if (machine.formFactor) this.formFactors.set(machine.machineId, machine.formFactor);
       this.presence.set(machine.machineId, machine.status);
       if (machine.status === "online") {
-        // Preserve the identity of this uninterrupted presence. Even an identical
-        // handshake after an offline transition must invalidate pending opens.
+        // Preserve the identity of this uninterrupted presence so unchanged
+        // online machines keep their active Hub-direct handle across updates.
         const old = previous.get(machine.machineId);
         this.online.set(
           machine.machineId,
@@ -205,24 +215,65 @@ export class DualClient {
         );
       }
     }
-    // Directory snapshots include offline peers. Only absence from a complete
-    // snapshot revokes a route. Transport closure never runs this reconciliation.
-    for (const id of this.names.keys()) {
-      if (this.presence.has(id)) continue;
-      this.remoteListeners.get(id)?.();
-      this.remoteListeners.delete(id);
-      this.names.delete(id);
-      this.formFactors.delete(id);
-      this.opening.delete(id);
-      this.clients.get(id)?.disconnect();
-      this.clients.delete(id);
-    }
-    for (const [id, before] of previous) {
-      const after = this.online.get(id);
-      if (after !== before) {
-        this.opening.delete(id);
+    if (!foundLocal) this.hubLocal = undefined;
+
+    this.receiving = true;
+    try {
+      // Directory snapshots include offline peers. Only absence from a complete
+      // snapshot revokes a route. Transport closure never runs this reconciliation.
+      for (const id of [...this.names.keys()]) {
+        if (this.presence.has(id)) continue;
+        this.remoteListeners.get(id)?.();
+        this.remoteListeners.delete(id);
+        this.names.delete(id);
+        this.formFactors.delete(id);
+        this.remoteConnections.delete(id);
         this.clients.get(id)?.disconnect();
+        this.clients.delete(id);
       }
+      for (const [id, before] of previous) {
+        const after = this.online.get(id);
+        if (after !== before) {
+          this.remoteConnections.delete(id);
+          this.clients.get(id)?.disconnect();
+        }
+      }
+      if (hub) {
+        const allProjects = directory.projects ?? [];
+        const allSessions = directory.sessions ?? [];
+        for (const [id, machine] of this.online) {
+          const projects = allProjects.filter((p) => p.machineId === id);
+          const sessions = allSessions.filter((s) => s.machineId === id);
+          const client = this.select(id);
+          if (client.connected && previous.get(id) === machine) {
+            client.syncDirectory({ projects, sessions });
+            continue;
+          }
+          let conn: LocalConnection;
+          try {
+            conn = hub.remoteConnection(id);
+          } catch {
+            continue;
+          }
+          if (!conn.connected || conn.machineId !== id || conn.epochId !== machine.epochId) {
+            conn.close();
+            continue;
+          }
+          if (conn.formFactor) this.formFactors.set(id, conn.formFactor);
+          this.remoteConnections.set(id, conn);
+          conn.onClose(() => {
+            if (this.remoteConnections.get(id) === conn) this.remoteConnections.delete(id);
+          });
+          try {
+            client.connectDirect(conn, { projects, sessions });
+          } catch {
+            this.remoteConnections.delete(id);
+            conn.close();
+          }
+        }
+      }
+    } finally {
+      this.receiving = false;
     }
     this.publish();
   }
@@ -243,44 +294,11 @@ export class DualClient {
       this.clients.set(machineId, client);
       this.remoteListeners.set(
         machineId,
-        client.subscribe(() => this.publish(machineId)),
+        client.subscribe(() => {
+          if (!this.receiving) this.publish(machineId);
+        }),
       );
     }
-    return client;
-  }
-  async open(machineId: string) {
-    const client = this.select(machineId);
-    const opening = this.opening.get(machineId);
-    if (opening) return opening;
-    if (client.connected) return client;
-    const hub = this.hub;
-    const machine = this.online.get(machineId);
-    if (machineId === this.localId || !hub || !machine) throw Error("offline");
-    const request = this.attach(client, hub, machine);
-    this.opening.set(machineId, request);
-    try {
-      return await request;
-    } finally {
-      if (this.opening.get(machineId) === request) this.opening.delete(machineId);
-    }
-  }
-  private async attach(client: LocalClient, hub: HubClient, machine: MachineState) {
-    const { machineId, epochId } = machine;
-    const connection = await hub.openMachine(machineId);
-    const target = this.online.get(machineId);
-    if (
-      this.hub !== hub ||
-      target !== machine ||
-      connection.machineId !== machineId ||
-      connection.epochId !== epochId
-    ) {
-      connection.close();
-      throw Error("wrong_machine");
-    }
-    // Older Hubs omit the field from their directory but still proxy machine.status.
-    if (connection.formFactor) this.formFactors.set(machineId, connection.formFactor);
-    await client.connect(connection);
-    if (this.hub !== hub || !connection.connected) throw Error("offline");
     return client;
   }
   forgetHub() {
@@ -300,9 +318,14 @@ export class DualClient {
     this.hub = undefined;
     this.hubLocal = undefined;
     this.assistantName = undefined;
-    this.opening.clear();
     this.online.clear();
-    for (const client of this.clients.values()) client.disconnect();
+    this.remoteConnections.clear();
+    this.receiving = true;
+    try {
+      for (const client of this.clients.values()) client.disconnect();
+    } finally {
+      this.receiving = false;
+    }
     previous?.close();
     if (previous) this.publish();
   }

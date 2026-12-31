@@ -33,7 +33,7 @@ function services() {
     connect: vi.fn(async (): Promise<LocalConnection> => {
       throw Error("no service");
     }),
-    open: vi.fn(async (_auth: HubCredentials, _exclude: readonly string[]): Promise<HubClient> => {
+    open: vi.fn(async (_auth: HubCredentials): Promise<HubClient> => {
       throw Error("offline");
     }),
     enroll: vi.fn(async () => auth),
@@ -70,7 +70,7 @@ test("remote-only mode cannot activate the local service or let stale targets is
   const paired = await app.run({ kind: "pair", targetKey: mode.targetKey ?? "" });
   expect(io.confirm).toHaveBeenCalledWith("https://hub.example");
   expect(io.enroll).toHaveBeenCalledOnce();
-  expect(io.open).toHaveBeenCalledWith(auth, []);
+  expect(io.open).toHaveBeenCalledWith(auth);
   expect(paired.hubStatus).toBe("offline");
   expect(JSON.stringify(paired)).not.toContain("secret-hub-token");
   expect(io.connect).not.toHaveBeenCalled();
@@ -124,6 +124,7 @@ function machine(machineId: string): LocalConnection {
 
 function hub(): HubClient {
   const listeners = new Set<() => void>();
+  const date = auth.enrolledAt;
   return {
     directory: () =>
       ({
@@ -134,13 +135,21 @@ function hub(): HubClient {
           status: "online",
           epochId: "e",
         })),
+        projects: ["mac", "other"].map((machineId) => ({
+          machineId,
+          projectId: "p",
+          name: machineId,
+          rootPath: "/repo",
+          createdAt: date,
+          updatedAt: date,
+        })),
       }) as ReturnType<HubClient["directory"]>,
     onDirectory: () => () => {},
     onClose(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
-    openMachine: async (id) => machine(id),
+    remoteConnection: (id) => machine(id),
     close() {
       for (const fn of listeners) fn();
     },
@@ -173,7 +182,7 @@ test("authenticate local before excluding it, retry independently and keep an of
   expect(initial.hubStatus).toBe("waiting");
   io.connect.mockResolvedValueOnce(local).mockImplementation(async () => machine("mac"));
   const ready = await app.run({ kind: "connect", targetKey: initial.targetKey ?? "" });
-  expect(io.open).toHaveBeenCalledWith(auth, ["mac"]);
+  expect(io.open).toHaveBeenCalledWith(auth);
   expect(ready.machines?.map((m) => m.machineId)).toEqual(["mac", "other"]);
   await vi.advanceTimersByTimeAsync(1100);
   expect(io.connect).toHaveBeenCalledTimes(2);
@@ -325,7 +334,7 @@ test("authenticated local identity unlocks Hub even while project discovery retr
   onTestFinished(() => app.close());
   app.start();
   await vi.advanceTimersByTimeAsync(1);
-  expect(io.open).toHaveBeenCalledWith(auth, ["mac"]);
+  expect(io.open).toHaveBeenCalledWith(auth);
   const initial = await app.run({ kind: "read" });
   expect(initial.connected).toBe(false);
   const remote = await app.run({
@@ -456,7 +465,7 @@ test("a remote upload completing after switching to the same project locally can
     {
       ...services(),
       connect: async () => local,
-      open: async () => ({ ...hub(), openMachine: async () => remote }),
+      open: async () => ({ ...hub(), remoteConnection: () => remote }),
     },
     vi.fn(),
   );
@@ -903,7 +912,7 @@ test("project settings bound remote grants to live ceilings, reject forged field
     }
     return original(method, params, id);
   };
-  service.openMachine = async (id) => (id === "other" ? remote : machine(id));
+  service.remoteConnection = (id) => (id === "other" ? remote : machine(id));
   io.open.mockResolvedValue(service);
   const app = new DesktopWorkspace(dir, p, io, vi.fn());
   onTestFinished(() => app.close());
@@ -1162,7 +1171,7 @@ test("after disabling the local service, restart reconnects only the paired Hub"
   onTestFinished(() => next.close());
   next.start();
   await vi.waitFor(() => expect(next.currentView().hubStatus).toBe("connected"));
-  expect(io.open).toHaveBeenCalledWith(auth, ["mac"]);
+  expect(io.open).toHaveBeenCalledWith(auth);
   expect(io.connect).not.toHaveBeenCalled();
   expect(next.currentView().machines?.map((m) => m.machineId)).toEqual(["mac", "other"]);
 });
@@ -1539,10 +1548,6 @@ test("optimistic machine switching caches catalog and branches and ignores stale
   };
   io.connect.mockImplementation(async () => fullMachine("mac"));
 
-  let releaseOpen!: () => void;
-  const openGate = new Promise<void>((resolve) => {
-    releaseOpen = resolve;
-  });
   let remoteCatalogCalls = 0;
   let remoteBranchCalls = 0;
   const remoteMachine = fullMachine("other");
@@ -1553,10 +1558,7 @@ test("optimistic machine switching caches catalog and branches and ignores stale
     return baseRequest(method, params);
   };
   const service = hub();
-  service.openMachine = vi.fn(async () => {
-    await openGate;
-    return remoteMachine;
-  });
+  service.remoteConnection = vi.fn(() => remoteMachine);
   io.open.mockResolvedValue(service);
 
   const app = new DesktopWorkspace(dir, p, io, vi.fn());
@@ -1571,7 +1573,7 @@ test("optimistic machine switching caches catalog and branches and ignores stale
   });
   await vi.waitFor(() => expect(app.currentView().projectId).toBe("p"));
 
-  // Switch to uncached remote machine: returns immediately while openMachine is pending.
+  // Switch to online remote machine: immediately connected with project from Hub directory, no connectingRemote state.
   const firstSwitch = await app.run(
     parseIntent({
       kind: "startMachineSession",
@@ -1581,35 +1583,11 @@ test("optimistic machine switching caches catalog and branches and ignores stale
   );
   expect(firstSwitch).toMatchObject({
     machineId: "other",
-    connectingRemote: true,
-    workspaceOptionsStatus: "loading",
+    connected: true,
+    projectId: "p",
   });
+  expect("connectingRemote" in firstSwitch).toBe(false);
 
-  // Switch back to local BEFORE remote open finishes: stale remote open must be ignored.
-  const backLocal = await app.run(
-    parseIntent({
-      kind: "startSession",
-      machineId: "mac",
-      projectId: "p",
-      projectPath: "/repo",
-      targetKey: firstSwitch.targetKey ?? "",
-    }),
-  );
-  expect(backLocal.machineId).toBe("mac");
-  expect(backLocal.connectingRemote).toBeUndefined();
-  releaseOpen();
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(app.currentView().machineId).toBe("mac");
-
-  // Switch to remote again (now open resolves immediately) and wait for catalog + branches.
-  await app.run(
-    parseIntent({
-      kind: "startMachineSession",
-      machineId: "other",
-      targetKey: app.currentView().targetKey ?? "",
-    }),
-  );
   await vi.waitFor(() => {
     const view = app.currentView();
     expect(view.machineId).toBe("other");
@@ -1675,7 +1653,7 @@ async function navigationFixture(after: Parameters<typeof profile>[0]) {
   const io = services();
   const service = hub();
   const connections = new Map<string, LocalConnection>();
-  service.openMachine = async (machineId) => {
+  service.remoteConnection = (machineId) => {
     const conn = machine(machineId);
     const request = conn.request;
     const timestamp = auth.enrolledAt;
@@ -1756,36 +1734,25 @@ test("rapid session clicks from one rendered target select the last route withou
   await expect(app.run({ kind: "newSession", projectId: "p", targetKey })).rejects.toThrow();
 });
 
-test.for(["success", "failure"])(
-  "pending creation cannot replace a chosen session on the same machine after %s",
-  async (outcome, { onTestFinished }) => {
-    const { app, navigate, service, connections, publish } =
-      await navigationFixture(onTestFinished);
-    connections.get("other")?.close();
-    const open = service.openMachine.bind(service);
-    const gate = Promise.withResolvers<void>();
-    service.openMachine = async (id) => {
-      await gate.promise;
-      return open(id);
-    };
-    const origin = app.currentView().targetKey;
-    const starting = await app.run({
-      kind: "startMachineSession",
-      machineId: "other",
-      targetKey: app.currentView().targetKey ?? "",
-    });
-    expect(starting.connectingRemote).toBe(true);
-    expect(
-      await navigate("other", outcome === "success" ? origin : starting.targetKey),
-    ).toMatchObject({ sessionId: "other" });
-    publish.mockClear();
-    if (outcome === "success") gate.resolve();
-    else gate.reject(Error("offline"));
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(app.currentView().sessionId).toBe("other");
-    expect(publish.mock.calls.flatMap(([view]) => (view.error ? [view.error] : []))).toEqual([]);
-  },
-);
+test("transient session.snapshot failure on a remote session does not disconnect remote machine or Hub", async ({
+  onTestFinished,
+}) => {
+  const { app, navigate, connections } = await navigationFixture(onTestFinished);
+  const remoteConn = connections.get("other");
+  if (!remoteConn) throw Error("missing remote connection");
+  remoteConn.subscribe = async () => {
+    throw Error("transient_snapshot_failure");
+  };
+
+  const opened = await navigate("other");
+  expect(opened.sessionId).toBe("other");
+  await vi.waitFor(() => {
+    expect(app.currentView().detail).toBe("failed");
+  });
+  expect(app.currentView().connected).toBe(true);
+  expect(app.currentView().hubStatus).toBe("connected");
+  expect(remoteConn.connected).toBe(true);
+});
 
 test("assistant automatically retries and recovers MindClient when Hub stays connected", async ({
   onTestFinished,
@@ -2073,7 +2040,7 @@ test("DesktopWorkspace routes Grok Build harnessAuth on both local and remote Ma
   io.connect.mockResolvedValueOnce(localM.conn);
   io.open.mockResolvedValueOnce({
     ...hub(),
-    openMachine: async (id) => (id === "other" ? remoteM.conn : machine(id)),
+    remoteConnection: (id) => (id === "other" ? remoteM.conn : machine(id)),
   });
 
   const app = new DesktopWorkspace(dir, p, io, vi.fn());

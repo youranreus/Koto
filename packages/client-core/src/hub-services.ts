@@ -1,20 +1,10 @@
 import { randomUUID } from "node:crypto";
-import {
-  type EphemeralFrame,
-  type EventFrame,
-  jsonObjectSchema,
-  type MachineState,
-} from "@koto/protocol";
+import { type EphemeralFrame, type EventFrame, jsonObjectSchema } from "@koto/protocol";
 import { EVENTS_CHANNEL, type StreamMux, sessionChannel } from "@koto/transport";
 import { imageReader } from "./attachment-image.ts";
 import type { AttachmentInput } from "./attachments.ts";
 import type { HubCredentials } from "./hub.ts";
 import { postAttachment } from "./pastes.ts";
-
-export type LocalPresenceUpdate = {
-  readonly machineId: string;
-  readonly machine: MachineState | undefined;
-};
 
 // Shared only by trusted Main services. Never pass the mux or credentials into IPC.
 export interface HubServices {
@@ -30,7 +20,6 @@ export interface HubServices {
     clientActionId?: string,
   ): Promise<unknown>;
   onEvent(listener: (frame: EventFrame) => void): () => void;
-  onLocalPresenceChange?(listener: (update: LocalPresenceUpdate) => void): () => void;
   onClose(listener: () => void): () => void;
   subscribeMind(sessionId: string, listener: (frame: EphemeralFrame) => void): Promise<() => void>;
   uploadAttachment(input: AttachmentInput): Promise<unknown>;
@@ -41,7 +30,6 @@ export function hubServices(
   epochId: string,
   current: () => boolean,
   readProgress = false,
-  onLocalPresenceChange?: (listener: (update: LocalPresenceUpdate) => void) => () => void,
 ): HubServices {
   const check = () => {
     if (!current() || mux.state !== "open") throw Error("hub_disconnected");
@@ -101,7 +89,6 @@ export function hubServices(
         if (current() && frame.channel === EVENTS_CHANNEL && frame.epochId === epochId)
           listener(frame);
       }),
-    ...(onLocalPresenceChange ? { onLocalPresenceChange } : {}),
     onClose: (listener) => mux.onClose(listener),
     async subscribeMind(sessionId, listener) {
       check();
