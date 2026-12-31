@@ -367,6 +367,14 @@ struct LiveActivityAndTurnNotificationTests {
                 == .approval(kind: .dispatchProposal, approvalId: "dp-101")
         )
         #expect(
+            KotoNotificationDeepLink.parse("koto://approvals/mind_approval/m-303")
+                == .approval(kind: .mindApproval, approvalId: "m-303")
+        )
+        #expect(
+            KotoNotificationDeepLink.parse("koto://approvals/mind_question/m-404")
+                == .approval(kind: .mindQuestion, approvalId: "m-404")
+        )
+        #expect(
             KotoNotificationDeepLink.parse("koto://approval/runtime_request/rr-202")
                 == .approval(kind: .runtimeRequest, approvalId: "rr-202")
         )

@@ -11,6 +11,8 @@ public enum KotoApnsConstants: Sendable {
     public static let categoryDispatchProposal = "KOTO_APPROVAL_DISPATCH_PROPOSAL"
     /// Exact `aps.category` sent by Hub for pending Runtime Requests.
     public static let categoryRuntimeRequest = "KOTO_APPROVAL_RUNTIME_REQUEST"
+    public static let categoryMindApproval = "KOTO_APPROVAL_MIND_APPROVAL"
+    public static let categoryMindQuestion = "KOTO_APPROVAL_MIND_QUESTION"
     /// Exact `aps.category` sent by Hub for turn completion / failure notifications.
     public static let categoryTurnNotification = "KOTO_TURN_NOTIFICATION"
 
@@ -41,9 +43,13 @@ public enum KotoApnsConstants: Sendable {
     }
 
     /// Deterministically computes the exact `apns-collapse-id` used by Hub's `buildApnsCollapseId`
-    /// (`apps/hub/src/apns/collapse-id.ts`) so client-side banner cleanup always matches Hub pushes.
     public static func buildCollapseId(kind: KotoApprovalKind, approvalId: String) -> String {
-        let prefix = (kind == .dispatchProposal) ? "koto-dp-" : "koto-rr-"
+        let prefix = switch kind {
+        case .dispatchProposal: "koto-dp-"
+        case .mindApproval: "koto-ma-"
+        case .mindQuestion: "koto-mq-"
+        default: "koto-rr-"
+        }
         let direct = "\(prefix)\(approvalId)"
         if direct.utf8.count <= collapseIdMaxBytes {
             return direct
@@ -62,6 +68,8 @@ public enum KotoApnsConstants: Sendable {
             return "dispatch_proposal"
         case .runtimeRequest:
             return "runtime_request"
+        case .mindApproval: return "mind_approval"
+        case .mindQuestion: return "mind_question"
         case .unknown(let raw):
             throw KotoCoreError.wire(
                 KotoError(

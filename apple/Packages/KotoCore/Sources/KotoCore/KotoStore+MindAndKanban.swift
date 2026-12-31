@@ -369,6 +369,7 @@ extension KotoStore {
         linkedTaskId: String? = nil,
         references: [KotoMindContextReferenceInput]? = nil,
         clientActionId: String = UUID().uuidString,
+        targetTurnId: String? = nil,
         clearDraft: Bool = true
     ) async throws -> KotoMindSessionSendResult {
         let hub = try requireConnectedHubRouter()
@@ -406,6 +407,8 @@ extension KotoStore {
         do {
             let result = try await hub.sendMindMessage(
                 KotoMindSessionSendParams(
+                    mode: targetTurnId == nil ? nil : .steer,
+                    targetTurnId: targetTurnId,
                     sessionId: sessionId,
                     text: text,
                     attachmentIds: attachments.isEmpty ? attachmentIds : attachments.map(\.attachmentId),
@@ -418,6 +421,8 @@ extension KotoStore {
                 sessionId: sessionId,
                 clientActionId: clientActionId,
                 turnId: result.turnId,
+                messageId: result.messageId,
+                status: result.status,
                 resolvedReferences: result.resolvedReferences ?? []
             )
             if result.status == .streaming || result.status == .queued || result.status == .steered {
@@ -577,6 +582,7 @@ extension KotoStore {
             kanbanUnreadCount = 0
         }
         mindBinding = status
+        if status.sessionId != nil { Task { try? await self.refreshMindApprovals() } }
     }
 
     public func mindAvatar(bindingId: String, revision: String) async throws -> KotoMindAvatar? {
@@ -845,7 +851,8 @@ extension KotoStore {
             return false
         }
 
-        var transcript = result.messages.map(MindTranscriptEntry.init(from:))
+        let messages = result.messages.map { preservingMindResolution($0) }
+        var transcript = messages.map(MindTranscriptEntry.init(from:))
         for pending in existingPendingOrFailed {
             if !transcript.contains(where: { $0.id == pending.id }) {
                 transcript.append(pending)
@@ -862,9 +869,12 @@ extension KotoStore {
                 active = draft
             }
         }
+        if let id = result.activeTurnId, active?.turnId != id {
+            active = MindActiveTurnDraft(sessionId: sessionId, turnId: id)
+        }
         let detail = MindSessionDetailState(
             sessionId: sessionId,
-            messages: result.messages,
+            messages: messages,
             transcript: transcript,
             pinnedFocus: result.pinnedFocus ?? session.pinnedFocus ?? [],
             unknownTurn: result.unknownTurn ?? session.unknownTurn,
@@ -910,11 +920,44 @@ extension KotoStore {
 
     // MARK: - Internal Mind & Kanban Event Reducers
 
+    func mergeMindMessage(_ message: KotoMindMessage) {
+        let session = message.sessionId
+        var detail = mindSessionDetailsById[session] ?? MindSessionDetailState(sessionId: session)
+        let entry = MindTranscriptEntry(from: message)
+        if let i = detail.messages.firstIndex(where: { $0.messageId == message.messageId }) {
+            detail.messages[i] = message
+        } else {
+            detail.messages.append(message)
+        }
+        if let i = detail.transcript.firstIndex(where: { $0.messageId == message.messageId }) {
+            detail.transcript[i] = entry
+        } else {
+            detail.transcript.append(entry)
+        }
+        if message.role == .assistant, message.approval == nil, message.questionRequest == nil,
+           let draft = detail.activeDraft, draft.turnId == message.turnId {
+            detail.activeDraft = MindActiveTurnDraft(sessionId: session, turnId: draft.turnId)
+        }
+        mindSessionDetailsById[session] = detail
+        try? cache?.saveMindSessionDetail(detail)
+    }
+
     internal func reduceMindHubEvent(_ eventType: KotoHubEventType, frame: KotoEventFrame) {
         switch eventType {
+        case .mindApprovalUpdated:
+            if let payload = try? KotoJSONCodec.decode(KotoMindApprovalUpdatedPayload.self, from: frame.payload) {
+                mergeMindRequest(payload.approval.asMessage)
+            }
+
+        case .mindMessageAssistant, .mindMessageUser:
+            if let payload = try? KotoJSONCodec.decode(KotoMindMessageAssistantPayload.self, from: frame.payload) {
+                mergeMindMessage(payload.message)
+            }
+
         case .mindSessionCreated, .mindSessionUpdated:
             if let payload = try? KotoJSONCodec.decode(KotoMindSessionUpdatedPayload.self, from: frame.payload) {
                 let session = payload.session
+                if session.sessionId == mindBinding?.sessionId { Task { try? await self.refreshMindApprovals() } }
                 mindSessionsById[session.sessionId] = session
                 try? cache?.upsertMindSession(session)
                 if var detail = mindSessionDetailsById[session.sessionId] {
@@ -970,7 +1013,8 @@ extension KotoStore {
                 detail.activeDraft = nil
 
                 let rows = payload.timeline ?? payload.message.map { [$0] } ?? []
-                for message in rows {
+                for incoming in rows {
+                    let message = preservingMindResolution(incoming)
                     if let index = detail.messages.firstIndex(where: { $0.messageId == message.messageId }) {
                         detail.messages[index] = message
                     } else {
@@ -1202,6 +1246,8 @@ extension KotoStore {
     // MARK: - Internal Helpers
 
     internal func markAllMindSessionDetailsStaleLocally() {
+        approvalRefreshGeneration += 1
+        verifiedMindApprovals.removeAll()
         for (sessionId, var detail) in mindSessionDetailsById {
             detail.isStale = true
             mindSessionDetailsById[sessionId] = detail
@@ -1220,12 +1266,22 @@ extension KotoStore {
         sessionId: String,
         clientActionId: String,
         turnId: String?,
+        messageId: String? = nil,
+        status: KotoMindTurnStatus? = nil,
         resolvedReferences: [KotoMindResolvedReference]
     ) {
         guard var detail = mindSessionDetailsById[sessionId] else { return }
         let targetId = Self.actionEntryId(clientActionId)
         guard let idx = detail.transcript.firstIndex(where: { $0.id == targetId }) else { return }
         if case .userMessage(let text, let refs, _, let actionId, _) = detail.transcript[idx].kind {
+            if let messageId, detail.transcript.contains(where: { $0.messageId == messageId }) {
+                detail.transcript.remove(at: idx)
+                mindSessionDetailsById[sessionId] = detail
+                try? cache?.saveMindSessionDetail(detail)
+                return
+            }
+            detail.transcript[idx].messageId = messageId
+            detail.transcript[idx].inputStatus = status
             detail.transcript[idx].turnId = turnId
             detail.transcript[idx].kind = .userMessage(
                 text: text,
@@ -1415,5 +1471,133 @@ extension KotoStore {
             }
         }
         return result
+    }
+}
+
+extension KotoMindApproval {
+    public var hasExpired: Bool {
+        guard let expiresAt else { return false }
+        return (KotoStore.parseDispatchISO8601(expiresAt) ?? .distantPast) <= Date()
+    }
+
+    var asMessage: KotoMindMessage {
+        .init(messageId: messageId, sessionId: sessionId, role: .assistant, approval: self,
+              text: "", turnId: turnId, createdAt: createdAt)
+    }
+}
+
+extension KotoStore {
+    public var mindRequests: [KotoMindMessage] {
+        guard let binding = mindBinding, let id = binding.sessionId,
+              let detail = mindSessionDetailsById[id] else { return [] }
+        var seen = Set<String>()
+        return (detail.messages + (detail.activeDraft?.timeline ?? [])).filter {
+            ($0.questionRequest != nil || ($0.approval != nil && $0.approval?.bindingId == binding.bindingId))
+                && seen.insert($0.messageId).inserted
+        }
+    }
+
+    public var pendingMindApprovalCount: Int {
+        mindRequests.filter {
+            $0.questionRequest?.status == .pending || ($0.approval?.status == .pending && $0.approval?.hasExpired == false)
+        }.count
+    }
+
+    // A late history page or turn timeline cannot reopen a resolved approval.
+    private func preservingMindResolution(_ row: KotoMindMessage) -> KotoMindMessage {
+        guard let approval = row.approval, approval.status == .pending,
+              let old = mindSessionDetailsById[row.sessionId]?.messages.first(where: { $0.messageId == row.messageId }),
+              let prior = old.approval, prior.status != .pending || prior.decision != nil else { return row }
+        return old
+    }
+
+    func mergeMindRequest(_ row: KotoMindMessage) {
+        guard row.sessionId == mindBinding?.sessionId else { return }
+        let previous = mindSessionDetailsById[row.sessionId]?.messages.first { $0.messageId == row.messageId }
+        if let a = row.approval {
+            guard a.bindingId == mindBinding?.bindingId, a.messageId == row.messageId,
+                  a.sessionId == row.sessionId, a.turnId == row.turnId else { return }
+            if preservingMindResolution(row) != row { return }
+            if a.status != .pending {
+                approvalActions.removeValue(forKey: row.messageId)
+            }
+            if a.status == .pending && a.actionable == true && isMindOnline {
+                verifiedMindApprovals.insert(row.messageId)
+            } else {
+                verifiedMindApprovals.remove(row.messageId)
+            }
+        } else if let question = row.questionRequest {
+            guard question.sessionId == row.sessionId else { return }
+            if let old = previous?.questionRequest, old.status != .pending, question.status == .pending { return }
+        } else { return }
+        if previous != row {
+            mergeMindMessage(row)
+            if let a = row.approval, a.status != .pending {
+                let status: KotoApprovalSnapshotStatus = switch a.status {
+                case .approved: .approved
+                case .denied: .rejected
+                case .expired: .expired
+                default: .cancelled
+                }
+                markApprovalTerminallyResolved(kind: .mindApproval, approvalId: row.messageId,
+                    epochId: hubEpochId, hubSeq: lastHubSeq, status: status)
+            } else if let q = row.questionRequest, q.status != .pending {
+                markApprovalTerminallyResolved(kind: .mindQuestion, approvalId: row.messageId,
+                    epochId: hubEpochId, hubSeq: lastHubSeq, status: q.status == .resolved ? .resolved : .cancelled)
+            }
+        }
+    }
+
+    public func refreshMindApprovals() async throws {
+        guard let session = mindBinding?.sessionId else { return }
+        let hub = try requireConnectedHubRouter()
+        approvalRefreshGeneration += 1
+        let generation = approvalRefreshGeneration
+        let result: KotoMindApprovalListResult = try await hub.sendRequest(
+            method: "mind.approval.list", params: KotoMindApprovalListParams())
+        guard generation == approvalRefreshGeneration, session == mindBinding?.sessionId, isHubConnected else { return }
+        verifiedMindApprovals.removeAll()
+        for row in (result.approvals.map(\.asMessage) + result.questions).sorted(by: { $0.createdAt < $1.createdAt }) {
+            mergeMindRequest(row)
+        }
+    }
+
+    public func canRespond(_ request: KotoMindApproval) -> Bool {
+        isMindOnline && !isGlobalPanicActive && request.status == .pending && !request.hasExpired
+            && request.actionable == true && verifiedMindApprovals.contains(request.messageId)
+            && !sendingMindApprovals.contains(request.messageId)
+            && mindRequests.contains { $0.approval == request }
+    }
+
+    public func respondToMindApproval(_ request: KotoMindApproval, decision: KotoMindApprovalDecision) async throws {
+        let hub = try requireConnectedHubRouter()
+        guard canRespond(request), request.choices.contains(decision),
+              [.deny, .once, .session, .always].contains(decision) else {
+            throw KotoCoreError.wire(.init(code: .conflict, message: "请求已更新，请重新查看", retryable: false))
+        }
+        let id = request.messageId
+        sendingMindApprovals.insert(id)
+        defer { sendingMindApprovals.remove(id) }
+        let previous = approvalActions[id]
+        let action = previous.flatMap { $0.0 == decision ? $0.1 : nil } ?? UUID().uuidString
+        approvalActions[id] = (decision, action)
+        do {
+            let response: KotoMindApprovalRespondResult = try await hub.sendRequest(method: "mind.approval.respond",
+                params: KotoMindApprovalRespondParams(bindingId: request.bindingId, sessionId: request.sessionId,
+                    turnId: request.turnId, requestId: request.requestId, decision: decision), clientActionId: action)
+            verifiedMindApprovals.remove(id)
+            mergeMindRequest(response.approval.asMessage)
+        } catch {
+            verifiedMindApprovals.remove(id)
+            try? await refreshMindApprovals()
+            throw error
+        }
+    }
+
+    public func mindSkills(sessionId: String) async throws -> [KotoMindSkill] {
+        let hub = try requireConnectedHubRouter()
+        let result: KotoMindSkillListResult = try await hub.sendRequest(method: "mind.skill.list",
+            params: KotoMindSkillListParams(sessionId: sessionId))
+        return result.skills
     }
 }

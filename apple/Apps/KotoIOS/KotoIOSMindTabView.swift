@@ -85,13 +85,21 @@ struct KotoIOSMindTabView: View {
             pendingEntry: session == nil ? model.pendingNewMindEntry : nil
         )
         let isRunning = model.isActiveMindSessionRunning || model.isMindSubmitting
-        let allRows = conversation.timelineRows(isRunning: isRunning)
+        var allRows = conversation.timelineRows(isRunning: isRunning)
+        for proposal in model.activeMindSessionDispatchProposals {
+            let id = "proposal:" + proposal.proposalId
+            let row = MindTranscriptEntry(id: id, timestamp: proposal.createdAt, kind: .systemMessage(text: proposal.updatedAt))
+            let index = allRows.firstIndex {
+                guard case .message(let entry) = $0.kind else { return true }
+                return entry.timestamp > proposal.createdAt
+            }
+            allRows.insert(.init(id: id, kind: .message(row)), at: index ?? allRows.endIndex)
+        }
         let ids = allRows.map(\.id)
         let page = historySession == session ? history : KotoIOSMessageHistory()
         let start = page.start(in: ids)
         let entries = Array(allRows.dropFirst(start))
         let unknownBanner = model.activeMindUnknownTurnPresentation
-        let pendingProposals = model.activeMindSessionDispatchProposals.filter { $0.status == .pending }
         let rowContext = MindTimelineRowContext(
             isHubConnected: model.store.isHubConnected,
             isSubmitting: model.isMindSubmitting,
@@ -100,7 +108,7 @@ struct KotoIOSMindTabView: View {
             assistantDisplayName: model.assistantDisplayName
         )
 
-        let isEmpty = entries.isEmpty && pendingProposals.isEmpty
+        let isEmpty = entries.isEmpty
         return GeometryReader { geometry in
             ConversationTimeline(
                 insets: geometry.safeAreaInsets,
@@ -118,9 +126,7 @@ struct KotoIOSMindTabView: View {
                     if let unknownBanner { unknownTurnRecoveryCard(unknownBanner) }
                     if let error = model.mindInlineErrorMessage, !error.isEmpty { inlineErrorCard(error) }
                 }),
-                footer: AnyView(VStack(alignment: .leading, spacing: 14) {
-                    ForEach(pendingProposals, id: \.proposalId) { dispatchProposalCard($0) }
-                }),
+                footer: AnyView(EmptyView()),
                 rowContext: AnyHashable(rowContext),
                 openAttachment: { row, id in
                     guard case .message(let entry) = row.kind,
@@ -139,6 +145,7 @@ struct KotoIOSMindTabView: View {
                 hasNativeFooter: { row in
                     guard case .message(let entry) = row.kind else { return false }
                     if entry.questionHistory != nil { return true }
+                    if entry.inputStatus == .queued || entry.inputStatus == .steered || entry.inputStatus == .error { return true }
                     guard case .userMessage(_, let references, _, _, let delivery) = entry.kind else { return false }
                     if case .failed = delivery { return true }
                     return !references.isEmpty
@@ -151,6 +158,7 @@ struct KotoIOSMindTabView: View {
                         let date = KotoADETimestampFormatter.parseISO8601(entry.timestamp).map { $0.timeIntervalSince1970 * 1000 }
                         switch entry.kind {
                         case .assistantMessage(let text, _, let status):
+                            if entry.approval != nil { return nil }
                             if entry.questionHistory != nil && text.isEmpty { return nil }
                             let stopped = status == .interrupted
                             let errorMessage: String? = switch status {
@@ -176,6 +184,11 @@ struct KotoIOSMindTabView: View {
                 },
                 row: { index, _ in
                     if case .message(let entry) = entries[index].kind {
+                        if entry.id.hasPrefix("proposal:"),
+                           let p = model.store.dispatchProposalsById[String(entry.id.dropFirst("proposal:".count))] {
+                            return AnyView(DispatchReview(model: model, proposal: p, compact: true))
+                        }
+                        if let a = entry.approval { return AnyView(MindReview(model: model, request: a, compact: true)) }
                         if let request = entry.questionHistory {
                             return AnyView(KotoADEWorkItemView(item: .requestHistory(request)))
                         }
@@ -372,9 +385,7 @@ struct KotoIOSMindTabView: View {
         )
     }
 
-    private func dispatchProposalCard(_ proposal: KotoDispatchProposal) -> some View {
-        KotoIOSBoundDispatchProposalCardView(model: model, proposal: proposal)
-    }
+
 }
 
 // MARK: - Mind transcript
@@ -481,6 +492,10 @@ private struct MindMessageActions: View {
                 }
                 .buttonStyle(.plain)
 
+                if entry.inputStatus == .queued || entry.inputStatus == .steered || entry.inputStatus == .error {
+                    Text(entry.inputStatus == .queued ? "排队中" : entry.inputStatus == .steered ? "已补充到当前任务" : "未能送达")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 switch deliveryState {
                 case .failed(let err):
                     let failure = KotoMindDeliveryFailurePresentation.build(
@@ -611,6 +626,19 @@ struct KotoIOSMindFloatingComposer: View {
 
         VStack(alignment: .leading, spacing: 8) {
 
+            MindCommands(model: model)
+            if model.isActiveMindSessionRunning && gate.canSend && model.store.isMindOnline {
+                HStack {
+                    Text("发送后排队").foregroundStyle(.secondary)
+                    Spacer()
+                    if let id = model.activeMindSessionDetail?.activeDraft?.turnId,
+                       model.store.mindBinding?.capabilities.contains("steer") == true,
+                       !model.currentMindDraftText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/"),
+                       attachments.isEmpty && stagedRefs.isEmpty && model.activeMindUploads.isEmpty {
+                        Button("立即补充") { model.sendMindMessage(steerTurn: id) }.frame(minHeight: 44)
+                    }
+                }.font(.footnote).padding(.horizontal, 14)
+            }
             PendingTexts(model: model, session: model.activeMindSessionId, mind: true)
             HStack(alignment: .bottom, spacing: 2) {
                 KotoIOSComposerInput(
@@ -620,7 +648,7 @@ struct KotoIOSMindFloatingComposer: View {
                 )
 
                 // Send or Stop button
-                if model.isActiveMindSessionRunning && model.store.isMindOnline && model.store.mindBinding?.capabilities.contains("interrupt") == true {
+                if !gate.canSend && model.isActiveMindSessionRunning && model.store.isMindOnline && model.store.mindBinding?.capabilities.contains("interrupt") == true {
                     Button {
                         model.interruptActiveMindSession()
                     } label: {
@@ -641,7 +669,7 @@ struct KotoIOSMindFloatingComposer: View {
                         KotoIOSComposerIcon(.arrowUp)
                     }
                     .buttonStyle(.plain)
-                    .disabled(!gate.canSend || model.isActiveMindSessionRunning)
+                    .disabled(!gate.canSend)
                     .accessibilityLabel("发送给\(model.assistantDisplayName)")
                 }
             }
@@ -962,5 +990,57 @@ struct KotoIOSComposerInput: View {
         } else {
             model.stageAttachments(items, mind: destination == .mind)
         }
+    }
+}
+
+private struct MindCommands: View {
+    let model: KotoIOSModel
+    @State private var skills: [KotoMindSkill] = []
+    @State private var failed = false
+    private var builtins: [KotoMindSkill] {
+        guard model.store.mindBinding?.capabilities.contains("commands") == true else { return [] }
+        return [.init(name: "new", description: "开始新上下文，保留历史消息"),
+                .init(name: "compress", description: "压缩当前上下文"),
+                .init(name: "status", description: "查看会话状态"),
+                .init(name: "context", description: "查看上下文占用"),
+                .init(name: "usage", description: "查看用量")]
+    }
+    var body: some View {
+        let query = model.currentMindDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.hasPrefix("/") && model.store.isMindOnline {
+            let commands = (builtins + skills).filter { ("/" + $0.name).hasPrefix(query) }
+            if !query.contains(where: \.isWhitespace) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(commands, id: \.name) { item in
+                            Button {
+                                model.handleMindDraftChange("/" + item.name + " ")
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text("/" + item.name).font(.subheadline.bold())
+                                    if let detail = item.description { Text(detail).font(.caption).lineLimit(1) }
+                                }.frame(maxWidth: 200, minHeight: 44).padding(.horizontal, 8)
+                            }.buttonStyle(.plain)
+                        }
+                        if failed { Text("未能加载技能").font(.footnote) }
+                    }
+                }.task(id: model.activeMindSessionId) { await loadSkills() }
+            } else {
+                Color.clear.frame(height: 0).task(id: model.activeMindSessionId) { await loadSkills() }
+            }
+        }
+    }
+
+    private func loadSkills() async {
+        skills = []
+        failed = false
+        guard let id = model.activeMindSessionId,
+              model.store.mindBinding?.capabilities.contains("skills") == true else { return }
+        do {
+            let result = try await model.store.mindSkills(sessionId: id)
+            guard !Task.isCancelled else { return }
+            let reserved: Set<String> = ["new", "compress", "status", "context", "usage"]
+            skills = result.filter { !reserved.contains($0.name) }
+        } catch { failed = true }
     }
 }

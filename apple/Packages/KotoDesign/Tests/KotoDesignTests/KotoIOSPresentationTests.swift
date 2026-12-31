@@ -902,3 +902,24 @@ struct KotoIOSPresentationTests {
     }
     #expect(text == "选哪个？\n甲、乙\n\n为什么？\n喜欢")
 }
+
+extension KotoIOSPresentationTests {
+    @Test func repeatedLiveRowsKeepOneSegmentAndLatestApprovalFromHistory() {
+        func approval(_ status: KotoMindApprovalStatus) -> KotoMindMessage {
+            let a = KotoMindApproval(requestId: "r", title: "读取", target: "目录", impact: "列出文件",
+                command: "ls", choices: [.once], bindingId: "b", sessionId: "s", turnId: "t",
+                messageId: "card", createdAt: "", status: status)
+            return .init(messageId: "card", sessionId: "s", role: .assistant, approval: a,
+                         text: "", turnId: "t", createdAt: "")
+        }
+        let first = KotoMindMessage(messageId: "first", sessionId: "s", role: .assistant, text: "先检查", createdAt: "")
+        let next = KotoMindMessage(messageId: "next", sessionId: "s", role: .assistant, text: "找到问题", status: .streaming, createdAt: "")
+        var draft = MindActiveTurnDraft(sessionId: "s", turnId: "t")
+        draft.timeline = [first, approval(.pending), next, next]
+        let history = [first, approval(.approved)].map(MindTranscriptEntry.init(from:))
+        let conversation = KotoIOSMindConversation(transcript: history, draft: draft)
+        #expect(conversation.messages.compactMap(\.messageId) == ["first", "card", "next"])
+        #expect(conversation.messages.compactMap(\.approval).first?.status == .approved)
+        #expect(conversation.streamingEntryId == "msg:next")
+    }
+}

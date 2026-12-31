@@ -12,6 +12,8 @@ internal struct ApprovalKey: Sendable, Hashable {
             self.kindKey = "dispatch_proposal"
         case .runtimeRequest:
             self.kindKey = "runtime_request"
+        case .mindApproval: self.kindKey = "mind_approval"
+        case .mindQuestion: self.kindKey = "mind_question"
         case .unknown(let raw):
             self.kindKey = raw
         }
@@ -60,6 +62,13 @@ extension KotoStore {
             status: snapshot.status
         )
 
+        if snapshot.kind == .mindApproval || snapshot.kind == .mindQuestion {
+            if let row = snapshot.mindMessage, row.messageId == snapshot.approvalId,
+               snapshot.machineId == mindBinding?.bindingId, row.sessionId == mindBinding?.sessionId {
+                mergeMindRequest(row)
+            }
+            return
+        }
         // Propagate Phase-1 target Machine availability immediately — even before WSS connects
         // or before `machinesById` is populated by `hub.directory.snapshot`.
         phase1MachineOnlineByMachineId[snapshot.machineId] = snapshot.machineOnline
@@ -173,7 +182,7 @@ extension KotoStore {
                 )
             }
 
-        case .unknown:
+        case .mindApproval, .mindQuestion, .unknown:
             break
         }
     }
@@ -233,7 +242,7 @@ extension KotoStore {
                 )
             }
 
-        case .unknown:
+        case .mindApproval, .mindQuestion, .unknown:
             recordApprovalWatermark(
                 kind: response.kind,
                 approvalId: response.approvalId,
@@ -280,6 +289,29 @@ extension KotoStore {
             } else {
                 pendingRuntimeRequestsById.removeValue(forKey: payload.approvalId)
             }
+
+        case .mindApproval, .mindQuestion:
+            guard payload.machineId == mindBinding?.bindingId else { return }
+            verifiedMindApprovals.remove(payload.approvalId)
+            if let row = mindRequests.first(where: { $0.messageId == payload.approvalId }),
+               var object = try? KotoJSONCodec.encodeToObject(row) {
+                let key = payload.kind == .mindApproval ? "approval" : "questionRequest"
+                guard case .object(var data) = object[key], data["status"] == .string("pending") else { return }
+                let state: String = switch payload.status {
+                case .approved: "approved"
+                case .rejected: "denied"
+                case .expired: "expired"
+                default: "cancelled"
+                }
+                data["status"] = .string(payload.kind == .mindApproval ? state : payload.status == .resolved ? "resolved" : "cancelled")
+                data["resolvedAt"] = .string(payload.timestamp)
+                if payload.kind == .mindApproval { data["actionable"] = .bool(false) }
+                object[key] = .object(data)
+                if let updated = try? KotoJSONCodec.decode(KotoMindMessage.self, from: object) {
+                    mergeMindRequest(updated)
+                }
+            }
+            Task { try? await self.refreshMindApprovals() }
 
         case .unknown:
             break
