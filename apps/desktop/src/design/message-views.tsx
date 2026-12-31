@@ -1634,6 +1634,7 @@ export function CodingTurnView({
   callbacks,
   onOpenReview,
   onRetry,
+  onEditTurn,
   onRetryFailed,
   onEditFailed,
   onDiscardFailed,
@@ -1648,6 +1649,7 @@ export function CodingTurnView({
   callbacks: RichContentCallbacks;
   onOpenReview?: (() => void) | undefined;
   onRetry?: (() => void) | undefined;
+  onEditTurn?: (() => void) | undefined;
   onRetryFailed?: ((id: string) => void) | undefined;
   onEditFailed?: ((id: string) => void) | undefined;
   onDiscardFailed?: ((id: string) => void) | undefined;
@@ -1834,6 +1836,11 @@ export function CodingTurnView({
             {onRetry && (
               <Button size="sm" variant="secondary" onClick={onRetry}>
                 重试
+              </Button>
+            )}
+            {onEditTurn && (
+              <Button size="sm" variant="secondary" onClick={onEditTurn}>
+                退回编辑
               </Button>
             )}
           </div>

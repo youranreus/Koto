@@ -32,6 +32,10 @@ const MAX_TEXT_PREVIEW_CHARS = 240;
 
 export interface AttachmentHubBridgeContract {
   notifyLocalAttachmentStored(attachmentId: string): void;
+  fetchAttachmentMetadataFromHub?(
+    attachmentId: string,
+    nowMs?: number,
+  ): Promise<AttachmentMetadata>;
   fetchAttachmentFromHub(attachmentId: string, nowMs?: number): Promise<StoredAttachmentRecord>;
 }
 
@@ -465,6 +469,94 @@ export class AttachmentManager {
     this.hubBridge?.notifyLocalAttachmentStored(record.metadata.attachmentId);
 
     return withImageInfo(record.metadata, record.storagePath);
+  }
+
+  async resolveMetadataForTurn(
+    attachmentIds: readonly string[],
+    nowMs: number = this.now(),
+  ): Promise<AttachmentMetadata[]> {
+    if (attachmentIds.length === 0) {
+      return [];
+    }
+
+    if (attachmentIds.length > this.maxPerMessage) {
+      throw new KotoTransportError(
+        createKotoError(
+          "invalid_request",
+          `A single message can include at most ${this.maxPerMessage} attachments`,
+          false,
+          {
+            reason: "too_many_attachments",
+            maxCount: this.maxPerMessage,
+            actualCount: attachmentIds.length,
+          },
+        ),
+      );
+    }
+
+    const resolved: AttachmentMetadata[] = [];
+    const resolve = async (id: string): Promise<AttachmentMetadata> => {
+      if (!ATTACHMENT_ID_PATTERN.test(id)) {
+        throw new KotoTransportError(
+          createKotoError("invalid_request", `Invalid attachment ID format: "${id}"`, false, {
+            reason: "invalid_attachment_id",
+            attachmentId: id,
+          }),
+        );
+      }
+
+      const record = this.store.getAttachment(id);
+      if (record !== undefined && !this.isRecordExpiredOrMissing(record, nowMs)) {
+        return withImageInfo(record.metadata, record.storagePath);
+      }
+
+      if (this.hubBridge !== null) {
+        try {
+          if (this.hubBridge.fetchAttachmentMetadataFromHub !== undefined) {
+            return await this.hubBridge.fetchAttachmentMetadataFromHub(id, nowMs);
+          }
+          const fetched = await this.hubBridge.fetchAttachmentFromHub(id, nowMs);
+          return withImageInfo(fetched.metadata, fetched.storagePath);
+        } catch (err) {
+          if (
+            record !== undefined &&
+            err instanceof KotoTransportError &&
+            err.kotoError.code === "not_found"
+          ) {
+            this.expireRecord(record, nowMs);
+            throw new KotoTransportError(
+              createKotoError("invalid_request", `Attachment "${id}" has expired`, false, {
+                reason: "attachment_expired",
+                attachmentId: id,
+              }),
+            );
+          }
+          throw err;
+        }
+      }
+
+      if (record === undefined) {
+        throw new KotoTransportError(
+          createKotoError("not_found", `Attachment "${id}" not found`, false, {
+            reason: "attachment_not_found",
+            attachmentId: id,
+          }),
+        );
+      }
+
+      this.expireRecord(record, nowMs);
+      throw new KotoTransportError(
+        createKotoError("invalid_request", `Attachment "${id}" has expired`, false, {
+          reason: "attachment_expired",
+          attachmentId: id,
+        }),
+      );
+    };
+
+    for (let i = 0; i < attachmentIds.length; i += 3) {
+      resolved.push(...(await Promise.all(attachmentIds.slice(i, i + 3).map(resolve))));
+    }
+    return resolved;
   }
 
   async resolveForTurn(

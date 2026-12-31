@@ -1457,4 +1457,110 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
       app.unmount();
     }
   });
+
+  it("displays async attachment turn_failed reason with 重试 (preserving attachmentIds) and 退回编辑, hiding 重试 when an attachment is expired", async () => {
+    const failedTurnView = makeBaseView({
+      detail: "ready",
+      sessionId: "s-1",
+      turnActive: false,
+      strategy: {
+        harnessId: "codex",
+        model: "gpt-5",
+        runtimeMode: "approval-required",
+        levels: [],
+        settled: false,
+        capabilities: { steerTurn: true },
+      },
+      session: { title: "远端会话", cwd: "/tmp/koto", harnessLoaded: true },
+      rows: [
+        {
+          id: "1",
+          kind: "user",
+          text: "帮我分析这张截图\nshot.png",
+          body: "帮我分析这张截图",
+          seq: 1,
+          timestamp: 1000,
+          attachments: [{ id: "hub-att-1", filename: "shot.png" }],
+        },
+        {
+          id: "2",
+          kind: "step",
+          text: "本次执行失败",
+          eventKind: "turn_failed",
+          errorMessage: "附件拉取失败，已中止本轮执行，请重试或退回编辑。",
+          timestamp: 1200,
+        },
+      ],
+    });
+    const app = mountWorkspace(failedTurnView, (_, curr) => curr);
+    try {
+      await app.render();
+      const statusTag = document.querySelector('[data-turn-status="technical"]');
+      expect(statusTag).toBeTruthy();
+      expect(statusTag?.textContent).toContain("附件拉取失败，已中止本轮执行，请重试或退回编辑。");
+
+      const retryBtn = Array.from(statusTag?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "重试",
+      );
+      const editBtn = Array.from(statusTag?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "退回编辑",
+      );
+      expect(retryBtn).toBeTruthy();
+      expect(editBtn).toBeTruthy();
+
+      await act(async () => {
+        retryBtn?.click();
+      });
+      expect(app.calls.at(-1)).toMatchObject({
+        kind: "retryTurn",
+        sessionId: "s-1",
+        prompt: "帮我分析这张截图",
+        attachmentIds: ["hub-att-1"],
+      });
+
+      await act(async () => {
+        editBtn?.click();
+      });
+      expect(requireEditor().textContent).toBe("帮我分析这张截图");
+
+      // Expired attachment: hide 重试 so user never retries with expired/missing attachment, keep 退回编辑
+      app.emit({
+        ...failedTurnView,
+        revision: 2,
+        rows: [
+          {
+            id: "1",
+            kind: "user",
+            text: "帮我分析这张截图\nshot.png",
+            body: "帮我分析这张截图",
+            seq: 1,
+            timestamp: 1000,
+            attachments: [{ id: "hub-att-1", filename: "shot.png", expired: true }],
+          },
+          {
+            id: "2",
+            kind: "step",
+            text: "本次执行失败",
+            eventKind: "turn_failed",
+            errorMessage: "附件已过期，已中止本轮执行，请重新添加附件后重试。",
+            timestamp: 1200,
+          },
+        ],
+      });
+      const expiredTag = document.querySelector('[data-turn-status="technical"]');
+      expect(expiredTag?.textContent).toContain(
+        "附件已过期，已中止本轮执行，请重新添加附件后重试。",
+      );
+      const expiredRetryBtn = Array.from(expiredTag?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "重试",
+      );
+      const expiredEditBtn = Array.from(expiredTag?.querySelectorAll("button") ?? []).find(
+        (b) => b.textContent?.trim() === "退回编辑",
+      );
+      expect(expiredRetryBtn).toBeUndefined();
+      expect(expiredEditBtn).toBeTruthy();
+    } finally {
+      app.unmount();
+    }
+  });
 });

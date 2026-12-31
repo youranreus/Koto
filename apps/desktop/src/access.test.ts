@@ -160,6 +160,8 @@ it("binds file-only and quote-only submissions to exact nonempty lists, never ra
     { ...first, attachmentIds: ["1"] },
     { ...reply, referenceSeqs: [2] },
     { ...reply, attachmentIds: ["1", "2"], referenceSeqs: [2, 3] },
+    { targetKey: "m", kind: "retryTurn", sessionId: "s", prompt: "重试消息" },
+    { targetKey: "m", kind: "retryTurn", sessionId: "s", prompt: "", attachmentIds: ["att-1"] },
   ])
     expect(parseIntent(item)).toEqual(item);
   for (const item of [
@@ -174,6 +176,9 @@ it("binds file-only and quote-only submissions to exact nonempty lists, never ra
     { ...reply, referenceSeqs: [0] },
     { ...reply, referenceSeqs: [2], attachmentIds: [""] },
     { kind: "send", projectId: "p", harnessId: "h", prompt: "", attachmentIds: ["1"] },
+    { kind: "retryTurn", sessionId: "s", prompt: "unbound" },
+    { targetKey: "m", kind: "retryTurn", sessionId: "s", prompt: " " },
+    { targetKey: "m", kind: "retryTurn", sessionId: "s", prompt: "hi", attachmentIds: ["1", "1"] },
   ])
     expect(() => parseIntent(item)).toThrow();
 });
