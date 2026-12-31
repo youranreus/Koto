@@ -451,7 +451,18 @@ function createRemoteConnection(
     listeners.clear();
   }
   async function request(method: string, params: Record<string, unknown>, clientActionId?: string) {
-    if (!connected() || Object.hasOwn(params, "machineId")) throw invalid();
+    if (!connected())
+      throw new KotoTransportError(
+        createKotoError("machine_disconnected", "Remote machine is disconnected", true, {
+          preWire: true,
+        }),
+      );
+    if (Object.hasOwn(params, "machineId"))
+      throw new KotoTransportError(
+        createKotoError("protocol_error", "Invalid Hub identity or endpoint", false, {
+          preWire: true,
+        }),
+      );
     const result = await mux.request(
       "hub.machine.proxy",
       { machineId, method, params: jsonObjectSchema.parse(params) },
@@ -460,7 +471,10 @@ function createRemoteConnection(
         timeoutMs: params.createWorktree ? 65000 : 20000,
       },
     );
-    if (!connected()) throw invalid();
+    if (!connected())
+      throw new KotoTransportError(
+        createKotoError("machine_disconnected", "Remote machine disconnected during request", true),
+      );
     return result;
   }
   async function uploadAttachment(input: AttachmentInput) {

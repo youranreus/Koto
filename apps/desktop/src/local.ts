@@ -339,9 +339,10 @@ function displayMessageFiles(files: unknown, seq: number) {
 export function transcript(
   state: Pick<LocalSnapshot, "events" | "draft" | "pending"> & {
     order?: LocalSnapshot["order"];
+    confirmedPrompts?: LocalSnapshot["confirmedPrompts"];
   },
 ): LocalView["rows"] {
-  const { events, draft, pending } = state;
+  const { events, draft, pending, confirmedPrompts } = state;
   const order = draft?.messages ? [] : (state.order ?? []);
   const rows = new Map<string, LocalView["rows"][number]>();
   const turnState = new Map<unknown, "success" | "failed">();
@@ -481,6 +482,7 @@ export function transcript(
     });
   }
   let pendingRendered = false;
+  const deliveredActionIds = new Set<string>();
   for (const frame of orderedSessionFrames(events, draft)) {
     timestamp = Date.parse(frame.timestamp);
     const { turnId, text, toolCall } = frame.payload;
@@ -553,6 +555,9 @@ export function transcript(
         );
         const message = rows.get(String(frame.seq));
         // The event can reach the transcript before the send request resolves.
+        if (typeof frame.payload.clientActionId === "string") {
+          deliveredActionIds.add(frame.payload.clientActionId);
+        }
         if (message && pending && frame.payload.clientActionId === pending.clientActionId) {
           pendingRendered = true;
         }
@@ -880,7 +885,42 @@ export function transcript(
     for (const call of draft.toolCalls) step(draft.turnId, call);
     for (const part of order) add(part.id, "assistant", part.text, undefined, "running");
   }
+  if (confirmedPrompts?.length) {
+    for (const item of confirmedPrompts) {
+      if (deliveredActionIds.has(item.clientActionId)) continue;
+      const confirmedTimestamp = Date.parse(item.createdAt);
+      timestamp = Number.isFinite(confirmedTimestamp) ? confirmedTimestamp : undefined;
+      const itemAttachments: { id: string; filename: string }[] = [
+        ...(item.attachments?.map((file) => ({ id: file.id, filename: file.filename })) ?? []),
+        ...(item.pastedTexts?.map((_, index) => ({
+          id: `confirmed-paste-${item.clientActionId}-${index + 1}`,
+          filename: `粘贴的文本-${index + 1}.txt`,
+        })) ?? []),
+      ];
+      const labels = item.attachments?.map((file) => file.filename) ?? [];
+      if (item.pastedTexts?.length) labels.push("粘贴的文本.txt");
+      const quotes = item.references?.map((r) => r.text.replace(/^/gm, "> ")) ?? [];
+      const itemBody = [...quotes, item.input.prompt].filter(Boolean).join("\n");
+      add(
+        `confirmed:${item.clientActionId}`,
+        "user",
+        [...quotes, item.input.prompt, ...labels].filter(Boolean).join("\n") || "附件",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          body: itemBody,
+          ...(itemAttachments.length ? { attachments: itemAttachments } : {}),
+          ...(item.steered ? { steered: true } : {}),
+        },
+      );
+    }
+    timestamp = undefined;
+  }
   if (pending && !pendingRendered) {
+    const pendingTimestamp = Date.parse(pending.createdAt);
+    timestamp = Number.isFinite(pendingTimestamp) ? pendingTimestamp : undefined;
     const pendingAttachments: { id: string; filename: string }[] = [
       ...(pending.attachments?.map((file) => ({ id: file.id, filename: file.filename })) ?? []),
       ...(pending.pastedTexts?.map((_, index) => ({
@@ -905,6 +945,7 @@ export function transcript(
         ...(pendingAttachments.length ? { attachments: pendingAttachments } : {}),
       },
     );
+    timestamp = undefined;
   }
   // Only rearrange slots in the active draft. A formal reply follows the
   // durable event sequence, including after reopening the same session.
@@ -2103,6 +2144,10 @@ function describeCodingSendFailure(errorCode?: string): string {
       return "当前回复已结束或状态已变更，请重试";
     case "invalid_request":
       return "消息内容或参数无效，请检查后重试";
+    case "protocol_error":
+      return "消息内容超出限制或格式无效，请调整后重试";
+    case "machine_disconnected":
+      return "设备连接已断开，消息未发出，请重新连接后重试";
     default:
       return "消息发送失败，请重试";
   }

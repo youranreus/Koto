@@ -16,7 +16,9 @@ import {
   WssServerAdapter,
 } from "@koto/transport";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DualClient } from "./dual.ts";
 import { connectHub, type HubCredentials } from "./hub.ts";
+import { LocalClient, type LocalRecord } from "./index.ts";
 
 const NOW = "2026-01-01T00:00:00.000Z";
 
@@ -476,5 +478,245 @@ describe("connectHub Hub-direct remote model and full events stream", () => {
     expect(remoteClosed).toBe(false);
     expect(hubClosed).toBe(false);
     expect(snapshots).toContain(4);
+  });
+
+  it("tags pre-wire remote request failures with preWire=true while keeping post-wire disconnects ambiguous", async () => {
+    const postWireGate = Promise.withResolvers<void>();
+    const fake = await startFakeHub({
+      onRequest: async (method) => {
+        if (method === "hub.machine.proxy") {
+          await postWireGate.promise;
+          return { ok: true };
+        }
+        return undefined;
+      },
+    });
+    cleanups.push(() => fake.close());
+
+    const hub = await connectHub(fake.creds, { allowInsecureLoopback: true, refreshMs: 20 });
+    cleanups.push(() => hub.close());
+
+    const remoteConn = hub.remoteConnection("remote-mini");
+
+    // 1. Pre-wire forbidden machineId param -> protocol_error with preWire: true
+    let paramErr: unknown;
+    try {
+      await remoteConn.request("session.prompt", { machineId: "spoof", sessionId: "s-remote" });
+    } catch (err) {
+      paramErr = err;
+    }
+    expect(paramErr).toBeInstanceOf(KotoTransportError);
+    expect((paramErr as KotoTransportError).code).toBe("protocol_error");
+    expect((paramErr as KotoTransportError).details?.preWire).toBe(true);
+
+    // 2. Post-wire disconnect after request already went to Hub -> machine_disconnected WITHOUT preWire
+    const inflight = remoteConn.request("session.prompt", { sessionId: "s-remote" }, "act-in");
+    await vi.waitFor(() => {
+      expect(fake.requests.some((r) => r.method === "hub.machine.proxy")).toBe(true);
+    });
+    remoteConn.close();
+    postWireGate.resolve();
+    let postErr: unknown;
+    try {
+      await inflight;
+    } catch (err) {
+      postErr = err;
+    }
+    expect(postErr).toBeInstanceOf(KotoTransportError);
+    expect((postErr as KotoTransportError).code).toBe("machine_disconnected");
+    expect((postErr as KotoTransportError).details?.preWire).not.toBe(true);
+
+    // 3. Pre-wire offline call on already-closed remoteConn -> machine_disconnected WITH preWire: true
+    let offlineErr: unknown;
+    try {
+      await remoteConn.request("session.prompt", { sessionId: "s-remote" }, "act-pre");
+    } catch (err) {
+      offlineErr = err;
+    }
+    expect(offlineErr).toBeInstanceOf(KotoTransportError);
+    expect((offlineErr as KotoTransportError).code).toBe("machine_disconnected");
+    expect((offlineErr as KotoTransportError).details?.preWire).toBe(true);
+  });
+
+  it("end-to-end over Hub + DualClient + LocalClient: immediate prompt confirm, pre-wire failure, non-freezing pending timeline, and long-session prompt.get reconcile", async () => {
+    const nowMs = Date.parse("2026-12-31T10:00:00.000Z");
+    const remoteProject = makeProject("remote-mini", "p-remote");
+    const remoteSession: CodingSession = {
+      ...makeSession("remote-mini", "p-remote", "s-remote"),
+      sessionSeq: 500,
+    };
+    const snapshotGate = Promise.withResolvers<void>();
+    let delaySnapshot = false;
+    let promptCount = 0;
+    const liveEvents: Array<Record<string, unknown>> = [
+      {
+        type: "event",
+        epochId: "epoch-remote-mini",
+        channel: "session:s-remote",
+        seq: 500,
+        event: "session.assistant_message",
+        timestamp: "2026-12-31T09:50:00.000Z",
+        payload: { sessionId: "s-remote", turnId: "t-500", text: "第 500 条历史消息" },
+      },
+    ];
+    let currentSeq = 500;
+
+    const fake = await startFakeHub({
+      machines: [makeMachine("remote-mini")],
+      projects: [remoteProject],
+      sessions: [remoteSession],
+      onRequest: async (method, params, clientActionId) => {
+        if (method !== "hub.machine.proxy") return undefined;
+        const inner = params.method;
+        if (inner === "session.prompt.get") {
+          return { status: "unknown" };
+        }
+        if (inner === "session.snapshot") {
+          if (delaySnapshot) await snapshotGate.promise;
+          return jsonObjectSchema.parse({
+            session: { ...remoteSession, sessionSeq: currentSeq },
+            epochId: "epoch-remote-mini",
+            sessionSeq: currentSeq,
+            recentEvents: liveEvents,
+            pendingRuntimeRequests: [],
+            queuedTurns: [],
+            generatedAt: NOW,
+          });
+        }
+        if (inner === "session.prompt") {
+          promptCount++;
+          currentSeq++;
+          const promptSeq = currentSeq;
+          liveEvents.push({
+            type: "event",
+            epochId: "epoch-remote-mini",
+            channel: "session:s-remote",
+            seq: promptSeq,
+            event: "session.user_message",
+            timestamp: "2026-12-31T10:00:00.000Z",
+            clientActionId,
+            payload: {
+              sessionId: "s-remote",
+              turnId: `t-${promptSeq}`,
+              text: "秒回远端追问",
+              clientActionId,
+            },
+          });
+          return jsonObjectSchema.parse({
+            sessionId: "s-remote",
+            epochId: "epoch-remote-mini",
+            sessionSeq: promptSeq,
+            queued: false,
+            turn: {
+              turnId: `t-${promptSeq}`,
+              sessionId: "s-remote",
+              status: "running",
+              prompt: "秒回远端追问",
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              createdAt: "2026-12-31T10:00:00.000Z",
+            },
+          });
+        }
+        return undefined;
+      },
+    });
+    cleanups.push(() => fake.close());
+
+    // Pre-seed remote LocalClient with an unresolved pending follow-up on a truncated long session (seq=500).
+    let savedRecord: LocalRecord | undefined = {
+      version: 1,
+      project: remoteProject,
+      epochId: "epoch-remote-mini",
+      session: remoteSession,
+      sessions: [remoteSession],
+      pending: {
+        clientActionId: "lost-follow-up",
+        sessionId: "s-remote",
+        createdAt: "2026-12-31T09:55:00.000Z",
+        input: { prompt: "上次断网未确认", harnessId: "codex" },
+      },
+    };
+    const remoteStorage = {
+      load: () => savedRecord,
+      save: (next: LocalRecord) => {
+        savedRecord = structuredClone(next);
+      },
+    };
+
+    const dual = new DualClient({
+      mode: "remote",
+      local: new LocalClient({ storage: { load: () => undefined, save: () => {} } }),
+      remote: () => new LocalClient({ storage: remoteStorage, now: () => nowMs }),
+    });
+    cleanups.push(() => dual.disconnect());
+
+    await dual.connectHub(fake.creds.hubId, () =>
+      connectHub(fake.creds, { allowInsecureLoopback: true, refreshMs: 15 }),
+    );
+    const remote = dual.select("remote-mini");
+    expect(remote).toBeDefined();
+
+    // 1. Long-session session.prompt.get -> unknown within 24h unlocks returnableId AND keeps live timeline subscribed!
+    await vi.waitFor(() => {
+      expect(remote!.snapshot().returnableId).toBe("lost-follow-up");
+      expect(remote!.snapshot().detail).toBe("ready");
+    });
+
+    // 2. While pending banner is active, an update from another Client (e.g. iOS) renders live without freezing!
+    currentSeq = 500;
+    liveEvents.push({
+      type: "event",
+      epochId: "epoch-remote-mini",
+      channel: "session:s-remote",
+      seq: 501,
+      event: "session.user_message",
+      timestamp: "2026-12-31T09:59:00.000Z",
+      clientActionId: "ios-live-1",
+      payload: {
+        sessionId: "s-remote",
+        turnId: "t-ios",
+        text: "来自 iOS 的实时进度",
+        clientActionId: "ios-live-1",
+      },
+    });
+    currentSeq = 501;
+    await fake.emitHubEvent("session.updated", {
+      session: { ...remoteSession, sessionSeq: 501 },
+    });
+    await vi.waitFor(() => {
+      expect(remote!.snapshot().events.some((e) => e.payload.text === "来自 iOS 的实时进度")).toBe(
+        true,
+      );
+    });
+
+    // 3. Return to draft succeeds on the truncated long session
+    await remote!.returnToDraft("p-remote", "lost-follow-up");
+    expect(remote!.snapshot().pending).toBeUndefined();
+    expect(remote!.snapshot().composer?.prompt).toBe("上次断网未确认");
+
+    // 4. Pre-wire oversized frame (>4 MiB) rejected by StreamMux -> explicit failed, NOT pending
+    await expect(
+      remote!.promptSession({ sessionId: "s-remote", prompt: "x".repeat(4 * 1024 * 1024 + 1024) }),
+    ).rejects.toThrow(/exceeds max size/);
+    expect(remote!.snapshot().pending).toBeUndefined();
+    expect(remote!.snapshot().failed?.errorCode).toBe("protocol_error");
+    remote!.discardFailed(remote!.snapshot().failed!.clientActionId);
+
+    // 5. Immediate post-ack confirm while remote session.snapshot is delayed on snapshotGate
+    delaySnapshot = true;
+    await remote!.promptSession({ sessionId: "s-remote", prompt: "秒回远端追问" });
+    expect(promptCount).toBe(1);
+    expect(remote!.snapshot().pending).toBeUndefined();
+    expect(remote!.snapshot().pendingSending).toBe(false);
+    expect(remote!.snapshot().detail).toBe("ready");
+    expect(remote!.snapshot().confirmedPrompts).toHaveLength(1);
+
+    // Release delayed background snapshot -> durable user_message arrives and prunes confirmedPrompts
+    snapshotGate.resolve();
+    await vi.waitFor(() => {
+      expect(remote!.snapshot().events.some((e) => e.payload.text === "秒回远端追问")).toBe(true);
+    });
+    expect(remote!.snapshot().confirmedPrompts).toEqual([]);
   });
 });
