@@ -1,6 +1,7 @@
 import {
   type HubDirectorySnapshot,
   type HubState,
+  jsonObjectSchema,
   PROTOCOL_VERSION,
 } from "@koto/protocol";
 import { EVENTS_CHANNEL, WssServerAdapter } from "@koto/transport";
@@ -79,12 +80,12 @@ async function startStubHub(options: {
             code: "resync_required",
             message: "Initial snapshot required",
             retryable: true,
-            details: {
+            details: jsonObjectSchema.parse({
               reason: "initial_sync",
               expectedEpochId: epochId,
               latestHubSeq: hubSeq,
               snapshot: makeDirectory(),
-            },
+            }),
           },
         });
         return;
@@ -114,7 +115,7 @@ async function startStubHub(options: {
                 seq,
                 epochId,
                 timestamp: "2026-12-31T00:00:01.000Z",
-                payload: { hub: makeHubState({ hubSeq: seq }) },
+                payload: jsonObjectSchema.parse({ hub: makeHubState({ hubSeq: seq }) }),
               });
             }
           });
@@ -139,7 +140,7 @@ async function startStubHub(options: {
     mux.onRequest(async (req) => {
       if (req.method === "hub.directory.snapshot") {
         snapshotCalls += 1;
-        return makeDirectory();
+        return jsonObjectSchema.parse(makeDirectory());
       }
       if (req.method === "hub.status") {
         statusCalls += 1;
@@ -148,7 +149,7 @@ async function startStubHub(options: {
           return new Promise(() => {});
         }
         const state = custom ? await custom : makeHubState();
-        return { hub: state };
+        return jsonObjectSchema.parse({ hub: state });
       }
       return {};
     });

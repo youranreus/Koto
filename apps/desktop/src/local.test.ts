@@ -1487,7 +1487,7 @@ test("LocalDesktop exposes session.harnessLoaded, localized failed.errorMessage 
   expect(editedView.error).toBeUndefined();
 
   // retryTurn forwards attachmentIds directly even when composer draft has no staged attachments
-  const promptSpy = vi.spyOn(client, "promptSession").mockResolvedValueOnce(undefined);
+  const promptSpy = vi.spyOn(client, "promptSession").mockResolvedValueOnce(baseSession);
   const retriedView = await desktop.run({
     kind: "retryTurn",
     sessionId: "s-1",
