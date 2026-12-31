@@ -34,7 +34,7 @@ _Avoid_: Node, Host, Worker
 **Hub** 向 **Client** 报告的远端 **Machine** 在线或离线的状态。**Client** 与 **Hub** 失联期间，远端设备的当前状态未知。
 
 **Machine Connection**（设备连接）:
-**Client** 与一台本机或远程 **Machine** 之间由客户端自动管理的通信通道。在线的远程设备可以在某个客户端暂时无法访问。
+桌面 **Client** 与本机 **Machine** 之间的本地直连通道。访问远端 **Machine** 不维护单独的设备连接，统一共享 **Client** 到 **Hub** 的连接。
 
 **Client**:
 面向用户交互的终端应用（v1 涵盖 macOS 桌面端与 iOS 移动端），用于访问 **Hub**（及本机 **Machine**）。

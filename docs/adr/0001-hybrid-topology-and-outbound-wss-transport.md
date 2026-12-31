@@ -10,6 +10,6 @@ Koto 采用「本机直连 + 跨机与大脑经由 **Hub**」的混合互联拓�
 
 ## Consequences
 
-- 每台 **Machine** 是自身 **Project** 与 **Coding Session** 的唯一写入权威；macOS **Client** 必须按 `localMachineId` 显式互斥分流（本机走回环直连，向 **Hub** 订阅实时流时排除 `localMachineId`），以消除双路重复事件。
+- 每台 **Machine** 是自身 **Project** 与 **Coding Session** 的唯一写入权威；macOS **Client** 必须按 `localMachineId` 显式互斥分流（本机走回环直连，远端经 **Hub** 路由；订阅端由原 `excludeMachineIds` 过滤改为客户端本地按 `localMachineId` 分流，见 [ADR 0042](0042-unified-remote-machine-hub-path.md)），以消除双路重复事件。
 - **Hub** 需以独立 VPS（DNS 仅解析灰云直连 + 443 TLS 终结）部署以规避 CDN 代理超时与边缘重启断流；v1 假设 **Hub** 所在主机完全归用户本人掌控且可信。
 - **Machine** 离线时，远程与 **Mind** 的实时执行指令直接失败报错（不做静默离线队列），只读查询继续命中 **Hub** 缓存快照。
