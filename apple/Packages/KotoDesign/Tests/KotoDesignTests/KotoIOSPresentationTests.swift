@@ -597,6 +597,13 @@ struct KotoIOSPresentationTests {
         #expect(offlineTyped == .send(mode: .normal, isEnabled: false))
     }
 
+    @Test func permanentPermissionRequiresExplicitConfirmation() {
+        #expect(KotoRuntimeRequestPolicy.confirmedDecision(.acceptAlways) == nil)
+        #expect(KotoRuntimeRequestPolicy.confirmedDecision(.acceptAlways, confirmedAlways: true) == .acceptAlways)
+        #expect(KotoRuntimeRequestPolicy.confirmedDecision(.accept) == .accept)
+        #expect(KotoRuntimeRequestPolicy.confirmedDecision(.acceptForSession) == .acceptForSession)
+    }
+
     @Test func approvalStackAggregatesProposalsAndRuntimeRequestsWithOfflineAndSupplementalPayload() {
         let macOnline = makeMachine(id: "m-online", name: "Mac Studio", status: .online)
         let macOffline = makeMachine(id: "m-offline", name: "MacBook Air", status: .offline)

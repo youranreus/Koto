@@ -86,7 +86,7 @@ struct KotoIOSApprovalSheetView: View {
             let ask = q.questionGroup != nil || q.kind == .elicitation
             rows.append(.init(id: "runtime_request:" + q.requestId, title: q.title,
                 source: session.map { [machine, $0.title].compactMap { $0 }.joined(separator: " · ") } ?? "开发会话",
-                category: ask ? "补充提问" : "开发权限", icon: ask ? .messageSquarePlus : .shield,
+                category: ask ? "补充提问" : "权限请求", icon: ask ? .messageSquarePlus : .shield,
                 created: q.createdAt, result: outcome(q), runtime: q))
         }
         for session in stack.unloadedRuntimeRequestSessions {
@@ -201,8 +201,8 @@ private extension KotoMindApprovalDecision {
     var label: String {
         switch self {
         case .deny: "拒绝"
-        case .once: "允许一次"
-        case .session: "允许本次会话"
+        case .once: "允许本次"
+        case .session: "本会话允许"
         case .always: "始终允许"
         case .unknown: "不可用"
         }
@@ -224,6 +224,69 @@ struct ReviewButtons: View {
                     .buttonStyle(.glassProminent).disabled(disabled)
             }
         }.controlSize(.large).padding(.horizontal, 22).padding(.bottom, 10)
+    }
+}
+
+struct CompactReviewActions<Actions: View>: View {
+    let title: String
+    @Binding var expanded: Bool
+    @ViewBuilder let actions: () -> Actions
+
+    private var disclosure: some View {
+        Button { expanded.toggle() } label: {
+            CompactActionLabel(title: expanded ? "收起" : title)
+        }.foregroundStyle(.secondary)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { disclosure.fixedSize(); Spacer(); actions().fixedSize() }
+            VStack(alignment: .leading, spacing: 0) {
+                disclosure
+                actions().frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }.font(.footnote).tint(.primary)
+    }
+}
+
+struct CompactActionLabel: View {
+    let title: String
+    var body: some View {
+        Text(title).fixedSize(horizontal: false, vertical: true)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    }
+}
+
+struct CompactPermissionActions: View {
+    let reject: (() -> Void)?
+    let once: (() -> Void)?
+    let session: (() -> Void)?
+    let always: (() -> Void)?
+
+    var body: some View {
+        HStack {
+            if let reject { Button(action: reject) { CompactActionLabel(title: "拒绝") } }
+            HStack(spacing: 0) {
+                if let once {
+                    Button(action: once) {
+                        CompactActionLabel(title: "允许本次").padding(.horizontal, 10).contentShape(Rectangle())
+                    }
+                }
+                if session != nil || always != nil {
+                    Menu {
+                        if let session { Button("本会话允许", action: session) }
+                        if let always { Button("始终允许", action: always) }
+                    } label: {
+                        KotoIcon(.chevronDown, size: 14, label: "更多授权方式")
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                }
+            }.foregroundStyle(Color(uiColor: .systemBackground))
+                .background {
+                    RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.menuRow)
+                        .fill(Color.primary).padding(.vertical, 5)
+                }
+        }
     }
 }
 
@@ -256,18 +319,22 @@ struct MindReview: View {
             let enabled = model.store.canRespond(request)
             if compact {
                 if let result = request.result {
-                    Text(request.title + " · " + result).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(result + " · " + request.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         heading
                         if expanded { command }
-                        ViewThatFits(in: .horizontal) {
-                            HStack { disclosure.fixedSize(); Spacer(); actions(enabled).fixedSize() }
-                            VStack(alignment: .leading) { disclosure; actions(enabled) }
-                        }.font(.footnote).tint(.primary)
+                        CompactReviewActions(title: "查看命令", expanded: $expanded) {
+                            CompactPermissionActions(
+                                reject: request.choices.contains(.deny) ? { submit(.deny) } : nil,
+                                once: options.contains(.once) ? { submit(.once) } : nil,
+                                session: options.contains(.session) ? { decide(.session) } : nil,
+                                always: options.contains(.always) ? { decide(.always) } : nil
+                            ).disabled(!enabled)
+                        }
                         notice(enabled)
                     }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.quaternary))
+                        .overlay(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl).stroke(KotoDesignTokens.Colors.borderSubtle))
                 }
             } else {
                 List {
@@ -315,32 +382,6 @@ struct MindReview: View {
             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
     }
 
-    private var disclosure: some View {
-        Button(expanded ? "收起" : "查看命令") { expanded.toggle() }.frame(minHeight: 44).foregroundStyle(.secondary)
-    }
-
-    private func actions(_ enabled: Bool) -> some View {
-        HStack {
-            if request.choices.contains(.deny) {
-                Button("拒绝") { submit(.deny) }.frame(minWidth: 44, minHeight: 44)
-            }
-            HStack(spacing: 0) {
-                if options.contains(.once) {
-                    Button("允许一次") { submit(.once) }.padding(.horizontal, 10).frame(minHeight: 44)
-                }
-                if options.contains(.session) || options.contains(.always) {
-                    Menu {
-                        if options.contains(.session) { Button("允许本次会话") { decide(.session) } }
-                        if options.contains(.always) { Button("始终允许") { decide(.always) } }
-                    } label: {
-                        KotoIcon(.chevronDown, size: 14, label: "更多授权方式").frame(width: 44, height: 44)
-                    }
-                }
-            }.foregroundStyle(Color(uiColor: .systemBackground))
-                .background { RoundedRectangle(cornerRadius: 10).fill(Color.primary).padding(.vertical, 5) }
-        }.disabled(!enabled)
-    }
-
     @ViewBuilder private func notice(_ enabled: Bool) -> some View {
         if error { Text("未能确认处理结果，请刷新后重试").font(.footnote) }
         else if !enabled {
@@ -357,6 +398,7 @@ private struct RequestReview: View {
     let mind: Bool
     @State private var choice = 0
     @State private var note = ""
+    @State private var confirmAlways = false
     private var options: [KotoRuntimeRequestDecision] {
         [.accept, .acceptForSession, .acceptAlways].filter { supported($0) }
     }
@@ -364,7 +406,12 @@ private struct RequestReview: View {
         request.options.isEmpty ? (decision == .accept || decision == .decline)
             : KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: decision) != nil
     }
-    private func submit(_ decision: KotoRuntimeRequestDecision) {
+    private func submit(_ decision: KotoRuntimeRequestDecision, confirmedAlways: Bool = false) {
+        guard supported(decision) else { return }
+        guard let decision = KotoRuntimeRequestPolicy.confirmedDecision(decision, confirmedAlways: confirmedAlways) else {
+            confirmAlways = true
+            return
+        }
         model.respondToRuntimeRequest(request, decision: decision,
             selectedOptionId: KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: decision),
             responsePayload: decision == .decline ? KotoRuntimeRequestPolicy.declineResponsePayload(note: note) : nil)
@@ -408,10 +455,15 @@ private struct RequestReview: View {
                     if let selected { submit(selected) }
                 }
             }
+        }.confirmationDialog("今后遇到同类操作时将自动允许", isPresented: $confirmAlways, titleVisibility: .visible) {
+            Button("始终允许同类操作") {
+                if writable && result == nil { submit(.acceptAlways, confirmedAlways: true) }
+            }
+            Button("取消", role: .cancel) {}
         }
     }
 
     private func label(_ decision: KotoRuntimeRequestDecision) -> String {
-        decision == .accept ? "允许一次" : decision == .acceptAlways ? "始终允许同类操作" : "允许本次会话"
+        decision == .accept ? "允许本次" : decision == .acceptAlways ? "始终允许同类操作" : "本会话允许"
     }
 }

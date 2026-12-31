@@ -181,8 +181,12 @@ struct KotoIOSRuntimeRequestCardView: View {
             : KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: decision) != nil
     }
 
-    private func submit(_ decision: KotoRuntimeRequestDecision) {
+    private func submit(_ decision: KotoRuntimeRequestDecision, confirmedAlways: Bool = false) {
         guard supported(decision), !isDisabled else { return }
+        guard let decision = KotoRuntimeRequestPolicy.confirmedDecision(decision, confirmedAlways: confirmedAlways) else {
+            confirmAlways = true
+            return
+        }
         onRespond(decision, KotoRuntimeRequestPolicy.matchingOptionId(in: request, for: decision),
                   decision == .decline ? KotoRuntimeRequestPolicy.declineResponsePayload(note: supplementalNote) : nil)
     }
@@ -193,32 +197,17 @@ struct KotoIOSRuntimeRequestCardView: View {
                 TextField("拒绝原因（选填）", text: $supplementalNote, axis: .vertical)
                     .lineLimit(1...3).disabled(isDisabled)
             }
-            HStack(spacing: 8) {
-                Button(expanded ? "收起" : request.toolCall == nil ? "添加备注" : "查看命令") {
-                    expanded.toggle()
-                }.frame(minHeight: 44).foregroundStyle(.secondary)
-                Spacer()
-                if supported(.decline) {
-                    Button("拒绝") { submit(.decline) }.frame(minWidth: 44, minHeight: 44).disabled(isDisabled)
-                }
-                HStack(spacing: 0) {
-                    if supported(.accept) {
-                        Button("允许一次") { submit(.accept) }.padding(.horizontal, 10).frame(minHeight: 44)
-                    }
-                    if supported(.acceptForSession) || supported(.acceptAlways) {
-                        Menu {
-                            if supported(.acceptForSession) { Button("允许本次会话") { submit(.acceptForSession) } }
-                            if supported(.acceptAlways) { Button("始终允许") { confirmAlways = true } }
-                        } label: {
-                            KotoIcon(.chevronDown, size: 14, label: "更多授权方式").frame(width: 44, height: 44)
-                        }
-                    }
-                }.foregroundStyle(Color(uiColor: .systemBackground)).disabled(isDisabled)
-                    .background { RoundedRectangle(cornerRadius: 10).fill(Color.primary).padding(.vertical, 5) }
+            CompactReviewActions(title: request.toolCall == nil ? "添加备注" : "查看命令", expanded: $expanded) {
+                CompactPermissionActions(
+                    reject: supported(.decline) ? { submit(.decline) } : nil,
+                    once: supported(.accept) ? { submit(.accept) } : nil,
+                    session: supported(.acceptForSession) ? { submit(.acceptForSession) } : nil,
+                    always: supported(.acceptAlways) ? { submit(.acceptAlways) } : nil
+                ).disabled(isDisabled)
             }
-        }.font(.footnote).tint(.primary)
+        }.font(.footnote)
         .confirmationDialog("今后遇到同类操作时将自动允许", isPresented: $confirmAlways, titleVisibility: .visible) {
-            Button("始终允许同类操作") { submit(.acceptAlways) }
+            Button("始终允许同类操作") { submit(.acceptAlways, confirmedAlways: true) }
             Button("取消", role: .cancel) {}
         }
     }

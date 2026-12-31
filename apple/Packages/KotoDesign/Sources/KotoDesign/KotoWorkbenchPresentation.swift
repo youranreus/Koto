@@ -988,6 +988,12 @@ public enum KotoMetricsByteFormatter: Sendable {
 
 /// Shared Runtime Request option matching & response payload helpers used across `KotoMac` and `KotoIOS`.
 public enum KotoRuntimeRequestPolicy: Sendable {
+    public static func confirmedDecision(
+        _ decision: KotoRuntimeRequestDecision, confirmedAlways: Bool = false
+    ) -> KotoRuntimeRequestDecision? {
+        decision == .acceptAlways && !confirmedAlways ? nil : decision
+    }
+
     public static func matchingOptionId(
         in request: KotoRuntimeRequest,
         for decision: KotoRuntimeRequestDecision

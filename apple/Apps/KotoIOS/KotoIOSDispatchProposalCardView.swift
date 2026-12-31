@@ -59,22 +59,24 @@ struct DispatchReview: View {
             if let warning = model.dispatchProposalErrorById[p.proposalId] ?? reason {
               Text(warning).foregroundStyle(.secondary)
             }
-            HStack {
-              Button(expanded ? "收起" : "查看任务") { expanded.toggle() }.frame(minHeight: 44)
-              Spacer()
-              Button("拒绝") { model.rejectDispatchProposal(p) }
-                .disabled(busy || !store.canRejectDispatchProposal(p)).frame(minHeight: 44)
-              Button(interrupt ? "允许中断" : "允许派发") { approve() }
-                .buttonStyle(.borderedProminent)
-                .disabled(busy || reason != nil || !validPrompt)
-            }.tint(.primary)
+            CompactReviewActions(title: "查看任务", expanded: $expanded) {
+              HStack {
+                Button { model.rejectDispatchProposal(p) } label: {
+                  CompactActionLabel(title: "拒绝")
+                }.disabled(busy || !store.canRejectDispatchProposal(p))
+                Button { approve() } label: {
+                  CompactActionLabel(title: interrupt ? "允许中断" : "允许派发")
+                }.buttonStyle(.borderedProminent)
+                  .disabled(busy || reason != nil || !validPrompt)
+              }
+            }
           }.font(.footnote).padding(12).overlay(
-            RoundedRectangle(cornerRadius: 16).stroke(.quaternary))
+            RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.xxl).stroke(KotoDesignTokens.Colors.borderSubtle))
         } else {
           let status =
             p.status == .pending
             ? "已过期" : KotoDispatchProposalPresentation.statusPresentation(for: p.status).label
-          Text((p.title ?? p.targetProjectName) + " · " + status).font(.subheadline)
+          Text(status + " · " + (p.title ?? p.targetProjectName)).font(.subheadline)
             .foregroundStyle(.secondary).lineLimit(1)
         }
       } else {
