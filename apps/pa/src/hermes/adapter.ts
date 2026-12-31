@@ -154,6 +154,7 @@ export async function openHermes(
     if (!lastSegment && !published && opener) segment(opener);
   }
   let interrupted = false;
+  let resetCommitted = false;
   let generation = 0;
   let nativeTurn: unknown;
   let nativeSegment = 0;
@@ -446,6 +447,7 @@ export async function openHermes(
           ? `我先处理「${subject.length > 52 ? `${subject.slice(0, 50)}…` : subject}」。`
           : "我先核对相关信息，有新发现会告诉你。";
       interrupted = false;
+      resetCommitted = false;
       isolated = undefined;
       earlyApprovals.clear();
       nativeTurn = undefined;
@@ -486,7 +488,7 @@ export async function openHermes(
             }
             emit({
               ...result,
-              status: interrupted ? "interrupted" : "complete",
+              status: interrupted && !resetCommitted ? "interrupted" : "complete",
               text: alreadyDelivered ? "" : text,
             });
           },
@@ -527,9 +529,11 @@ export async function openHermes(
             (command?.name === "new" ? undefined : stored) ??
             created.session_id,
         );
+        if (command?.name === "new" && interrupted) return "";
         if (!read) save(key);
         live = created.session_id;
         storedId = key;
+        resetCommitted = command?.name === "new";
         if (command?.name === "new") return "已开始新话题，之前的消息仍可查看。";
       }
       // An interrupt can arrive while creating the native session. In that
