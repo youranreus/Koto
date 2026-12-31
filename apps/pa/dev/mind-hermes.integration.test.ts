@@ -221,6 +221,11 @@ it("reconciles a pending approval across PA reconnect and accepts exactly one cl
   if (!card) throw Error();
   expect(card.command).not.toContain("secret");
   const { bindingId, sessionId, turnId, requestId } = card;
+  expect((await history()).messages.find((m) => m.messageId === card.messageId)).toMatchObject({
+    sessionId,
+    turnId,
+    approval: { requestId, sessionId, turnId },
+  });
   const decide = (c: typeof a, decision: string, id = requestId) =>
     c.request(
       "mind.approval.respond",
