@@ -126,7 +126,14 @@ async function sync(version: string, publish: boolean) {
         "-e",
         "production",
       ],
-      { stdio: "inherit" },
+      {
+        stdio: "inherit",
+        env: {
+          ...process.env,
+          CI: "true",
+          pnpm_config_dangerously_allow_all_builds: "true",
+        },
+      },
     );
     const online = await fetch(website + "/updates/latest.json", {
       signal: AbortSignal.timeout(20000),
