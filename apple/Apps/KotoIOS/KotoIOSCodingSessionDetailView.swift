@@ -93,6 +93,20 @@ struct KotoIOSCodingSessionDetailView: View {
         let sessionID: String
         let location: KotoSessionFileLocation
     }
+    private func fileSelection(_ selection: Binding<FileReference?>, html: Bool) -> Binding<FileReference?> {
+        Binding(get: {
+            guard let file = selection.wrappedValue, file.location.previewHTML == html else { return nil }
+            return file
+        }, set: { file in
+            if file != nil || selection.wrappedValue?.location.previewHTML == html { selection.wrappedValue = file }
+        })
+    }
+
+    private func htmlFile(_ file: FileReference) -> some View {
+        HTMLPanel(source: .file(ReaderMedia(store: model.store, sessionID: file.sessionID), file.location.path))
+            .id(file.id)
+    }
+
     private var skillNames: Set<String> {
         guard let source = skillSource else { return [] }
         return Set(model.store.cachedHarnessSkills(
@@ -160,10 +174,12 @@ struct KotoIOSCodingSessionDetailView: View {
                 ChildSheet(store: model.store, session: session, root: child, summaries: children, cache: $childCache) { location in
                     childFile = FileReference(sessionID: session.sessionId, location: location)
                 }
-                .sheet(item: $childFile) { reference in filePreview(reference, selection: $childFile) }
+                .fullScreenCover(item: fileSelection($childFile, html: true)) { htmlFile($0) }
+                .sheet(item: fileSelection($childFile, html: false)) { filePreview($0, selection: $childFile) }
             }
         }
-        .sheet(item: $fileReference) { reference in
+        .fullScreenCover(item: fileSelection($fileReference, html: true)) { htmlFile($0) }
+        .sheet(item: fileSelection($fileReference, html: false)) { reference in
             filePreview(reference, selection: $fileReference)
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -1536,8 +1552,8 @@ private struct ChildSheet: View {
 
     @ViewBuilder
     private func childText(_ text: String) -> some View {
-        if text.contains("![") {
-            ChildReader(text: text, session: session, store: store, navigate: navigate)
+        if text.contains("![") || text.contains("```") || text.contains("~~~") {
+            ChildReader(text: text, session: session, store: store, running: selected.status == "running", navigate: navigate)
         } else {
             KotoStreamingMarkdownView(markdown: text, isStreaming: selected.status == "running", sessionCwd: session.cwd)
                 .environment(\.openURL, OpenURLAction { url in
@@ -1570,6 +1586,10 @@ private struct ChildSheet: View {
                         if let nested = summaries.first(where: { $0.threadId == item.threadId && $0.parentThreadId == child.id }) {
                             ChildCard(summary: nested) { path.append(nested) }
                         }
+                    } else if let reference = item.publishedPage {
+                        HTMLPanel(source: .snapshot(.init(store: store, sessionID: child.sessionId),
+                                                    reference, assistant: false), inline: true)
+                            .id(reference.snapshotId)
                     } else if item.kind == "tool" || item.kind == "diff" {
                         DisclosureGroup(item.title ?? (item.kind == "diff" ? "文件变更" : "工具调用")) {
                             Text(item.text).font(.system(.footnote, design: .monospaced))
@@ -1603,12 +1623,13 @@ private struct ChildReader: View {
     let text: String
     let session: KotoCodingSession
     let store: KotoStore
+    let running: Bool
     let navigate: (KotoSessionFileLocation) -> Void
     @State private var height: CGFloat = 44
 
     var body: some View {
         ReaderPreview(text: text, cwd: session.cwd, media: .init(store: store, sessionID: session.sessionId),
-                      measured: { height = max(44, $0) }, navigate: navigate)
+                      running: running, measured: { height = max(44, $0) }, navigate: navigate)
             .frame(height: height)
     }
 }

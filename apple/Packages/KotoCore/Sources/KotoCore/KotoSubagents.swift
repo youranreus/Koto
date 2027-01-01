@@ -13,6 +13,11 @@ public struct KotoSubagentItem: Decodable, Sendable, Equatable, Identifiable {
     public let title, threadId: String?
     public fileprivate(set) var text: String
     fileprivate let append: Bool
+    private let htmlSnapshot: KotoHtmlSnapshotReference?
+    public var publishedPage: KotoHtmlSnapshotReference? {
+        guard kind == "tool", let htmlSnapshot, htmlSnapshot.isValid else { return nil }
+        return htmlSnapshot
+    }
 }
 
 public struct KotoSubagentDetail: Sendable, Equatable {

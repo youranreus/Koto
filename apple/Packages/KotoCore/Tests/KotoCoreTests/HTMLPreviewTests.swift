@@ -65,3 +65,19 @@ extension HTMLPreviewTests {
         }
     }
 }
+
+extension HTMLPreviewTests {
+    @Test func childOnlyAcceptsStructuredToolReferencesAndLineLinksKeepSourceMode() throws {
+        func child(_ kind: String) throws -> KotoSubagentItem {
+            let payload = """
+            {"id":"one","text":"页面","kind":"\(kind)","append":false,
+            "htmlSnapshot":{"snapshotId":"\(id)","title":"页面"}}
+            """
+            return try JSONDecoder().decode(KotoSubagentItem.self, from: Data(payload.utf8))
+        }
+        #expect(try child("tool").publishedPage?.snapshotId == id)
+        #expect(try child("text").publishedPage == nil)
+        #expect(KotoSessionFileLocation(path: "index.HTML")?.previewHTML == true)
+        #expect(KotoSessionFileLocation(path: "index.html", lines: 1...2)?.previewHTML == false)
+    }
+}

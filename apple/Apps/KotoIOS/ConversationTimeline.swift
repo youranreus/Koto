@@ -909,6 +909,7 @@ struct ReaderPreview: UIViewRepresentable {
     let text: String
     let cwd: String
     let media: ReaderMedia
+    var running = false
     var measured: ((CGFloat) -> Void)? = nil
     let navigate: (KotoSessionFileLocation) -> Void
 
@@ -933,7 +934,7 @@ struct ReaderPreview: UIViewRepresentable {
                 openURL(url)
             }
         }
-        context.coordinator.update([.init(row: ReaderRow(id: media.document ?? "preview", mode: .preview, text: text), top: 0)],
+        context.coordinator.update([.init(row: ReaderRow(id: media.document ?? "preview", mode: .preview, text: text, running: running), top: 0)],
                                    dark: context.environment.colorScheme == .dark,
                                    scale: UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection).pointSize / 17)
     }

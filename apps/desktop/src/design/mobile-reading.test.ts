@@ -602,3 +602,17 @@ test("开发服务上的媒体需要用户点击链接，不交给普通播放�
     vi.unstubAllGlobals();
   }
 });
+
+test("只读详情的完整 HTML 围栏提供手动预览，未完成时不执行", () => {
+  const row = {
+    id: "child",
+    mode: "preview" as const,
+    text: "```html\n<script>danger()</script>\n```",
+  };
+  for (const running of [true, false]) {
+    const root = document.createElement("div");
+    root.innerHTML = renderToStaticMarkup(createElement(MobileRow, { row: { ...row, running } }));
+    expect(root.querySelector("script")).toBeNull();
+    expect(Boolean(root.querySelector(".codePillPreviewBtn"))).toBe(!running);
+  }
+});

@@ -382,7 +382,15 @@ export function MobileRow({ row }: { row: ReaderRow }) {
   }));
   const text = row.text ?? "";
   const timestampMs = row.timestamp ?? Date.now();
-  if (row.mode === "preview") return <RichMarkdown preview text={text} callbacks={callbacks} />;
+  if (row.mode === "preview")
+    return (
+      <RichMarkdown
+        preview={!/(?:```|~~~)\s*html\b/i.test(text)}
+        text={text}
+        streaming={row.running}
+        callbacks={callbacks}
+      />
+    );
   if (row.mode === "assistant") {
     const waitingOnly =
       !row.user &&

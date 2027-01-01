@@ -226,3 +226,9 @@ extension KotoStore {
         return bytes
     }
 }
+
+extension KotoSessionFileLocation {
+    public var previewHTML: Bool {
+        lines == nil && ["html", "htm"].contains((path as NSString).pathExtension.lowercased())
+    }
+}
