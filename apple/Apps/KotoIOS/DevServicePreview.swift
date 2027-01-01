@@ -98,6 +98,7 @@ private final class DevelopmentBrowser: NSObject, WKNavigationDelegate, WKUIDele
     var loading = true
     var back = false
     var forward = false
+    private var lastPage: URL?
     private var proxy: KotoDevService?
     private var background = UIBackgroundTaskIdentifier.invalid
     private var observations: [NSKeyValueObservation] = []
@@ -131,10 +132,14 @@ private final class DevelopmentBrowser: NSObject, WKNavigationDelegate, WKUIDele
             if proxy == nil {
                 let next = try await owner.store.devService(page.url, sessionID: owner.sessionID, machineID: machine)
                 if Task.isCancelled { next.close(); return }
+                next.onDisconnect = { [weak self] in
+                    self?.failed = true
+                    self?.loading = false
+                }
                 proxy = next
             }
             guard let proxy else { throw URLError(.cannotConnectToHost) }
-            web.load(URLRequest(url: try proxy.launch(web.url)))
+            web.load(URLRequest(url: try proxy.launch(lastPage)))
         } catch {
             stop()
             failed = true
@@ -176,9 +181,18 @@ private final class DevelopmentBrowser: NSObject, WKNavigationDelegate, WKUIDele
     func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
                  initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision { .deny }
 
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if response.isForMainFrame, (response.response as? HTTPURLResponse)?.statusCode == 403 {
+            loading = false
+            failed = true
+            return .cancel
+        }
+        return .allow
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        lastPage = webView.url
         loading = false
-        failed = false
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

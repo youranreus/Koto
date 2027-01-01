@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Testing
 @testable import KotoCore
 
@@ -45,7 +46,6 @@ import Testing
     #expect(requests.count == 1)
 }
 
-import Network
 
 @MainActor
 @Test func devProxyWebSocket() async throws {
@@ -98,4 +98,27 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     } catch {
         #expect((error as? URLError)?.code == .userAuthenticationRequired)
     }
+}
+
+@MainActor
+@Test func devProxyRecoversAfterDisconnect() async throws {
+    @MainActor final class NetworkState { var offline = true }
+    let state = NetworkState()
+    var reported = false
+    let service = try await KotoDevService.start(URL(string: "http://localhost:3000/")!) { op, _, _ in
+        if state.offline { throw URLError(.notConnectedToInternet) }
+        switch op {
+        case "open": return .init(id: "retry")
+        case "read": return .init(data: Data("HTTP/1.1 204 No Content\r\n\r\n".utf8).base64EncodedString(), eof: true)
+        default: return .init()
+        }
+    }
+    defer { service.close() }
+    service.onDisconnect = { reported = true }
+    let session = URLSession(configuration: .ephemeral)
+    _ = try? await session.data(from: service.launch())
+    #expect(reported)
+    state.offline = false
+    let (_, reply) = try await session.data(from: service.launch())
+    #expect((reply as? HTTPURLResponse)?.statusCode == 204)
 }

@@ -20,7 +20,18 @@ public final class KotoDevService {
         var eof: Bool?
     }
     typealias RPC = @MainActor (String, String?, Data?) async throws -> Reply
-    private let rpc: RPC
+    public var onDisconnect: (() -> Void)?
+    private let send: RPC
+    private func rpc(_ op: String, _ id: String?, _ data: Data?) async throws -> Reply {
+        guard !closed || op == "close" else { throw CancellationError() }
+        do {
+            return try await send(op, id, data)
+        } catch {
+            if !closed && op != "close" && !Task.isCancelled { onDisconnect?() }
+            throw error
+        }
+    }
+
     private let target: String
     private let path: String
     private let listener: NWListener
@@ -42,7 +53,7 @@ public final class KotoDevService {
         parts.fragment = nil
         guard let base = parts.string else { throw URLError(.badURL) }
         target = base
-        self.rpc = rpc
+        self.send = rpc
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         listener = try NWListener(using: params)
@@ -99,6 +110,7 @@ public final class KotoDevService {
 
     public func close() {
         closed = true
+        onDisconnect = nil
         ready?.resume(throwing: URLError(.cannotConnectToHost))
         ready = nil
         tickets.removeAll()
@@ -150,7 +162,8 @@ public final class KotoDevService {
 
     private func forward(_ request: Header, path: String, length: Int, socket: NWConnection) async throws {
         guard let id = try await rpc("open", nil, nil).id else { throw URLError(.cannotConnectToHost) }
-        defer { Task { _ = try? await rpc("close", id, nil) } }
+        var eof = false
+        defer { if !eof { Task { _ = try? await rpc("close", id, nil) } } }
         guard !closed else { return }
         var fields = request.fields
         for name in ["cookie","authorization","proxy-authorization","referer","proxy-connection","expect","host","connection"] {
@@ -171,7 +184,6 @@ public final class KotoDevService {
             remaining -= body.count
             body = Data()
         }
-        var eof = false
         func next() async throws -> Data {
             while !closed && !eof {
                 let part = try await rpc("read", id, nil)
@@ -210,21 +222,24 @@ public final class KotoDevService {
                 }
             }
         } else {
-        guard reply.first.hasPrefix("HTTP/1."), !reply.first.hasPrefix("HTTP/1.1 1") else { throw URLError(.badURL) }
-        if let location = headers["location"] {
-            guard let url = URL(string: location, relativeTo: URL(string: target + path))?.absoluteURL,
-                  url.absoluteString.hasPrefix(target + "/") else { throw URLError(.badURL) }
-            headers["location"] = origin + Self.requestPath(url)
-        }
-        headers["connection"] = "close"
-        headers["referrer-policy"] = "no-referrer"
-        headers["x-frame-options"] = "DENY"
-        headers["permissions-policy"] = "camera=(), microphone=(), geolocation=()"
-        let csp = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'self' ws://\(host); base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'"
-        try await socket.sendPart(Data((reply.first + "\r\nContent-Security-Policy: " + csp + "\r\n" + Header.encode(headers)).utf8))
+            guard reply.first.hasPrefix("HTTP/1."), !reply.first.hasPrefix("HTTP/1.1 1") else { throw URLError(.badURL) }
+            if let location = headers["location"] {
+                guard let url = URL(string: location, relativeTo: URL(string: target + path))?.absoluteURL,
+                      url.absoluteString.hasPrefix(target + "/") else { throw URLError(.badURL) }
+                headers["location"] = origin + Self.requestPath(url)
+            }
+            headers["connection"] = "close"
+            headers["referrer-policy"] = "no-referrer"
+            headers["x-frame-options"] = "DENY"
+            headers["permissions-policy"] = "camera=(), microphone=(), geolocation=()"
+            let csp = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'self' ws://\(host); base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'"
+            try await socket.sendPart(Data((reply.first + "\r\nContent-Security-Policy: " + csp + "\r\n" + Header.encode(headers)).utf8))
         }
         if !reply.rest.isEmpty { try await socket.sendPart(reply.rest) }
-        while !eof { try await socket.sendPart(next()) }
+        while !eof {
+            do { try await socket.sendPart(next()) }
+            catch where eof { break }
+        }
     }
 }
 
