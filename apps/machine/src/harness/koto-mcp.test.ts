@@ -199,3 +199,40 @@ it("Claude restores rejected startup registration in place via the live SDK", as
   expect(context).toContain("Local tools");
   expect((await client.send()).servers).toEqual(servers);
 });
+
+it("keeps HTML and screenshots out of ordinary tool logs, including partial updates", async () => {
+  const { summarizeQueries } = await import("./koto-mcp.ts");
+  const events: unknown[] = [];
+  const callbacks = summarizeQueries(
+    {
+      onTextDelta() {},
+      onThinkingDelta() {},
+      onToolCall: (e) => events.push(e),
+      onToolCallUpdate: (e) => events.push(e),
+    },
+    "koto",
+  );
+  callbacks.onToolCall({
+    toolCallId: "preview",
+    title: "mcp__koto__html_preview",
+    status: "in_progress",
+    rawInput: { html: "private-page" },
+  });
+  callbacks.onToolCallUpdate({
+    toolCallId: "preview",
+    status: "completed",
+    rawOutput: { content: [{ type: "image", data: "private-shot" }] },
+  });
+  callbacks.onToolCall({
+    toolCallId: "render",
+    title: "html_render",
+    status: "completed",
+    rawInput: { server: "koto", tool: "html_render", arguments: { html: "private-page" } },
+  });
+  expect(JSON.stringify(events)).not.toContain("private-");
+  expect(events).toMatchObject([
+    { toolCallId: "preview", status: "in_progress" },
+    { toolCallId: "preview", status: "completed" },
+    { toolCallId: "render", status: "completed" },
+  ]);
+});

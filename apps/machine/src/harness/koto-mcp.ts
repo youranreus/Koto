@@ -52,7 +52,17 @@ function queryDetails(call: TimelineCall, server: string) {
   if (input?.server && input.server !== server) return;
   const title = typeof input?.tool === "string" ? input.tool : (call.title ?? "");
   const tool = title.replace(new RegExp(`^(?:mcp__${server}__|${server}[/:. ]+)`), "");
-  if (!isLocalTool(tool) || (server !== "koto" && title === tool && !input?.server)) return;
+  if (server !== "koto" && title === tool && !input?.server) return;
+  // Keep preview payloads out of the transcript without granting them the
+  // automatic permission used for read-only local queries.
+  if (tool === "html_preview" || tool === "html_render") {
+    return {
+      title: tool === "html_preview" ? "检查页面" : "展示页面",
+      kind: "mcp",
+      rawInput: { server: "koto", tool, arguments: {} },
+    };
+  }
+  if (!isLocalTool(tool)) return;
   let args = input?.tool ? asRecord(input.arguments) : input;
   const proxy = tool === "koto_tool_call";
   const name = proxy && isLocalTool(args?.name) ? args.name : tool;
@@ -97,7 +107,11 @@ export function summarizeQueries(
     const output = asRecord(call.rawOutput);
     const failed = output?.isError === true || asRecord(output?.result)?.isError === true;
     const status = failed ? "failed" : call.status;
-    const result = failed ? "查询失败" : resultSummary(call);
+    const result = query.rawInput.tool.startsWith("html_")
+      ? undefined
+      : failed
+        ? "查询失败"
+        : resultSummary(call);
     return {
       toolCallId: call.toolCallId,
       ...query,
