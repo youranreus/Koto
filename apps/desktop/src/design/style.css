@@ -1803,21 +1803,43 @@ body {
   margin-top: 2px;
 }
 
-.assistantBubble {
-  max-width: min(80%, 560px, calc(100% - 82px));
+.assistantReply {
+  min-width: 0;
+  width: 100%;
+  white-space: normal;
+}
+.assistantReply:has(> :only-child > .assistantBubble:only-child) {
   width: fit-content;
-  padding: 7px 12px;
+}
+.assistantBubble .m7MessageAttachments,
+.assistantReply .m7MessageAttachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.assistantReply > * + * {
+  margin-top: 8px;
+}
+.assistantReply :is(audio, video),
+.assistantBubble {
   border-radius: var(--koto-radius-bubble);
   background: var(--koto-bubble-agent);
+  box-shadow: inset 0 1px 0 var(--koto-specular-secondary);
+}
+.assistantBubble {
+  max-width: min(100%, 560px);
+  width: fit-content;
+  padding: 7px 12px;
   color: var(--koto-text-primary);
   font-size: var(--koto-msg-font-size);
   line-height: var(--koto-assistant-line-height);
   white-space: normal;
-  box-shadow: inset 0 1px 0 var(--koto-specular-secondary);
 }
+.assistantReply.contPrev > :first-child > .assistantBubble:first-child,
 .assistantBubble.contPrev {
   border-start-start-radius: var(--koto-radius-md);
 }
+.assistantReply.contNext > :last-child > .assistantBubble:last-child,
 .assistantBubble.contNext {
   border-end-start-radius: var(--koto-radius-md);
 }

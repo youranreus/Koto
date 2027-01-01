@@ -510,8 +510,15 @@ test.each(["assistant", "preview", "coding"] as const)(
         row: { id: "post", mode, text, items: [{ id: "content", kind: "markdown", text }] },
       }),
     );
-    expect(el.querySelector("button[aria-label='播放音频，试听']")).toBeTruthy();
-    expect(el.querySelector("button[aria-label='播放视频，演示']")).toBeTruthy();
+    const audio = el.querySelector<HTMLButtonElement>("button[aria-label='播放音频，试听']");
+    const video = el.querySelector<HTMLButtonElement>("button[aria-label='播放视频，演示']");
+    expect(audio?.dataset.media).toBe("audio");
+    expect(video?.dataset.media).toBe("video");
+    for (const player of [audio, video]) {
+      expect(player?.querySelector(".readerPlayerStart svg")).toBeTruthy();
+      expect(player?.querySelector(".readerPlayerStart")?.textContent).toBe("");
+      expect(player?.querySelector(".readerPlayerTimeline")?.textContent).toContain("0:00");
+    }
     expect(el.querySelector("audio,video,img")).toBeNull();
   },
 );
@@ -627,4 +634,42 @@ test("已中断且缺少结束围栏的 HTML 仍然只读", () => {
   const root = document.createElement("div");
   root.innerHTML = renderToStaticMarkup(createElement(MobileRow, { row }));
   expect(root.querySelector(".codePillPreviewBtn")).toBeNull();
+});
+
+test("助理将图片、音视频和表格移出气泡，普通文件留在正文中", () => {
+  const el = document.createElement("div");
+  const text =
+    "看[网页](https://example.org)和[图册](flight.pdf)\n\n![试听](wind.wav)\n\n[报告](report.pdf)和[短片](clip.mp4)\n\n![图片](photo.png)\n\n|名称|\n|---|\n|航线|\n\n![演示](flight.MP4?t=1)";
+  el.innerHTML = renderToStaticMarkup(
+    createElement(MobileRow, { row: { id: "files", mode: "assistant", text } }),
+  );
+  const parts = el.querySelectorAll(".assistantBubble, .readerPlayer");
+  expect(parts).toHaveLength(4);
+  expect(parts[0]?.textContent).toBe("看网页和图册");
+  expect(parts[1]?.getAttribute("data-media")).toBe("audio");
+  expect(parts[2]?.textContent).toContain("报告和短片");
+  expect(el.querySelector(".richFigure")).toBeTruthy();
+  expect(el.querySelector("table")).toBeTruthy();
+  expect(el.querySelector(".assistantBubble :is(.richFigure, table)")).toBeNull();
+  expect(parts[3]?.getAttribute("data-media")).toBe("video");
+  expect(el.querySelector(".assistantBubble .readerPlayer")).toBeNull();
+});
+
+test("普通文件引用和附件与助理正文共用气泡", () => {
+  const el = document.createElement("div");
+  el.innerHTML = renderToStaticMarkup(
+    createElement(MobileRow, {
+      row: {
+        id: "files",
+        mode: "assistant",
+        text: "请看[图册](flight.pdf)和[源码](flight.js#L3)。",
+        attachments: [{ id: "doc", name: "flight.pdf", kind: "file" }],
+      },
+    }),
+  );
+  expect(el.querySelectorAll(".assistantBubble")).toHaveLength(1);
+  expect(el.querySelector(".assistantBubble [title='flight.pdf']")).toBeTruthy();
+  expect(el.querySelector(".assistantBubble button[data-mention-kind=file]")?.textContent).toBe(
+    "flight.pdf",
+  );
 });

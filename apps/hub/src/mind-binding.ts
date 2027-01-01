@@ -26,6 +26,7 @@ import {
   type MindSessionSendParams,
   type MindSkill,
   mindConnectorFrameSchema,
+  mindMediaRequestSchema,
   mindMessageSchema,
   mindQuestionResponseSchema,
   parseKotoUri,
@@ -298,8 +299,58 @@ export class MindRelay {
     };
   }
 
+  private readonly mediaPeers = new WeakSet<WebSocket>();
+  private readonly mediaReads = new Map<
+    string,
+    (frame?: Extract<MindConnectorFrame, { type: "mediaResult" }>) => void
+  >();
+
+  async mediaChunk(input: unknown) {
+    const params = mindMediaRequestSchema.parse(input);
+    const { sessionId, path } = params;
+    const ws = this.active;
+    if (
+      !ws ||
+      !this.mediaPeers.has(ws) ||
+      this.getStatus().sessionId !== sessionId ||
+      this.mediaReads.size >= 64 ||
+      /[\\\r\n]/.test(path)
+    )
+      throw Error("media_unavailable");
+    const quoted = encodeURI(path).replaceAll("(", "%28").replaceAll(")", "%29");
+    const referenced = this.db
+      .prepare(`SELECT 1 FROM mind_visible_messages
+      WHERE session_id=? AND (role='assistant' OR role LIKE 'segment:%') AND (instr(json_extract(message,'$.text'),?) OR instr(json_extract(message,'$.text'),?)) LIMIT 1`)
+      .get(sessionId, "](" + path + ")", "](" + quoted + ")");
+    if (!referenced) throw Error("media_unavailable");
+    const requestId = randomUUID();
+    return new Promise<NonNullable<Extract<MindConnectorFrame, { type: "mediaResult" }>["chunk"]>>(
+      (resolve, reject) => {
+        const timer = setTimeout(() => finish(), 15000);
+        const finish = (frame?: Extract<MindConnectorFrame, { type: "mediaResult" }>) => {
+          clearTimeout(timer);
+          this.mediaReads.delete(requestId);
+          if (
+            ws === this.active &&
+            frame?.chunk &&
+            frame.chunk.offset === params.offset &&
+            this.getStatus().sessionId === sessionId &&
+            (!params.revision || params.revision === frame.chunk.revision)
+          )
+            resolve(frame.chunk);
+          else reject(Error("media_unavailable"));
+        };
+        this.mediaReads.set(requestId, finish);
+        ws.send(JSON.stringify({ ...params, type: "mediaChunk", requestId }), (error) => {
+          if (error) finish();
+        });
+      },
+    );
+  }
+
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
     this.server.handleUpgrade(req, socket, head, (ws) => {
+      if (req.headers["x-koto-scratch-media"] === "1") this.mediaPeers.add(ws);
       const timer = setTimeout(() => ws.terminate(), 10000);
       let sent: number | undefined;
       let expired = false;
@@ -330,6 +381,7 @@ export class MindRelay {
         if (this.active === ws) {
           this.history?.record("disconnected", expired ? "heartbeat_timeout" : "unknown");
           this.active = undefined;
+          for (const finish of this.mediaReads.values()) finish();
           this.resetSkills();
           const current = this.getStatus().sessionId;
           if (current) this.requests.offline(current);
@@ -424,6 +476,10 @@ export class MindRelay {
             return;
           }
           if (this.active !== ws) return ws.close(4401);
+          if (frame.type === "mediaResult") {
+            this.mediaReads.get(frame.requestId)?.(frame);
+            return;
+          }
           if (frame.type === "skills") {
             if (
               frame.sessionId === this.getStatus().sessionId &&
@@ -466,41 +522,51 @@ export class MindRelay {
                 );
             };
             void this.tools
-              ?.call(status, frame, this.getActiveTurnId(status.sessionId ?? ""), (page) => {
-                if (!this.store || this.active !== ws || frame.source.kind !== "koto")
-                  throw Error();
-                const { sessionId, turnId } = frame.source;
-                if (
-                  this.getStatus().sessionId !== sessionId ||
-                  this.getActiveTurnId(sessionId) !== turnId
-                )
-                  throw Error();
-                this.db.exec("BEGIN");
-                let message: MindMessage | undefined;
-                try {
-                  const { inserted, ref } = this.store.htmlSnapshots.save(sessionId, turnId, page);
-                  if (inserted) {
-                    message = {
+              ?.call(
+                status,
+                frame,
+                this.getActiveTurnId(status.sessionId ?? ""),
+                (page) => {
+                  if (!this.store || this.active !== ws || frame.source.kind !== "koto")
+                    throw Error();
+                  const { sessionId, turnId } = frame.source;
+                  if (
+                    this.getStatus().sessionId !== sessionId ||
+                    this.getActiveTurnId(sessionId) !== turnId
+                  )
+                    throw Error();
+                  this.db.exec("BEGIN");
+                  let message: MindMessage | undefined;
+                  try {
+                    const { inserted, ref } = this.store.htmlSnapshots.save(
                       sessionId,
                       turnId,
-                      role: "assistant",
-                      messageId: `html:${ref.snapshotId}`,
-                      text: ref.title,
-                      htmlSnapshot: ref,
-                      status: "complete",
-                      createdAt: new Date(this.now()).toISOString(),
-                    };
-                    this.save(message, message.messageId);
+                      page,
+                    );
+                    if (inserted) {
+                      message = {
+                        sessionId,
+                        turnId,
+                        role: "assistant",
+                        messageId: `html:${ref.snapshotId}`,
+                        text: ref.title,
+                        htmlSnapshot: ref,
+                        status: "complete",
+                        createdAt: new Date(this.now()).toISOString(),
+                      };
+                      this.save(message, message.messageId);
+                    }
+                    this.db.exec("COMMIT");
+                    if (message)
+                      this.publish("mind.message.assistant", jsonObjectSchema.parse({ message }));
+                    return ref;
+                  } catch (error) {
+                    if (this.db.isTransaction) this.db.exec("ROLLBACK");
+                    throw error;
                   }
-                  this.db.exec("COMMIT");
-                  if (message)
-                    this.publish("mind.message.assistant", jsonObjectSchema.parse({ message }));
-                  return ref;
-                } catch (error) {
-                  if (this.db.isTransaction) this.db.exec("ROLLBACK");
-                  throw error;
-                }
-              })
+                },
+                this.mediaPeers.has(ws),
+              )
               .then(send, () => send(toolDenied()));
             return;
           }

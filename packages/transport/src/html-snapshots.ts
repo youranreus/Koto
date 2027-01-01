@@ -81,7 +81,7 @@ export class HtmlSnapshots {
   }
 }
 
-export const htmlEnabled = () => process.env.KOTO_HTML_TOOLS === "1";
+export const htmlEnabled = () => (process.env.KOTO_HTML_TOOLS ?? "1") === "1";
 export function htmlInstructions(allowFile = false) {
   return [
     "Use Markdown for ordinary answers. For trends, complex explanations or UI proposals, consider an interactive page.",

@@ -58,6 +58,7 @@ export class MindTools {
     frame: Tool,
     activeTurn: string | undefined,
     publish?: Parameters<typeof renderHtml>[1],
+    scratchMedia = false,
   ): Promise<JsonObject> {
     const { bindingId, sessionId, capabilities } = status;
     const { source, name, requestId } = frame;
@@ -96,7 +97,13 @@ export class MindTools {
         .map((row) => ({ createdAt: row.createdAt, text: String(row.text).slice(0, 1500) }));
       return JSON.parse(
         JSON.stringify({
-          ...(pages && { previewInstructions: htmlInstructions() }),
+          ...(pages && {
+            previewInstructions:
+              htmlInstructions() +
+              (scratchMedia
+                ? " For private files you create, use $HERMES_HOME/cache/scratch/ and reference the actual absolute path in Markdown. Embed images, audio and video with ![label](path) and link PDFs with [label](path). Files must remain available on the assistant host."
+                : ""),
+          }),
           ...(recentAssistantNotices.length && { recentAssistantNotices }),
           ...(await buildHubSituationSnapshot(this.options)),
         }),

@@ -46,7 +46,7 @@ it("ignores unrelated frames and stale IDs, keeps the document when theme change
           children: jsx(SandboxedHtmlPreview, {
             title: "Demo",
             html: "<p>A</p>",
-            surface: "inline",
+            surface: "workbench-tab",
             theme,
             stopped,
             showSource: false,
@@ -203,20 +203,10 @@ it("renders a published page despite collapsed tools, retries after reconnect, k
   await render(true, "dark");
   expect(container.querySelector("iframe")).toBe(frame);
   expect(html).toHaveBeenCalledOnce();
-  const click = (text: string) =>
-    act(async () => {
-      Array.from(container.querySelectorAll("button"))
-        .find((b) => b.textContent?.includes(text))
-        ?.click();
-    });
-  await click("展开");
+  expect(container.querySelector(".wbHtmlToolbar")).toBeNull();
+  expect(container.textContent).not.toContain("沙箱运行中");
+  container.querySelector<HTMLButtonElement>("button[aria-label='展开']")?.click();
   expect(open).toHaveBeenCalledWith(payload);
-  await click("停止");
-  expect(container.querySelector("iframe")).toBeNull();
-  await click("刷新");
-  expect(container.querySelector("iframe")).toBeTruthy();
-  await click("查看源码");
-  expect(container.querySelector("code")?.textContent).toBe(payload.html);
   expect(files).toHaveBeenCalledTimes(2);
   act(() => root.unmount());
   vi.unstubAllGlobals();

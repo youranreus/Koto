@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { extname } from "node:path";
 import {
   type CodingSession,
+  mindMediaChunkSchema,
   PROJECT_FILE_CHUNK_BYTES,
   type ProjectDirectoryListResult,
   type ProjectSearchResult,
@@ -192,93 +193,9 @@ export function workspaceFiles(
       throw Error("wrong_file_version");
     return result;
   }
-  async function readInto(
-    path: string,
-    options: ReadOptions,
-    write: ChunkSink,
-    asset = false,
-  ): Promise<DocumentInfo> {
-    if (!validReadablePath(path)) throw Error("invalid_path");
-    const preview = previews.get(extname(path).toLowerCase());
-    let detectedMime: string | undefined;
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    let revision = options.revision;
-    let offset = 0;
-    let size: number | undefined;
-    do {
-      options.signal?.throwIfAborted();
-      const result = await chunk(path, offset, revision, false, asset);
-      options.signal?.throwIfAborted();
-      size ??= result.size;
-      revision ??= result.revision;
-      if (result.size !== size) throw Error("wrong_file_version");
-      const bytes = Buffer.from(result.data, "base64");
-      if (
-        bytes.length !== Math.min(PROJECT_FILE_CHUNK_BYTES, size - offset) ||
-        bytes.toString("base64") !== result.data
-      )
-        throw Error("invalid_range");
-      if (preview) {
-        if (!offset) {
-          const header = bytes.toString("latin1", 0, 12);
-          detectedMime = sniffPreviewMime(preview, header);
-          if (!detectedMime) throw Error("invalid_preview");
-        }
-      } else if (!asset) {
-        if (bytes.includes(0)) throw Error("unsupported_file");
-        try {
-          decoder.decode(bytes, { stream: offset + bytes.length < size });
-        } catch {
-          throw Error("unsupported_file");
-        }
-      }
-      await write(bytes, size);
-      options.signal?.throwIfAborted();
-      assertCurrent();
-      offset += bytes.length;
-    } while (offset < size);
-    const info = { path, revision, byteLength: size };
-    return preview && detectedMime
-      ? { ...info, kind: detectedMime === "application/pdf" ? "pdf" : "image", mime: detectedMime }
-      : { ...info, kind: "text" };
-  }
+  const { readInto, openMedia } = mediaReaders(chunk, assertCurrent);
   return {
-    async openMedia(path, options) {
-      const media = mediaSignatures.get(extname(path).toLowerCase());
-      if (!validReadablePath(path) || !media) throw Error("invalid_preview");
-      options.signal?.throwIfAborted();
-      const first = await chunk(path, 0, options.revision);
-      const { size, revision } = first;
-      function decode(result: typeof first) {
-        options.signal?.throwIfAborted();
-        const bytes = Buffer.from(result.data, "base64");
-        if (
-          result.size !== size ||
-          bytes.length !== Math.min(PROJECT_FILE_CHUNK_BYTES, size - result.offset) ||
-          bytes.toString("base64") !== result.data
-        )
-          throw Error("invalid_range");
-        return bytes;
-      }
-      const head = decode(first);
-      const mime = mediaMime(path, head);
-      return {
-        path,
-        revision,
-        byteLength: size,
-        mime,
-        kind: mime.startsWith("audio/") ? "audio" : mime.startsWith("video/") ? "video" : "pdf",
-        async read(offset) {
-          options.signal?.throwIfAborted();
-          assertCurrent();
-          if (!Number.isSafeInteger(offset) || offset < 0 || offset >= size)
-            throw Error("invalid_range");
-          return offset < head.length
-            ? head.subarray(offset)
-            : decode(await chunk(path, offset, revision));
-        },
-      };
-    },
+    openMedia,
     async readResource(path, remaining) {
       if (!validPath(path)) throw Error("invalid_path");
       const chunks: Buffer[] = [];
@@ -362,6 +279,130 @@ export function workspaceFiles(
       return info.kind === "text"
         ? { ...info, text: data.toString("utf8") }
         : { ...info, base64: data.toString("base64") };
+    },
+  };
+}
+
+export function assistantMediaFiles(
+  request: (params: { path: string; offset: number; revision?: string }) => Promise<unknown>,
+  assertCurrent: () => void,
+) {
+  return mediaReaders(async (path, offset, revision) => {
+    assertCurrent();
+    const result = mindMediaChunkSchema.parse(
+      await request({ path, offset, ...(revision && { revision }) }),
+    );
+    assertCurrent();
+    if (result.offset !== offset || (revision && revision !== result.revision))
+      throw Error("wrong_file_version");
+    return result;
+  }, assertCurrent);
+}
+
+function mediaReaders(
+  chunk: (
+    path: string,
+    offset: number,
+    revision?: string,
+    metadataOnly?: boolean,
+    asset?: boolean,
+  ) => Promise<{ size: number; offset: number; data: string; revision: string }>,
+  assertCurrent: () => void,
+): Pick<WorkspaceFiles, "openMedia"> & {
+  readInto: (
+    path: string,
+    options: ReadOptions,
+    write: ChunkSink,
+    asset?: boolean,
+  ) => Promise<DocumentInfo>;
+} {
+  async function readInto(
+    path: string,
+    options: ReadOptions,
+    write: ChunkSink,
+    asset = false,
+  ): Promise<DocumentInfo> {
+    if (!validReadablePath(path)) throw Error("invalid_path");
+    const preview = previews.get(extname(path).toLowerCase());
+    let detectedMime: string | undefined;
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let revision = options.revision;
+    let offset = 0;
+    let size: number | undefined;
+    do {
+      options.signal?.throwIfAborted();
+      const result = await chunk(path, offset, revision, false, asset);
+      options.signal?.throwIfAborted();
+      size ??= result.size;
+      revision ??= result.revision;
+      if (result.size !== size) throw Error("wrong_file_version");
+      const bytes = Buffer.from(result.data, "base64");
+      if (
+        bytes.length !== Math.min(PROJECT_FILE_CHUNK_BYTES, size - offset) ||
+        bytes.toString("base64") !== result.data
+      )
+        throw Error("invalid_range");
+      if (preview) {
+        if (!offset) {
+          const header = bytes.toString("latin1", 0, 12);
+          detectedMime = sniffPreviewMime(preview, header);
+          if (!detectedMime) throw Error("invalid_preview");
+        }
+      } else if (!asset) {
+        if (bytes.includes(0)) throw Error("unsupported_file");
+        try {
+          decoder.decode(bytes, { stream: offset + bytes.length < size });
+        } catch {
+          throw Error("unsupported_file");
+        }
+      }
+      await write(bytes, size);
+      options.signal?.throwIfAborted();
+      assertCurrent();
+      offset += bytes.length;
+    } while (offset < size);
+    const info = { path, revision, byteLength: size };
+    return preview && detectedMime
+      ? { ...info, kind: detectedMime === "application/pdf" ? "pdf" : "image", mime: detectedMime }
+      : { ...info, kind: "text" };
+  }
+  return {
+    readInto,
+    async openMedia(path, options) {
+      const media = mediaSignatures.get(extname(path).toLowerCase());
+      if (!validReadablePath(path) || !media) throw Error("invalid_preview");
+      options.signal?.throwIfAborted();
+      const first = await chunk(path, 0, options.revision);
+      const { size, revision } = first;
+      function decode(result: typeof first) {
+        options.signal?.throwIfAborted();
+        const bytes = Buffer.from(result.data, "base64");
+        if (
+          result.size !== size ||
+          bytes.length !== Math.min(PROJECT_FILE_CHUNK_BYTES, size - result.offset) ||
+          bytes.toString("base64") !== result.data
+        )
+          throw Error("invalid_range");
+        return bytes;
+      }
+      const head = decode(first);
+      const mime = mediaMime(path, head);
+      return {
+        path,
+        revision,
+        byteLength: size,
+        mime,
+        kind: mime.startsWith("audio/") ? "audio" : mime.startsWith("video/") ? "video" : "pdf",
+        async read(offset) {
+          options.signal?.throwIfAborted();
+          assertCurrent();
+          if (!Number.isSafeInteger(offset) || offset < 0 || offset >= size)
+            throw Error("invalid_range");
+          return offset < head.length
+            ? head.subarray(offset)
+            : decode(await chunk(path, offset, revision));
+        },
+      };
     },
   };
 }

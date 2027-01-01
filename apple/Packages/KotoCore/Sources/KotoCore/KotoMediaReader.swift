@@ -60,6 +60,27 @@ public actor KotoMediaReader {
 }
 
 extension KotoStore {
+    public func assistantMedia(_ source: String, sessionID: String) async throws -> KotoMediaReader {
+        struct Request: Encodable, Sendable {
+            let sessionId, path: String
+            let offset: Int
+            let revision: String?
+        }
+        struct Block: Decodable, Sendable {
+            let size, offset: Int
+            let revision: String
+            let data: Data
+        }
+        let hub = try requireConnectedHubRouter()
+        return try await KotoMediaReader.open { offset, revision in
+            let block: Block = try await hub.sendRequest(method: "mind.media.chunk",
+                params: Request(sessionId: sessionID, path: source, offset: offset, revision: revision))
+            guard block.offset == offset else { throw KotoSessionFileFailure.damaged }
+            return KotoMediaBlock(data: block.data, size: block.size, revision: block.revision)
+        }
+    }
+
+
     public func readerMedia(_ source: String, sessionID: String, document: String? = nil) async throws -> KotoMediaReader {
         guard let session = sessionsById[sessionID],
               let file = KotoSessionFileLocation(readerLink: source, cwd: session.cwd, document: document),

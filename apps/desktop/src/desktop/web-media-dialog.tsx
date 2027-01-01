@@ -33,7 +33,8 @@ export function WebMediaDialog({
         if (disposed) return;
         if (
           result.kind === "read" &&
-          (result.document.kind === "pdf" ||
+          (result.document.kind === "image" ||
+            result.document.kind === "pdf" ||
             result.document.kind === "audio" ||
             result.document.kind === "video")
         )
@@ -52,16 +53,18 @@ export function WebMediaDialog({
   return (
     <Modal title="文件预览" wide close={close}>
       <div className="webMediaDialog">
-        <div className="wbToolbar">
-          <Button size="sm" onClick={external}>
-            在浏览器中打开
-          </Button>
-        </div>
+        {/^https?:\/\//i.test(path) && (
+          <div className="wbToolbar">
+            <Button size="sm" onClick={external}>
+              在浏览器中打开
+            </Button>
+          </div>
+        )}
         {doc ? (
           <BinaryReader doc={doc} line={line} onLine={setLine} />
         ) : failed ? (
           <div role="alert">
-            无法加载文件，请检查连接或在浏览器中打开。
+            无法加载文件，请检查连接后重试。
             <Button size="sm" onClick={() => retry((n) => n + 1)}>
               重试
             </Button>

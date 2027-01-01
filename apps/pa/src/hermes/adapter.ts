@@ -16,6 +16,7 @@ import { serveContext } from "./context.ts";
 import type { HermesResolvedEndpoint } from "./control-socket.ts";
 import { HermesControlSocketClient } from "./control-socket.ts";
 import { HermesGatewayClient } from "./gateway-client.ts";
+import { scratchChunk } from "./media.ts";
 
 const capabilities: MindCapability[] = [
   "streaming",
@@ -341,6 +342,15 @@ export async function openHermes(
       stored: string | undefined,
       save: (id: string) => void,
     ) {
+      if (frame.type === "mediaChunk") {
+        const write = send;
+        void scratchChunk(candidate.home, frame)
+          .catch(() => undefined)
+          .then((chunk) => {
+            if (write === send) write?.({ type: "mediaResult", requestId: frame.requestId, chunk });
+          });
+        return;
+      }
       if (frame.type === "skills") {
         const write = send;
         void skills(gateway, candidate.profile, live)

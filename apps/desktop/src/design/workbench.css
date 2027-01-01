@@ -1801,17 +1801,34 @@ label.wbDiffCheck {
   min-height: 0;
   flex: none;
 }
-.wbHtmlRoot[data-html-surface="inline"] .wbHtmlSource {
-  max-height: 480px;
-}
-
 .wbHtmlRoot[data-html-surface="inline"] {
+  position: relative;
+  box-sizing: border-box;
   width: 100%;
   min-width: 0;
+  border: 1px solid var(--koto-border-secondary);
   border-radius: var(--koto-radius-base);
 }
-.wbHtmlRoot[data-html-surface="inline"] .wbToolbarActions {
-  min-width: min(100%, 330px);
+.wbHtmlExpand {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-base);
+  color: var(--koto-text-primary);
+  background: var(--koto-bg-elevated);
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+}
+.wbHtmlRoot:hover .wbHtmlExpand,
+.wbHtmlExpand:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .webMediaDialog {

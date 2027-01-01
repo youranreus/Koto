@@ -840,7 +840,7 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
                   ([owner.text] + owner.items.map(\.text)).compactMap({ $0 }).contains(where: {
                       $0.contains(src) || $0.contains(src.removingPercentEncoding ?? src)
                   }) {
-            let media = media
+            let media = media ?? assistantHTML
             load = { await ReaderMedia.image(src, owner: media) }
         } else { return replyHandler(nil, nil) }
         imageTasks[key] = Task { [weak self] in
@@ -869,7 +869,7 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
         }
         if action == "player", let fields = value as? [String: Any],
            let key = fields["row"] as? String, let row = displayed[key] {
-            players.place(fields, row: row, in: view, owner: media)
+            players.place(fields, row: row, in: view, owner: media ?? assistantHTML)
             return
         }
         if action == "releasePlayer", let key = value as? String {
@@ -887,7 +887,7 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
             return
         }
         if action == "file", media == nil, let source = value as? String, let kind = KotoMediaKind(source: source) {
-            players.present(source, kind: kind, in: view, owner: nil)
+            players.present(source, kind: kind, in: view, owner: assistantHTML)
             return
         }
         if action == "zoom", let fields = value as? [String: String], let src = fields["src"],
@@ -1060,12 +1060,27 @@ struct ReaderMedia {
     let sessionID: String
     var document: String? = nil
 
+    var assistant = false
+
+    func reader(_ source: String) async throws -> KotoMediaReader {
+        if assistant { return try await store.assistantMedia(source, sessionID: sessionID) }
+        return try await store.readerMedia(source, sessionID: sessionID, document: document)
+    }
+
+    func imageData(_ source: String) async throws -> Data {
+        if !assistant { return try await store.readerImageData(source, sessionID: sessionID, document: document) }
+        let media = try await reader(source)
+        let size = await media.size
+        guard size <= 16 * 1024 * 1024 else { throw KotoSessionFileFailure.tooLarge }
+        return try await media.read(offset: 0, count: size)
+    }
+
     static func image(_ source: String, owner: ReaderMedia?) async -> String? {
         let bytes: Data?
         if let url = URL(string: source), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             bytes = try? await KotoReaderNetwork.download(url)
         } else if let owner {
-            bytes = try? await owner.store.readerImageData(source, sessionID: owner.sessionID, document: owner.document)
+            bytes = try? await owner.imageData(source)
         } else {
             return nil
         }

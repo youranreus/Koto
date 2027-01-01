@@ -31,7 +31,9 @@ async function chat({ onTestFinished }: TestContext, store?: HubStore) {
   if (!address || typeof address === "string") throw Error("no port");
   const { port } = address;
   async function connect(token?: string) {
-    const pa = new WebSocket(`ws://127.0.0.1:${port}/mind`);
+    const pa = new WebSocket(`ws://127.0.0.1:${port}/mind`, {
+      headers: { "X-Koto-Scratch-Media": "1" },
+    });
     await once(pa, "open");
     const send = (payload: object) => pa.send(JSON.stringify(payload));
     send({
@@ -448,7 +450,7 @@ it("corrects local expiry from the exact upstream receipt without reopening on r
 });
 
 it("limits HTML discovery, guidance and publication to the current private turn", async (ctx) => {
-  vi.stubEnv("KOTO_HTML_TOOLS", undefined);
+  vi.stubEnv("KOTO_HTML_TOOLS", "0");
   ctx.onTestFinished(() => {
     vi.unstubAllEnvs();
   });
@@ -469,7 +471,7 @@ it("limits HTML discovery, guidance and publication to the current private turn"
   };
   expect(JSON.stringify(await call("tools/list"))).not.toContain("html_render");
   expect(JSON.stringify(await call("situation"))).not.toContain("html_preview");
-  vi.stubEnv("KOTO_HTML_TOOLS", "1");
+  vi.stubEnv("KOTO_HTML_TOOLS", undefined);
   const external = { kind: "trusted", channel: "telegram", senderId: "user" };
   expect(JSON.stringify(await call("tools/list", external))).not.toContain("html_render");
   expect(await call("tools/list", { ...source, turnId: "old" })).toMatchObject({ isError: true });
@@ -491,4 +493,28 @@ it("limits HTML discovery, guidance and publication to the current private turn"
     structuredContent: { title: "Chart" },
   });
   expect(relay.getMindSession({ sessionId }).messages.at(-1)?.htmlSnapshot?.title).toBe("Chart");
+});
+
+it("only relays media referenced by the paired assistant in its current session", async (ctx) => {
+  const { relay, sessionId, send, received } = await chat(ctx);
+  const path = "/root/.hermes/cache/scratch/preview211/still.png";
+  const { turnId } = relay.sendMindMessage({ sessionId, text: "show" });
+  const params = { sessionId, path, offset: 0 };
+  await expect(relay.mediaChunk(params)).rejects.toThrow();
+  send({
+    type: "result",
+    status: "complete",
+    sessionId,
+    turnId,
+    eventId: "end",
+    text: "![photo](" + path + ")",
+  });
+  await vi.waitFor(() => expect(relay.getActiveTurnId(sessionId)).toBeFalsy());
+  await expect(relay.mediaChunk({ ...params, sessionId: "other" })).rejects.toThrow();
+  await expect(relay.mediaChunk({ ...params, path: path + "x" })).rejects.toThrow();
+  const read = relay.mediaChunk(params);
+  await vi.waitFor(() => expect(received.at(-1)?.type).toBe("mediaChunk"));
+  const chunk = { offset: 0, size: 1, revision: "v1", data: "YQ==" };
+  send({ type: "mediaResult", requestId: received.at(-1)?.requestId, chunk });
+  expect(await read).toEqual(chunk);
 });

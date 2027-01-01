@@ -161,7 +161,25 @@ export const mindDeliveryReceiptSchema = z.union([
 ]);
 export type MindDeliveryReceipt = z.infer<typeof mindDeliveryReceiptSchema>;
 
+export const mindMediaRequestSchema = z.strictObject({
+  sessionId: id,
+  path: z.string().min(1).max(4096),
+  offset: z.int().nonnegative(),
+  revision: id.optional(),
+});
+export const mindMediaChunkSchema = z.strictObject({
+  size: z.int().positive(),
+  revision: id,
+  data: z.string().max(350000),
+  offset: z.int().nonnegative(),
+});
+
 export const mindConnectorFrameSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("mediaResult"),
+    requestId: id,
+    chunk: mindMediaChunkSchema.optional(),
+  }),
   mindDeliverySchema,
   z.strictObject({ type: z.literal("segment"), ...event, text: z.string().min(1) }),
   z.strictObject({
@@ -225,6 +243,7 @@ export const mindConnectorFrameSchema = z.discriminatedUnion("type", [
 ]);
 export type MindConnectorFrame = z.infer<typeof mindConnectorFrameSchema>;
 export const mindHubFrameSchema = z.discriminatedUnion("type", [
+  mindMediaRequestSchema.extend({ type: z.literal("mediaChunk"), requestId: id }),
   z.strictObject({ type: z.literal("skills"), sessionId: id, requestId: id }),
   z.strictObject({ type: z.literal("steer"), ...turn, inputId: id, text: z.string().min(1) }),
   z.strictObject({

@@ -178,10 +178,10 @@ it("recovers a dropped local link without restarting stdio or replaying tool cal
 });
 
 it.each(["native", "dynamic", "proxy"] as const)(
-  "announces HTML only after discovery in %s mode while the acceptance gate is open",
+  "announces HTML only after discovery in %s mode by default unless explicitly disabled",
   async (mode) => {
     const { vi } = await import("vitest");
-    vi.stubEnv("KOTO_HTML_TOOLS", undefined);
+    vi.stubEnv("KOTO_HTML_TOOLS", "0");
     onTestFinished(() => {
       vi.unstubAllEnvs();
     });
@@ -200,7 +200,7 @@ it.each(["native", "dynamic", "proxy"] as const)(
     const list = async () => (await client.listTools()).tools.map((t) => t.name);
     expect(await list()).not.toContain("html_render");
     expect(options.instructions()).not.toContain("html_preview");
-    vi.stubEnv("KOTO_HTML_TOOLS", "1");
+    vi.stubEnv("KOTO_HTML_TOOLS", undefined);
     expect(options.instructions()).not.toContain("html_render");
     expect(await list()).toEqual(expect.arrayContaining(["html_render", "html_preview"]));
     for (const example of [

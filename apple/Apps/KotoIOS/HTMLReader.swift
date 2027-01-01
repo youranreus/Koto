@@ -305,25 +305,21 @@ struct HTMLPanel: View {
     var body: some View {
         Group {
             if inline {
-                VStack(spacing: 0) {
-                    HStack {
-                        Text(source.title).font(.headline).lineLimit(1)
-                        Spacer()
-                        Button("全屏") { expanded = true }.disabled(page == nil).frame(minWidth: 44, minHeight: 44)
-                        menu
+                let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base)
+                content
+                    .frame(height: height)
+                    .background(KotoDesignTokens.Colors.paneBackground)
+                    .clipShape(shape)
+                    .overlay {
+                        shape.strokeBorder(KotoDesignTokens.Colors.borderSecondary, lineWidth: 1)
+                            .allowsHitTesting(false)
                     }
-                    .padding(.horizontal, 8)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { value in
-                        headerHeight = value
-                        resized?(height + value)
+                    .contextMenu {
+                        Button("全屏") { expanded = true }.disabled(page == nil)
                     }
-                    content.frame(height: height)
-                }
-                .background(KotoDesignTokens.Colors.paneBackground)
-                .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base))
-                .fullScreenCover(isPresented: $expanded) {
-                    if let page { HTMLPanel(source: .loaded(source.title, page)) }
-                }
+                    .fullScreenCover(isPresented: $expanded) {
+                        if let page { HTMLPanel(source: .loaded(source.title, page)) }
+                    }
             } else {
                 NavigationStack {
                     content
@@ -358,8 +354,6 @@ struct HTMLPanel: View {
             }
         }
     }
-
-    @State private var headerHeight: CGFloat = 52
 
     private var menu: some View {
         Menu {
@@ -432,7 +426,7 @@ struct HTMLPanel: View {
         guard height != next, changes < 12 else { return }
         changes += 1
         height = next
-        resized?(next + headerHeight)
+        resized?(next)
     }
 
     private func load(force: Bool) async {

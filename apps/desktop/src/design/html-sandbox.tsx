@@ -4,12 +4,11 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { buildSandboxedHtmlDocument } from "./workbench-state.ts";
 
 export interface SandboxedHtmlPreviewProps extends HtmlPreview {
-  onExpand?: (() => void) | undefined;
   theme: "light" | "dark";
   showSource: boolean;
   stopped: boolean;
   runId: number;
-  surface: "workbench-tab" | "assistant-overlay" | "inline";
+  surface: "workbench-tab" | "assistant-overlay";
   metaLabel?: string | undefined;
   onRefresh: () => void;
   onStop: () => void;
@@ -27,7 +26,10 @@ function HtmlFrames({
   surface,
   height,
   onEscapeFromFrame,
-}: SandboxedHtmlPreviewProps) {
+}: HtmlPreview &
+  Pick<SandboxedHtmlPreviewProps, "theme" | "runId" | "onEscapeFromFrame"> & {
+    surface: SandboxedHtmlPreviewProps["surface"] | "inline";
+  }) {
   const [frames, setFrames] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [measured, setMeasured] = useState(height ?? 320);
@@ -160,6 +162,25 @@ function HtmlFrames({
   );
 }
 
+export function InlineHtmlPreview({
+  onExpand,
+  ...page
+}: HtmlPreview & {
+  theme: "light" | "dark";
+  onExpand?: (() => void) | undefined;
+}) {
+  return (
+    <div className="wbHtmlRoot" data-html-surface="inline">
+      <HtmlFrames {...page} surface="inline" runId={1} />
+      {onExpand && (
+        <button className="wbHtmlExpand" type="button" aria-label="展开" onClick={onExpand}>
+          <Icon name="maximize" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function SandboxedHtmlPreview(props: SandboxedHtmlPreviewProps) {
   const {
     title,
@@ -172,7 +193,6 @@ export function SandboxedHtmlPreview(props: SandboxedHtmlPreviewProps) {
     onRefresh,
     onStop,
     onToggleSource,
-    onExpand,
   } = props;
   const [saveFailed, setSaveFailed] = useState(false);
   return (
@@ -194,11 +214,6 @@ export function SandboxedHtmlPreview(props: SandboxedHtmlPreviewProps) {
           </span>
         </div>
         <div className="wbToolbarActions">
-          {onExpand && (
-            <Button size="sm" variant="secondary" onClick={onExpand}>
-              展开
-            </Button>
-          )}
           {typeof window !== "undefined" && window.koto?.html && (
             <Button
               size="sm"

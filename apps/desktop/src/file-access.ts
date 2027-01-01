@@ -171,7 +171,7 @@ export function parseFileRequest(args: unknown[]): FileRequest {
           const url = new URL(request.path);
           if (!url.username && !url.password) return request;
         } else if (
-          request.scope !== "assistant" &&
+          (request.scope !== "assistant" || assistantMediaPath(request.path)) &&
           sessionFilePath(request.path) &&
           (isImagePath(request.path) || isStreamPath(request.path))
         )
@@ -271,6 +271,13 @@ export function fileLocation(href: string, cwd: string): FileLocation | undefine
   if (workspacePath(cleanRel)) return { path: isDir ? `${cleanRel}/` : cleanRel, line };
 }
 
+export function assistantMediaPath(path: string) {
+  return (
+    /^(?:~|\/[^\\]*)\/cache\/scratch\//.test(path) &&
+    sessionFilePath(path) &&
+    (isImagePath(path) || isStreamPath(path))
+  );
+}
 export function isImagePath(path: string) {
   return /\.(?:png|jpe?g|gif|webp|heic|heif|avif|bmp|tiff?|svg)$/i.test(path);
 }

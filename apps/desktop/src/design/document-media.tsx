@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { MediaPlayer } from "../binary-reader.tsx";
-import { type FileBridge, type FileTarget, fileLocation } from "../file-access.ts";
+import {
+  assistantMediaPath,
+  type FileBridge,
+  type FileTarget,
+  fileLocation,
+} from "../file-access.ts";
 import { ReplyImage } from "./reply-image.tsx";
 import type { RichContentCallbacks } from "./rich-content.tsx";
 
@@ -25,7 +30,9 @@ export function documentMedia(
     const path = /^https?:\/\//i.test(src)
       ? src
       : target.scope === "assistant"
-        ? undefined
+        ? assistantMediaPath(src)
+          ? src
+          : undefined
         : documentLocation(src, cwd, document)?.path;
     if (!path) return <span className="imageFallback">{alt}（无法访问此文件）</span>;
     const key = JSON.stringify([target.targetKey, target.sessionId, target.scope, path, revision]);

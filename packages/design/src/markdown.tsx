@@ -19,6 +19,7 @@ import styles from "./reader.module.css";
 import { Icon } from "./widgets.tsx";
 
 export type ReadingActions = {
+  proseClassName?: string | undefined;
   attachmentNames?: readonly string[] | undefined;
   decorate?:
     | ((parts: string[]) => {
@@ -147,6 +148,79 @@ const Code = memo(function Code({ text, lang }: { text: string; lang: string }) 
   );
 });
 type ElementNode = NonNullable<ExtraProps["node"]>;
+type Child = ElementNode["children"][number];
+
+// Group parsed blocks without reparsing fragments or losing link definitions and source offsets.
+function separateMediaBlocks(root: Pick<ElementNode, "children">, className: string) {
+  function containsMedia(node: Child): boolean {
+    if (node.type !== "element") return false;
+    if (node.tagName === "img" || node.tagName === "table") return true;
+    return node.children.some(containsMedia);
+  }
+  const blocks: Child[] = [];
+  let prose: ElementNode | undefined;
+  function append(block: Child, standalone: boolean) {
+    if (standalone) {
+      prose = undefined;
+      blocks.push(block);
+      return;
+    }
+    if (!prose) {
+      prose = {
+        type: "element",
+        tagName: "div",
+        properties: { className: [styles.markdown ?? ""] },
+        children: [],
+      };
+      blocks.push({
+        type: "element",
+        tagName: "div",
+        properties: { className: className.split(/\s+/).filter(Boolean) },
+        children: [prose],
+      });
+    }
+    prose.children.push(block);
+  }
+  for (const block of root.children) {
+    if (block.type === "text" && !block.value.trim()) continue;
+    const standalone = containsMedia(block);
+    if (!standalone || block.type !== "element" || block.tagName !== "p") {
+      append(block, standalone);
+      continue;
+    }
+    // Keep lists and tables intact. Split a mixed paragraph only at embedded media.
+    let pending: Child[] = [];
+    const flush = () => {
+      const visible = (part: Child) =>
+        part.type === "element" ? part.tagName !== "br" : part.type === "text" && part.value.trim();
+      const start = pending.findIndex(visible);
+      if (start >= 0) {
+        const children = pending.slice(start, pending.findLastIndex(visible) + 1);
+        append({ type: "element", tagName: "p", properties: {}, children }, false);
+      }
+      pending = [];
+    };
+    for (const part of block.children) {
+      if (containsMedia(part)) {
+        flush();
+        append(
+          {
+            type: "element",
+            tagName: "div",
+            properties: {},
+            children: [part],
+          },
+          true,
+        );
+      } else {
+        pending.push(part);
+      }
+    }
+    flush();
+  }
+  root.children = blocks;
+}
+
 // Only parsed text and internal links are decorated. Collect them in source order
 // so one attachment cannot be claimed twice, even across different paragraphs.
 type DecoratedNode = ElementNode & { decoration?: React.ReactNode };
@@ -155,6 +229,7 @@ function sourceMarks(
   decorate: ReadingActions["decorate"],
   source: string,
   attachmentNames: readonly string[],
+  proseClassName?: ReadingActions["proseClassName"],
 ) {
   const targets: { node: DecoratedNode; value: string }[] = [];
   function slot(content: React.ReactNode): ElementNode {
@@ -314,6 +389,7 @@ function sourceMarks(
     }
   }
   return (root: Pick<ElementNode, "children">) => {
+    if (proseClassName) separateMediaBlocks(root, proseClassName);
     visit(root);
     if (!decorate) return;
     const result = decorate(targets.map((t) => t.value));
@@ -523,11 +599,13 @@ const components: Components = {
 };
 const plugins = [remarkGfm, remarkMath];
 const ParsedMarkdown = memo(function ParsedMarkdown({
+  proseClassName,
   text,
   skillNames,
   decorate,
   attachmentNames,
 }: {
+  proseClassName?: ReadingActions["proseClassName"];
   attachmentNames?: ReadingActions["attachmentNames"];
   decorate?: ReadingActions["decorate"];
   text: string;
@@ -538,7 +616,9 @@ const ParsedMarkdown = memo(function ParsedMarkdown({
       skipHtml
       components={components}
       remarkPlugins={plugins}
-      rehypePlugins={[[sourceMarks, skillNames ?? [], decorate, text, attachmentNames ?? []]]}
+      rehypePlugins={[
+        [sourceMarks, skillNames ?? [], decorate, text, attachmentNames ?? [], proseClassName],
+      ]}
       urlTransform={(href, key) =>
         key === "src"
           ? href === "tide-coast" ||
@@ -561,7 +641,11 @@ export const Markdown = memo(function Markdown({
   ...actions
 }: { text: string } & ReadingActions) {
   // Preserve whitespace at stream boundaries before the Markdown parser trims it.
-  if (!actions.decorate && /^ {1,3}[\p{Letter}\p{Number} ]+$/u.test(text))
+  if (
+    !actions.proseClassName &&
+    !actions.decorate &&
+    /^ {1,3}[\p{Letter}\p{Number} ]+$/u.test(text)
+  )
     return (
       <div className={styles.markdown}>
         <p>{text}</p>
@@ -572,6 +656,7 @@ export const Markdown = memo(function Markdown({
       <Actions.Provider value={actions}>
         <div className={styles.markdown}>
           <ParsedMarkdown
+            proseClassName={actions.proseClassName}
             attachmentNames={actions.attachmentNames}
             decorate={actions.decorate}
             text={text}

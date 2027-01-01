@@ -78,6 +78,7 @@ import type { SessionInfoBridge } from "../design/session-info-popover.tsx";
 import { Choice } from "../design/shared.tsx";
 import { blankWorkbench } from "../design/workbench-state.ts";
 import {
+  assistantMediaPath,
   type FileLocation,
   fileLocation,
   isOutsideWorkspacePath,
@@ -3417,9 +3418,10 @@ function ConnectedWindow({
       if (
         bridge.files &&
         mediaScope &&
-        /^https?:\/\//i.test(href) &&
-        URL.canParse(href) &&
-        isStreamPath(new URL(href).pathname)
+        ((activeSurface === "assistant" && assistantMediaPath(href)) ||
+          (/^https?:\/\//i.test(href) &&
+            URL.canParse(href) &&
+            isStreamPath(new URL(href).pathname)))
       ) {
         setWebMedia({ path: href, scope: mediaScope });
         return Promise.resolve("");

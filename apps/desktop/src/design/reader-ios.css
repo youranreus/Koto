@@ -88,3 +88,88 @@ body {
 .readerRow .assistantTranscript .userBubble :is(.showMoreBtn, .msgCopyBtn) {
   color: inherit;
 }
+
+.readerRow .readerPlayer {
+  display: grid;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 64px;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "start title" "start timeline";
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 14px;
+  border: 1px solid var(--koto-border-secondary);
+  border-radius: var(--koto-radius-lg);
+  background: var(--koto-fill-secondary);
+  color: var(--koto-text-primary);
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+}
+.readerRow .readerPlayer[data-media="video"] {
+  aspect-ratio: 16 / 9;
+  min-height: 180px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 28px 1fr 28px;
+  grid-template-areas: "title" "start" "timeline";
+  background: var(--koto-bg-scrim-heavy);
+  color: var(--koto-text-on-primary);
+}
+.readerRow .assistantReply .readerPlayer {
+  border-color: transparent;
+  border-radius: var(--koto-radius-bubble);
+  background: var(--koto-bubble-agent);
+  color: var(--koto-text-primary);
+  box-shadow: inset 0 1px 0 var(--koto-specular-secondary);
+  opacity: 1;
+}
+/* Keep the measured space while the native controls cover the placeholder. */
+.readerRow .readerPlayer:disabled > span {
+  visibility: hidden;
+}
+.readerPlayerTitle,
+.readerPlayerTimeline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.readerPlayerTitle {
+  grid-area: title;
+  font-size: var(--koto-font-size-sm);
+}
+.readerPlayerTitle span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.readerPlayerStart {
+  grid-area: start;
+  justify-self: center;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: inherit;
+}
+.readerPlayerTimeline {
+  grid-area: timeline;
+  font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+.readerPlayerTrack {
+  flex: 1;
+  height: 4px;
+  border-radius: var(--koto-radius-full);
+  background: color-mix(in srgb, currentColor 25%, transparent);
+}
+.readerPlayerTrack::before {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translateY(-2px);
+}

@@ -111,8 +111,16 @@ export function formatRelativeTime(timestampMs: number, nowMs = Date.now()): str
   return `${Math.floor(days / 365)} 年前`;
 }
 
-function canConnectProse(msg: AssistantMessage): boolean {
-  if (msg.mediaOnly) return false;
+function canConnectProse(msg: AssistantMessage, edge: "start" | "end"): boolean {
+  if (msg.mediaOnly || msg.htmlSnapshot || msg.systemNote || msg.approval || msg.proposalId)
+    return false;
+  if (msg.role === "assistant") {
+    const blocks = msg.text.trim().split(/\n\s*\n/);
+    const block = (edge === "start" ? blocks[0] : blocks.at(-1)) ?? "";
+    if (/\|/.test(block) && /(?:^|\n)\s*\|?\s*:?-+:?\s*\|/.test(block)) return false;
+    if (edge === "start" ? block.startsWith("![") : /!\[[^\]]*\]\([^\n]*\)$/.test(block))
+      return false;
+  }
   if (msg.errorKind) return false;
   return msg.text.trim().length > 0 || Boolean(msg.streaming);
 }
@@ -142,22 +150,22 @@ export function computeAssistantBubbleLayout(
       !showSeparatorBefore &&
       Boolean(prev) &&
       prev?.role === msg.role &&
-      canConnectProse(msg) &&
-      (prev ? canConnectProse(prev) : false);
+      canConnectProse(msg, "start") &&
+      (prev ? canConnectProse(prev, "end") : false);
 
     let isContinuedToNext =
       !showSeparatorAfter &&
       Boolean(next) &&
       next?.role === msg.role &&
-      canConnectProse(msg) &&
-      (next ? canConnectProse(next) : false);
+      canConnectProse(msg, "end") &&
+      (next ? canConnectProse(next, "start") : false);
 
     // Last assistant prose bubble connects forward to an active waiting bubble (Appendix A B4e)
     if (
       !next &&
       options.hasActiveWaitingBubble &&
       msg.role === "assistant" &&
-      canConnectProse(msg)
+      canConnectProse(msg, "end")
     ) {
       isContinuedToNext = true;
     }

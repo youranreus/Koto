@@ -760,6 +760,7 @@ export function AssistantTranscriptView({
         const isMediaOnly = Boolean(msg.mediaOnly);
         const isContPrev = msg.contPrev ?? Boolean(meta?.isContinuedFromPrev);
         const isContNext = msg.contNext ?? Boolean(meta?.isContinuedToNext);
+        const splitMedia = msg.text.includes("![") || msg.text.includes("|");
         const cornerClasses = `${isContPrev ? "contPrev" : ""} ${isContNext ? "contNext" : ""}`;
 
         return (
@@ -793,9 +794,20 @@ export function AssistantTranscriptView({
                   />
                 </div>
               ) : (
-                <div className={`assistantBubble richMarkdown message assistant ${cornerClasses}`}>
+                <div
+                  className={
+                    splitMedia
+                      ? `assistantReply richMarkdown message ${cornerClasses}`
+                      : `assistantBubble richMarkdown message assistant ${cornerClasses}`
+                  }
+                >
                   {msg.text.trim() && (
-                    <RichMarkdown text={msg.text} streaming={msg.streaming} callbacks={callbacks} />
+                    <RichMarkdown
+                      proseClassName={splitMedia ? "assistantBubble assistant" : undefined}
+                      text={msg.text}
+                      streaming={msg.streaming}
+                      callbacks={callbacks}
+                    />
                   )}
                   {msg.questionHistory && (
                     <details>
@@ -804,13 +816,38 @@ export function AssistantTranscriptView({
                     </details>
                   )}
                   {msg.attachments && msg.attachments.length > 0 && (
-                    <div className="m7MessageAttachments">
-                      {msg.attachments.map((att) => (
-                        <span key={att.id} className="inlineMentionTag" data-mention-kind="file">
-                          <FileIcon path={att.name} />
-                          <span>{att.name}</span>
-                        </span>
-                      ))}
+                    <div
+                      className={
+                        splitMedia ? "m7MessageAttachments assistantBubble" : "m7MessageAttachments"
+                      }
+                    >
+                      {msg.attachments.map((att) => {
+                        if (att.renderPreview)
+                          return <Fragment key={att.id}>{att.renderPreview(att.name)}</Fragment>;
+                        if (att.image) return <AttachmentImage key={att.id} attachment={att} />;
+                        if (att.download) return <AttachmentFile key={att.id} attachment={att} />;
+                        const label = (
+                          <>
+                            <FileIcon path={att.name} />
+                            <span>{att.name}</span>
+                          </>
+                        );
+                        return att.open ? (
+                          <button
+                            key={att.id}
+                            type="button"
+                            className="inlineMentionTag"
+                            data-mention-kind="file"
+                            onClick={att.open}
+                          >
+                            {label}
+                          </button>
+                        ) : (
+                          <span key={att.id} className="inlineMentionTag" data-mention-kind="file">
+                            {label}
+                          </span>
+                        );
+                      })}
                     </div>
                   )}
                   {msg.references && msg.references.length > 0 && (

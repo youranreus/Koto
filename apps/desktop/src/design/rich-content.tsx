@@ -1,4 +1,5 @@
 import { Button, ContextMenu, FileIcon, Icon, Markdown, Popover, Switch } from "@koto/design";
+import { serviceURL } from "@koto/protocol/dev-service";
 import type { HtmlPreview } from "@koto/protocol/html-preview";
 import { createContext, Fragment, useContext, useEffect, useId, useRef, useState } from "react";
 import { copyFailure, copyText } from "../clipboard.ts";
@@ -706,7 +707,15 @@ export function RichImageView({
   );
 }
 
+export function playerKind(src: string) {
+  if (serviceURL(src)) return;
+  const path = src.split(/[?#]/, 1)[0] ?? "";
+  if (/\.(mp4|mov|m4v|webm)$/i.test(path)) return "video";
+  if (/\.(mp3|m4a|wav|aac|flac|ogg|opus|aiff|caf)$/i.test(path)) return "audio";
+}
+
 export function RichMarkdown({
+  proseClassName,
   images,
   text,
   callbacks,
@@ -717,6 +726,7 @@ export function RichMarkdown({
   attachmentNames,
 }: {
   skillNames?: readonly string[] | undefined;
+  proseClassName?: string | undefined;
   images?: BubbleAttachment[] | undefined;
   attachmentNames?: readonly string[] | undefined;
   decorate?: React.ComponentProps<typeof Markdown>["decorate"];
@@ -727,6 +737,7 @@ export function RichMarkdown({
 }) {
   return (
     <Markdown
+      proseClassName={proseClassName}
       decorate={decorate}
       skillNames={skillNames}
       attachmentNames={attachmentNames}

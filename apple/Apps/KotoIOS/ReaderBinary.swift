@@ -1,5 +1,6 @@
 import AVKit
 import KotoCore
+import KotoDesign
 import PDFKit
 import SwiftUI
 import WebKit
@@ -19,7 +20,6 @@ struct ReaderBinary: View {
     @State private var observation: NSKeyValueObservation?
     @State private var reader: KotoMediaReader?
     @State private var image: CGImage?
-    @State private var volume = 1.0
 
     var body: some View {
         Group {
@@ -33,15 +33,15 @@ struct ReaderBinary: View {
             } else if let reader, kind == .pdf {
                 PageReader(reader: reader) { failure = "无法读取这一页，请重新打开文档" }
             } else if let player {
-                VStack(spacing: 0) {
+                if kind == .audio, let item = player.currentItem {
+                    AudioPlayback(player: player, item: item)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel(title)
+                        .id(ObjectIdentifier(player))
+                } else {
                     Playback(player: player)
-                    Slider(value: $volume, in: 0...1) { Text("音量") }
-                        .accessibilityLabel("音量")
-                        .onChange(of: volume, initial: true) { _, value in player.volume = Float(value) }
-                        .padding(.horizontal)
+                        .accessibilityLabel(title)
                 }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(title)
             } else {
                 ProgressView("正在加载…")
             }
@@ -78,7 +78,7 @@ struct ReaderBinary: View {
                 let data: Data
                 if remote, let url { data = try await KotoReaderNetwork.download(url) }
                 else if let owner {
-                    data = try await owner.store.readerImageData(source, sessionID: owner.sessionID, document: owner.document)
+                    data = try await owner.imageData(source)
                 } else { throw KotoSessionFileFailure.forbidden }
                 guard let result = await scaledImage(data, maxPixel: 4096) else { throw KotoSessionFileFailure.damaged }
                 image = result
@@ -86,7 +86,7 @@ struct ReaderBinary: View {
             } else if remote, let url {
                 bytes = try await KotoReaderNetwork.media(url)
             } else if let owner {
-                bytes = try await owner.store.readerMedia(source, sessionID: owner.sessionID, document: owner.document)
+                bytes = try await owner.reader(source)
             } else {
                 failure = "无法确定文件所在的设备"
                 return
@@ -97,6 +97,15 @@ struct ReaderBinary: View {
                 return
             }
             let resource = try KotoMediaAsset(reader: bytes, fileExtension: url?.pathExtension.lowercased() ?? "")
+            if kind == .video {
+                let supported = try await hasDecodableVideo(resource.asset)
+                try Task.checkCancellation()
+                guard supported else {
+                    resource.cancel()
+                    failure = "这台设备无法解码此视频，请换用其他格式"
+                    return
+                }
+            }
             let item = AVPlayerItem(asset: resource.asset)
             let next = AVPlayer(playerItem: item)
             asset = resource
@@ -113,6 +122,81 @@ struct ReaderBinary: View {
         } catch {
             if !Task.isCancelled { failure = "无法打开文件，请检查连接和读取权限" }
         }
+    }
+}
+
+private func hasDecodableVideo(_ asset: AVURLAsset) async throws -> Bool {
+    for track in try await asset.loadTracks(withMediaType: .video) {
+        if try await track.load(.isDecodable) { return true }
+    }
+    return false
+}
+
+private struct AudioPlayback: View {
+    let player: AVPlayer
+    let item: AVPlayerItem
+    @State private var playing = false
+    @State private var duration = 0.0
+    @State private var position = 0.0
+    @State private var dragging = false
+    @State private var observer: Any?
+
+    var body: some View {
+        HStack {
+            Button {
+                if playing {
+                    player.pause()
+                } else {
+                    if duration > 0, player.currentTime() >= item.duration {
+                        player.seek(to: .zero)
+                    }
+                    player.play()
+                }
+            } label: {
+                KotoIcon(playing ? .pause : .play, size: KotoDesignTokens.Icon.Size.xl)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(playing ? "暂停" : "播放")
+            Slider(value: $position, in: 0...(duration > 0 ? duration : 1)) { editing in
+                dragging = editing
+                if !editing {
+                    player.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+                }
+            }
+            .disabled(duration <= 0)
+            .accessibilityLabel("播放进度")
+            .accessibilityValue(time(position))
+            Text("\(time(position)) / \(duration > 0 ? time(duration) : "--:--")")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal)
+        .onReceive(player.publisher(for: \.timeControlStatus)) { playing = $0 != .paused }
+        .onReceive(item.publisher(for: \.duration)) { value in
+            duration = value.seconds.isFinite && value.seconds > 0 ? value.seconds : 0
+        }
+        .onAppear {
+            guard observer == nil else { return }
+            observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { time in
+                MainActor.assumeIsolated {
+                    guard !dragging, time.seconds.isFinite else { return }
+                    position = min(duration, max(0, time.seconds))
+                }
+            }
+        }
+        .onDisappear {
+            if let observer { player.removeTimeObserver(observer) }
+            observer = nil
+        }
+    }
+
+    private func time(_ seconds: Double) -> String {
+        let total = Int(seconds)
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 
@@ -243,7 +327,13 @@ final class ReaderPlayers: ReaderHosts<ReaderBinary> {
         guard let parent = parent(of: view) else { return }
         let item = ReaderBinary(source: source, kind: kind, owner: owner,
                                 title: request["alt"] as? String ?? "", playOnOpen: true)
-        mount(key, content: item, frame: frame, parent: parent, in: view)
+        mount(key, content: item, frame: frame, parent: parent, in: view) { host in
+            if row.mode == .assistant {
+                host.view.backgroundColor = .clear
+                host.view.layer.cornerRadius = KotoDesignTokens.Radius.bubble
+                host.view.clipsToBounds = true
+            }
+        }
     }
 
     func present(_ source: String, kind: KotoMediaKind, in view: WKWebView, owner: ReaderMedia?) {

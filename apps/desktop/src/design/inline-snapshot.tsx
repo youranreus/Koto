@@ -3,7 +3,7 @@ import type { HtmlPreview } from "@koto/protocol/html-preview";
 import { useEffect, useRef, useState } from "react";
 import type { FileBridge, FileTarget } from "../file-access.ts";
 import type { HtmlSnapshotRef } from "../snapshot-ref.ts";
-import { SandboxedHtmlPreview } from "./html-sandbox.tsx";
+import { InlineHtmlPreview } from "./html-sandbox.tsx";
 import type { RichContentCallbacks } from "./rich-content.tsx";
 
 type Theme = "light" | "dark";
@@ -43,13 +43,10 @@ function InlineSnapshot({
   online: boolean;
   expand: RichContentCallbacks["onOpenHtml"];
 }) {
-  const { snapshotId, title, height } = snapshot;
+  const { snapshotId, height } = snapshot;
   const [payload, setPayload] = useState<HtmlPreview>();
   const [attempt, retry] = useState(0);
   const [error, fail] = useState(false);
-  const [runId, reload] = useState(1);
-  const [stopped, stop] = useState(false);
-  const [showSource, source] = useState(false);
   const holder = useRef<HTMLDivElement>(null);
   const [visible, show] = useState(false);
   useEffect(() => {
@@ -105,23 +102,11 @@ function InlineSnapshot({
       </div>
     );
   return (
-    <SandboxedHtmlPreview
+    <InlineHtmlPreview
       {...payload}
       {...(height ? { height } : {})}
-      metaLabel={title}
-      surface="inline"
       theme={theme}
-      showSource={showSource}
-      stopped={stopped}
-      runId={runId}
       onExpand={expand && (() => expand(payload))}
-      onStop={() => stop(true)}
-      onToggleSource={() => source((v) => !v)}
-      onRefresh={() => {
-        stop(false);
-        source(false);
-        reload((n) => n + 1);
-      }}
     />
   );
 }

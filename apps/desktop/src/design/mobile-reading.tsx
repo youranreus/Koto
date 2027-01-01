@@ -1,3 +1,4 @@
+import { Icon } from "@koto/design";
 import type { ToolCallStatus } from "@koto/protocol";
 import { serviceURL } from "@koto/protocol/dev-service";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
@@ -7,7 +8,7 @@ import { type HtmlSnapshotRef, snapshotRef } from "../snapshot-ref.ts";
 import type { TurnItem } from "./conversation-engine.ts";
 import { AssistantTranscriptView, CodingTurnView, UserMessageBubble } from "./message-views.tsx";
 import { ReplyImage } from "./reply-image.tsx";
-import { type RichContentCallbacks, RichMarkdown } from "./rich-content.tsx";
+import { playerKind, type RichContentCallbacks, RichMarkdown } from "./rich-content.tsx";
 
 type MobileImage = {
   id: string;
@@ -154,16 +155,21 @@ function MobilePlayer({
       aria-label={alt ? `${title}，${alt}` : title}
       aria-hidden={playing}
       disabled={playing}
-      style={{
-        width: "100%",
-        aspectRatio: video ? "16/9" : undefined,
-        minHeight: video ? 180 : 124,
-        color: "inherit",
-        font: "inherit",
-      }}
+      className="readerPlayer"
+      data-media={video ? "video" : "audio"}
       onClick={() => setPlaying(true)}
     >
-      {!playing && (alt ? `${title} · ${alt}` : title)}
+      <span className="readerPlayerTitle">
+        <Icon name={video ? "video" : "audio-lines"} size="lg" />
+        <span>{alt || (video ? "视频" : "音频")}</span>
+      </span>
+      <span className="readerPlayerStart">
+        <Icon name="play" size={video ? "hero" : "xl"} />
+      </span>
+      <span className="readerPlayerTimeline">
+        <span className="readerPlayerTrack" />
+        0:00
+      </span>
     </button>
   );
 }
@@ -183,10 +189,9 @@ function MobileMedia({ row, src, alt }: { row: string; src: string; alt: string 
       </button>
     );
   }
-  const path = src.split(/[?#]/, 1)[0] ?? "";
-  const video = /\.(mp4|mov|m4v|webm)$/i.test(path);
-  if (video || /\.(mp3|m4a|wav|aac|flac|ogg|opus|aiff|caf)$/i.test(path)) {
-    return <MobilePlayer key={key} row={row} src={src} alt={alt} video={video} />;
+  const kind = playerKind(src);
+  if (kind) {
+    return <MobilePlayer key={key} row={row} src={src} alt={alt} video={kind === "video"} />;
   }
   return (
     <ReplyImage
@@ -246,7 +251,7 @@ function HTMLSlot({ row, snapshot }: { row: string; snapshot: HtmlSnapshotRef })
     const owner = node?.closest<HTMLElement>(".readerRow");
     if (!node || !owner) return;
     let previous = "";
-    let height = Math.min(820, Math.max(120, snapshot.height ?? 320)) + 52;
+    let height = Math.min(820, Math.max(120, snapshot.height ?? 320));
     const measure = () => {
       const desired = height / (Number(document.body.style.zoom) || 1) + "px";
       if (node.style.height !== desired) node.style.height = desired;

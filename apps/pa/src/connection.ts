@@ -80,7 +80,11 @@ function exchange(
     send: (data: MindConnectorFrame) => void,
   ) => void,
 ) {
-  const ws = new WebSocket(url, { handshakeTimeout: 10000, maxPayload: 72 * 1024 * 1024 });
+  const ws = new WebSocket(url, {
+    headers: { "X-Koto-Scratch-Media": "1" },
+    handshakeTimeout: 10000,
+    maxPayload: 72 * 1024 * 1024,
+  });
   const closed = Promise.withResolvers<number>();
   const timer = setTimeout(() => ws.terminate(), 15000);
   let alive = true;

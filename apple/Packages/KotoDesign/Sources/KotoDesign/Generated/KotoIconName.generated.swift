@@ -100,9 +100,11 @@ public enum KotoIconName: String, CaseIterable, Hashable, Sendable, Codable {
     case octagonX = "octagon-x"
     case panelRight = "panel-right"
     case paperclip
+    case pause
     case pcTower = "pc-tower"
     case pencil
     case pin
+    case play
     case plus
     case qrCode = "qr-code"
     case redo2 = "redo-2"
@@ -138,6 +140,7 @@ public enum KotoIconName: String, CaseIterable, Hashable, Sendable, Codable {
     case user
     case userPlus = "user-plus"
     case userRound = "user-round"
+    case video
     case wifiOff = "wifi-off"
     case wrench
     case x

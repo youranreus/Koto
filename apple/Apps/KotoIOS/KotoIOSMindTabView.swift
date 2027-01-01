@@ -151,7 +151,7 @@ struct KotoIOSMindTabView: View {
                     default: return nil
                     }
                 },
-                assistantHTML: session.map { ReaderMedia(store: model.store, sessionID: $0) },
+                assistantHTML: session.map { ReaderMedia(store: model.store, sessionID: $0, assistant: true) },
                 pagedHistory: true,
                 spacingBetween: { prev, next in
                     (prev.groupedWithNext && next.groupedWithPrevious) ? 2 : 14

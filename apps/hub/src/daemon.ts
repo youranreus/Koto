@@ -3485,6 +3485,9 @@ export class HubDaemon {
         });
       }
 
+      case "mind.media.chunk":
+        assertDeviceRole(device, "client", req.method);
+        return this.requireMindService().mediaChunk(req.params);
       case "html.snapshot.chunk":
         assertDeviceRole(device, "client", req.method);
         return this.store.htmlSnapshots.chunk(req.params);

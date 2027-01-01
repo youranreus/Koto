@@ -75,7 +75,7 @@ export type { WorkspaceDiff } from "./workspace-diff.ts";
 import { workspaceFiles } from "./workspace-files.ts";
 
 export type { WorkspaceDocument, WorkspaceFiles, WorkspaceMedia } from "./workspace-files.ts";
-export { mediaMime } from "./workspace-files.ts";
+export { assistantMediaFiles, mediaMime } from "./workspace-files.ts";
 
 import { uploadPastes } from "./pastes.ts";
 import { findReceipt, matchesCreation } from "./receipts.ts";

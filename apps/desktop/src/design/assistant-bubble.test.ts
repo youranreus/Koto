@@ -99,3 +99,18 @@ describe("assistant-bubble: 3-layer grouping, separators & waiting states (Appen
     ).toBe("none");
   });
 });
+
+test("媒体和表格打断相邻助理气泡的连续圆角", () => {
+  for (const text of ["![图](a.png)", "![声音](b.mp3)", "|名称|\n|---|\n|航线|"]) {
+    const rows = computeAssistantBubbleLayout(
+      ["前文", text, "后文"].map((text, i) => ({
+        id: String(i),
+        role: "assistant",
+        timestampMs: 1,
+        text,
+      })),
+    );
+    expect(rows[0]?.isContinuedToNext).toBe(false);
+    expect(rows[2]?.isContinuedFromPrev).toBe(false);
+  }
+});

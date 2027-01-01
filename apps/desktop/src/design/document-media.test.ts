@@ -57,9 +57,14 @@ it("resolves relative references against the current document, releases image on
   });
 });
 
-it.each(["audio", "video"] as const)(
-  "plays verified %s without autoplay, reacquires on retry and releases on unmount",
-  async (kind) => {
+it.each([
+  ["audio", "https://example.org/demo.mp3"],
+  ["video", "https://example.org/demo.mp4"],
+  ["audio", "/root/.hermes/cache/scratch/preview211/surf.mp3"],
+  ["video", "/root/.hermes/cache/scratch/preview211/signal.mp4"],
+] as const)(
+  "plays verified %s from %s without autoplay, reacquires on retry and releases on unmount",
+  async (kind, path) => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const target = { targetKey: "key", sessionId: "s", scope: "assistant" };
     const files = vi.fn(
@@ -80,7 +85,7 @@ it.each(["audio", "video"] as const)(
     await act(async () =>
       root.render(
         createElement(RichMarkdown, {
-          text: "![演示](https://example.org/demo.mp4)",
+          text: `![演示](${path})`,
           callbacks: {
             sessionKind: "assistant",
             renderMedia: documentMedia(files, target, "", undefined),
@@ -88,6 +93,7 @@ it.each(["audio", "video"] as const)(
         }),
       ),
     );
+    expect(files).toHaveBeenCalledWith(expect.objectContaining({ ...target, kind: "media", path }));
     const player = host.querySelector(kind);
     expect(player?.controls).toBe(true);
     expect(player?.autoplay).toBe(false);

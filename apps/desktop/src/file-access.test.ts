@@ -146,6 +146,15 @@ it("admits scoped media requests without granting assistant sessions device file
   expect(parseFileRequest([inline])).toEqual(inline);
   expect(() => parseFileRequest([{ ...inline, path: "secret.txt" }])).toThrow();
   expect(() => parseFileRequest([{ ...inline, scope: "assistant" }])).toThrow();
+  const scratch = {
+    ...inline,
+    scope: "assistant",
+    path: "/root/.hermes/cache/scratch/preview211/still.png",
+  };
+  expect(parseFileRequest([scratch])).toEqual(scratch);
+  expect(() =>
+    parseFileRequest([{ ...scratch, path: "/root/.hermes/cache/scratch/../secret.png" }]),
+  ).toThrow();
   const web = { ...inline, scope: "assistant", path: "https://example.org/test.png" };
   expect(parseFileRequest([web])).toEqual(web);
   expect(() =>

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
+  assistantMediaFiles,
   ConnectionMonitor,
   DualClient,
   FileLocalStorage,
@@ -1236,8 +1237,19 @@ export class DesktopWorkspace {
     try {
       if (input.kind === "media" || input.kind === "read") {
         const web = input.kind === "media" && /^https?:\/\//i.test(input.path);
-        if (input.scope === "assistant" && !web) throw new StatusDenied();
-        const client = web ? undefined : active.workspaceFiles(input.sessionId);
+        const client = web
+          ? undefined
+          : input.scope === "assistant"
+            ? assistantMediaFiles(
+                async (params) =>
+                  this.dual
+                    .services()
+                    ?.request("mind.media.chunk", { sessionId: input.sessionId, ...params }),
+                () => {
+                  if (!current()) throw new StatusDenied();
+                },
+              )
+            : active.workspaceFiles(input.sessionId);
         const controller = new AbortController();
         this.reads.set(input.readId, { request: input, controller });
         const valid = () => current() && !controller.signal.aborted;

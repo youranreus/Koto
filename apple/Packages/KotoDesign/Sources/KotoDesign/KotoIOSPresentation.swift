@@ -104,11 +104,16 @@ public struct KotoIOSMindConversation: Sendable {
         }
     }
 
-    private static func isConnectableAssistantProse(_ kind: KotoIOSMindTimelineRowKind) -> Bool {
+    private static func isConnectableAssistantProse(_ kind: KotoIOSMindTimelineRowKind, previous: Bool) -> Bool {
         guard case .message(let entry) = kind,
               case .assistantMessage(let text, _, let status) = entry.kind else {
             return false
         }
+        guard entry.htmlSnapshot == nil else { return false }
+        let blocks = text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n\n")
+        let edge = (previous ? blocks.last : blocks.first) ?? ""
+        if previous ? edge.range(of: #"!\[[^\]]*\]\([^\n]*\)$"#, options: .regularExpression) != nil : edge.hasPrefix("![") { return false }
+        if edge.range(of: #"(?m)^\s*\|?\s*:?-+:?\s*\|"#, options: .regularExpression) != nil { return false }
         let hasError = status == .error || status == .unknownOutcome
         return !hasError && hasText(text)
     }
@@ -129,8 +134,8 @@ public struct KotoIOSMindConversation: Sendable {
         _ previous: KotoIOSMindTimelineRowKind,
         _ next: KotoIOSMindTimelineRowKind
     ) -> Bool {
-        if isConnectableAssistantProse(previous) {
-            if isConnectableAssistantProse(next) { return true }
+        if isConnectableAssistantProse(previous, previous: true) {
+            if isConnectableAssistantProse(next, previous: false) { return true }
             if case .waiting = next { return true }
         }
         if isConnectableUserMessage(previous, asPrevious: true),
