@@ -26,3 +26,25 @@ import Testing
     #expect(bytes.revision == "\"v1\"")
     #expect(throws: URLError.self) { try KotoReaderNetwork.response(response, base: url, offset: 0) }
 }
+
+import CoreGraphics
+
+@Test func mediaPDFReadsSelectedPage() async throws {
+    let output = NSMutableData()
+    let consumer = try #require(CGDataConsumer(data: output))
+    let context = try #require(CGContext(consumer: consumer, mediaBox: nil, nil))
+    for width in [200, 300] {
+        var box = CGRect(x: 0, y: 0, width: width, height: 240)
+        context.beginPage(mediaBox: &box)
+        context.fill(box)
+        context.endPage()
+    }
+    context.closePDF()
+    let data = output as Data
+    let reader = try await KotoMediaReader.open { _, _ in KotoMediaBlock(data: data, size: data.count, revision: "a") }
+    let page = try await reader.pdfPage(2)
+    #expect(page.count == 2)
+    let doc = try #require(CGPDFDocument(CGDataProvider(data: page.data as CFData)!))
+    #expect(doc.numberOfPages == 1)
+    #expect(doc.page(at: 1)?.getBoxRect(.mediaBox).width == 300)
+}
