@@ -893,7 +893,12 @@ export default function Desktop({
 }
 
 export interface ConnectedDesktop {
-  childSource?: { view: View; bridge: DesktopBridge };
+  childSource?: {
+    view: View;
+    bridge: DesktopBridge;
+    target: import("../file-access.ts").FileTarget | undefined;
+    cwd: string;
+  };
   readingScope: string;
   restoringLayout?: boolean;
   openingId?: string | undefined;
@@ -4389,7 +4394,21 @@ function ConnectedWindow({
       )}
       <DesignDesktop
         connected={{
-          childSource: { view, bridge },
+          childSource: {
+            view,
+            bridge,
+            cwd: path,
+            target:
+              activeSurface === "coding"
+                ? workbenchTarget
+                : view.targetKey && view.assistant?.sessionId
+                  ? {
+                      targetKey: view.targetKey,
+                      sessionId: view.assistant.sessionId,
+                      scope: "assistant",
+                    }
+                  : undefined,
+          },
           targetKey: view.targetKey,
           activeSurface,
           side: sessionId

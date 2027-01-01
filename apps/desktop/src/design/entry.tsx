@@ -20,6 +20,7 @@ import type { AssistantMessage, AssistantWaitingVariant } from "./assistant-bubb
 import { type ComposerAttachment, ComposerPanel, OpenSessionUsage } from "./composer-panel.tsx";
 import { extractPendingApprovals, type TurnItem } from "./conversation-engine.ts";
 import { ConversationSearch } from "./conversation-search.tsx";
+import { documentMedia } from "./document-media.tsx";
 import { DraftControls } from "./draft-controls.tsx";
 import { machineIcon } from "./machine-icon.ts";
 import {
@@ -1840,6 +1841,14 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         collapseLongCode: prefs.collapseLongCode,
         collapseToolCalls: prefs.collapseToolCalls,
         onZoom: setZoomPayload,
+        renderMedia:
+          connected.childSource &&
+          documentMedia(
+            connected.childSource.bridge.files,
+            connected.childSource.target,
+            connected.childSource.cwd,
+            setZoomPayload,
+          ),
         onOpenLink: (href) => {
           if (href.startsWith("koto://") && connected.onOpenSource) {
             connected.onOpenSource(href);
