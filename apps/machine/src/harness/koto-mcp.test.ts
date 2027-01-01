@@ -182,7 +182,7 @@ it("approves only bound, structured ACP reads once, never a matching title", asy
   expect((await client.send(true, "PERMISSION LOCAL_READ")).context).toContain(
     "selected:allow_once",
   );
-  for (const fake of ["TITLE", "OTHER", "UNKNOWN"]) {
+  for (const fake of ["TITLE", "OTHER", "UNKNOWN", "html_preview", "html_render"]) {
     expect((await client.send(true, `PERMISSION LOCAL_READ ${fake}`)).context).toContain(
       "selected:reject_once",
     );

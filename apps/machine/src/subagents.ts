@@ -399,6 +399,19 @@ export function projectChild(
     projected,
     state,
     (item, append) => {
+      // Replayed starts and completions must never replace a published
+      // page with an empty tool record or append a second display.
+      if (item.kind === "tool" && native.type === "mcpToolCall") {
+        const identity = `published:${item.id}`;
+        if (options?.htmlSnapshot) {
+          if (seen(identity) || seen(`snapshot:${options.htmlSnapshot.snapshotId}`)) return;
+        } else if (
+          db
+            .prepare("SELECT 1 FROM subagent_seen WHERE session=? AND thread=? AND identity=?")
+            .get(sessionId, threadId, identity)
+        )
+          return;
+      }
       if (item.kind === "tool" && options?.htmlSnapshot) {
         item = { ...item, htmlSnapshot: options.htmlSnapshot, title: options.htmlSnapshot.title };
       }
