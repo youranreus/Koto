@@ -42,6 +42,7 @@ public final class KotoDevService {
     private var host = ""
     private var origin: String { "http://" + host }
     private var closed = false
+    private var expiry: Task<Void, Never>?
 
     private init(_ url: URL, rpc: @escaping RPC) throws {
         guard Self.isLoopback(url), url.user == nil, url.password == nil,
@@ -76,7 +77,7 @@ public final class KotoDevService {
         return URL(string: origin + key)!
     }
 
-    static func start(_ url: URL, rpc: @escaping RPC) async throws -> KotoDevService {
+    static func start(_ url: URL, lifetime: Duration = .seconds(3600), rpc: @escaping RPC) async throws -> KotoDevService {
         let service = try KotoDevService(url, rpc: rpc)
         service.listener.newConnectionHandler = { [weak service] connection in
             Task { @MainActor in
@@ -105,11 +106,18 @@ public final class KotoDevService {
             service.ready = continuation
             service.listener.start(queue: .main)
         }
+        service.expiry = Task { [weak service] in
+            do { try await Task.sleep(for: lifetime) } catch { return }
+            guard let service, !service.closed else { return }
+            service.onDisconnect?()
+            service.close()
+        }
         return service
     }
 
     public func close() {
         closed = true
+        expiry?.cancel()
         onDisconnect = nil
         ready?.resume(throwing: URLError(.cannotConnectToHost))
         ready = nil

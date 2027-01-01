@@ -122,3 +122,16 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     let (_, reply) = try await session.data(from: service.launch())
     #expect((reply as? HTTPURLResponse)?.statusCode == 204)
 }
+
+@MainActor
+@Test func devProxyExpiresWithoutNavigation() async throws {
+    let service = try await KotoDevService.start(URL(string: "http://localhost:5173/")!, lifetime: .milliseconds(20)) { _, _, _ in
+        .init()
+    }
+    defer { service.close() }
+    var disconnected = false
+    service.onDisconnect = { disconnected = true }
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(disconnected)
+    #expect(throws: URLError.self) { try service.launch() }
+}
