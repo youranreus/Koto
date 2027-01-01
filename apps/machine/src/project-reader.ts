@@ -448,11 +448,11 @@ export class ProjectReadManager {
           createKotoError("conflict", "File changed while opening", false),
         );
       }
-      const path =
-        allowOutsideWorkspace &&
-        (isAbsolute(rawPath) || rawPath.startsWith("~/") || isOutsideRoot(target.cwd, realFilePath))
-          ? rawPath
-          : relative(target.cwd, realFilePath).replaceAll("\\", "/");
+      // Clients verify the original path on every chunk, including a relative
+      // symlink inside the workspace. Source RPCs retain canonical paths.
+      const path = allowOutsideWorkspace
+        ? rawPath
+        : relative(target.cwd, realFilePath).replaceAll("\\", "/");
       const result = await read(file, path, target.machineId);
       if (params.expectedCwd)
         resolveTargetDirectory(this.store, params.projectId, params.sessionId, params.expectedCwd);
