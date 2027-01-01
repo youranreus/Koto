@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { ServiceStreams } from "../../machine/src/dev-service.ts";
 import { openDevProxy } from "./dev-proxy.ts";
 
@@ -74,5 +74,23 @@ it("keeps WebSocket upgrade bytes and subsequent hot updates bidirectional", asy
     proxy.close();
     streams.disconnect(owner);
     server.close();
+  }
+});
+
+it("expires the service connection even when no main-frame navigation occurs", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const disconnected = vi.fn();
+  const proxy = await openDevProxy(
+    new URL("http://localhost:5173"),
+    async () => ({}),
+    disconnected,
+  );
+  try {
+    vi.advanceTimersByTime(3600000);
+    expect(disconnected).toHaveBeenCalledOnce();
+    expect(() => proxy.launch("/")).toThrow();
+  } finally {
+    proxy.close();
+    vi.useRealTimers();
   }
 });

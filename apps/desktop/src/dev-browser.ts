@@ -32,7 +32,10 @@ export class ServiceBrowser {
     const { current, send } = workspace.devService(action.target, url.href);
     this.clear();
     this.opening = action.id;
-    const proxy = await openDevProxy(url, send);
+    let failed = false;
+    const proxy = await openDevProxy(url, send, () => {
+      failed = true;
+    });
     try {
       current();
       if (this.opening !== action.id || owner.isDestroyed()) throw Error();
@@ -64,13 +67,15 @@ export class ServiceBrowser {
         if (URL.parse(event.url)?.origin !== origin) event.preventDefault();
       });
       const start = url.pathname + url.search + url.hash;
-      let failed = false;
       let path = start;
       const update = (_event: unknown, location: string) => {
         const page = URL.parse(location);
         if (page?.origin === origin) path = page.pathname + page.search + page.hash;
       };
-      web.on("did-navigate", update);
+      web.on("did-navigate", (event, location, code) => {
+        update(event, location);
+        if (code === 403) failed = true;
+      });
       web.on("did-navigate-in-page", (event, url, main) => {
         if (main) update(event, url);
       });
