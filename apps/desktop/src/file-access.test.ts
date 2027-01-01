@@ -121,3 +121,17 @@ it("keeps large UTF-8 bytes off IPC and rejects partial transfer before displayi
   const truncated = new Response("Koto", { headers: response.headers });
   await expect(decodeSource(doc, truncated)).rejects.toThrow();
 });
+
+it("HTML project previews accept only a project document and derive dependencies on the trusted side", () => {
+  const request = {
+    targetKey: "t",
+    sessionId: "s",
+    scope: "a".repeat(64),
+    kind: "html",
+    path: "demo/page.html",
+  };
+  expect(parseFileRequest([request])).toEqual(request);
+  for (const path of ["/outside/page.html", "../outside.html", "secret.txt", "~/demo.html"])
+    expect(() => parseFileRequest([{ ...request, path }])).toThrow();
+  expect(() => parseFileRequest([{ ...request, html: "<img src=secret.png>" }])).toThrow();
+});

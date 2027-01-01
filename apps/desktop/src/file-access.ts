@@ -7,6 +7,7 @@ export interface FileTarget {
   scope: string;
 }
 export type FileAction =
+  | { kind: "html"; path: string }
   | { kind: "attachmentImage"; id: string; thumbnail: boolean; previewMaxPixel?: number }
   | { kind: "saveAttachment"; id: string }
   | { kind: "watch" }
@@ -42,6 +43,7 @@ export async function decodeSource(
   return { kind: "text", text, path, revision, byteLength };
 }
 export type FileResult =
+  | { kind: "html"; payload: import("@koto/protocol/html-preview").HtmlPreview }
   | { kind: "attachmentImage"; uri: string | undefined }
   | { kind: "stat"; revision: string | null }
   | { kind: "invalidate" }
@@ -117,6 +119,15 @@ export function parseFileRequest(args: unknown[]): FileRequest {
           text(request.id, 128) &&
           /^[a-zA-Z0-9_-]+$/.test(request.id) &&
           typeof request.thumbnail === "boolean"
+        )
+          return request;
+        break;
+      case "html":
+        if (
+          count === 5 &&
+          workspacePath(request.path) &&
+          !isOutsideWorkspacePath(request.path) &&
+          /\.html?$/i.test(request.path)
         )
           return request;
         break;

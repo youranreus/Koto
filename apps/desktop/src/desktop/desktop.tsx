@@ -1,4 +1,5 @@
 import { isPasteUpload, pasteUploadId } from "@koto/client-core/paste-upload-id";
+import type { HtmlPreview } from "@koto/protocol/html-preview";
 import { AssistantHistory } from "../assistant-history.tsx";
 import { assistantReferences } from "../assistant-references.ts";
 import { copyFailure } from "../clipboard.ts";
@@ -961,7 +962,7 @@ export interface ConnectedDesktop {
     revealFile?: ((location: { path: string }) => void) | undefined;
     openDiff: () => void;
     openTerminal: (source?: "menu" | "keyboard" | "button") => void;
-    openHtml: (payload: { title: string; html: string }) => void;
+    openHtml: (payload: HtmlPreview) => void;
     render: (ctx: {
       shortcut: ComposerPanelProps["sendShortcut"];
       panelWidth: number;
@@ -3363,7 +3364,7 @@ function ConnectedWindow({
   }, [workbenchTarget, effectiveLayout, currentTransient, applyTransition]);
 
   const openLiveHtml = useCallback(
-    (payload: { title: string; html: string }) => {
+    (payload: HtmlPreview) => {
       if (!workbenchTarget) return;
       applyTransition(openHtmlPreviewTab(effectiveLayout, currentTransient, payload));
     },

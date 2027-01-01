@@ -1,4 +1,5 @@
 import type { TerminalItem, TerminalLayout } from "@koto/client-core";
+import type { HtmlPreview } from "@koto/protocol/html-preview";
 import type { FileLocation } from "../file-access.ts";
 import {
   closeAllTabs,
@@ -12,7 +13,7 @@ import {
 } from "../file-tabs.ts";
 import { type FileTab, treePaneSizes, type WorkspaceLayout } from "../layout.ts";
 
-export interface LiveHtmlTab {
+export interface LiveHtmlTab extends HtmlPreview {
   id: `html:${string}`;
   title: string;
   html: string;
@@ -567,11 +568,15 @@ export function togglePinLiveTab(
 export function openHtmlPreviewTab(
   layout: WorkspaceLayout,
   transient: LiveWorkbenchTransient,
-  payload: { title: string; html: string },
+  payload: HtmlPreview,
 ): WorkbenchTransition {
   const opened = ensureRightOpen(layout);
   const existing = transient.htmlTabs.find(
-    (tab) => tab.title === payload.title && tab.html === payload.html,
+    (tab) =>
+      tab.title === payload.title &&
+      tab.html === payload.html &&
+      tab.entry === payload.entry &&
+      tab.resources === payload.resources,
   );
   if (existing) {
     const htmlTabs = transient.htmlTabs.map((tab) =>
@@ -588,8 +593,7 @@ export function openHtmlPreviewTab(
   const id: `html:${string}` = `html:${transient.nextHtmlSeq}`;
   const nextTab: LiveHtmlTab = {
     id,
-    title: payload.title,
-    html: payload.html,
+    ...payload,
     showSource: false,
     stopped: false,
     runId: 1,
