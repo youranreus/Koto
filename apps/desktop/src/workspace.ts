@@ -1045,9 +1045,22 @@ export class DesktopWorkspace {
     const { id, sessionId, scope, targetKey } = input;
     const save = input.kind === "saveAttachment";
     const assistant = this.assistant;
-    const active = this.active;
+    const side = scope === "side" ? this.sideView : undefined;
+    const active = side?.desktop ?? this.active;
     const current = () => {
-      if (this.closed || targetKey !== this.key) return false;
+      if (this.closed) return false;
+      if (scope === "side") {
+        const view = active.view();
+        return (
+          !!side &&
+          side === this.sideView &&
+          side.key === targetKey &&
+          this.active.view().sessionId === side.parent &&
+          view.connected &&
+          view.sessionId === sessionId
+        );
+      }
+      if (targetKey !== this.key) return false;
       if (scope === "assistant")
         return (
           !!assistant && this.assistant === assistant && assistant.view().sessionId === sessionId
@@ -1069,7 +1082,8 @@ export class DesktopWorkspace {
         ({ filename, uri } = await assistant.attachment(sessionId, id, save));
       } else {
         if (save)
-          filename = this.currentView()
+          filename = active
+            .view()
             .rows.flatMap((row) => row.attachments ?? [])
             .find((file) => file.id === id)?.filename;
         uri = await active.attachmentImage(sessionId, id, !save && input.thumbnail, save);

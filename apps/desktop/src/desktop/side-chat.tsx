@@ -568,6 +568,7 @@ function SideBody({
     preview ? { ...view, rows: [...view.rows, preview] } : view,
     catalog.labels,
     {
+      files: bridge.files,
       optimisticSteerRowId: submission?.steered ? preview?.id : undefined,
       startingLabel:
         !sessionId || view.session?.harnessLoaded === false

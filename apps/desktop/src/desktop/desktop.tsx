@@ -1147,6 +1147,7 @@ export function turns(
       .map((req) => req.toolCall?.toolCallId)
       .filter((id): id is string => Boolean(id)),
   );
+  const attachmentScope = view.sideLease ? "side" : view.workbench?.scope;
   const result: CodingTurn[] = [];
   for (const row of view.rows) {
     const time = row.startedAtMs ?? row.timestamp ?? Date.now();
@@ -1157,18 +1158,14 @@ export function turns(
           offsets: att.offsets,
           name: att.filename,
           ...(att.expired ? { expired: true } : {}),
-          ...(!att.imageVersion &&
-          opts.files &&
-          view.targetKey &&
-          view.sessionId &&
-          view.workbench?.scope
+          ...(!att.imageVersion && opts.files && view.targetKey && view.sessionId && attachmentScope
             ? {
                 download: {
                   files: opts.files,
                   target: {
                     targetKey: view.targetKey,
                     sessionId: view.sessionId,
-                    scope: view.workbench.scope,
+                    scope: attachmentScope,
                   },
                 },
               }
@@ -1176,7 +1173,7 @@ export function turns(
           ...(att.imageRatio && att.imageVersion && opts.files && view.targetKey && view.sessionId
             ? {
                 image: {
-                  online: view.connected && view.detail === "ready" && !!view.workbench,
+                  online: view.connected && view.detail === "ready" && !!attachmentScope,
                   waiting: view.connected && (view.detail === "idle" || view.detail === "loading"),
                   width: att.imageWidth,
                   thumbnail: att.thumbnail ?? true,
@@ -1187,7 +1184,7 @@ export function turns(
                   target: {
                     targetKey: view.targetKey,
                     sessionId: view.sessionId,
-                    scope: view.workbench?.scope ?? view.layoutPreview?.scope ?? "",
+                    scope: attachmentScope ?? view.layoutPreview?.scope ?? "",
                   },
                 },
               }
@@ -1221,7 +1218,7 @@ export function turns(
     }
 
     if (row.kind === "assistant") {
-      if (!row.text.trim()) continue;
+      if (!row.text.trim() && !messageFiles?.length) continue;
       if (row.seq !== undefined) turn.assistantSeq = row.seq;
       turn.items.push({
         id: row.id,
