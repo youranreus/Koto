@@ -506,18 +506,7 @@ extension ReaderRow {
 }
 
 @MainActor
-final class HTMLSlots {
-    private var hosts: [String: UIHostingController<HTMLPanel>] = [:]
-
-    func remove(_ id: String) {
-        guard let host = hosts.removeValue(forKey: id) else { return }
-        host.willMove(toParent: nil)
-        host.view.removeFromSuperview()
-        host.removeFromParent()
-    }
-
-    func clear() { for id in Array(hosts.keys) { remove(id) } }
-
+final class HTMLSlots: ReaderHosts<HTMLPanel> {
     func place(_ fields: [String: Any], row: ReaderRow, page: ReaderPage) {
         guard let id = fields["id"] as? String, let reference = row.snapshot(id),
               let owner = row.mode == .assistant ? page.assistantHTML : page.media,
@@ -527,24 +516,16 @@ final class HTMLSlots {
               let parent = page.htmlPresenter else { return }
         let frame = CGRect(x: x, y: y, width: w, height: h)
         let hidden = fields["hidden"] as? Bool ?? true
-        if let host = hosts[id] {
-            host.view.frame = frame
-            host.view.isHidden = hidden
-            return
-        }
+        if update(id, frame: frame, hidden: hidden) { return }
         guard !hidden else { return }
         let source = HTMLSource.snapshot(owner, reference, assistant: row.mode == .assistant)
         let panel = HTMLPanel(source: source, inline: true) { [weak page] height in
             page?.view.callAsyncJavaScript("window.resizeHTML(id, height)", arguments: ["id": id, "height": height],
                                           in: nil, in: .page, completionHandler: nil)
         }
-        let host = UIHostingController(rootView: panel)
-        host.safeAreaRegions = []
-        hosts[id] = host
-        parent.addChild(host)
-        host.view.backgroundColor = .clear
-        host.view.frame = frame
-        page.view.scrollView.addSubview(host.view)
-        host.didMove(toParent: parent)
+        mount(id, content: panel, frame: frame, parent: parent, in: page.view) { host in
+            host.safeAreaRegions = []
+            host.view.backgroundColor = .clear
+        }
     }
 }
