@@ -99,7 +99,7 @@ test("文件操作交由原生解析完整行范围，损坏的编码不能跳�
   expect(events).toEqual(links.map((value) => ({ action: "file", value })));
 });
 
-test("图片仅加载嵌入的位图，其他来源保留说明且不发请求", () => {
+test("内嵌位图直接显示，外部与本地图片等待原生加载，未经验证的矢量数据不执行", () => {
   const el = document.createElement("div");
   const src =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBTkAAAAASUVORK5CYII=";
@@ -113,7 +113,13 @@ test("图片仅加载嵌入的位图，其他来源保留说明且不发请求",
     }),
   );
   expect([...el.querySelectorAll("img")].map((img) => img.src)).toEqual([src]);
-  expect(el.textContent).toMatch(/外部.*本地.*矢量/s);
+  expect(el.querySelector("button[aria-label='放大图片：外部']")?.textContent).toContain(
+    "正在加载",
+  );
+  expect(el.querySelector("button[aria-label='放大图片：本地']")?.textContent).toContain(
+    "正在加载",
+  );
+  expect(el.textContent).toContain("矢量图片加载失败");
 });
 
 test("桌面文件预览只在点击后将 HTTPS 自动链接交给打开回调", async () => {
@@ -166,8 +172,10 @@ test.each(["coding", "assistant"] as const)(
           }),
         ),
       );
-      expect(el.querySelector(".userBubbleBody")?.textContent).toBe("图 a.heic 后 a.heic");
-      for (const button of el.querySelectorAll<HTMLButtonElement>("button.inlineMentionTag"))
+      expect(
+        el.querySelectorAll(".userBubbleBody button[aria-label='放大图片：a.heic']"),
+      ).toHaveLength(2);
+      for (const button of el.querySelectorAll<HTMLButtonElement>("button.imageTrigger"))
         button.click();
       expect(postMessage.mock.calls).toEqual(
         ["1", "2"].map((id) => [{ action: "attachment", value: { row: "u", id } }]),
@@ -205,7 +213,9 @@ test("显式同名链接保留文件跳转，重复引用同一附件只显示�
         }),
       ),
     );
-    expect(el.querySelector(".userBubbleBody")?.textContent?.match(/b.png/g)).toHaveLength(1);
+    expect(
+      el.querySelectorAll(".userBubbleBody button[aria-label='放大图片：b.png']"),
+    ).toHaveLength(1);
     for (const button of el.querySelectorAll<HTMLButtonElement>(".userBubbleBody button"))
       button.click();
     expect(events).toEqual([
