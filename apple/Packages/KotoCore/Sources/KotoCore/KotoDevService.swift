@@ -133,14 +133,15 @@ public final class KotoDevService {
                 return
             }
             let fields = header.fields
+            let upgrade = fields["upgrade"] != nil
             guard path.hasPrefix("/"), !path.hasPrefix("//"), !path.contains("\\"),
                   fields["cookie"]?.split(separator: ";").contains(where: { $0.trimmingCharacters(in: .whitespaces) == credential }) == true,
                   (fields["origin"] ?? origin) == origin,
                   ["none", "same-origin"].contains(fields["sec-fetch-site"] ?? "none"),
-                  fields["transfer-encoding"] == nil, fields["upgrade"] == nil,
+                  fields["transfer-encoding"] == nil, (!upgrade || (fields["upgrade"]?.lowercased() == "websocket" && fields["origin"] == origin && line[0] == "GET")),
                   ["GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS"].contains(line[0]),
                   let length = Int(fields["content-length"] ?? "0"), length >= 0,
-                  header.rest.count <= length else { throw URLError(.badURL) }
+                  upgrade ? length == 0 : header.rest.count <= length else { throw URLError(.badURL) }
             try await forward(header, path: path, length: length, socket: socket)
         } catch let error as URLError where error.code == .badURL {
             try? await socket.sendPart(Data("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8))
@@ -156,8 +157,10 @@ public final class KotoDevService {
             fields.removeValue(forKey: name)
         }
         if fields["origin"] != nil { fields["origin"] = target }
+        let upgrade = fields["upgrade"] != nil
+        let mode = upgrade ? "Upgrade" : "close"
         let authority = target.components(separatedBy: "://").last!
-        let head = request.first + "\r\nHost: \(authority)\r\nConnection: close\r\n" + Header.encode(fields)
+        let head = request.first + "\r\nHost: \(authority)\r\nConnection: \(mode)\r\n" + Header.encode(fields)
         _ = try await rpc("write", id, Data(head.utf8))
         var remaining = length
         var body = request.rest
@@ -185,6 +188,28 @@ public final class KotoDevService {
         for name in ["set-cookie","clear-site-data","refresh","connection","alt-svc","link","report-to","nel"] {
             headers[name] = nil
         }
+        var upload: Task<Void, Never>?
+        defer { upload?.cancel() }
+        if upgrade {
+            guard reply.first.hasPrefix("HTTP/1.1 101 "), headers["upgrade"]?.lowercased() == "websocket",
+                  headers["sec-websocket-accept"] != nil else { throw URLError(.badURL) }
+            let allowed = ["upgrade", "sec-websocket-accept", "sec-websocket-protocol", "sec-websocket-extensions"]
+            headers = headers.filter { allowed.contains($0.key) }
+            headers["connection"] = "Upgrade"
+            try await socket.sendPart(Data(("HTTP/1.1 101 Switching Protocols\r\n" + Header.encode(headers)).utf8))
+            upload = Task {
+                do {
+                    if !request.rest.isEmpty { _ = try await rpc("write", id, request.rest) }
+                    while !Task.isCancelled {
+                        let frame = try await socket.receivePart()
+                        _ = try await rpc("write", id, frame)
+                    }
+                } catch {
+                    socket.cancel()
+                    if !Task.isCancelled { _ = try? await rpc("close", id, nil) }
+                }
+            }
+        } else {
         guard reply.first.hasPrefix("HTTP/1."), !reply.first.hasPrefix("HTTP/1.1 1") else { throw URLError(.badURL) }
         if let location = headers["location"] {
             guard let url = URL(string: location, relativeTo: URL(string: target + path))?.absoluteURL,
@@ -197,6 +222,7 @@ public final class KotoDevService {
         headers["permissions-policy"] = "camera=(), microphone=(), geolocation=()"
         let csp = "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'self' ws://\(host); base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; worker-src 'none'"
         try await socket.sendPart(Data((reply.first + "\r\nContent-Security-Policy: " + csp + "\r\n" + Header.encode(headers)).utf8))
+        }
         if !reply.rest.isEmpty { try await socket.sendPart(reply.rest) }
         while !eof { try await socket.sendPart(next()) }
     }

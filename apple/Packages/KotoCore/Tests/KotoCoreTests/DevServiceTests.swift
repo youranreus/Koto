@@ -44,3 +44,46 @@ import Testing
     #expect((rejected as? HTTPURLResponse)?.statusCode == 403)
     #expect(requests.count == 1)
 }
+
+import Network
+
+@MainActor
+@Test func devProxyWebSocket() async throws {
+    var writes = [Data]()
+    let service = try await KotoDevService.start(URL(string: "http://localhost:5173/")!) { op, _, body in
+        switch op {
+        case "open": return .init(id: "stream")
+        case "write": writes.append(body!); return .init()
+        case "read":
+            let head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: abc\r\n\r\n"
+            return .init(data: (Data(head.utf8) + Data([129, 2, 111, 107])).base64EncodedString(), eof: true)
+        default: return .init()
+        }
+    }
+    defer { service.close() }
+    let ticket = try service.launch()
+    let session = URLSession(configuration: .ephemeral)
+    let (_, response) = try await session.data(from: ticket, delegate: NoRedirect())
+    let cookie = try #require((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Set-Cookie")?.split(separator: ";").first)
+    let port = UInt16(ticket.port!)
+    let socket = NWConnection(host: "127.0.0.1", port: .init(rawValue: port)!, using: .tcp)
+    socket.start(queue: .main)
+    defer { socket.cancel() }
+    let host = "127.0.0.1:\(port)"
+    let request = "GET /ws HTTP/1.1\r\nHost: \(host)\r\nOrigin: http://\(host)\r\nCookie: \(cookie)\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: abc\r\n\r\n"
+    socket.send(content: Data(request.utf8), completion: .contentProcessed { _ in })
+    let bytes: Data = await withCheckedContinuation { resume in
+        socket.receive(minimumIncompleteLength: 4096, maximumLength: 4096) { data, _, _, _ in
+            resume.resume(returning: data ?? Data())
+        }
+    }
+    #expect(bytes.starts(with: "HTTP/1.1 101".utf8))
+    #expect(bytes.suffix(4) == Data([129, 2, 111, 107]))
+    let sent = try #require(writes.first)
+    #expect(String(decoding: sent, as: UTF8.self).contains("origin: http://localhost:5173"))
+}
+
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
+}
