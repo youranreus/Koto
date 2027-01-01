@@ -34,6 +34,7 @@ test.beforeEach(async ({ page }) => {
         kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
         koto: {
           files: async (req: { kind: string; scope: string; sessionId: string }) => {
+            if (req.kind === "media") Reflect.set(window, "mediaScope", [req.scope, req.sessionId]);
             if (req.kind !== "snapshot") return { kind: "invalidate" };
             snapshots.push(req.scope + "/" + req.sessionId);
             return {
@@ -78,7 +79,10 @@ test.beforeEach(async ({ page }) => {
                         kind: "assistant",
                       },
                       ...(Reflect.get(window, "publishedPage")
-                        ? [{ kind: "step", id: "page", text: htmlSnapshot.title, htmlSnapshot }]
+                        ? [
+                            { kind: "step", id: "page", text: htmlSnapshot.title, htmlSnapshot },
+                            { kind: "assistant", id: "media", text: "![演示](demo.mp4)" },
+                          ]
                         : []),
                     ],
                     strategy: {
@@ -904,6 +908,9 @@ test("侧聊和只读子会话使用各自的会话读取快照，展开到宿�
     "session/session",
     "side/sid",
   ]);
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, "mediaScope")))
+    .toEqual(["side", "sid"]);
   await side.getByRole("button", { name: "展开", exact: true }).click();
   await expect(page.locator("aside [data-html-workbench-tab]")).toBeVisible();
 });

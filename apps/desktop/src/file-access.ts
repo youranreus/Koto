@@ -101,9 +101,7 @@ export function parseFileRequest(args: unknown[]): FileRequest {
     text(request.scope) &&
     ((request.kind === "snapshot" && ["session", "assistant", "side"].includes(request.scope)) ||
       /^[0-9a-f]{64}$/.test(request.scope) ||
-      (request.scope === "side" &&
-        (request.kind === "attachmentImage" || request.kind === "saveAttachment")) ||
-      (request.scope === "assistant" &&
+      ((request.scope === "side" || request.scope === "assistant") &&
         (request.kind === "attachmentImage" ||
           request.kind === "saveAttachment" ||
           request.kind === "media" ||
