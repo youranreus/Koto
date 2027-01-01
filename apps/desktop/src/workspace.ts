@@ -29,6 +29,7 @@ import { avatarSettings } from "./avatar-main.ts";
 import type { DiffRequest } from "./diff-access.ts";
 import type { FileRequest, FileResult } from "./file-access.ts";
 import { historyBytes, remoteDirectory } from "./history-cache.ts";
+import { readHtmlSnapshot } from "./html-snapshot.ts";
 import { LayoutStore } from "./layout-store.ts";
 import { LocalDesktop, type LocalDesktopCache } from "./local.ts";
 import { PreviewStore } from "./preview-store.ts";
@@ -1136,7 +1137,52 @@ export class DesktopWorkspace {
     const send = active.devService(parentId, sessionId, url);
     return { current, send };
   }
+  private async snapshot({
+    sessionId,
+    targetKey,
+    scope,
+    snapshotId,
+  }: Extract<FileRequest, { kind: "snapshot" }>): Promise<FileResult> {
+    const active = this.desktopFor(targetKey);
+    const assistant = scope === "assistant";
+    const valid = () => {
+      if (this.closed) return false;
+      if (scope === "side")
+        return (
+          this.sideView?.key === targetKey &&
+          this.active.view().sessionId === this.sideView.parent &&
+          active.view().sessionId === sessionId
+        );
+      return (
+        targetKey === this.key &&
+        active === this.active &&
+        (assistant
+          ? this.assistant?.view().sessionId === sessionId
+          : scope === "session" && active.view().sessionId === sessionId)
+      );
+    };
+    if (!valid()) throw new StatusDenied();
+    const hub = this.dual.services();
+    const machineId = this.machine;
+    const local = this.connections.get("__local__");
+    try {
+      const payload = await readHtmlSnapshot({ sessionId, snapshotId }, async (offset) => {
+        if (!valid()) throw new StatusDenied();
+        const method = "html.snapshot.chunk";
+        const params = { sessionId, snapshotId, offset };
+        if (assistant) return hub?.request(method, params);
+        if (machineId) return hub?.request("hub.machine.proxy", { machineId, method, params });
+        if (!this.remote) return local?.request(method, params);
+        throw new StatusDenied();
+      });
+      if (!valid()) throw new StatusDenied();
+      return { kind: "html", payload };
+    } catch {
+      return { kind: "error", message: "无法加载已保存的页面，请检查连接后重试。" };
+    }
+  }
   async files(input: FileRequest): Promise<FileResult> {
+    if (input.kind === "snapshot") return this.snapshot(input);
     if (input.kind === "attachmentImage" || input.kind === "saveAttachment")
       return this.attachment(input);
     if (input.kind === "cancelRead") {
