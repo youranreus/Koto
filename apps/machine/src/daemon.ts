@@ -2521,6 +2521,10 @@ export class MachineDaemon {
           );
         }
 
+        case "html.snapshot.chunk":
+          if (hasMindAttribution(req.params ?? {}))
+            throw new KotoTransportError(createKotoError("forbidden", "无法读取页面", false));
+          return this.store.htmlSnapshots.chunk(req.params);
         case "project.file.stat":
         case "project.file.asset":
         case "project.file.chunk": {

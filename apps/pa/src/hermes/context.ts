@@ -90,7 +90,7 @@ export function serveContext(
     socket.on("data", (chunk) => {
       if (done) return;
       raw += chunk;
-      if (raw.length > 512 * 1024) return socket.destroy();
+      if (raw.length > 13 * 1024 * 1024) return socket.destroy();
       if (!raw.includes("\n")) return;
       done = true;
       try {

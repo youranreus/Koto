@@ -137,7 +137,7 @@ import { EnrollRateLimiter, resolveRequestOrigin } from "./network-security.ts";
 import { PtyRelay } from "./pty-relay.ts";
 import { SessionRelay } from "./session-relay.ts";
 import { HubStore, type IssuedEnrollCode } from "./store.ts";
-import { acceptSyncPart, clearSyncParts, stageSyncContent } from "./sync-parts.ts";
+import { acceptHtmlPart, acceptSyncPart, clearSyncParts, stageSyncContent } from "./sync-parts.ts";
 import { syncEnabled } from "./sync-rollout.ts";
 import { HubWriterLock, resolveHubWriterLockPath } from "./writer-lock.ts";
 
@@ -3008,11 +3008,15 @@ export class HubDaemon {
         }
         return {
           ...outcome.result,
+          htmlSnapshotVersion: 1,
           syncPartVersion: 1,
           syncContentVersion: 1,
         } as unknown as JsonObject;
       }
 
+      case "hub.machine.sync.html":
+        assertDeviceRole(device, "machine", req.method);
+        return acceptHtmlPart(connection, this.store, device.deviceId, req.params);
       case "hub.machine.sync.content":
       case "hub.machine.sync.part":
       case "hub.machine.sync.push": {
@@ -3284,6 +3288,15 @@ export class HubDaemon {
       case "hub.machine.proxy": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(hubMachineProxyParamsSchema, req.params, req.method);
+        if (params.method === "html.snapshot.chunk") {
+          const sessionId = params.params?.sessionId;
+          if (
+            typeof sessionId !== "string" ||
+            this.store.getSession(sessionId)?.machineId !== params.machineId
+          )
+            throw new KotoTransportError(createKotoError("forbidden", "无法读取页面", false));
+          return this.store.htmlSnapshots.chunk(params.params);
+        }
         if (
           isForbiddenRemoteRpcMethod(params.method) ||
           !isProxiableMachineRpcMethod(params.method)
@@ -3445,6 +3458,9 @@ export class HubDaemon {
         });
       }
 
+      case "html.snapshot.chunk":
+        assertDeviceRole(device, "client", req.method);
+        return this.store.htmlSnapshots.chunk(req.params);
       case "mind.session.get": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSessionGetParamsSchema, req.params, req.method);

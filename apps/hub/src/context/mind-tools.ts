@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { JsonObject, MindBindingStatus, MindConnectorFrame } from "@koto/protocol";
+import { htmlEnabled, htmlTools, renderHtml } from "@koto/protocol/html-snapshots";
 import {
   HUB_MCP_TOOL_DESCRIPTORS,
   HUB_MCP_WRITE_TOOL_NAMES,
@@ -50,6 +51,7 @@ export class MindTools {
     status: MindBindingStatus,
     frame: Tool,
     activeTurn: string | undefined,
+    publish?: Parameters<typeof renderHtml>[1],
   ): Promise<JsonObject> {
     const { bindingId, sessionId, capabilities } = status;
     const { source, name, requestId } = frame;
@@ -64,9 +66,16 @@ export class MindTools {
     const allowed = (key: string) => capabilities.includes(write(key) ? "dispatch" : "context");
     if (name === "tools/list")
       return JSON.parse(
-        JSON.stringify({ tools: HUB_MCP_TOOL_DESCRIPTORS.filter((t) => allowed(t.name)) }),
+        JSON.stringify({
+          tools: [
+            ...HUB_MCP_TOOL_DESCRIPTORS.filter((t) => allowed(t.name)),
+            ...(source.kind === "koto" && publish && allowed("html_render") ? htmlTools() : []),
+          ],
+        }),
       );
     if (!allowed(name)) return toolDenied();
+    if (name === "html_render" && htmlEnabled() && source.kind === "koto" && publish)
+      return JSON.parse(JSON.stringify(await renderHtml(frame.arguments, publish)));
     if (name === "situation") {
       if (source.kind !== "koto") return toolDenied();
       // Only the authenticated private turn can see these assistant messages.

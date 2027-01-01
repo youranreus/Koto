@@ -93,6 +93,7 @@ import {
   sessionDiffUpdatedPayloadSchema,
   sessionTurnEndedPayloadSchema,
 } from "@koto/protocol";
+import { HtmlSnapshots } from "@koto/protocol/html-snapshots";
 import {
   ConnectionHistory,
   createKotoError,
@@ -678,6 +679,7 @@ function extractTranscriptMetadata(frame: EventFrame): {
 }
 
 export class HubStore {
+  readonly htmlSnapshots: HtmlSnapshots;
   readonly dbPath: string;
 
   private readonly db: DatabaseSync;
@@ -708,6 +710,7 @@ export class HubStore {
     this.db.exec("PRAGMA busy_timeout = 5000;");
 
     this.migrateIfNeeded(options.appVersion ?? "0.1.0");
+    this.htmlSnapshots = new HtmlSnapshots(this.db);
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS connection_events (source TEXT, at INTEGER, event TEXT)",
     );
