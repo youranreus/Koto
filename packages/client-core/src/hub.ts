@@ -451,7 +451,9 @@ function createRemoteConnection(
     listeners.clear();
   }
   async function request(method: string, params: Record<string, unknown>, clientActionId?: string) {
-    if (!connected() && method !== "html.snapshot.chunk")
+    // Session pages are served by the Hub replica even while the execution machine is offline.
+    const needsMachine = method !== "html.snapshot.chunk";
+    if (needsMachine && !connected())
       throw new KotoTransportError(
         createKotoError("machine_disconnected", "Remote machine is disconnected", true, {
           preWire: true,
@@ -485,7 +487,7 @@ function createRemoteConnection(
         timeoutMs: params.createWorktree ? 65000 : 20000,
       },
     );
-    if (!connected())
+    if (needsMachine && !connected())
       throw new KotoTransportError(
         createKotoError("machine_disconnected", "Remote machine disconnected during request", true),
       );

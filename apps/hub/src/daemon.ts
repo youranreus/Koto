@@ -137,7 +137,7 @@ import { EnrollRateLimiter, resolveRequestOrigin } from "./network-security.ts";
 import { PtyRelay } from "./pty-relay.ts";
 import { SessionRelay } from "./session-relay.ts";
 import { HubStore, type IssuedEnrollCode } from "./store.ts";
-import { acceptSyncPart, clearSyncParts, stageSyncContent } from "./sync-parts.ts";
+import { acceptHtmlPart, acceptSyncPart, clearSyncParts, stageSyncContent } from "./sync-parts.ts";
 import { syncEnabled } from "./sync-rollout.ts";
 import { HubWriterLock, resolveHubWriterLockPath } from "./writer-lock.ts";
 
@@ -3008,11 +3008,15 @@ export class HubDaemon {
         }
         return {
           ...outcome.result,
+          htmlSnapshotVersion: 1,
           syncPartVersion: 1,
           syncContentVersion: 1,
         } as unknown as JsonObject;
       }
 
+      case "hub.machine.sync.html":
+        assertDeviceRole(device, "machine", req.method);
+        return acceptHtmlPart(connection, this.store, device.deviceId, req.params);
       case "hub.machine.sync.content":
       case "hub.machine.sync.part":
       case "hub.machine.sync.push": {

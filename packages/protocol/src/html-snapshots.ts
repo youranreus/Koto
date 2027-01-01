@@ -19,19 +19,40 @@ export class HtmlSnapshots {
       DELETE FROM html_snapshots WHERE session_id=OLD.session_id;
     END;`);
   }
+  import(sessionId: string, turnId: string, id: string, data: Buffer) {
+    const page = z
+      .strictObject({
+        ...common,
+        entry: z.string().optional(),
+        resources: z
+          .array(z.strictObject({ path: z.string(), mimeType: z.string(), base64: z.string() }))
+          .optional(),
+      })
+      .parse(JSON.parse(data.toString()));
+    validateHtmlPreview(page as HtmlPreview);
+    this.insert(sessionId, turnId, data, id);
+  }
   save(sessionId: string, turnId: string, page: HtmlPreview) {
     validateHtmlPreview(page);
     const data = Buffer.from(JSON.stringify(page));
+    const { inserted, snapshotId } = this.insert(sessionId, turnId, data);
+    return {
+      inserted,
+      ref: { snapshotId, title: page.title, ...(page.height ? { height: page.height } : {}) },
+    };
+  }
+  private insert(sessionId: string, turnId: string, data: Buffer, expected?: string) {
     const snapshotId = createHash("sha256")
       .update(JSON.stringify([sessionId, turnId]))
       .update(data)
       .digest("hex");
+    if (expected && expected !== snapshotId) throw Error("页面内容不完整。");
     const { changes } = this.db
       .prepare("INSERT OR IGNORE INTO html_snapshots VALUES(?,?,?)")
       .run(sessionId, snapshotId, data);
     return {
       inserted: !!changes,
-      ref: { snapshotId, title: page.title, ...(page.height ? { height: page.height } : {}) },
+      snapshotId,
     };
   }
   chunk(input: unknown) {
