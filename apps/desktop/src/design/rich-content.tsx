@@ -869,3 +869,43 @@ export function AssistantHtmlOverlay({
     </Modal>
   );
 }
+
+export function AssistantHtmlPanel({
+  payload,
+  theme,
+  close,
+}: {
+  payload: HtmlPreview;
+  theme: "light" | "dark";
+  close: () => void;
+}) {
+  const [showSource, setSource] = useState(false);
+  const [stopped, stop] = useState(false);
+  const [runId, reload] = useState(1);
+  return (
+    <div className="wbShell" data-workbench-shell="true">
+      <div className="wbTabBar">
+        <div className="wbTabStripArea">{payload.title}</div>
+        <Button aria-label="关闭 HTML 预览" size="sm" variant="ghost" onClick={close}>
+          <Icon name="x" size="sm" />
+        </Button>
+      </div>
+      <SandboxedHtmlPreview
+        {...payload}
+        theme={theme}
+        showSource={showSource}
+        stopped={stopped}
+        runId={runId}
+        surface="workbench-tab"
+        onRefresh={() => {
+          stop(false);
+          setSource(false);
+          reload((n) => n + 1);
+        }}
+        onStop={() => stop(true)}
+        onToggleSource={() => setSource((v) => !v)}
+        onEscapeFromFrame={close}
+      />
+    </div>
+  );
+}
