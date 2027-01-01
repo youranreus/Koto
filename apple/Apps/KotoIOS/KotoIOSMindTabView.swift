@@ -595,7 +595,10 @@ private struct MindAttachmentPreview: View {
 
     var body: some View {
         Group {
-            if let image {
+            if let kind = KotoMediaKind(source: item.name), kind != .image {
+                ReaderBinary(source: item.name, kind: kind, owner: nil, title: item.name,
+                             attachment: { try await store.fetchMindAttachment(id: item.id) })
+            } else if let image {
                 ReaderPhotoScroll(image: image, title: item.name)
                     .accessibilityLabel(item.name)
             } else if let text {
@@ -608,6 +611,7 @@ private struct MindAttachmentPreview: View {
             if failed { Button("重试") { failed = false; text = nil; retry += 1 }.padding() }
         }
         .task(id: retry) {
+            if let kind = KotoMediaKind(source: item.name), kind != .image { return }
             switch try? await store.fetchMindAttachment(id: item.id) {
             case .available(let data, _):
                 if let decoded = await scaledImage(data, maxPixel: 3072) {

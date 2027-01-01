@@ -116,6 +116,13 @@ const mediaSignatures = new Map<string, PreviewCheck>([
   [".webm", ["video/webm", (head) => head.startsWith("\x1a\x45\xdf\xa3") && head.includes("webm")]],
 ]);
 
+export function mediaMime(path: string, head: Buffer) {
+  const media = mediaSignatures.get(extname(path).toLowerCase());
+  if (!media || !matchesPreview(media[1], head.toString("latin1", 0, 256)))
+    throw Error("invalid_preview");
+  return media[0];
+}
+
 export type WorkspaceMedia = {
   path: string;
   kind: "audio" | "video" | "pdf";
@@ -254,9 +261,7 @@ export function workspaceFiles(
         return bytes;
       }
       const head = decode(first);
-      const [mime, signature] = media;
-      if (!matchesPreview(signature, head.toString("latin1", 0, 256)))
-        throw Error("invalid_preview");
+      const mime = mediaMime(path, head);
       return {
         path,
         revision,

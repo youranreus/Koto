@@ -7,6 +7,7 @@ import type { WorkspaceDocument, WorkspaceFiles, WorkspaceMedia } from "@koto/cl
 import { fetchPreviewResource } from "@koto/protocol/html-network";
 import { isImagePath, isStreamPath } from "./file-access.ts";
 import { imageByteLimit, previewImage } from "./media-image.ts";
+import { openWebMedia } from "./web-media.ts";
 
 export function previewUrl(url: string) {
   return /^koto-preview:\/\/document\/[a-f0-9-]{36}$/.test(url);
@@ -46,6 +47,11 @@ export class PreviewStore {
   ) {
     const web = /^https?:\/\//i.test(path);
     if (!client && !web) throw Error("invalid_preview");
+    if (web && inline && isStreamPath(new URL(path).pathname)) {
+      const media = await openWebMedia(path, options.signal);
+      if (!current()) throw Error("stale_preview");
+      return this.stream(media, current);
+    }
     if (client && isStreamPath(path)) {
       const media = await client.openMedia(path, options);
       if (!current()) throw Error("stale_preview");

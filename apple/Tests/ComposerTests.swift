@@ -1,4 +1,6 @@
 import WebKit
+import AVKit
+import PDFKit
 import KotoProtocol
 import SwiftUI
 import XCTest
@@ -214,5 +216,96 @@ extension HTMLReaderTests {
         XCTAssertTrue(opened)
         host.dismiss(animated: false)
         XCTAssertNotEqual(reader.view.title, "manual")
+    }
+}
+
+extension ComposerTests {
+    func testMobileMediaMountsInlineAndReleasesOnRemoval() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        let page = ReaderPage()
+        page.view.frame = root.view.bounds
+        root.view.addSubview(page.view)
+        defer { page.detach(); window.isHidden = true }
+        let row = ReaderRow(id: "media", mode: .preview, text: "![试听](voice.mp3)")
+        page.update([.init(row: row, top: 0)], dark: false, scale: 1)
+        var activated = false
+        for _ in 0..<100 {
+            if (try? await page.view.evaluateJavaScript("""
+                (() => {
+                  const button = document.querySelector('button[aria-label="播放音频，试听"]');
+                  if (!button) return false;
+                  button.click();
+                  return true;
+                })()
+                """)) as? Bool == true {
+                activated = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(activated)
+        try await waitUntil { !root.children.isEmpty }
+        let player = try XCTUnwrap(root.children.first)
+        XCTAssertGreaterThan(player.view.frame.height, 44)
+        page.update([], dark: false, scale: 1)
+        try await waitUntil { root.children.isEmpty }
+    }
+}
+
+extension ComposerTests {
+    private func present(_ reader: ReaderBinary) throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: reader)
+        window.makeKeyAndVisible()
+        return window
+    }
+
+    func testAudioAttachmentOpensPaused() async throws {
+        let header = Data("RIFF".utf8) + Data([0xa4, 0x3e, 0, 0]) + Data("WAVEfmt ".utf8)
+        let format = Data([16,0,0,0, 1,0,1,0, 0x40,0x1f,0,0, 0x80,0x3e,0,0, 2,0,16,0])
+        let samples = Data("data".utf8) + Data([0x80,0x3e,0,0]) + Data(count: 16000)
+        let data = header + format + samples
+        let window = try present(ReaderBinary(source: "test.wav", kind: .audio, owner: nil,
+                                              attachment: { .available(data: data, contentType: "audio/wav") }))
+        defer { window.isHidden = true }
+        func currentPlayer() -> AVPlayer? {
+            window.rootViewController?.children.compactMap { ($0 as? AVPlayerViewController)?.player }.first
+        }
+        let ready = await waitUntilMain(timeout: .seconds(10)) { currentPlayer()?.currentItem?.status == .readyToPlay }
+        XCTAssertTrue(ready)
+        let player = try XCTUnwrap(currentPlayer())
+        XCTAssertEqual(player.rate, 0)
+        let sought = await player.seek(to: CMTime(seconds: 0.5, preferredTimescale: 8000),
+                                       toleranceBefore: .zero, toleranceAfter: .zero)
+        XCTAssertTrue(sought)
+        XCTAssertEqual(player.currentTime().seconds, 0.5, accuracy: 0.05)
+    }
+
+    func testDocumentAttachmentPresentsZoomablePage() async throws {
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 400)).pdfData { context in
+            context.beginPage()
+            context.fill(CGRect(x: 0, y: 0, width: 100, height: 100))
+            context.beginPage()
+        }
+        let window = try present(ReaderBinary(source: "test.pdf", kind: .pdf, owner: nil,
+                                              attachment: { .available(data: data, contentType: "application/pdf") }))
+        defer { window.isHidden = true }
+        func document(in view: UIView) -> PDFView? {
+            if let pdf = view as? PDFView { return pdf }
+            for child in view.subviews {
+                if let pdf = document(in: child) { return pdf }
+            }
+            return nil
+        }
+        try await waitUntil { document(in: window)?.currentPage != nil }
+        let pdf = try XCTUnwrap(document(in: window))
+        let initial = pdf.scaleFactor
+        pdf.zoomIn(nil)
+        XCTAssertGreaterThan(pdf.scaleFactor, initial)
     }
 }

@@ -18,6 +18,7 @@
 		10000001000000000000A199 /* KotoIOSSessionCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000001000000000000A199 /* KotoIOSSessionCommands.swift */; };
 		0D683EE97DB04766BAB101F2 /* ConversationTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D683EE97DB04766BAB101F3 /* ConversationTimeline.swift */; };
 		2467829CA73ED478188731B2 /* HTMLReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2467829CA73ED478188731B3 /* HTMLReader.swift */; };
+		59D9190629B14F948B0545F2 /* ReaderBinary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59D9190629B14F948B0545F3 /* ReaderBinary.swift */; };
 		100000010000000000000064 /* KotoIOSTaskTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000064 /* KotoIOSTaskTabView.swift */; };
 		100000010000000000000065 /* KotoIOSSessionsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000065 /* KotoIOSSessionsTabView.swift */; };
 		100000010000000000000066 /* KotoIOSApprovalSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000010000000000000066 /* KotoIOSApprovalSheetView.swift */; };
@@ -80,6 +81,7 @@
 		20000001000000000000A199 /* KotoIOSSessionCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSSessionCommands.swift; sourceTree = "<group>"; };
 		0D683EE97DB04766BAB101F3 /* ConversationTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationTimeline.swift; sourceTree = "<group>"; };
 		2467829CA73ED478188731B3 /* HTMLReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTMLReader.swift; sourceTree = "<group>"; };
+		59D9190629B14F948B0545F3 /* ReaderBinary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderBinary.swift; sourceTree = "<group>"; };
 		200000010000000000000064 /* KotoIOSTaskTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSTaskTabView.swift; sourceTree = "<group>"; };
 		200000010000000000000065 /* KotoIOSSessionsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSSessionsTabView.swift; sourceTree = "<group>"; };
 		200000010000000000000066 /* KotoIOSApprovalSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KotoIOSApprovalSheetView.swift; sourceTree = "<group>"; };
@@ -159,6 +161,7 @@
 				20000001000000000000A199 /* KotoIOSSessionCommands.swift */,
 				0D683EE97DB04766BAB101F3 /* ConversationTimeline.swift */,
 				2467829CA73ED478188731B3 /* HTMLReader.swift */,
+				59D9190629B14F948B0545F3 /* ReaderBinary.swift */,
 				200000010000000000000064 /* KotoIOSTaskTabView.swift */,
 				200000010000000000000065 /* KotoIOSSessionsTabView.swift */,
 				200000010000000000000066 /* KotoIOSApprovalSheetView.swift */,
@@ -345,6 +348,7 @@
 				10000001000000000000A199 /* KotoIOSSessionCommands.swift in Sources */,
 				0D683EE97DB04766BAB101F2 /* ConversationTimeline.swift in Sources */,
 				2467829CA73ED478188731B2 /* HTMLReader.swift in Sources */,
+				59D9190629B14F948B0545F2 /* ReaderBinary.swift in Sources */,
 				100000010000000000000064 /* KotoIOSTaskTabView.swift in Sources */,
 				100000010000000000000065 /* KotoIOSSessionsTabView.swift in Sources */,
 				100000010000000000000066 /* KotoIOSApprovalSheetView.swift in Sources */,

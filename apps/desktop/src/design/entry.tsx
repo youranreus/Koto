@@ -690,9 +690,11 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   const [htmlWidth, setHtmlWidth] = useState(480);
   const assistantPage = live ? assistantHtml : null;
   const htmlModal = !live && assistantHtml;
+  const previewScope = current ? scrollKey : connected?.childSource?.view.assistant?.sessionId;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close the standalone panel when its source conversation changes.
   useEffect(() => {
     if (live) setAssistantHtml(null);
-  }, [live, connectedSurface, scrollKey, connected?.childSource?.view.assistant?.sessionId]);
+  }, [live, connectedSurface, previewScope]);
   const isAssistantDrawerOpen = Boolean(
     !assistantPage &&
       connected &&
