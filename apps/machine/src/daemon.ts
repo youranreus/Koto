@@ -2522,6 +2522,7 @@ export class MachineDaemon {
         }
 
         case "project.file.stat":
+        case "project.file.asset":
         case "project.file.chunk": {
           const reader = this.projectReader;
           if (!reader)
@@ -2547,7 +2548,7 @@ export class MachineDaemon {
             },
             () =>
               reader.readFileChunk(parsed.data, req.method === "project.file.stat", {
-                allowOutsideWorkspace: !isMindRead,
+                allowOutsideWorkspace: !isMindRead && req.method !== "project.file.asset",
               }),
           );
         }

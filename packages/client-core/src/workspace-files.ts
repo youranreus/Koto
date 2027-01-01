@@ -94,6 +94,7 @@ type DocumentInfo = { path: string; revision: string; byteLength: number } & (
 type ChunkSink = (bytes: Buffer<ArrayBuffer>, total: number) => Promise<void>;
 
 export interface WorkspaceFiles {
+  readResource(path: string, remaining: number): Promise<Buffer>;
   readInto(path: string, options: ReadOptions, write: ChunkSink): Promise<DocumentInfo>;
   watch(): Promise<void>;
   revision(path: string): Promise<string>;
@@ -122,15 +123,24 @@ export function workspaceFiles(
     )
       throw Error("wrong_workspace");
   }
-  async function chunk(path: string, offset: number, revision?: string, metadataOnly = false) {
+  async function chunk(
+    path: string,
+    offset: number,
+    revision?: string,
+    metadataOnly = false,
+    asset = false,
+  ) {
     assertCurrent();
     const result = projectFileChunkResultSchema.parse(
-      await connection.request(metadataOnly ? "project.file.stat" : "project.file.chunk", {
-        ...scope,
-        path,
-        offset,
-        ...(revision ? { revision } : {}),
-      }),
+      await connection.request(
+        asset ? "project.file.asset" : metadataOnly ? "project.file.stat" : "project.file.chunk",
+        {
+          ...scope,
+          path,
+          offset,
+          ...(revision ? { revision } : {}),
+        },
+      ),
     );
 
     check(result);
@@ -146,6 +156,7 @@ export function workspaceFiles(
     path: string,
     options: ReadOptions,
     write: ChunkSink,
+    asset = false,
   ): Promise<DocumentInfo> {
     if (!validReadablePath(path)) throw Error("invalid_path");
     const preview = previews.get(extname(path).toLowerCase());
@@ -156,7 +167,7 @@ export function workspaceFiles(
     let size: number | undefined;
     do {
       options.signal?.throwIfAborted();
-      const result = await chunk(path, offset, revision);
+      const result = await chunk(path, offset, revision, false, asset);
       options.signal?.throwIfAborted();
       size ??= result.size;
       revision ??= result.revision;
@@ -173,7 +184,7 @@ export function workspaceFiles(
           detectedMime = sniffPreviewMime(preview, header);
           if (!detectedMime) throw Error("invalid_preview");
         }
-      } else {
+      } else if (!asset) {
         if (bytes.includes(0)) throw Error("unsupported_file");
         try {
           decoder.decode(bytes, { stream: offset + bytes.length < size });
@@ -192,6 +203,20 @@ export function workspaceFiles(
       : { ...info, kind: "text" };
   }
   return {
+    async readResource(path, remaining) {
+      if (!validPath(path)) throw Error("invalid_path");
+      const chunks: Buffer[] = [];
+      await readInto(
+        path,
+        {},
+        async (bytes, size) => {
+          if (size > remaining) throw Error("页面和资源总计超过 50 MiB。");
+          chunks.push(bytes);
+        },
+        true,
+      );
+      return Buffer.concat(chunks);
+    },
     async watch() {
       assertCurrent();
       await connection.request("project.directory.watch", { ...scope, path: "." });

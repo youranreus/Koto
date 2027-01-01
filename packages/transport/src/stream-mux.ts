@@ -213,6 +213,7 @@ function rpcLane(method: string, params?: JsonObject): RpcLane {
     method === "hub.machine.proxy" && typeof params?.method === "string" ? params.method : method;
   switch (target) {
     case "hub.session.content":
+    case "project.file.asset":
     case "project.file.chunk":
     case "project.file.read":
     case "session.diff.chunk":

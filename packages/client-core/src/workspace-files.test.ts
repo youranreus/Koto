@@ -146,3 +146,19 @@ test("streams only checked chunks and validates split UTF-8 without allocating t
     ),
   ).rejects.toThrow();
 });
+
+test("HTML dependencies use project-only reads even for binary fonts", async () => {
+  const reader = workspaceFiles(
+    {
+      async request(method, { path }) {
+        expect(method).toBe("project.file.asset");
+        return { ...scope, path, offset: 0, size: 2, data: "AP8=", revision: "v1" };
+      },
+    },
+    { ...scope, cwd: "/repo" },
+    () => {},
+  );
+  expect(await reader.readResource("font.woff2", 2)).toEqual(Buffer.from([0, 255]));
+  await expect(reader.readResource("../secret.woff2", 2)).rejects.toThrow();
+  await expect(reader.readResource("font.woff2", 1)).rejects.toThrow();
+});
