@@ -279,3 +279,30 @@ private extension NWConnection {
         }
     }
 }
+
+private struct ServiceRequest: Encodable {
+    let sessionId: String
+    let machineId: String
+    let url: String
+    let op: String
+    let id: String?
+    let data: String?
+}
+
+extension KotoStore {
+    public func devService(_ url: URL, sessionID: String, machineID: String) async throws -> KotoDevService {
+        guard !machineID.isEmpty, sessionsById[sessionID]?.machineId == machineID else {
+            throw URLError(.userAuthenticationRequired)
+        }
+        return try await KotoDevService.start(url) { [weak self] op, id, data in
+            guard let self, op == "close" || self.sessionsById[sessionID]?.machineId == machineID else {
+                throw URLError(.userAuthenticationRequired)
+            }
+            let params = ServiceRequest(sessionId: sessionID, machineId: machineID, url: url.absoluteString,
+                                        op: op, id: id, data: data?.base64EncodedString())
+            return try await self.sendRoutedMachineRequest(
+                targetMachineId: machineID, method: "dev.service", params: params, timeout: .seconds(16)
+            )
+        }
+    }
+}

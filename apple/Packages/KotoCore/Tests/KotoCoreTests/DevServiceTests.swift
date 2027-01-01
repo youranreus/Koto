@@ -87,3 +87,15 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? { nil }
 }
+
+@MainActor
+@Test func devProxyRequiresExplicitMachine() async {
+    let store = KotoStore()
+    do {
+        let service = try await store.devService(URL(string: "http://localhost/")!, sessionID: "missing", machineID: "")
+        service.close()
+        Issue.record("Missing session accepted")
+    } catch {
+        #expect((error as? URLError)?.code == .userAuthenticationRequired)
+    }
+}
