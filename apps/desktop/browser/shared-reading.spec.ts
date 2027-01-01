@@ -443,3 +443,29 @@ test("iOS 阅读页按正文位置加载归档图片，支持重试与原图预�
     id: "tenant",
   });
 });
+
+test("离线助理回复与 HTML 不显示常驻操作和时间，也不预留位置", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(
+    pathToFileURL(resolve("../../apple/Packages/KotoDiffWeb/Reader/reader.html")).href,
+  );
+  await page.evaluate(() => {
+    const reply = { id: "reply", mode: "assistant", text: "回复内容".repeat(10), timestamp: 1 };
+    Reflect.get(window, "renderRows")(
+      [
+        { top: 0, row: reply },
+        { top: 240, row: { ...reply, id: "html", htmlSnapshot: { snapshotId: "preview" } } },
+      ],
+      "light",
+      1,
+    );
+  });
+  const replies = page.locator("[data-assistant-bubble]");
+  await expect(replies).toHaveCount(2);
+  await expect(replies.locator("time:visible, button:visible")).toHaveCount(0);
+  for (const reply of await replies.all()) {
+    expect(
+      await reply.evaluate((el) => el.firstElementChild!.clientWidth / el.clientWidth),
+    ).toBeGreaterThan(0.9);
+  }
+});

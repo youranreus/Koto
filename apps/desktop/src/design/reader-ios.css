@@ -13,12 +13,17 @@ body {
 .readerRow .timeSeparator {
   display: none;
 }
-.readerRow .assistantHoverMeta,
+.readerRow .assistantHoverMeta {
+  display: none;
+}
+.readerRow .assistantMediaOnly,
+.readerRow .assistantBubble {
+  max-width: 94%;
+}
 .readerRow .turnFooter,
 .readerRow .userHoverMeta {
   opacity: 1;
 }
-.readerRow .assistantBubble,
 .readerRow .userBubble {
   max-width: 94%;
 }
