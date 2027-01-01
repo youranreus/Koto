@@ -113,3 +113,116 @@ extension KotoStore {
         }
     }
 }
+
+extension KotoHTMLPage {
+    // Preload a closed set of static references. Running scripts never receive
+    // a filesystem callback, even when they can guess a project-relative URL.
+    static func workspace(entry: String, read: @Sendable (String, Int) async throws -> Data) async throws -> Self {
+        let outside = entry.hasPrefix("/") || entry.hasPrefix("~/")
+        guard outside || valid(entry) else { throw KotoSessionFileFailure.forbidden }
+        let data = try await read(entry, bodyLimit)
+        guard let html = String(data: data, encoding: .utf8) else { throw KotoSessionFileFailure.damaged }
+        if outside { return try Self(html: html) }
+        var resources: [String: Data] = [:]
+        var queue = [(entry, html)]
+        var remaining = totalLimit - data.count
+        while let (file, text) = queue.popLast() {
+            try Task.checkCancellation()
+            for link in references(text, type: mimeType(file)) {
+                let raw = link.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !raw.hasPrefix("//"), URLComponents(string: raw)?.scheme == nil,
+                      let path = raw.prefix(while: { $0 != "?" && $0 != "#" }).removingPercentEncoding,
+                      mimeType(path) != nil else { continue }
+                var components = path.hasPrefix("/") ? [] : Array(file.split(separator: "/").dropLast())
+                for part in path.split(separator: "/") {
+                    if part == "." { continue }
+                    if part == ".." {
+                        guard components.popLast() != nil else { throw KotoSessionFileFailure.forbidden }
+                    } else { components.append(part) }
+                }
+                let next = components.joined(separator: "/")
+                guard valid(next) else { throw KotoSessionFileFailure.forbidden }
+                guard resources[next] == nil, let type = mimeType(next) else { continue }
+                let bytes = try await read(next, remaining)
+                remaining -= bytes.count
+                guard remaining >= 0 else { throw KotoSessionFileFailure.tooLarge }
+                resources[next] = bytes
+                if type.hasPrefix("text/") { queue.append((next, String(decoding: bytes, as: UTF8.self))) }
+            }
+        }
+        return try Self(html: html, entry: entry, resources: resources)
+    }
+
+    private static func references(_ text: String, type: String?) -> [String] {
+        func css(_ source: String) -> [String] {
+            source.matches(of: /(?i)\/\*[\s\S]*?\*\/|(?:url\(\s*|@import\s+)["']?([^"'\s);]+)/)
+                .compactMap { $0.1.map(String.init) }
+        }
+        func modules(_ source: String) -> [String] {
+            source.matches(of: /\/\/[^\n]*|\/\*[\s\S]*?\*\/|\b(?:import|from)\s*\(?\s*["']((?:\.{1,2})?\/[^"']+)["']/)
+                .compactMap { $0.1.map(String.init) }
+        }
+        if type == "text/css" { return css(text) }
+        if type == "text/javascript" { return modules(text) }
+        var result: [String] = []
+        for match in text.matches(of: /(?i)<!--[\s\S]*?-->|<([a-z][a-z0-9-]*)\b([^>]*)>/) {
+            guard let name = match.1?.lowercased(), let attributes = match.2 else { continue }
+            var attrs = [String: String]()
+            for pair in attributes.matches(of: /(?i)\s+([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/) {
+                attrs[pair.1.lowercased()] = String(pair.2 ?? pair.3 ?? pair.4 ?? "")
+            }
+            if let style = attrs["style"] { result += css(style) }
+            if ["script", "img", "audio", "video", "source", "track"].contains(name), let src = attrs["src"] {
+                result.append(src)
+            }
+            if name == "video", let poster = attrs["poster"] { result.append(poster) }
+            if ["img", "source"].contains(name), let set = attrs["srcset"] {
+                result += set.split(separator: ",").compactMap { $0.split(whereSeparator: \.isWhitespace).first.map(String.init) }
+            }
+            if let href = attrs["href"], ["image", "use"].contains(name)
+                || (name == "link" && ["stylesheet", "modulepreload", "preload", "icon"].contains(attrs["rel"]?.lowercased() ?? "")) {
+                result.append(href)
+            }
+        }
+        for style in text.matches(of: /(?i)<style\b[^>]*>([\s\S]*?)<\/style>/) { result += css(String(style.1)) }
+        for script in text.matches(of: /(?i)<script\b[^>]*>([\s\S]*?)<\/script>/) { result += modules(String(script.1)) }
+        return result
+    }
+}
+
+extension KotoStore {
+    public func htmlFile(path: String, sessionID: String) async throws -> KotoHTMLPage {
+        guard let session = sessionsById[sessionID] else { throw KotoSessionFileFailure.offline }
+        let workspace = FileWorkspace(session)
+        return try await KotoHTMLPage.workspace(entry: path) { file, limit in
+            try await self.htmlResource(file, workspace: workspace, sessionID: sessionID, limit: limit,
+                                        outside: file == path && (path.hasPrefix("/") || path.hasPrefix("~/")))
+        }
+    }
+
+    private func htmlResource(_ file: String, workspace: FileWorkspace, sessionID: String, limit: Int, outside: Bool) async throws -> Data {
+        var bytes = Data()
+        var revision: String?
+        var total: Int?
+        repeat {
+            try Task.checkCancellation()
+            let chunk: KotoProjectFileChunkResult = try await sendRoutedMachineRequest(
+                targetMachineId: workspace.machine, method: outside ? "project.file.chunk" : "project.file.asset",
+                params: KotoProjectFileChunkParams(projectId: workspace.project, sessionId: sessionID,
+                    expectedCwd: workspace.cwd, path: file, offset: bytes.count, revision: revision)
+            )
+            guard sessionsById[sessionID].map(FileWorkspace.init) == workspace,
+                  chunk.machineId == workspace.machine, chunk.projectId == workspace.project,
+                  chunk.path == file, chunk.sessionId == sessionID, chunk.offset == bytes.count,
+                  !chunk.revision.isEmpty, revision == nil || revision == chunk.revision,
+                  total == nil || total == chunk.size, chunk.size >= bytes.count,
+                  let part = Data(base64Encoded: chunk.data), part.count == min(262144, chunk.size - bytes.count)
+            else { throw KotoSessionFileFailure.damaged }
+            guard chunk.size <= limit else { throw KotoSessionFileFailure.tooLarge }
+            revision = chunk.revision
+            total = chunk.size
+            bytes.append(part)
+        } while bytes.count != total
+        return bytes
+    }
+}

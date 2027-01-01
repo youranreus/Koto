@@ -42,3 +42,26 @@ extension HTMLPreviewTests {
         }
     }
 }
+
+extension HTMLPreviewTests {
+    @Test func filePreviewReadsOnlyExplicitProjectResourcesAndResolvesNestedReferences() async throws {
+        let page = try await KotoHTMLPage.workspace(entry: "reports/today.html") { path, _ in
+            switch path {
+            case "reports/today.html": Data("""
+                <!-- <img src="unused.png"> -->
+                <link href="../theme/base.css" rel="stylesheet">
+                <script src="./app.js"></script><img src="a%20b.png?rev=1">
+                <img src="https://example.com/x.png">
+                """.utf8)
+            case "theme/base.css": Data("@font-face{src:url(../font.woff2)}".utf8)
+            case "reports/app.js": Data("import './graph.js'".utf8)
+            case "reports/graph.js", "font.woff2", "reports/a b.png": Data([1])
+            default: throw KotoSessionFileFailure.forbidden
+            }
+        }
+        #expect(Set(page.resources.keys) == ["theme/base.css", "reports/app.js", "reports/graph.js", "font.woff2", "reports/a b.png"])
+        #expect(throws: KotoSessionFileFailure.forbidden) {
+            try KotoHTMLPage(html: "ok", resources: ["../x.js": Data()])
+        }
+    }
+}
