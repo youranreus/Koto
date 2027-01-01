@@ -108,3 +108,30 @@ it("loads iOS user image attachments inline and routes enlargement to their nati
     vi.unstubAllGlobals();
   }
 });
+
+it("routes Markdown images in an iOS file through its native owner and opens the loaded image", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const uri = "data:image/png;base64,AAAA";
+  const postMessage = vi.fn().mockResolvedValue(uri);
+  vi.stubGlobal("webkit", {
+    messageHandlers: { replyImage: { postMessage }, reader: { postMessage } },
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    setImageWindow(-50, 50);
+    await act(async () =>
+      root.render(
+        createElement(MobileRow, { row: { id: "file", mode: "preview", text: "![图](./图.png)" } }),
+      ),
+    );
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ row: "file", src: "./%E5%9B%BE.png" }),
+    );
+    act(() => host.querySelector("button")?.click());
+    expect(postMessage).toHaveBeenCalledWith({ action: "zoom", value: { title: "图", src: uri } });
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

@@ -420,3 +420,34 @@ extension KotoStore {
         sessionFilePanes[sessionID] = pane
     }
 }
+
+extension KotoStore {
+    /// Inline readers never select a workbench tab or move an existing source cursor.
+    public func readerImageData(_ source: String, sessionID: String, document: String? = nil) async throws -> Data {
+        guard let session = sessionsById[sessionID],
+              let file = KotoSessionFileLocation(readerLink: source, cwd: session.cwd, document: document),
+              file.lines == nil else { throw KotoSessionFileFailure.forbidden }
+        var bytes = Data()
+        var revision: String?
+        var total: Int?
+        repeat {
+            try Task.checkCancellation()
+            let chunk: KotoProjectFileChunkResult = try await sendRoutedMachineRequest(
+                targetMachineId: session.machineId, method: "project.file.chunk",
+                params: KotoProjectFileChunkParams(projectId: session.projectId, sessionId: sessionID,
+                    expectedCwd: session.cwd, path: file.path, offset: bytes.count, revision: revision)
+            )
+            guard let current = sessionsById[sessionID], FileWorkspace(current) == FileWorkspace(session),
+                  chunk.machineId == session.machineId, chunk.projectId == session.projectId,
+                  chunk.path == file.path, chunk.sessionId == sessionID, chunk.offset == bytes.count,
+                  !chunk.revision.isEmpty, revision == nil || revision == chunk.revision,
+                  total == nil || total == chunk.size, chunk.size > bytes.count, chunk.size <= 16 * 1024 * 1024,
+                  let part = Data(base64Encoded: chunk.data),
+                  part.count == min(256 * 1024, chunk.size - bytes.count) else { throw KotoSessionFileFailure.damaged }
+            total = chunk.size
+            revision = chunk.revision
+            bytes.append(part)
+        } while bytes.count != total
+        return bytes
+    }
+}

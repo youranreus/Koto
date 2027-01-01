@@ -100,6 +100,22 @@ function MobileReplyImage({ row, file, alt }: { row: string; file: MobileImage; 
   );
 }
 
+function MobileMedia({ row, src, alt }: { row: string; src: string; alt: string }) {
+  const load = useCallback((signal: AbortSignal) => loadImage(row, { src }, signal), [row, src]);
+  const key = JSON.stringify(["source", row, src]);
+  return (
+    <ReplyImage
+      key={key}
+      cacheKey={key}
+      alt={alt}
+      load={load}
+      onOpen={(uri) => {
+        if (uri) post("zoom", { title: alt, src: uri });
+      }}
+    />
+  );
+}
+
 let imageRequest = 0;
 async function loadImage(
   row: string,
@@ -200,6 +216,10 @@ export function MobileRow({ row }: { row: ReaderRow }) {
   const [folds, setFolds] = useState<Record<string, boolean>>(() => disclosures.get(row.id) ?? {});
   const callbacks: RichContentCallbacks = {
     sessionKind: row.mode === "assistant" ? "assistant" : "coding",
+    renderMedia: (src, alt) => <MobileMedia row={row.id} src={src} alt={alt} />,
+    onZoom: (payload) => {
+      if (payload.kind === "image") post("zoom", { title: payload.title, src: payload.src });
+    },
     onCopyRecord: (record) => post("copy", record.text),
     onOpenFile: (file) =>
       post("file", file.href ?? (file.line ? `${file.path}:${file.line}` : file.path)),
@@ -267,6 +287,7 @@ export function MobileRow({ row }: { row: ReaderRow }) {
         attachments={attachments}
         skillLabels={new Map(row.skills?.map((name) => [name, name]))}
         onCopyRecord={callbacks.onCopyRecord}
+        renderMedia={callbacks.renderMedia}
         onOpenFile={callbacks.onOpenFile}
         onOpenSource={(url) => post("link", url)}
       />

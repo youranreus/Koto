@@ -258,6 +258,7 @@ export function UserMessageBubble({
   extraTopMarginPx = 0,
   animateEnter = false,
   onCopyRecord,
+  renderMedia,
   onOpenFile,
   onOpenSource,
   onOpenLink,
@@ -279,6 +280,7 @@ export function UserMessageBubble({
   extraTopMarginPx?: number | undefined;
   animateEnter?: boolean | undefined;
   onCopyRecord?: ((record: CopyRecord) => void) | undefined;
+  renderMedia?: RichContentCallbacks["renderMedia"];
   onOpenFile?: ((payload: FileOpenPayload) => void) | undefined;
   onOpenSource?: ((uri: string) => void) | undefined;
   resolveSourceLabel?: ((uri: string) => string | undefined) | undefined;
@@ -563,6 +565,7 @@ export function UserMessageBubble({
               .map((a) => a.name.replace(/（已过期）$/, ""))}
             callbacks={{
               sessionKind: "coding",
+              renderMedia,
               onOpenFile,
               onOpenLink: onOpenLink ?? onOpenSource,
               onCopyRecord,
@@ -722,6 +725,7 @@ export function AssistantTranscriptView({
                 }}
                 extraTopMarginPx={meta?.extraTopMarginPx ?? 0}
                 onCopyRecord={callbacks.onCopyRecord}
+                renderMedia={callbacks.renderMedia}
                 onOpenFile={callbacks.onOpenFile}
                 onOpenLink={callbacks.onOpenLink}
                 onOpenSource={onOpenSource}
@@ -1769,6 +1773,7 @@ export function CodingTurnView({
           failedDelivery={turn.failedDelivery}
           animateEnter={animateEnter}
           onCopyRecord={callbacks.onCopyRecord}
+          renderMedia={callbacks.renderMedia}
           onOpenFile={callbacks.onOpenFile}
           onOpenLink={callbacks.onOpenLink}
           onRetryFailed={onRetryFailed}

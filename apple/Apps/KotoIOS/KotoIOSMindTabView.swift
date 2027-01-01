@@ -596,7 +596,7 @@ private struct MindAttachmentPreview: View {
     var body: some View {
         Group {
             if let image {
-                Image(decorative: image, scale: 1).resizable().scaledToFit()
+                ReaderPhotoScroll(image: image, title: item.name)
                     .accessibilityLabel(item.name)
             } else if let text {
                 ScrollView { Text(text).textSelection(.enabled).padding() }
