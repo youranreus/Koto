@@ -388,6 +388,18 @@ describe("ProjectReadManager controlled online deep-read RPCs", () => {
       // while default/Mind mode keeps them blocked.
       const { sessionId } = createSession(store, project.projectId, projectDir);
       const chunkTarget = { projectId: project.projectId, sessionId, expectedCwd: projectDir };
+      // A client pins the requested path alongside the revision on every range.
+      symlinkSync("binary.bin", join(projectDir, "src/alias.bin"));
+      const alias = { ...chunkTarget, path: "src/alias.bin", offset: 0 };
+      const first = await reader.readFileChunk(alias, false, { allowOutsideWorkspace: true });
+      expect(first.path).toBe("src/alias.bin");
+      const tail = await reader.readFileChunk(
+        { ...alias, offset: 3, revision: first.revision },
+        false,
+        { allowOutsideWorkspace: true },
+      );
+      expect(tail.path).toBe("src/alias.bin");
+      expect(Buffer.from(tail.data, "base64")).toEqual(Buffer.from([0x00, 0x0d]));
       const outsideChunk = await reader.readFileChunk(
         { ...chunkTarget, path: secretOutside, offset: 0 },
         false,

@@ -147,6 +147,26 @@ test("streams only checked chunks and validates split UTF-8 without allocating t
   ).rejects.toThrow();
 });
 
+test("seeks large media using a pinned revision, skipping intervening bytes", async () => {
+  const bytes = Buffer.alloc(PROJECT_FILE_CHUNK_BYTES * 8 + 4);
+  bytes.write("ID3\x04");
+  bytes.write("tail", bytes.length - 4);
+  const offsets: number[] = [];
+  const file = await files(bytes, (offset) => {
+    offsets.push(offset);
+    return {};
+  }).openMedia("song.mp3", {});
+  expect(file).toMatchObject({ kind: "audio", mime: "audio/mpeg", byteLength: bytes.length });
+  expect((await file.read(bytes.length - 4)).toString()).toBe("tail");
+  expect(offsets).toEqual([0, bytes.length - 4]);
+  const changed = await files(bytes, (offset) => (offset ? { revision: "new" } : {})).openMedia(
+    "song.mp3",
+    {},
+  );
+  await expect(changed.read(bytes.length - 4)).rejects.toThrow("wrong_file_version");
+  await expect(files(bytes).openMedia("bad.mp4", {})).rejects.toThrow("invalid_preview");
+});
+
 test("HTML dependencies use project-only reads even for binary fonts", async () => {
   const reader = workspaceFiles(
     {

@@ -107,7 +107,13 @@ protocol.registerSchemesAsPrivileged([
   { scheme: "koto-app", privileges: { standard: true, secure: true } },
   {
     scheme: "koto-preview",
-    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
   },
 ]);
 
@@ -450,8 +456,21 @@ function localWorkspace() {
 
 function start() {
   const desktop = session.defaultSession;
-  desktop.setPermissionRequestHandler((_content, _permission, respond) => respond(false));
-  desktop.setPermissionCheckHandler(() => false);
+  desktop.setPermissionRequestHandler((content, permission, respond, details) =>
+    respond(
+      permission === "fullscreen" &&
+        content === main?.webContents &&
+        details.isMainFrame &&
+        details.requestingUrl === page,
+    ),
+  );
+  desktop.setPermissionCheckHandler(
+    (content, permission, origin, details) =>
+      permission === "fullscreen" &&
+      content === main?.webContents &&
+      !details.embeddingOrigin &&
+      origin === "koto-app://desktop",
+  );
   desktop.on("will-download", (event) => event.preventDefault());
   desktop.webRequest.onBeforeRequest(
     ({ url, method, webContentsId, frame, resourceType }, reply) => {
