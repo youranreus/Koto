@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 import { type FileHandle, open, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { WorkspaceDocument, WorkspaceFiles } from "@koto/client-core";
+import type { WorkspaceDocument, WorkspaceFiles, WorkspaceMedia } from "@koto/client-core";
 
 export function previewUrl(url: string) {
   return /^koto-preview:\/\/document\/[a-f0-9-]{36}$/.test(url);
 }
 const inlineLimit = 256 * 1024;
-type Bytes = Buffer<ArrayBuffer> | FileHandle;
+type Bytes = Buffer<ArrayBuffer> | FileHandle | WorkspaceMedia;
 type Preview = {
   bytes: Bytes;
   size: number;
@@ -78,7 +78,7 @@ export class PreviewStore {
     if (!entry) return;
     this.documents.delete(url);
     clearTimeout(entry.timer);
-    if (!Buffer.isBuffer(entry.bytes)) void entry.bytes.close().catch(() => {});
+    if ("close" in entry.bytes) void entry.bytes.close().catch(() => {});
   }
   publish(
     { base64, ...doc }: Exclude<WorkspaceDocument, { kind: "text" }>,
@@ -94,14 +94,19 @@ export class PreviewStore {
     const url = this.store(Buffer.from(text), "text/plain; charset=utf-8", current);
     return { ...doc, kind: "utf8" as const, url };
   }
+  stream({ read, ...doc }: WorkspaceMedia, current: () => boolean) {
+    return { ...doc, url: this.store({ ...doc, read }, doc.mime, current, doc.byteLength) };
+  }
   private store(bytes: Bytes, mime: string, current: () => boolean, size?: number) {
     if (
       mime !== "text/plain; charset=utf-8" &&
-      !/^(application\/pdf|image\/(png|jpeg|gif|webp|heic|heif|avif|bmp|tiff))$/.test(mime)
+      !/^(application\/pdf|audio\/(mpeg|wav|flac|aac|ogg|mp4)|video\/(mp4|quicktime|webm)|image\/(png|jpeg|gif|webp|heic|heif|avif|bmp|tiff))$/.test(
+        mime,
+      )
     )
       throw Error("invalid_preview");
     const url = `koto-preview://document/${randomUUID()}`;
-    const timer = setTimeout(() => this.release(url), 120000).unref();
+    const timer = setTimeout(() => this.release(url), "kind" in bytes ? 3600000 : 120000).unref();
     this.documents.set(url, {
       bytes,
       mime,
@@ -109,10 +114,10 @@ export class PreviewStore {
       size: size ?? (Buffer.isBuffer(bytes) ? bytes.length : 0),
       timer,
     });
-    
+
     return url;
   }
-  serve({ url, method }: Request): Response {
+  serve({ url, method, headers, signal }: Request): Response {
     const entry = this.documents.get(url);
     if (!entry || method !== "GET") return new Response(null, { status: 403 });
     if (!entry.current()) {
@@ -122,17 +127,33 @@ export class PreviewStore {
     const { bytes, size } = entry;
     const valid = () => this.documents.get(url) === entry && entry.current();
     const release = () => this.release(url);
+    const range = headers.get("Range");
     let offset = 0;
+    let end = size;
+    if (range !== null) {
+      const parts = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (parts) {
+        offset = parts[1] ? Number(parts[1]) : Math.max(size - Number(parts[2]), 0);
+        if (parts[1] && parts[2]) end = Math.min(size, Number(parts[2]) + 1);
+      }
+      if (!parts || offset >= end || !Number.isSafeInteger(offset) || !Number.isSafeInteger(end))
+        return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${size}` } });
+    }
+    entry.timer.refresh();
     const body = new ReadableStream<Uint8Array>(
       {
         async pull(controller) {
           try {
-            if (!valid()) throw Error("stale_preview");
-            const count = Math.min(inlineLimit, size - offset);
+            if (!valid() || signal.aborted) throw Error("stale_preview");
+            entry.timer.refresh();
+            const count = Math.min(inlineLimit, end - offset);
             if (count) {
               let block: Uint8Array;
               if (Buffer.isBuffer(bytes)) block = bytes.subarray(offset, offset + count);
-              else {
+              else if ("kind" in bytes) {
+                block = (await bytes.read(offset)).subarray(0, count);
+                if (!block.length || !valid() || signal.aborted) throw Error("stale_preview");
+              } else {
                 const { buffer, bytesRead } = await bytes.read(
                   Buffer.alloc(count),
                   0,
@@ -145,11 +166,11 @@ export class PreviewStore {
               offset += block.length;
               controller.enqueue(block);
             }
-            if (offset === size) {
+            if (offset === end) {
               controller.close();
             }
           } catch (error) {
-            release();
+            if (!valid()) release();
             controller.error(error);
           }
         },
@@ -157,8 +178,12 @@ export class PreviewStore {
       { highWaterMark: 0 },
     );
     return new Response(body, {
+      status: range ? 206 : 200,
       headers: {
-        "Content-Length": String(size),
+        ...(range ? { "Content-Range": `bytes ${offset}-${end - 1}/${size}` } : {}),
+        "Accept-Ranges": "bytes",
+        "Access-Control-Expose-Headers": "Content-Range, Accept-Ranges",
+        "Content-Length": String(end - offset),
         "Content-Type": entry.mime,
         "Content-Security-Policy": "default-src 'none'; sandbox",
         "X-Content-Type-Options": "nosniff",

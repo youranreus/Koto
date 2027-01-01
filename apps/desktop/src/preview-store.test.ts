@@ -51,3 +51,32 @@ it("discards interrupted transfers and retains only complete binary resources ac
   expect(read().status).toBe(200);
   store.clear();
 });
+
+it("serves seekable media without downloading intervening blocks or invalidating parallel requests", async () => {
+  const store = new PreviewStore();
+  const positions: number[] = [];
+  const media = store.stream(
+    {
+      kind: "video",
+      mime: "video/mp4",
+      path: "demo.mp4",
+      revision: "a",
+      byteLength: 500000000,
+      async read(offset) {
+        positions.push(offset);
+        return Buffer.from("abcde");
+      },
+    },
+    () => true,
+  );
+  const get = (range: string) => store.serve(new Request(media.url, { headers: { range } }));
+  const response = get("bytes=499999995-499999997");
+  expect(response.status).toBe(206);
+  expect(response.headers.get("Content-Range")).toBe("bytes 499999995-499999997/500000000");
+  expect(await response.text()).toBe("abc");
+  expect(await get("bytes=-5").text()).toBe("abcde");
+  expect(get("bytes=500000000-").status).toBe(416);
+  expect(get("bytes=2-1").status).toBe(416);
+  expect(positions).toEqual([499999995, 499999995]);
+  store.clear();
+});

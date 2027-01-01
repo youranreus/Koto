@@ -40,7 +40,7 @@ export function resolveInitialMode(
 export type FileReaderProps = {
   document: { path: string; revision: string; byteLength: number } & (
     | { kind: "text"; text: string }
-    | { kind: "image" | "pdf"; mime: string; url: string }
+    | { kind: "image" | "pdf" | "audio" | "video"; mime: string; url: string }
   );
   line: number;
   mode?: FileViewMode | undefined;
