@@ -395,6 +395,7 @@ public struct MindTranscriptEntry: Codable, Sendable, Equatable, Identifiable {
     public var turnId: String?
     public var timestamp: String
     public var kind: MindTranscriptEntryKind
+    public var htmlSnapshot: KotoHtmlSnapshotReference?
     public var approval: KotoMindApproval?
     public var inputStatus: KotoMindTurnStatus?
     public var questionRequest: KotoRuntimeRequest?
@@ -425,6 +426,11 @@ public struct MindTranscriptEntry: Codable, Sendable, Equatable, Identifiable {
         self.turnId = message.turnId
         self.timestamp = message.createdAt
         if message.role == .user { inputStatus = message.status }
+        if message.role == .assistant, message.status == .complete,
+           let reference = message.htmlSnapshot, reference.isValid,
+           message.messageId == "html:" + reference.snapshotId {
+            htmlSnapshot = reference
+        }
         if message.role == .assistant, let a = message.approval,
            a.messageId == message.messageId, a.sessionId == message.sessionId, a.turnId == message.turnId {
             approval = a
