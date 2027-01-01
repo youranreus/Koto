@@ -489,3 +489,19 @@ test("移动端会话计划默认折叠为单列步骤，连续更新收拢为�
     root.unmount();
   }
 });
+
+test.each(["assistant", "preview", "coding"] as const)(
+  "移动端 %s 音视频等待点按，保留可朗读名称",
+  (mode) => {
+    const text = "![试听](voice.mp3)\n\n![演示](https://example.org/clips/test.MP4?q=1)";
+    const el = document.createElement("div");
+    el.innerHTML = renderToStaticMarkup(
+      createElement(MobileRow, {
+        row: { id: "post", mode, text, items: [{ id: "content", kind: "markdown", text }] },
+      }),
+    );
+    expect(el.querySelector("button[aria-label='播放音频，试听']")).toBeTruthy();
+    expect(el.querySelector("button[aria-label='播放视频，演示']")).toBeTruthy();
+    expect(el.querySelector("audio,video,img")).toBeNull();
+  },
+);

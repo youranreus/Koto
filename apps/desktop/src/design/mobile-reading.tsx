@@ -1,5 +1,5 @@
 import type { ToolCallStatus } from "@koto/protocol";
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { resolveActivityStatus, toolActivity } from "../desktop/tool-activity.ts";
 import { extractToolData } from "../desktop/tool-data.ts";
 import type { TurnItem } from "./conversation-engine.ts";
@@ -100,9 +100,79 @@ function MobileReplyImage({ row, file, alt }: { row: string; file: MobileImage; 
   );
 }
 
+function MobilePlayer({
+  row,
+  src,
+  alt,
+  video,
+}: {
+  row: string;
+  src: string;
+  alt: string;
+  video: boolean;
+}) {
+  const [playing, setPlaying] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  const title = video ? "播放视频" : "播放音频";
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node || !playing) return;
+    const id = crypto.randomUUID();
+    let last = "";
+    const place = () => {
+      const box = node.getBoundingClientRect();
+      const frame = {
+        x: box.left + window.scrollX,
+        y: box.top + window.scrollY,
+        width: box.width,
+        height: box.height,
+      };
+      const key = JSON.stringify(frame);
+      if (key === last) return;
+      last = key;
+      post("player", { row, id, src, alt, ...frame });
+    };
+    const observer = new ResizeObserver(place);
+    observer.observe(node);
+    const container = node.closest(".readerRow");
+    if (container) observer.observe(container);
+    window.addEventListener("readerPlacement", place);
+    place();
+    return () => {
+      window.removeEventListener("readerPlacement", place);
+      observer.disconnect();
+      post("releasePlayer", id);
+    };
+  }, [row, src, alt, playing]);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      aria-label={alt ? title + "，" + alt : title}
+      aria-hidden={playing}
+      disabled={playing}
+      style={{
+        width: "100%",
+        aspectRatio: video ? "16/9" : undefined,
+        minHeight: video ? 180 : 124,
+        color: "inherit",
+        font: "inherit",
+      }}
+      onClick={() => setPlaying(true)}
+    >
+      {!playing && (alt ? title + " · " + alt : title)}
+    </button>
+  );
+}
+
 function MobileMedia({ row, src, alt }: { row: string; src: string; alt: string }) {
   const load = useCallback((signal: AbortSignal) => loadImage(row, { src }, signal), [row, src]);
   const key = JSON.stringify(["source", row, src]);
+  const path = src.split(/[?#]/, 1)[0] ?? "";
+  const video = /\.(mp4|mov|m4v|webm)$/i.test(path);
+  if (video || /\.(mp3|m4a|wav|aac|flac|ogg|opus|aiff|caf)$/i.test(path)) {
+    return <MobilePlayer key={key} row={row} src={src} alt={alt} video={video} />;
+  }
   return (
     <ReplyImage
       key={key}
