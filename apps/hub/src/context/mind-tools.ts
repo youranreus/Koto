@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { JsonObject, MindBindingStatus, MindConnectorFrame } from "@koto/protocol";
-import { htmlEnabled, htmlTools, previewHtml, renderHtml } from "@koto/protocol/html-snapshots";
+import {
+  htmlEnabled,
+  htmlInstructions,
+  htmlTools,
+  previewHtml,
+  renderHtml,
+} from "@koto/protocol/html-snapshots";
 import {
   HUB_MCP_TOOL_DESCRIPTORS,
   HUB_MCP_WRITE_TOOL_NAMES,
@@ -64,19 +70,20 @@ export class MindTools {
       return toolDenied();
     const write = (key: string) => HUB_MCP_WRITE_TOOL_NAMES.some((n) => n === key);
     const allowed = (key: string) => capabilities.includes(write(key) ? "dispatch" : "context");
+    const pages = source.kind === "koto" && publish && allowed("html_render") && htmlEnabled();
     if (name === "tools/list")
       return JSON.parse(
         JSON.stringify({
           tools: [
             ...HUB_MCP_TOOL_DESCRIPTORS.filter((t) => allowed(t.name)),
-            ...(source.kind === "koto" && publish && allowed("html_render") ? htmlTools() : []),
+            ...(pages ? htmlTools() : []),
           ],
         }),
       );
     if (!allowed(name)) return toolDenied();
-    if (name === "html_preview" && htmlEnabled() && source.kind === "koto" && publish)
+    if (name === "html_preview" && pages)
       return JSON.parse(JSON.stringify(await previewHtml(frame.arguments)));
-    if (name === "html_render" && htmlEnabled() && source.kind === "koto" && publish)
+    if (name === "html_render" && pages)
       return JSON.parse(JSON.stringify(await renderHtml(frame.arguments, publish)));
     if (name === "situation") {
       if (source.kind !== "koto") return toolDenied();
@@ -89,6 +96,7 @@ export class MindTools {
         .map((row) => ({ createdAt: row.createdAt, text: String(row.text).slice(0, 1500) }));
       return JSON.parse(
         JSON.stringify({
+          ...(pages && { previewInstructions: htmlInstructions() }),
           ...(recentAssistantNotices.length && { recentAssistantNotices }),
           ...(await buildHubSituationSnapshot(this.options)),
         }),
