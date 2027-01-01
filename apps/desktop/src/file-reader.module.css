@@ -71,3 +71,14 @@
   margin: auto;
   height: auto;
 }
+
+.player {
+  display: block;
+  width: 100%;
+  max-height: 100%;
+  border-radius: var(--koto-radius-base);
+}
+
+video.player {
+  aspect-ratio: auto 16 / 9;
+}

@@ -4,6 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WorkspaceDocument, WorkspaceFiles, WorkspaceMedia } from "@koto/client-core";
 
+import { fetchPreviewResource } from "@koto/protocol/html-network";
+import { isImagePath, isStreamPath } from "./file-access.ts";
+import { imageByteLimit, previewImage } from "./media-image.ts";
+
 export function previewUrl(url: string) {
   return /^koto-preview:\/\/document\/[a-f0-9-]{36}$/.test(url);
 }
@@ -33,6 +37,62 @@ async function temporaryFile() {
 
 export class PreviewStore {
   private readonly documents = new Map<string, Preview>();
+  async open(
+    client: Pick<WorkspaceFiles, "readInto" | "openMedia"> | undefined,
+    path: string,
+    options: { revision?: string; signal: AbortSignal },
+    current: () => boolean,
+    inline: boolean,
+  ) {
+    const web = /^https?:\/\//i.test(path);
+    if (!client && !web) throw Error("invalid_preview");
+    if (client && isStreamPath(path)) {
+      const media = await client.openMedia(path, options);
+      if (!current()) throw Error("stale_preview");
+      return this.stream(media, current);
+    }
+    if (client && (!isImagePath(path) || (!inline && /\.svg$/i.test(path)))) {
+      if (inline) throw Error("invalid_preview");
+      return this.read(client, path, options, current);
+    }
+    const blocks: Uint8Array[] = [];
+    let length = 0;
+    function add(bytes: Uint8Array) {
+      length += bytes.length;
+      if (length > imageByteLimit || !current()) throw Error("invalid_preview");
+      blocks.push(bytes);
+    }
+    let revision: string;
+    if (web && inline) {
+      const response = await fetchPreviewResource(new Request(path, { signal: options.signal }));
+      if (
+        !response.ok ||
+        !response.body ||
+        Number(response.headers.get("content-length")) > imageByteLimit
+      ) {
+        await response.body?.cancel();
+        throw Error("invalid_preview");
+      }
+      for await (const bytes of response.body) add(bytes);
+      revision = randomUUID();
+    } else if (client) {
+      const info = await client.readInto(path, options, async (bytes, total) => {
+        if (total > imageByteLimit) throw Error("invalid_preview");
+        add(bytes);
+      });
+      revision = info.revision;
+    } else throw Error("invalid_preview");
+    const { bytes, mime } = await previewImage(Buffer.concat(blocks, length));
+    if (!current() || options.signal.aborted) throw Error("stale_preview");
+    return {
+      kind: "image" as const,
+      path,
+      revision,
+      byteLength: bytes.length,
+      mime,
+      url: this.store(bytes, mime, current),
+    };
+  }
   async read(
     client: Pick<WorkspaceFiles, "readInto">,
     path: string,
@@ -73,7 +133,7 @@ export class PreviewStore {
   clear() {
     for (const key of this.documents.keys()) this.release(key);
   }
-  private release(url: string) {
+  release(url: string) {
     const entry = this.documents.get(url);
     if (!entry) return;
     this.documents.delete(url);
@@ -100,7 +160,7 @@ export class PreviewStore {
   private store(bytes: Bytes, mime: string, current: () => boolean, size?: number) {
     if (
       mime !== "text/plain; charset=utf-8" &&
-      !/^(application\/pdf|audio\/(mpeg|wav|flac|aac|ogg|mp4)|video\/(mp4|quicktime|webm)|image\/(png|jpeg|gif|webp|heic|heif|avif|bmp|tiff))$/.test(
+      !/^(application\/pdf|audio\/(mpeg|wav|flac|aac|ogg|mp4)|video\/(mp4|quicktime|webm)|image\/(png|jpeg|gif|webp|heic|heif|avif|bmp|tiff|svg\+xml))$/.test(
         mime,
       )
     )

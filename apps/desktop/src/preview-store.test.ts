@@ -80,3 +80,29 @@ it("serves seekable media without downloading intervening blocks or invalidating
   expect(positions).toEqual([499999995, 499999995]);
   store.clear();
 });
+
+it("opens embedded SVG only as a sandboxed image and rejects loopback before connecting", async () => {
+  const store = new PreviewStore();
+  const source = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><script>alert(1)</script></svg>',
+  );
+  const client: Pick<WorkspaceFiles, "readInto" | "openMedia"> = {
+    async readInto(path, _, write) {
+      await write(source, source.length);
+      return { path, kind: "text", byteLength: source.length, revision: "1" };
+    },
+    async openMedia() {
+      throw Error("unexpected media");
+    },
+  };
+  const signal = new AbortController().signal;
+  const doc = await store.open(client, "icon.svg", { signal }, () => true, true);
+  if (doc.kind !== "image") throw Error("expected image");
+  const result = store.serve(new Request(doc.url));
+  expect(result.headers.get("content-type")).toBe("image/svg+xml");
+  expect(result.headers.get("content-security-policy")).toContain("default-src 'none'; sandbox");
+  await expect(
+    store.open(undefined, "http://127.0.0.1/img.png", { signal }, () => true, true),
+  ).rejects.toThrow();
+  store.clear();
+});

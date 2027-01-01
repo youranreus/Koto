@@ -1,4 +1,4 @@
-import { it, expect } from "vitest";
+import { expect, it } from "vitest";
 import { previewImage } from "./media-image.ts";
 
 it("admits bounded images and rejects forged images and active XML", async () => {
