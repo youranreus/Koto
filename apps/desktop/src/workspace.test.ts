@@ -2750,3 +2750,39 @@ test("actively probes a connected Hub on network change and wake, reusing health
   expect(closed).toEqual([1]);
   await vi.waitFor(() => expect(app.currentView().hubStatus).toBe("connected"));
 });
+
+test("reads a saved page from Hub while the execution machine is offline and rejects stale routes", async ({
+  onTestFinished,
+}) => {
+  const { app, navigate, service, connections } = await navigationFixture(onTestFinished);
+  const opened = await navigate("other");
+  const target = {
+    sessionId: "other",
+    targetKey: opened.targetKey ?? "",
+    scope: "session",
+    kind: "snapshot" as const,
+    snapshotId: "d".repeat(64),
+  };
+  const payload = { title: "历史", html: "<b>完成</b>" };
+  const data = Buffer.from(JSON.stringify(payload));
+  const request = vi.fn(async () => ({
+    sessionId: "other",
+    snapshotId: target.snapshotId,
+    offset: 0,
+    size: data.length,
+    data: data.toString("base64"),
+  }));
+  Object.assign(service, { services: { request, connected: true } });
+  connections.get("other")?.close();
+  expect(app.currentView().connected).toBe(false);
+  await expect(app.files(target)).resolves.toEqual({ kind: "html", payload });
+  expect(request).toHaveBeenCalledWith("hub.machine.proxy", {
+    machineId: "other",
+    method: "html.snapshot.chunk",
+    params: { sessionId: "other", snapshotId: target.snapshotId, offset: 0 },
+  });
+  await expect(app.files({ ...target, sessionId: "mac" })).rejects.toThrow();
+  await navigate("mac");
+  await expect(app.files(target)).rejects.toThrow();
+  expect(request).toHaveBeenCalledOnce();
+});

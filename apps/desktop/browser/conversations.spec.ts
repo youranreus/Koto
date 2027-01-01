@@ -27,9 +27,20 @@ test.beforeEach(async ({ page }) => {
       };
       const nested = { ...summary, threadId: "B", title: "验证版本", parentThreadId: "A" };
       const prompts = new Map<string, string>();
+      const htmlSnapshot = { snapshotId: "e".repeat(64), title: "成果", height: 161 };
+      const snapshots: string[] = [];
+      Reflect.set(window, "snapshotRequests", snapshots);
       Object.assign(window, {
         kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
         koto: {
+          files: async (req: { kind: string; scope: string; sessionId: string }) => {
+            if (req.kind !== "snapshot") return { kind: "invalidate" };
+            snapshots.push(req.scope + "/" + req.sessionId);
+            return {
+              kind: "html",
+              payload: { title: "成果", html: "<button>已交付</button>", height: 161 },
+            };
+          },
           subscriptionUsage: async ({
             targetKey,
             sessionId,
@@ -66,6 +77,9 @@ test.beforeEach(async ({ page }) => {
                           : "只在侧聊",
                         kind: "assistant",
                       },
+                      ...(Reflect.get(window, "publishedPage")
+                        ? [{ kind: "step", id: "page", text: htmlSnapshot.title, htmlSnapshot }]
+                        : []),
                     ],
                     strategy: {
                       ...initial.strategy,
@@ -94,6 +108,9 @@ test.beforeEach(async ({ page }) => {
                     items:
                       threadId === "A"
                         ? [
+                            ...(Reflect.get(window, "publishedPage")
+                              ? [{ kind: "tool", id: "page", text: "", htmlSnapshot }]
+                              : []),
                             { kind: "tool", id: "read", title: "读取文件", text: "package.json" },
                             { kind: "text", id: "r", text: "**读取完成**，正在核对。" },
                             { kind: "child", id: "b", threadId: "B" },
@@ -870,4 +887,23 @@ test("侧聊命令使用自己的上下文、订阅用量和压缩目标", async
     .toMatchObject({ targetKey: "other", sessionId: "sid" });
   await expect(input).toHaveText("草稿 ");
   expect(calls.some((i) => i.kind === "send" || i.kind === "prompt")).toBe(false);
+});
+
+test("侧聊和只读子会话使用各自的会话读取快照，展开到宿主工作台", async ({ page }) => {
+  await page.evaluate(() => Reflect.set(window, "publishedPage", true));
+  await page.getByText("检查依赖", { exact: true }).click();
+  const child = page.locator('.childBody [data-html-surface="inline"]');
+  await expect(child.frameLocator("iframe").getByText("已交付")).toBeVisible();
+  await child.getByRole("button", { name: "展开", exact: true }).click();
+  await expect(page.locator(".childBody")).toHaveCount(0);
+  await expect(page.frameLocator("aside iframe").getByText("已交付")).toBeVisible();
+  await openSideChat(page, true);
+  const side = page.locator('.sideScroll [data-html-surface="inline"]');
+  await expect(side.frameLocator("iframe").getByText("已交付")).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "snapshotRequests"))).toEqual([
+    "session/session",
+    "side/sid",
+  ]);
+  await side.getByRole("button", { name: "展开", exact: true }).click();
+  await expect(page.locator("aside [data-html-workbench-tab]")).toBeVisible();
 });
