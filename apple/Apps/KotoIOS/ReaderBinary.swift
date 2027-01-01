@@ -69,11 +69,11 @@ struct ReaderBinary: View {
             let remote = ["https", "http"].contains(url?.scheme?.lowercased() ?? "")
             let bytes: KotoMediaReader
             if let attachment {
-                guard case .available(let data, _) = try await attachment() else {
-                    failure = "附件已过期"
-                    return
+                switch try await attachment() {
+                case .available(let data, _): bytes = try await KotoMediaReader.attachment(data)
+                case .expired: failure = "附件已过期"; return
+                case .notFound: failure = "未找到附件"; return
                 }
-                bytes = try await KotoMediaReader.attachment(data)
             } else if kind == .image {
                 let data: Data
                 if remote, let url { data = try await KotoReaderNetwork.download(url) }

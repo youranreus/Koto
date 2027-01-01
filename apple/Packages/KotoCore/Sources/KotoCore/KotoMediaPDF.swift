@@ -37,7 +37,7 @@ private final class PDFByteSource: Sendable {
             let length = min(KotoMediaReader.stride, total - done)
             let wait = DispatchSemaphore(value: 0)
             let result = Mutex<Data?>(nil)
-            let task = Task.detached { [reader] in
+            let task = Task.detached(priority: .userInitiated) { [reader] in
                 let data = try? await reader.read(offset: offset, count: length)
                 result.withLock { $0 = data }
                 wait.signal()
