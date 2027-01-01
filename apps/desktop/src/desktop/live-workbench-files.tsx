@@ -1,8 +1,16 @@
 import { Button, ContextMenu, DropdownMenu, FileIcon, Icon, Input, Switch } from "@koto/design";
 import type { HtmlPreview } from "@koto/protocol/html-preview";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useContext,
+  useRef,
+  useState,
+} from "react";
 import type { DesktopBridge } from "../access.ts";
 import { copyPathWithNotice } from "../clipboard.ts";
+import { documentLocation, documentMedia } from "../design/document-media.tsx";
 import { ResizeSash } from "../design/resize-sash.tsx";
 import {
   basename,
@@ -18,7 +26,6 @@ import {
   type FileLocation,
   type FileResult,
   type FileTarget,
-  fileLocation,
   isOutsideWorkspacePath,
 } from "../file-access.ts";
 import {
@@ -29,6 +36,7 @@ import {
 } from "../file-reader.tsx";
 import type { FileTab } from "../layout.ts";
 import { type Editor, editors } from "../settings-access.ts";
+import { TranscriptActions } from "./children.tsx";
 import { useFileToolbarLayout } from "./file-toolbar-layout.ts";
 import { ProjectHtml } from "./project-html.tsx";
 import { revealWorkspacePath } from "./reveal-file.ts";
@@ -295,6 +303,7 @@ export function LiveWorkbenchFiles({
   onQuoteToDraft,
   onNotify,
 }: LiveWorkbenchFilesProps) {
+  const { onZoom } = useContext(TranscriptActions);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchMode, setSearchMode] = useState<"name" | "text">("name");
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
@@ -1221,9 +1230,18 @@ export function LiveWorkbenchFiles({
                 sessionKind: "coding",
                 collapseLongCode: false,
                 onOpenLink,
+                onZoom,
+                renderMedia: documentMedia(
+                  bridge.files,
+                  target,
+                  directory,
+                  onZoom,
+                  currentPath ?? undefined,
+                  loadedDoc?.revision,
+                ),
                 onOpenFile: (payload) => {
                   const location = payload.href
-                    ? fileLocation(payload.href, directory)
+                    ? documentLocation(payload.href, directory, currentPath ?? undefined)
                     : { path: payload.path, line: payload.line ?? 1 };
                   if (!location) return;
                   if (location.path.endsWith("/") && isOutsideWorkspacePath(location.path)) {

@@ -35,3 +35,12 @@ it("rejects escaping paths before a read and enforces byte limits independently"
     ),
   ).rejects.toThrow("50 MiB");
 });
+
+it("ignores examples inside CSS strings and includes SVG image references", async () => {
+  const files = await collectHtmlResources(
+    '<style>p:after{content:"url(ignored.png)"} @import url("real.css");</style><svg><image href="chart.png"/></svg>',
+    "demo.html",
+    async () => Buffer.from(""),
+  );
+  expect(files.map((asset) => asset.path).sort()).toEqual(["chart.png", "real.css"]);
+});

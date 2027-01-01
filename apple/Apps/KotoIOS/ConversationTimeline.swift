@@ -54,6 +54,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     var openReview: (() -> Void)? = nil
     var openAttachment: ((Item, String) -> Void)? = nil
     var loadReplyImage: (@MainActor (Item, String) async -> String?)? = nil
+    var media: ReaderMedia? = nil
     var pagedHistory = false
     var spacingBetween: ((Item, Item) -> CGFloat?)? = nil
     var hasNativeFooter: (Item) -> Bool = { _ in false }
@@ -174,6 +175,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         }
         let previous = source
         source = next
+        reader.media = next.media
         if textSize != size {
             textSize = size
             columnWidth = 0
@@ -323,8 +325,8 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                   let entry = source.entries.first(where: { $0.id == row }) else { return }
             source.openAttachment?(entry, id)
         case "file":
-            if !source.cwd.isEmpty, let path = value as? String, let url = URL(string: path),
-               let location = KotoSessionFileLocation(url: url, cwd: source.cwd),
+            if !source.cwd.isEmpty, let path = value as? String,
+               let location = KotoSessionFileLocation(readerLink: path, cwd: source.cwd),
                let target = location.previewURL { source.openURL(target) }
         case "link":
             if let string = value as? String, let url = URL(string: string),
@@ -718,6 +720,7 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
     }
     private var theme = ""
     private var scale: CGFloat = 1
+    var media: ReaderMedia?
     var event: ((String, Any) -> Void)?
     var loadReplyImage: (@MainActor (String, String) async -> String?)?
 
@@ -737,15 +740,24 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
         load()
     }
 
+    private var imageTasks: [String: Task<Void, Never>] = [:]
+    private func cancelImages() {
+        for task in imageTasks.values { task.cancel() }
+        imageTasks.removeAll()
+    }
+
     func detach() {
+        cancelImages()
         view.configuration.userContentController.removeScriptMessageHandler(forName: "reader")
         view.configuration.userContentController.removeScriptMessageHandler(forName: "replyImage", contentWorld: .page)
+        media = nil
         loadReplyImage = nil
         event = nil
     }
 
     private func load() {
         guard let dir = KotoReaderBundle.directoryURL else { return }
+        cancelImages()
         loaded = false
         displayed.removeAll()
         view.loadFileURL(dir.appendingPathComponent("reader.html"), allowingReadAccessTo: dir)
@@ -765,7 +777,9 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
         let appearance = dark ? "dark" : "light"
         guard next != placements || appearance != theme || scale != self.scale else { return }
         hasReplyImages = next.contains { placement in
-            placement.row.items.contains { $0.images?.isEmpty == false }
+            placement.row.attachments.contains { $0.kind == "image" }
+                || placement.row.text?.contains("![") == true
+                || placement.row.items.contains { $0.images?.isEmpty == false || $0.text?.contains("![") == true }
         }
         placements = next
         theme = appearance
@@ -794,24 +808,56 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
         guard let bytes = try? JSONEncoder().encode(patches),
               let rows = try? JSONSerialization.jsonObject(with: bytes) else { return }
         displayed = Dictionary(placements.map { ($0.row.id, $0.row) }, uniquingKeysWith: { _, last in last })
+        sendImageWindow()
         view.callAsyncJavaScript("window.renderRows(rows, theme, scale)",
                                  arguments: ["rows": rows, "theme": theme, "scale": scale],
                                  in: nil, in: .page, completionHandler: nil)
-        sendImageWindow()
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
-        guard message.frameInfo.isMainFrame, let request = message.body as? [String: String],
-              let row = request["row"], let id = request["id"],
-              displayed[row]?.items.contains(where: { $0.images?.contains(where: { $0.id == id }) == true }) == true,
-              let loadReplyImage else { return replyHandler(nil, nil) }
-        Task { replyHandler(await loadReplyImage(row, id), nil) }
+        guard message.frameInfo.isMainFrame, let request = message.body as? [String: String] else { return replyHandler(nil, nil) }
+        if let key = request["cancel"] {
+            imageTasks.removeValue(forKey: key)?.cancel()
+            return replyHandler(nil, nil)
+        }
+        guard let key = request["request"], imageTasks[key] == nil,
+              let row = request["row"], let owner = displayed[row] else { return replyHandler(nil, nil) }
+        let load: @MainActor () async -> String?
+        if let id = request["id"], owner.attachments.contains(where: { $0.kind == "image" && $0.id == id }),
+           let loadReplyImage {
+            load = { await loadReplyImage(row, id) }
+        } else if let src = request["src"], !src.isEmpty, src.utf8.count <= 12288,
+                  ([owner.text] + owner.items.map(\.text)).compactMap({ $0 }).contains(where: {
+                      $0.contains(src) || $0.contains(src.removingPercentEncoding ?? src)
+                  }) {
+            let media = media
+            load = { await ReaderMedia.image(src, owner: media) }
+        } else { return replyHandler(nil, nil) }
+        imageTasks[key] = Task { [weak self] in
+            let result = await load()
+            if !Task.isCancelled { self?.imageTasks[key] = nil }
+            replyHandler(Task.isCancelled ? nil : result, nil)
+        }
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let data = message.body as? [String: Any],
               let action = data["action"] as? String, let value = data["value"] else { return }
+        if action == "zoom", let fields = value as? [String: String], let src = fields["src"],
+           let comma = src.firstIndex(of: ","), src.hasPrefix("data:image/"), src.utf8.count < 32 * 1024 * 1024,
+           let data = Data(base64Encoded: String(src[src.index(after: comma)...])) {
+            Task { [weak self] in
+                guard let image = await scaledImage(data, maxPixel: 4096), let view = self?.view, view.window != nil else { return }
+                var responder: UIResponder? = view
+                while let current = responder, !(current is UIViewController) { responder = current.next }
+                guard let presenter = responder as? UIViewController, presenter.presentedViewController == nil else { return }
+                let sheet = UIHostingController(rootView: ReaderPhoto(image: image, title: fields["title"] ?? "图片"))
+                sheet.modalPresentationStyle = .fullScreen
+                presenter.present(sheet, animated: true)
+            }
+            return
+        }
         if action == "copy", let text = value as? String { UIPasteboard.general.string = text }
         else { event?(action, value) }
     }
@@ -821,25 +867,32 @@ struct ReaderPreview: UIViewRepresentable {
     @Environment(\.openURL) private var openURL
     let text: String
     let cwd: String
+    let media: ReaderMedia
+    var measured: ((CGFloat) -> Void)? = nil
     let navigate: (KotoSessionFileLocation) -> Void
 
     func makeCoordinator() -> ReaderPage { ReaderPage() }
     func makeUIView(context: Context) -> WKWebView {
         let view = context.coordinator.view
-        view.scrollView.isScrollEnabled = true
+        view.scrollView.isScrollEnabled = measured == nil
         return view
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {
+        context.coordinator.media = media
         context.coordinator.event = { action, value in
+            if action == "height", let data = value as? [String: Any], let height = data["height"] as? Double {
+                measured?(height)
+                return
+            }
             guard let string = value as? String, let url = URL(string: string) else { return }
-            if action == "file", let location = KotoSessionFileLocation(url: url, cwd: cwd) {
+            if action == "file", let location = KotoSessionFileLocation(readerLink: string, cwd: cwd, document: media.document) {
                 navigate(location)
             } else if action == "link", ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
                 openURL(url)
             }
         }
-        context.coordinator.update([.init(row: ReaderRow(id: "preview", mode: .preview, text: text), top: 0)],
+        context.coordinator.update([.init(row: ReaderRow(id: media.document ?? "preview", mode: .preview, text: text), top: 0)],
                                    dark: context.environment.colorScheme == .dark,
                                    scale: UIFont.preferredFont(forTextStyle: .body, compatibleWith: view.traitCollection).pointSize / 17)
     }
@@ -951,5 +1004,85 @@ extension View {
         } message: {
             Text("如果原消息已在后台执行，再次发送可能导致重复执行。")
         }
+    }
+}
+
+@MainActor
+struct ReaderMedia {
+    let store: KotoStore
+    let sessionID: String
+    var document: String? = nil
+
+    static func image(_ source: String, owner: ReaderMedia?) async -> String? {
+        let bytes: Data?
+        if let url = URL(string: source), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            bytes = try? await KotoReaderNetwork.download(url)
+        } else if let owner {
+            bytes = try? await owner.store.readerImageData(source, sessionID: owner.sessionID, document: owner.document)
+        } else {
+            return nil
+        }
+        guard !Task.isCancelled, let bytes, let decoded = await scaledImage(bytes, maxPixel: 2048),
+              !Task.isCancelled else { return nil }
+        return await Task.detached(priority: .utility) {
+            UIImage(cgImage: decoded).pngData().map { "data:image/png;base64," + $0.base64EncodedString() }
+        }.value
+    }
+}
+
+private struct ReaderPhoto: View {
+    @Environment(\.dismiss) private var dismiss
+    let image: CGImage
+    let title: String
+
+    var body: some View {
+        NavigationStack {
+            ReaderPhotoScroll(image: image, title: title)
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
+        }
+    }
+}
+
+struct ReaderPhotoScroll: UIViewRepresentable {
+    let image: CGImage
+    let title: String
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        let photo = UIImageView()
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { photo }
+        @objc func toggleZoom(_ recognizer: UITapGestureRecognizer) {
+            guard let scroll = recognizer.view as? UIScrollView else { return }
+            scroll.setZoomScale(scroll.zoomScale > 1 ? 1 : 2, animated: !UIAccessibility.isReduceMotionEnabled)
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> UIScrollView {
+        let scroll = UIScrollView()
+        scroll.delegate = context.coordinator
+        scroll.maximumZoomScale = 6
+        let photo = context.coordinator.photo
+        photo.contentMode = .scaleAspectFit
+        photo.isAccessibilityElement = true
+        photo.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(photo)
+        NSLayoutConstraint.activate([
+            photo.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            photo.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            photo.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            photo.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            photo.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+            photo.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor)
+        ])
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.toggleZoom(_:)))
+        tap.numberOfTapsRequired = 2
+        scroll.addGestureRecognizer(tap)
+        return scroll
+    }
+    func updateUIView(_ view: UIScrollView, context: Context) {
+        let photo = context.coordinator.photo
+        if photo.image?.cgImage !== image { photo.image = UIImage(cgImage: image) }
+        photo.accessibilityLabel = title
     }
 }

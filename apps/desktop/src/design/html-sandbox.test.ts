@@ -122,3 +122,29 @@ it("keeps the active project document on unrelated changes until a new version l
   act(() => root.unmount());
   vi.unstubAllGlobals();
 });
+
+import { AssistantHtmlPanel } from "./rich-content.tsx";
+
+it("expands a PA page with the original assets in the workbench", async () => {
+  const html = vi.fn().mockResolvedValue("koto-html://one/index.html");
+  vi.stubGlobal("koto", { html });
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const payload = {
+    title: "Demo",
+    html: "<img src='a.png'>",
+    entry: "work/a.html",
+    resources: [{ path: "work/a.png", mimeType: "image/png", base64: "QQ==" }],
+  };
+  await act(async () =>
+    root.render(
+      jsx(DesignProvider, {
+        children: jsx(AssistantHtmlPanel, { payload, theme: "light", close: vi.fn() }),
+      }),
+    ),
+  );
+  expect(container.querySelector("[data-html-workbench-tab]")).toBeTruthy();
+  expect(html).toHaveBeenCalledWith({ kind: "open", payload, theme: "light" });
+  act(() => root.unmount());
+  vi.unstubAllGlobals();
+});

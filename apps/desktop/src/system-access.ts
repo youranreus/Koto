@@ -99,7 +99,7 @@ export function parseSystemIntent(value: unknown): SystemIntent {
       break;
     case "web":
       if (
-        (size === 3 || (size === 4 && v.assistant === true)) &&
+        size === 3 + Number(v.assistant === true) + Number(validBrowser(v.browserId)) &&
         validText(v.targetKey) &&
         validText(v.url)
       )

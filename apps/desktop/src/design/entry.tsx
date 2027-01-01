@@ -20,6 +20,7 @@ import type { AssistantMessage, AssistantWaitingVariant } from "./assistant-bubb
 import { type ComposerAttachment, ComposerPanel, OpenSessionUsage } from "./composer-panel.tsx";
 import { extractPendingApprovals, type TurnItem } from "./conversation-engine.ts";
 import { ConversationSearch } from "./conversation-search.tsx";
+import { documentMedia } from "./document-media.tsx";
 import { DraftControls } from "./draft-controls.tsx";
 import { machineIcon } from "./machine-icon.ts";
 import {
@@ -33,6 +34,8 @@ import { captureReadingAnchor, type ReadingAnchor, readingTop } from "./reading-
 import { ResizeSash } from "./resize-sash.tsx";
 import {
   AssistantHtmlOverlay,
+  AssistantHtmlPanel,
+  BrowserActions,
   type CopyRecord,
   type FileOpenPayload,
   type HtmlPreviewPayload,
@@ -683,26 +686,38 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
       }
     },
   });
+  const [htmlWidth, setHtmlWidth] = useState(480);
+  const assistantPage = live && connectedSurface === "assistant" ? assistantHtml : null;
+  const htmlModal = !live && assistantHtml;
+  useEffect(() => {
+    if (live && connectedSurface !== "assistant") setAssistantHtml(null);
+  }, [live, connectedSurface]);
   const isAssistantDrawerOpen = Boolean(
-    connected && connectedSurface === "assistant" && connected.assistantDrawerOpen,
+    !assistantPage &&
+      connected &&
+      connectedSurface === "assistant" &&
+      connected.assistantDrawerOpen,
   );
   const opened = live
     ? Boolean(
         (current && (liveWb?.available || connected?.restoringLayout) && liveWb?.open) ||
-          (connectedSurface === "assistant" && connected?.assistantDrawerOpen),
+          (connectedSurface === "assistant" && connected?.assistantDrawerOpen) ||
+          assistantPage,
       )
     : !!current && wb.open;
   const floating = width < (opened ? 920 : 628);
   const overlay = width < 700;
   const nav = floating ? 0 : Math.min(left, width - (opened ? 700 : 360));
   const maximized = live
-    ? Boolean(opened && !overlay && !isAssistantDrawerOpen && liveWb?.maximized)
+    ? Boolean(opened && !overlay && !isAssistantDrawerOpen && !assistantPage && liveWb?.maximized)
     : opened && !overlay && wb.maximized;
-  const wbWidth = live
-    ? isAssistantDrawerOpen
-      ? (connected?.assistantDrawerWidth ?? 360)
-      : (liveWb?.width ?? 480)
-    : wb.width;
+  const wbWidth = assistantPage
+    ? htmlWidth
+    : live
+      ? isAssistantDrawerOpen
+        ? (connected?.assistantDrawerWidth ?? 360)
+        : (liveWb?.width ?? 480)
+      : wb.width;
   const panel = overlay
     ? width
     : maximized
@@ -1621,7 +1636,19 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
       const now = Date.now();
       const userRecentlyInteracted = now - lastUserScrollInputRef.current <= USER_INPUT_WINDOW_MS;
       const isFollowing = isSessionGeneratingRef.current || now < settleUntilRef.current;
-      if (userRecentlyInteracted || !caughtUpRef.current || !isFollowing) return;
+      if (!caughtUpRef.current) {
+        const saved = scrollPositionsRef.current[scrollKey];
+        // A wheel event may precede its scroll event. Never undo pending input.
+        if (saved?.anchor && !saved.caughtUp && Math.abs(el.scrollTop - saved.scrollTop) < 1) {
+          const adjusted = readingTop(el, saved.anchor);
+          if (adjusted !== undefined && Math.abs(el.scrollTop - adjusted) >= 1) {
+            el.scrollTop = adjusted;
+            saved.scrollTop = Math.round(el.scrollTop);
+          }
+        }
+        return;
+      }
+      if (userRecentlyInteracted || !isFollowing) return;
       const distance = Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
       if (distance <= DRIFT_TOLERANCE_PX) return;
       const behavior =
@@ -1640,7 +1667,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     const ro = new ResizeObserver(followOnGrow);
     ro.observe(lane);
     return () => ro.disconnect();
-  }, [active, starting]);
+  }, [active, starting, scrollKey]);
 
   useEffect(() => {
     function resize() {
@@ -1690,7 +1717,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
           show("搜索会话");
           return;
         }
-        if (modal || zoomPayload || assistantHtml) return;
+        if (modal || zoomPayload || htmlModal) return;
         if (e.key === "Escape" && opened) {
           const activeEl = document.activeElement;
           const inTerminal =
@@ -1698,7 +1725,8 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
             Boolean(activeEl.closest("[data-terminal-viewport], .xterm"));
           if (!inTerminal) {
             e.preventDefault();
-            if (isAssistantDrawerOpen) {
+            if (assistantPage) setAssistantHtml(null);
+            else if (isAssistantDrawerOpen) {
               connected.onCloseAssistantDrawer?.();
             } else {
               connected.workbench?.close();
@@ -1734,7 +1762,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         }
         return;
       }
-      if (modal || zoomPayload || assistantHtml) return;
+      if (modal || zoomPayload || htmlModal) return;
       if (e.key === "Escape" && opened) {
         updateWorkbench((prev) => ({ ...prev, open: false, maximized: false }));
         requestAnimationFrame(() => draftRef.current?.focus());
@@ -1831,8 +1859,8 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   }, [connected?.onboardingOpen, modal]);
 
   useEffect(() => {
-    connected?.onModalChange?.(Boolean(modal || zoomPayload || assistantHtml));
-  }, [connected?.onModalChange, modal, zoomPayload, assistantHtml]);
+    connected?.onModalChange?.(Boolean(modal || zoomPayload || htmlModal));
+  }, [connected?.onModalChange, modal, zoomPayload, htmlModal]);
 
   const richCallbacks: RichContentCallbacks = connected
     ? {
@@ -1840,6 +1868,14 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         collapseLongCode: prefs.collapseLongCode,
         collapseToolCalls: prefs.collapseToolCalls,
         onZoom: setZoomPayload,
+        renderMedia:
+          connected.childSource &&
+          documentMedia(
+            connected.childSource.bridge.files,
+            connected.childSource.target,
+            connected.childSource.cwd,
+            setZoomPayload,
+          ),
         onOpenLink: (href) => {
           if (href.startsWith("koto://") && connected.onOpenSource) {
             connected.onOpenSource(href);
@@ -1939,7 +1975,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   const showScrollButton = shouldShowScrollToBottomButton({
     distanceFromBottom: scrollState.distanceFromBottom,
     isPinnedToBottom: scrollState.caughtUp,
-    isObstructed: Boolean(modal || zoomPayload || assistantHtml),
+    isObstructed: Boolean(modal || zoomPayload || htmlModal),
     hasNewMessageBanner: false,
   });
 
@@ -2067,7 +2103,10 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                     aria-expanded={isAssistantDrawerOpen}
                     aria-label={isAssistantDrawerOpen ? `收起${name}面板` : `打开${name}面板`}
                     title={isAssistantDrawerOpen ? "收起面板" : "查看概览、设备与任务看板"}
-                    onClick={connected.onToggleAssistantDrawer}
+                    onClick={() => {
+                      setAssistantHtml(null);
+                      connected.onToggleAssistantDrawer?.();
+                    }}
                   >
                     {identity}
                     {(connected.assistantSidebar?.globalLocked ||
@@ -2255,6 +2294,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                     scrollTop,
                     distanceFromBottom,
                     caughtUp: nextCaughtUp,
+                    anchor: nextCaughtUp ? undefined : captureReadingAnchor(el),
                   };
                   historyAutoLoad.onScroll();
                 }}
@@ -2544,23 +2584,32 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               max={Math.max(isAssistantDrawerOpen ? 300 : 340, width - nav - 360)}
               value={panel}
               onResize={(nextWidth) => {
-                if (isAssistantDrawerOpen) connected?.onResizeAssistantDrawer?.(nextWidth);
+                if (assistantPage) setHtmlWidth(nextWidth);
+                else if (isAssistantDrawerOpen) connected?.onResizeAssistantDrawer?.(nextWidth);
                 else if (live) liveWb?.resize(nextWidth);
                 else updateWorkbench((prev) => ({ ...prev, width: nextWidth }));
               }}
             />
           )}
-          {isAssistantDrawerOpen
-            ? connected?.renderAssistantDrawer?.((tab) => settings(tab))
-            : (liveWb?.available || (restoringLayout && opened)) &&
-              liveWb?.render({
-                shortcut: prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter",
-                panelWidth: panel,
-                overlay,
-                theme: resolvedTheme,
-                onNotify: notify,
-                onQuoteToDraft: quoteReference,
-              })}
+          {assistantPage ? (
+            <AssistantHtmlPanel
+              payload={assistantPage}
+              theme={resolvedTheme}
+              close={() => setAssistantHtml(null)}
+            />
+          ) : isAssistantDrawerOpen ? (
+            connected?.renderAssistantDrawer?.((tab) => settings(tab))
+          ) : (
+            (liveWb?.available || (restoringLayout && opened)) &&
+            liveWb?.render({
+              shortcut: prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter",
+              panelWidth: panel,
+              overlay,
+              theme: resolvedTheme,
+              onNotify: notify,
+              onQuoteToDraft: quoteReference,
+            })
+          )}
         </aside>
       </div>
 
@@ -2581,7 +2630,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         />
       )}
 
-      {assistantHtml && (
+      {htmlModal && (
         <AssistantHtmlOverlay
           title={assistantHtml.title}
           html={assistantHtml.html}
@@ -2745,29 +2794,55 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
       )}
     </DesignProvider>
   );
-  if (connected)
+  if (connected) {
+    const system = connected.childSource?.bridge.system;
+    const targetKey = connected.targetKey;
     return (
-      <OpenSessionUsage.Provider
-        value={(source) => {
-          setUsageTarget(
-            source.scope === parentScope ? undefined : { owner: active, source, parentScope },
-          );
-          setSessionInfoOpen(true);
-        }}
+      <BrowserActions.Provider
+        value={
+          system && targetKey
+            ? {
+                list: async () => (await system({ kind: "browsers" })).browsers ?? [],
+                open: (url, browserId) =>
+                  void system({
+                    kind: "web",
+                    url,
+                    browserId,
+                    targetKey,
+                    ...(!current ? { assistant: true } : {}),
+                  }).then(
+                    (result) => {
+                      if (result.message) notify(result.message);
+                    },
+                    () => notify("无法打开链接，请重试"),
+                  ),
+              }
+            : undefined
+        }
       >
-        {connected.childSource ? (
-          <ChildProvider
-            {...connected.childSource}
-            visible={connected.activeSurface === "coding"}
-            callbacks={richCallbacks}
-          >
-            {content}
-          </ChildProvider>
-        ) : (
-          content
-        )}
-      </OpenSessionUsage.Provider>
+        <OpenSessionUsage.Provider
+          value={(source) => {
+            setUsageTarget(
+              source.scope === parentScope ? undefined : { owner: active, source, parentScope },
+            );
+            setSessionInfoOpen(true);
+          }}
+        >
+          {connected.childSource ? (
+            <ChildProvider
+              {...connected.childSource}
+              visible={connected.activeSurface === "coding"}
+              callbacks={richCallbacks}
+            >
+              {content}
+            </ChildProvider>
+          ) : (
+            content
+          )}
+        </OpenSessionUsage.Provider>
+      </BrowserActions.Provider>
     );
+  }
   const byId = new Map(
     previewProjects.map((project) => [project.device, machineIcon(project.formFactor)] as const),
   );

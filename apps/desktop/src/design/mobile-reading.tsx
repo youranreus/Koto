@@ -84,7 +84,7 @@ export function post(action: string, value: unknown) {
 }
 function MobileReplyImage({ row, file, alt }: { row: string; file: MobileImage; alt: string }) {
   const id = file.id;
-  const load = useCallback(() => loadImage(row, id), [row, id]);
+  const load = useCallback((signal: AbortSignal) => loadImage(row, { id }, signal), [row, id]);
   const key = JSON.stringify([row, id, file.version]);
   return (
     <ReplyImage
@@ -100,19 +100,54 @@ function MobileReplyImage({ row, file, alt }: { row: string; file: MobileImage; 
   );
 }
 
-async function loadImage(row: string, id: string) {
+function MobileMedia({ row, src, alt }: { row: string; src: string; alt: string }) {
+  const load = useCallback((signal: AbortSignal) => loadImage(row, { src }, signal), [row, src]);
+  const key = JSON.stringify(["source", row, src]);
+  return (
+    <ReplyImage
+      key={key}
+      cacheKey={key}
+      alt={alt}
+      load={load}
+      onOpen={(uri) => {
+        if (uri) post("zoom", { title: alt, src: uri });
+      }}
+    />
+  );
+}
+
+let imageRequest = 0;
+async function loadImage(
+  row: string,
+  source: { id: string } | { src: string },
+  signal: AbortSignal,
+) {
   const bridge = (
     window as Window & {
       webkit?: {
         messageHandlers: {
           replyImage?: {
-            postMessage(request: { row: string; id: string }): Promise<string | null>;
+            postMessage(request: Record<string, string>): Promise<string | null>;
           };
         };
       };
     }
   ).webkit?.messageHandlers.replyImage;
-  return bridge ? bridge.postMessage({ row, id }) : null;
+  if (!bridge) return null;
+  for (const delay of [0, 500, 1500]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    signal.throwIfAborted();
+    const request = String(++imageRequest);
+    const cancel = () => void bridge.postMessage({ cancel: request }).catch(() => {});
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      const data = await bridge.postMessage({ row, ...source, request }).catch(() => null);
+      if (data) return data;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+  return null;
 }
 
 function activity(item: Item, running: boolean, rowId: string): TurnItem {
@@ -181,6 +216,10 @@ export function MobileRow({ row }: { row: ReaderRow }) {
   const [folds, setFolds] = useState<Record<string, boolean>>(() => disclosures.get(row.id) ?? {});
   const callbacks: RichContentCallbacks = {
     sessionKind: row.mode === "assistant" ? "assistant" : "coding",
+    renderMedia: (src, alt) => <MobileMedia row={row.id} src={src} alt={alt} />,
+    onZoom: (payload) => {
+      if (payload.kind === "image") post("zoom", { title: payload.title, src: payload.src });
+    },
     onCopyRecord: (record) => post("copy", record.text),
     onOpenFile: (file) =>
       post("file", file.href ?? (file.line ? `${file.path}:${file.line}` : file.path)),
@@ -188,6 +227,18 @@ export function MobileRow({ row }: { row: ReaderRow }) {
   };
   const attachments = row.attachments?.map((file) => ({
     ...file,
+    ...(file.kind === "image"
+      ? {
+          renderPreview: (alt: string) => (
+            <MobileReplyImage
+              key={file.id}
+              row={row.id}
+              file={{ ...file, offsets: [] }}
+              alt={alt}
+            />
+          ),
+        }
+      : {}),
     open: () => post("attachment", { row: row.id, id: file.id }),
   }));
   const text = row.text ?? "";
@@ -236,6 +287,7 @@ export function MobileRow({ row }: { row: ReaderRow }) {
         attachments={attachments}
         skillLabels={new Map(row.skills?.map((name) => [name, name]))}
         onCopyRecord={callbacks.onCopyRecord}
+        renderMedia={callbacks.renderMedia}
         onOpenFile={callbacks.onOpenFile}
         onOpenSource={(url) => post("link", url)}
       />

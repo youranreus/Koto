@@ -2550,10 +2550,18 @@ export class MachineDaemon {
               rawParams,
               isLocal: connection.isLocal,
             },
-            () =>
-              reader.readFileChunk(parsed.data, req.method === "project.file.stat", {
-                allowOutsideWorkspace: !isMindRead && req.method !== "project.file.asset",
-              }),
+            async () => {
+              const asset = req.method === "project.file.asset";
+              const result = await reader.readFileChunk(
+                parsed.data,
+                req.method === "project.file.stat",
+                {
+                  allowOutsideWorkspace: !isMindRead && !asset,
+                },
+              );
+              // The browser resolves imports relative to the requested URL, including symlink aliases.
+              return asset ? { ...result, path } : result;
+            },
           );
         }
 
