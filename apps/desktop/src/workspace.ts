@@ -1117,6 +1117,8 @@ export class DesktopWorkspace {
   devService(target: import("./file-access.ts").FileTarget, url: string) {
     const { targetKey, sessionId, scope } = target;
     const active = this.desktopFor(targetKey);
+    const parentId = active.view().sessionId;
+    if (!parentId) throw new StatusDenied();
     const current = () => {
       const view = this.currentView();
       if (
@@ -1125,13 +1127,13 @@ export class DesktopWorkspace {
         this.key !== targetKey ||
         this.closed ||
         !view.connected ||
-        sessionId !== view.sessionId ||
+        parentId !== view.sessionId ||
         scope !== view.workbench?.scope
       )
         throw new StatusDenied();
     };
     current();
-    const send = active.devService(sessionId, url);
+    const send = active.devService(parentId, sessionId, url);
     return { current, send };
   }
   async files(input: FileRequest): Promise<FileResult> {

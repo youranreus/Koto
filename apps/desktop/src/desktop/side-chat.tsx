@@ -571,7 +571,11 @@ function SideBody({
   const unknown =
     view.pending && (!sending || !view.connected || !!view.returnableId || !!view.manualReturnId);
   const failedId = view.failed?.id;
-  const actions = useContext(TranscriptActions);
+  const inherited = useContext(TranscriptActions);
+  const actions = {
+    ...inherited,
+    onOpenLink: (url: string, title: string) => inherited.onOpenLink?.(url, title, sessionId),
+  };
   const entries = turns(
     preview ? { ...view, rows: [...view.rows, preview] } : view,
     catalog.labels,
@@ -630,7 +634,7 @@ function SideBody({
         }
       : undefined;
   return (
-    <ChildProvider view={view} bridge={bridge} visible side>
+    <ChildProvider view={view} bridge={bridge} visible side callbacks={actions}>
       <SelectionTools
         side
         source={source}

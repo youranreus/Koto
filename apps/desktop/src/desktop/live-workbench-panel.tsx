@@ -701,7 +701,7 @@ export function LiveWorkbenchPanel({
           <ServicePanel
             key={activeTab.id + ":" + activeTab.htmlTab.runId}
             bridge={bridge.devService}
-            target={target}
+            target={{ ...target, sessionId: activeTab.htmlTab.sourceSessionId ?? target.sessionId }}
             url={activeTab.htmlTab.service}
           />
         ) : activeTab.htmlTab ? (

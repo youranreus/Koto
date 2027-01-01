@@ -991,7 +991,10 @@ export interface ConnectedDesktop {
   offline: boolean;
   deviceFooter: ReturnType<typeof computeDeviceFooter>;
   sessionDevice: string;
-  openLink: (href: string, options?: { assistant?: boolean }) => Promise<string>;
+  openLink: (
+    href: string,
+    options?: { assistant?: boolean; sourceSessionId?: string },
+  ) => Promise<string>;
   canAdd: boolean;
   permissions: ReactNode;
   harnesses?: ReactNode;
@@ -1656,7 +1659,10 @@ function ConnectedWindow({
   blocked: boolean;
   bridge: DesktopBridge;
   devRuntime?: DevRuntimeMeta | undefined;
-  openLink: (href: string, options?: { assistant?: boolean }) => Promise<string>;
+  openLink: (
+    href: string,
+    options?: { assistant?: boolean; sourceSessionId?: string },
+  ) => Promise<string>;
   canAdd: boolean;
 }) {
   const { sessionId } = view;
@@ -3375,12 +3381,14 @@ function ConnectedWindow({
     [workbenchTarget, effectiveLayout, currentTransient, applyTransition],
   );
 
-  function openLiveLink(href: string, options?: { assistant?: boolean }) {
+  function openLiveLink(href: string, options?: { assistant?: boolean; sourceSessionId?: string }) {
     const service = serviceURL(href);
     if (!service) return openLink(href, options);
     if (options?.assistant || !workbenchTarget || !sessionId || !bridge.devService)
       return Promise.resolve("无法确定开发服务所在的设备。");
-    applyTransition(openServiceTab(effectiveLayout, currentTransient, service.href));
+    applyTransition(
+      openServiceTab(effectiveLayout, currentTransient, service.href, options?.sourceSessionId),
+    );
     return Promise.resolve("");
   }
 

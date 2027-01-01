@@ -154,6 +154,7 @@ import {
   type MachineConfig,
   toMachineConfigView,
 } from "./config.ts";
+import { ServiceStreams } from "./dev-service.ts";
 import {
   hasMindAttribution,
   MachineDispatchGuard,
@@ -320,7 +321,6 @@ interface SessionSubscriber {
   readonly pendingLiveEphemerals: EphemeralFrame[];
 }
 
-import { ServiceStreams } from "./dev-service.ts";
 export class MachineDaemon {
   private readonly serviceStreams = new ServiceStreams();
   private formFactor: MachineState["formFactor"];
