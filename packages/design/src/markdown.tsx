@@ -85,7 +85,7 @@ export function CopyButton({
 
 type Tokens = Awaited<ReturnType<typeof highlight>>;
 const Code = memo(function Code({ text, lang }: { text: string; lang: string }) {
-  const [paint, setPaint] = useState<{ text: string; tokens: Tokens }>();
+  const [paint, setPaint] = useState<{ text: string; lang: string; tokens: Tokens }>();
   const node = useRef<HTMLElement>(null);
   useEffect(() => {
     let active = true;
@@ -102,7 +102,7 @@ const Code = memo(function Code({ text, lang }: { text: string; lang: string }) 
             )
               return;
             document.removeEventListener("selectionchange", apply);
-            setPaint({ text, tokens });
+            setPaint({ text, lang, tokens });
           }
           if (active) {
             release = () => document.removeEventListener("selectionchange", apply);
@@ -118,10 +118,11 @@ const Code = memo(function Code({ text, lang }: { text: string; lang: string }) 
       clearTimeout(request);
     };
   }, [lang, text]);
+  const prefix = paint?.lang === lang && text.startsWith(paint.text) ? paint : undefined;
   return (
     <code ref={node}>
-      {paint?.text === text && paint.tokens
-        ? paint.tokens.map((line, index) => (
+      {prefix?.tokens
+        ? prefix.tokens.map((line, index) => (
             <Fragment key={line[0]?.offset ?? `empty-${index}`}>
               {index > 0 ? "\n" : ""}
               {line.map((token) => (
@@ -139,7 +140,8 @@ const Code = memo(function Code({ text, lang }: { text: string; lang: string }) 
               ))}
             </Fragment>
           ))
-        : text}
+        : null}
+      {text.slice(prefix?.text.length ?? 0)}
     </code>
   );
 });

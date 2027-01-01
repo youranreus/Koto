@@ -1622,7 +1622,19 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
       const now = Date.now();
       const userRecentlyInteracted = now - lastUserScrollInputRef.current <= USER_INPUT_WINDOW_MS;
       const isFollowing = isSessionGeneratingRef.current || now < settleUntilRef.current;
-      if (userRecentlyInteracted || !caughtUpRef.current || !isFollowing) return;
+      if (!caughtUpRef.current) {
+        const saved = scrollPositionsRef.current[scrollKey];
+        // A wheel event may precede its scroll event. Never undo pending input.
+        if (saved?.anchor && !saved.caughtUp && Math.abs(el.scrollTop - saved.scrollTop) < 1) {
+          const adjusted = readingTop(el, saved.anchor);
+          if (adjusted !== undefined && Math.abs(el.scrollTop - adjusted) >= 1) {
+            el.scrollTop = adjusted;
+            saved.scrollTop = Math.round(el.scrollTop);
+          }
+        }
+        return;
+      }
+      if (userRecentlyInteracted || !isFollowing) return;
       const distance = Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
       if (distance <= DRIFT_TOLERANCE_PX) return;
       const behavior =
@@ -1641,7 +1653,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     const ro = new ResizeObserver(followOnGrow);
     ro.observe(lane);
     return () => ro.disconnect();
-  }, [active, starting]);
+  }, [active, starting, scrollKey]);
 
   useEffect(() => {
     function resize() {
@@ -2264,6 +2276,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                     scrollTop,
                     distanceFromBottom,
                     caughtUp: nextCaughtUp,
+                    anchor: nextCaughtUp ? undefined : captureReadingAnchor(el),
                   };
                   historyAutoLoad.onScroll();
                 }}

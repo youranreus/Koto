@@ -122,3 +122,34 @@ it("keeps visible code expanded through completion and preserves earlier paragra
   expect(host.querySelector(".codeBlock")?.getAttribute("data-collapsed")).toBe("false");
   act(() => root.unmount());
 });
+
+it("keeps earlier syntax colors and nodes while another code line streams in", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const render = (code: string) =>
+    act(() =>
+      root.render(
+        createElement(RichMarkdown, {
+          text: "```ts\n" + code,
+          streaming: true,
+          callbacks: { sessionKind: "coding" },
+        }),
+      ),
+    );
+  const code = "const x = 1;";
+  render(code);
+  await vi.waitFor(
+    async () => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(host.querySelector("pre code span")).toBeTruthy();
+    },
+    { timeout: 4000 },
+  );
+  const colored = host.querySelector("pre code span");
+  render(code + "\nconst y = 2;");
+  expect(host.querySelector("pre code span")).toBe(colored);
+  expect(host.querySelector("pre code")?.textContent).toBe(code + "\nconst y = 2;");
+  act(() => root.unmount());
+});
