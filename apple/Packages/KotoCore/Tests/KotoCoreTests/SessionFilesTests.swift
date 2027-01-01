@@ -81,3 +81,12 @@ struct SessionFilesTests {
         try KotoReaderNetwork.response(Data(chunked.dropLast(7).utf8), base: base)
     }
 }
+
+@Test func publicReaderKeepsExtensionlessBinaryResponsesIntact() throws {
+    let url = try #require(URL(string: "https://example.org/asset"))
+    let bytes = Data([0, 255, 137, 80, 78, 71])
+    let raw = Data("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\r\n".utf8) + bytes
+    let response = try KotoReaderNetwork.response(raw, base: url)
+    #expect(response.mimeType == "image/png")
+    #expect(response.body == bytes)
+}

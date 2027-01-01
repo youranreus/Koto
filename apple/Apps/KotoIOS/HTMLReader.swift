@@ -75,11 +75,18 @@ private final class HTMLResources: NSObject, WKURLSchemeHandler {
                         mime = KotoHTMLPage.mimeType(path) ?? "application/octet-stream"
                     } else if ["koto-http", "koto-https"].contains(url.scheme),
                               let remote = URL(string: String(url.absoluteString.dropFirst(5))) {
-                        original = try await KotoReaderNetwork.download(remote)
-                        mime = KotoHTMLPage.mimeType(path) ?? "text/javascript"
+                        let response = try await KotoReaderNetwork.preview(
+                            remote, accept: task.request.value(forHTTPHeaderField: "Accept")
+                        )
+                        original = response.data
+                        mime = response.mimeType
                     } else { throw URLError(.fileDoesNotExist) }
-                    bytes = mime == "text/css" || mime == "text/javascript"
-                        ? Data(routeLinks(String(decoding: original, as: UTF8.self)).utf8) : original
+                    if ["text/css", "text/javascript", "application/javascript"].contains(mime),
+                       let text = String(data: original, encoding: .utf8) {
+                        bytes = Data(routeLinks(text).utf8)
+                    } else {
+                        bytes = original
+                    }
                 }
                 guard active[key] != nil else { return }
                 let headers = ["Content-Type": mime + (mime.hasPrefix("text/") ? "; charset=utf-8" : ""),
@@ -140,7 +147,17 @@ final class HTMLBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
           Object.defineProperty(navigator,'geolocation',{value:undefined,configurable:false});
           const map = value => String(value).replace(/^https?:\/\//i, s=>'koto-'+s);
           const fetch = window.fetch;
-          window.fetch = (value, options) => fetch(value instanceof Request ? map(value.url) : map(value),options);
+          window.fetch = async (value, options) => {
+            const request = new Request(value, options);
+            if (request.method !== 'GET') throw new TypeError('仅支持读取公开资源。');
+            const {signal, cache, integrity, mode, redirect, keepalive} = request;
+            const accept = request.headers.get('accept');
+            return fetch(map(request.url), {
+              signal, cache, integrity, mode, redirect, keepalive,
+              headers: accept === null ? {} : {accept},
+              credentials: 'omit', referrerPolicy: 'no-referrer'
+            });
+          };
           const open = XMLHttpRequest.prototype.open;
           XMLHttpRequest.prototype.open = function(method,url,...rest){return open.call(this,method,map(url),...rest)};
         })()
