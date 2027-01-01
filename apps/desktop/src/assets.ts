@@ -15,6 +15,7 @@ const csp = [
   "style-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
+  "frame-src koto-html:",
   "frame-ancestors 'none'",
   "connect-src koto-preview://document",
   "img-src data: koto-preview://document",

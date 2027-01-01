@@ -3,6 +3,8 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { hostname, networkInterfaces, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { connectHub, connectLoopback, enrollHub, preflightLocalStop } from "@koto/client-core";
+import { fetchPreviewResource } from "@koto/protocol/html-network";
+import { htmlBodyLimit } from "@koto/protocol/html-preview";
 import {
   app,
   BrowserWindow,
@@ -46,6 +48,8 @@ import { writeCopy } from "./clipboard-main.ts";
 import { diffChannel, parseDiffRequest } from "./diff-access.ts";
 import { localMachineEnrolled } from "./discovery.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
+import { type HtmlAction, htmlChannel } from "./html-access.ts";
+import { HtmlStore } from "./html-store.ts";
 import { checkService, discover } from "./managed.ts";
 import { importLegacyPairing, migrateLegacyFlag } from "./migrate-legacy.ts";
 import { desktopChild, installQuitMonitor, readNativeStatus, showQuit } from "./native.ts";
@@ -94,7 +98,12 @@ app.setAboutPanelOptions({ applicationName: "Koto" });
 app.setPath("userData", sandboxRoot ?? join(app.getPath("appData"), "Koto Desktop"));
 app.enableSandbox();
 const appIcon = nativeImage.createFromPath(join(__dirname, "app-icon.png"));
+const htmlStore = new HtmlStore();
 protocol.registerSchemesAsPrivileged([
+  {
+    scheme: "koto-html",
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
   { scheme: "koto-app", privileges: { standard: true, secure: true } },
   {
     scheme: "koto-preview",
@@ -248,7 +257,6 @@ function present() {
     if (trusted(main?.webContents, event)) terminalOutput.consumed(token);
   }
   windowIpc.on(terminalConsumed, receiveTerminalReceipt);
-  window.webContents.on("did-start-loading", () => terminalOutput.reset());
   window.webContents.on("render-process-gone", () => terminalOutput.reset());
   placement.track(window);
   window.webContents.on("before-input-event", (_event, input) => {
@@ -266,7 +274,21 @@ function present() {
     if (!sandboxCheck) window.show();
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  window.webContents.on("will-frame-navigate", (event) => event.preventDefault());
+  window.webContents.on("will-frame-navigate", (event) => {
+    if (
+      event.isMainFrame ||
+      event.initiator !== window.webContents.mainFrame ||
+      !htmlStore.isPage(event.url)
+    )
+      event.preventDefault();
+  });
+  window.webContents.on("did-start-navigation", (event) => {
+    if (event.isMainFrame && !event.isSameDocument) {
+      htmlStore.clear();
+      terminalOutput.reset();
+    }
+  });
+  window.webContents.on("destroyed", () => htmlStore.clear());
   window.webContents.on("will-attach-webview", (event) => event.preventDefault());
   if (sandboxCheck) {
     window.webContents.once("did-finish-load", () => {
@@ -431,13 +453,59 @@ function start() {
   desktop.setPermissionRequestHandler((_content, _permission, respond) => respond(false));
   desktop.setPermissionCheckHandler(() => false);
   desktop.on("will-download", (event) => event.preventDefault());
-  desktop.webRequest.onBeforeRequest(({ url, method, webContentsId }, reply) =>
-    reply({
-      cancel:
-        !allowsAsset(url, method) &&
-        !(method === "GET" && previewUrl(url) && main?.webContents.id === webContentsId),
-    }),
+  desktop.webRequest.onBeforeRequest(
+    ({ url, method, webContentsId, frame, resourceType }, reply) => {
+      const owned = !!main && main.webContents.id === webContentsId;
+      if (resourceType === "subFrame")
+        return reply({ cancel: !owned || method !== "GET" || !htmlStore.isPage(url) });
+      if (frame && frame !== main?.webContents.mainFrame && frame.url.startsWith("koto-html:"))
+        return reply({ cancel: !owned || !htmlStore.allows(frame.url, url, resourceType) });
+      reply({
+        cancel: !allowsAsset(url, method) && !(method === "GET" && previewUrl(url) && owned),
+      });
+    },
   );
+  desktop.protocol.handle("koto-html", (request) => htmlStore.serve(request));
+  for (const scheme of ["https", "http"]) {
+    desktop.protocol.handle(scheme, (request) =>
+      fetchPreviewResource(request).catch(() => Response.error()),
+    );
+  }
+  ipcMain.handle(htmlChannel, async (event, action: HtmlAction) => {
+    const owner = main;
+    if (sandboxCheck || !owner || !trusted(owner.webContents, event))
+      throw new StatusDenied("拒绝访问");
+    if (action.kind === "open" && (action.theme === "dark" || action.theme === "light"))
+      return htmlStore.open(action.payload, action.theme);
+    if (action.kind === "close") {
+      htmlStore.close(action.url);
+      return "";
+    }
+    if (
+      action.kind === "save" &&
+      owner.isFocused() &&
+      !panels &&
+      typeof action.html === "string" &&
+      Buffer.byteLength(action.html) <= htmlBodyLimit
+    ) {
+      panels++;
+      panelState();
+      try {
+        const name = action.title.replace(/\.html?$/i, "") + ".html";
+        await saveAttachment(
+          owner,
+          name,
+          Buffer.from(action.html),
+          () => main === owner && trusted(owner.webContents, event),
+        );
+        return "";
+      } finally {
+        panels--;
+        panelState();
+      }
+    }
+    throw new StatusDenied("无法保存 HTML。");
+  });
   desktop.protocol.handle("koto-app", (request) =>
     serveAsset(request, (file) => readFile(join(__dirname, "renderer", file))),
   );
