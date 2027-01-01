@@ -49,6 +49,9 @@ extension HTMLPreviewTests {
             switch path {
             case "reports/today.html": Data("""
                 <!-- <img src="unused.png"> -->
+                <script>const example = '<img src="example.png">'</script>
+                <textarea><img src="text.png"></textarea>
+                <div title='> <img src="hint.png">'></div>
                 <link href="../theme/base.css" rel="stylesheet">
                 <script src="./app.js"></script><img src="a%20b.png?rev=1">
                 <img src="https://example.com/x.png">
