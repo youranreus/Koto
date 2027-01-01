@@ -570,8 +570,7 @@ function SideBody({
     submission && !view.pending && !view.failed && latest === submission.last
       ? submission.row
       : undefined;
-  const unknown =
-    view.pending && (!sending || !view.connected || !!view.returnableId || !!view.manualReturnId);
+  const unknown = Boolean(view.unsentId);
   const failedId = view.failed?.id;
   const inherited = useContext(TranscriptActions);
   const mediaTarget = sessionId ? { targetKey, sessionId, scope: "side" } : undefined;
@@ -603,6 +602,8 @@ function SideBody({
           : undefined,
       watchedTurnIds: new Set(),
       isStopping: false,
+      returnUnconfirmed: (pendingId) => void edit({ kind: "returnToDraft", projectId, pendingId }),
+      checkReceipt: (pendingId) => void act({ kind: "refresh", pendingId }),
       isSendingPending: !unknown && (sending || view.pending),
       busy: sending,
     },

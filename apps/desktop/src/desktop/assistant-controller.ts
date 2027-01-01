@@ -305,7 +305,7 @@ export function mapAssistantTranscript(
     });
   }
   const persistedUserCount = messages.filter((msg) => msg.role === "user").length;
-  const isSendingPending = Boolean(assistant.busy && assistant.pending);
+  const isSendingPending = Boolean(assistant.pending && !assistant.pending.waiting);
   if (
     (isSendingPending || assistant.pending?.waiting) &&
     assistant.pending &&

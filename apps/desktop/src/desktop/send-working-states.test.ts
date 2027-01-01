@@ -696,7 +696,7 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
     }
   });
 
-  it("retains failed Coding user bubble with inline Chinese error and 重试/退回编辑 (no composer auto-refill), and removes working state on unknown outcome", async () => {
+  it("retains failed Coding user bubble with inline Chinese error and 重试/退回编辑 (no composer auto-refill), and keeps working state on unknown outcome", async () => {
     const initial = makeBaseView({
       detail: "ready",
       sessionId: "s-1",
@@ -784,7 +784,7 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
       });
       expect(document.querySelector("[data-lexical-editor]")?.textContent).toBe("这条会失败");
 
-      // Unknown outcome (timeout/disconnect): removes shimmer and displays PendingReceiptBanner
+      // A missing receipt leaves the original message in place.
       app.emit({
         ...initial,
         revision: 10,
@@ -796,16 +796,16 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
           { id: "pending", kind: "user", text: "结果未知的消息", timestamp: 5000 },
         ],
       });
-      expect(document.querySelector(".tailStatusRow")).toBeNull();
-      const banner = document.querySelector('[data-pending-receipt="true"]');
-      expect(banner?.textContent).toContain("核对发送结果");
-      expect(banner?.textContent).toContain("退回编辑");
+      expect(document.querySelector(".tailStatusRow")).toBeTruthy();
+      expect(document.querySelector(".pendingReceiptBanner")).toBeNull();
+      await checkReceipt("结果未知的消息");
+      expect(app.calls.at(-1)).toMatchObject({ kind: "refresh", pendingId: "pending-op-1" });
     } finally {
       app.unmount();
     }
   });
 
-  it("lists an unconfirmed parked creation in sidebar 需要关注 instead of a composer banner and opens it via openCreation", async () => {
+  it("lists a rejected parked creation in sidebar 需要关注 instead of a composer banner and opens it via openCreation", async () => {
     const initial = makeBaseView({
       sessionCreations: [
         {
@@ -1069,7 +1069,7 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
       app.unmount();
     }
   });
-  it("shows optimistic bubble + 3 dots on Mind send, inline failure with 重试/退回编辑 without auto-refill, and removes 3 dots on unknown outcome", async () => {
+  it("shows optimistic bubble + 3 dots on Mind send, inline failure with 重试/退回编辑 without auto-refill, and keeps 3 dots on unknown outcome", async () => {
     const sendGate = Promise.withResolvers<View>();
     const initial = makeBaseView();
     const initialAssistant = initial.assistant;
@@ -1168,8 +1168,7 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
         "帮我整理今天的工作",
       );
 
-      // Unknown outcome (even BEFORE checked === true): removes 3-dot bubble and shows recovery banner
-      // with BOTH 核对发送结果 & 退回编辑 (with confirmation guard before dispatching editFailed).
+      // A timed-out assistant send is still waiting.
       app.emit({
         ...initial,
         revision: 4,
@@ -1184,33 +1183,12 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
           failed: undefined,
         },
       });
-      expect(document.querySelector(".assistantWaitingBubble")).toBeNull();
-      const recovery = document.querySelector('[data-assistant-send-recovery="true"]');
-      expect(recovery?.textContent).toContain("核对发送结果");
-      expect(recovery?.textContent).toContain("退回编辑");
-      expect(recovery?.textContent).not.toContain("重新发送");
-
-      const callsBeforeConfirm = app.calls.length;
-      const recoveryEditBtn = Array.from(recovery?.querySelectorAll("button") ?? []).find(
-        (b) => b.textContent?.trim() === "退回编辑",
-      );
-      act(() => {
-        recoveryEditBtn?.click();
-      });
-      // First click only opens inline confirmation guard without dispatching editFailed
-      expect(app.calls.length).toBe(callsBeforeConfirm);
-      expect(recovery?.textContent).toContain("确认退回编辑");
-      expect(recovery?.textContent).toContain("这条消息可能已送达，再次发送可能导致重复执行。");
-
-      const confirmEditBtn = Array.from(recovery?.querySelectorAll("button") ?? []).find(
-        (b) => b.textContent?.trim() === "确认退回编辑",
-      );
-      await act(async () => {
-        confirmEditBtn?.click();
-      });
+      expect(document.querySelector(".assistantWaitingBubble")).toBeTruthy();
+      expect(document.querySelector('[data-assistant-send-recovery="true"]')).toBeNull();
+      await checkReceipt("超时消息");
       expect(app.calls.at(-1)).toMatchObject({
         kind: "assistant",
-        action: { kind: "editFailed", id: "mind-pending-1", confirmUnknown: true },
+        action: { kind: "reconcile", id: "mind-pending-1" },
       });
     } finally {
       app.unmount();
@@ -1351,30 +1329,26 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
       });
       expect(requireEditor().textContent).toBe("");
 
-      // Explicit returnToDraft still hydrates the composer as expected.
       app.emit({
         ...initial,
         revision: 6,
         pending: true,
         turnActive: false,
-        returnableId: "pending-op-2",
+        pendingId: "pending-op-2",
+        manualReturnId: "checked-in-old-history",
         rows: [
           ...initial.rows,
           { id: "pending", kind: "user", text: "退回的消息", timestamp: 3000 },
         ],
       });
-      const banner = document.querySelector('[data-pending-receipt="true"]');
-      const returnBtn = Array.from(banner?.querySelectorAll("button") ?? []).find(
-        (b) => b.textContent?.trim() === "退回编辑",
-      );
-      act(() => {
-        returnBtn?.click();
-      });
-      const confirmBtn = Array.from(banner?.querySelectorAll("button") ?? []).find(
-        (b) => b.textContent?.trim() === "确认退回编辑",
-      );
+      await checkReceipt("退回的消息", "退回编辑");
+      expect(requireEditor().textContent).toBe("");
       await act(async () => {
-        confirmBtn?.click();
+        findButton("确认退回编辑")?.click();
+      });
+      expect(app.calls.at(-1)).toMatchObject({
+        kind: "returnToDraft",
+        pendingId: "checked-in-old-history",
       });
       expect(requireEditor().textContent).toBe("退回的消息");
     } finally {
@@ -1607,7 +1581,7 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
     }
   });
 
-  it("pending receipt banner keeps timeline live for other clients' messages and displays real pending createdAt timestamp", async () => {
+  it("pending receipt keeps timeline live for other clients' messages and displays real pending createdAt timestamp", async () => {
     const tenMinutesAgo = Date.now() - 10 * 60_000;
     const initial = makeBaseView({
       detail: "ready",
@@ -1634,8 +1608,8 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
     const app = mountWorkspace(initial);
     try {
       await app.render();
-      // PendingReceiptBanner is shown AND pending bubble displays real timestamp (not "刚刚")
-      expect(findButton("退回编辑")).toBeTruthy();
+      // No banner is shown and pending bubble displays real timestamp (not "刚刚")
+      expect(document.querySelector(".pendingReceiptBanner")).toBeNull();
       expect(document.body.textContent).toContain("待确认追问");
       expect(document.body.textContent).not.toContain("刚刚");
 
@@ -1659,9 +1633,35 @@ describe("Mac Coding & Mind unified send working states and failure recovery (AD
       expect(document.body.textContent).toContain("来自 iOS 的实时消息");
       expect(document.body.textContent).toContain("已实时收到并回复");
       expect(document.body.textContent).toContain("待确认追问");
-      expect(findButton("退回编辑")).toBeTruthy();
+      expect(document.querySelector(".pendingReceiptBanner")).toBeNull();
     } finally {
       app.unmount();
     }
   });
 });
+
+async function checkReceipt(text: string, label = "核对发送结果") {
+  const bubble = Array.from(document.querySelectorAll(".userBubble")).find((el) =>
+    el.textContent?.includes(text),
+  );
+  expect(bubble).toBeTruthy();
+  await act(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
+  await act(async () => {
+    (document.activeElement as HTMLElement)?.blur();
+    window.getSelection()?.removeAllRanges();
+  });
+  await act(async () => {
+    bubble!.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }),
+    );
+  });
+  const check = Array.from(document.querySelectorAll<HTMLElement>("[role=menuitem]")).find((el) =>
+    el.textContent?.includes(label),
+  );
+  expect(check).toBeTruthy();
+  await act(async () => {
+    check!.click();
+  });
+}

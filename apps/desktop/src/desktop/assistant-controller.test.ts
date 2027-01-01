@@ -185,7 +185,7 @@ describe("buildCollaborationSources & resolveCollaborationSource", () => {
 });
 
 describe("mapAssistantTranscript", () => {
-  it("shows the submitted message while waiting and leaves uncertain delivery to recovery", () => {
+  it("shows the submitted message while waiting and through uncertain delivery", () => {
     const pending = {
       clientActionId: "op",
       input: {
@@ -221,7 +221,10 @@ describe("mapAssistantTranscript", () => {
       { role: "user", text: "看看截图" },
       { role: "assistant", text: "收到，我来看一下", streaming: true },
     ]);
-    expect(mapAssistantTranscript(makeAssistant({ pending })).messages).toEqual([]);
+    expect(mapAssistantTranscript(makeAssistant({ pending }))).toMatchObject({
+      messages: sending.messages.map(({ text, attachments }) => ({ text, attachments })),
+      waitingVariant: "working",
+    });
   });
 
   it("hides tool/system messages while preserving interim replies and active stream", () => {

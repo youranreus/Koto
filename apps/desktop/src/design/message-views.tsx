@@ -1,4 +1,5 @@
 import {
+  AlertDialog,
   Button,
   ContextMenu,
   FileIcon,
@@ -91,6 +92,8 @@ export interface CodingTurn {
   interruptionMessage?: string | undefined;
   errorKind?: "business" | "technical" | "unresumable" | undefined;
   errorMessage?: string | undefined;
+  returnUnconfirmed?: (() => void) | undefined;
+  checkReceipt?: (() => void) | undefined;
   failedDelivery?: FailedUserDelivery | undefined;
   completedAtMs?: number | undefined;
 }
@@ -254,6 +257,8 @@ export function UserMessageBubble({
   timestampMs,
   attachments,
   references,
+  returnUnconfirmed,
+  checkReceipt,
   failedDelivery,
   compactCorners,
   extraTopMarginPx = 0,
@@ -276,6 +281,8 @@ export function UserMessageBubble({
   references?: readonly string[] | undefined;
   skillLabels?: ReadonlyMap<string, string> | undefined;
   steered?: boolean | undefined;
+  returnUnconfirmed?: (() => void) | undefined;
+  checkReceipt?: (() => void) | undefined;
   failedDelivery?: FailedUserDelivery | undefined;
   compactCorners?: { prev: boolean; next: boolean } | undefined;
   extraTopMarginPx?: number | undefined;
@@ -541,7 +548,7 @@ export function UserMessageBubble({
       ),
     };
   };
-  return (
+  const content = (
     <div
       className={`userMessageWrap${animateEnter ? " messageEnter" : ""}`}
       style={extraTopMarginPx ? { marginTop: `${extraTopMarginPx}px` } : undefined}
@@ -655,6 +662,42 @@ export function UserMessageBubble({
       ) : null}
     </div>
   );
+  const [confirmReturn, setConfirmReturn] = useState(false);
+  return (
+    <>
+      <ContextMenu.Root>
+        <ContextMenu.Trigger asChild disabled={!checkReceipt}>
+          {content}
+        </ContextMenu.Trigger>
+        {checkReceipt && (
+          <ContextMenu.Content>
+            <ContextMenu.Item onSelect={checkReceipt}>核对发送结果</ContextMenu.Item>
+            {returnUnconfirmed && (
+              <ContextMenu.Item onSelect={() => setConfirmReturn(true)}>退回编辑</ContextMenu.Item>
+            )}
+          </ContextMenu.Content>
+        )}
+      </ContextMenu.Root>
+      {returnUnconfirmed && (
+        <AlertDialog.Root open={confirmReturn} onOpenChange={setConfirmReturn}>
+          <AlertDialog.Content className="sheet wbDiscardDialog">
+            <AlertDialog.Title>退回编辑？</AlertDialog.Title>
+            <AlertDialog.Description className="wbDiscardBody">
+              这条消息可能已送达，再次发送可能导致重复执行。
+            </AlertDialog.Description>
+            <div className="sheetActions">
+              <AlertDialog.Cancel asChild>
+                <Button variant="secondary">取消</Button>
+              </AlertDialog.Cancel>
+              <AlertDialog.Action asChild>
+                <Button onClick={returnUnconfirmed}>确认退回编辑</Button>
+              </AlertDialog.Action>
+            </div>
+          </AlertDialog.Content>
+        </AlertDialog.Root>
+      )}
+    </>
+  );
 }
 
 import { type ApprovalHandler, CommandApproval } from "./compact-approval.tsx";
@@ -725,6 +768,8 @@ export function AssistantTranscriptView({
                 text={msg.text}
                 attachments={msg.attachments}
                 references={msg.references}
+                returnUnconfirmed={msg.returnUnconfirmed}
+                checkReceipt={msg.checkReceipt}
                 failedDelivery={msg.failedDelivery}
                 compactCorners={{
                   prev: msg.contPrev ?? Boolean(meta?.isContinuedFromPrev),
@@ -1868,6 +1913,8 @@ export function CodingTurnView({
           timestampMs={turn.userTimestampMs}
           attachments={turn.userAttachments}
           references={turn.userReferences}
+          returnUnconfirmed={turn.returnUnconfirmed}
+          checkReceipt={turn.checkReceipt}
           failedDelivery={turn.failedDelivery}
           animateEnter={animateEnter}
           onCopyRecord={callbacks.onCopyRecord}

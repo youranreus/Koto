@@ -513,7 +513,8 @@ export class AssistantDesktop {
       case "resolveUnknown":
         return mind.resolveUnknown(a.admissionId, a.executionGeneration);
       case "reconcile":
-        return mind.reconcile();
+        if (a.id && a.id !== mind.snapshot().pending?.clientActionId) return;
+        return mind.reconcile().catch(() => {});
       case "pin": {
         const input = mind.snapshot().draft.references.find((r) => r.uri === a.uri);
         return mind.pin(input ?? { uri: a.uri });

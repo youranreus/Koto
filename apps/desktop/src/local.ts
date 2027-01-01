@@ -1993,6 +1993,10 @@ export class LocalDesktop {
           break;
         }
         case "refresh":
+          if (intent.pendingId) {
+            await this.client.checkReceipt(intent.pendingId);
+            break;
+          }
           await this.client.refreshSession(false);
           break;
       }

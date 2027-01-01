@@ -6,7 +6,8 @@ export type AssistantAction =
   | { kind: "approve"; input: MindApprovalRespondParams }
   | { kind: "skills" }
   | { kind: "answerQuestion"; answer: RuntimeAnswer }
-  | { kind: "refresh" | "reconcile" | "interrupt" | "attachFile" | "pasteAttachment" }
+  | { kind: "reconcile"; id?: string }
+  | { kind: "refresh" | "interrupt" | "attachFile" | "pasteAttachment" }
   | { kind: "draft"; text: string }
   | { kind: "pasteText"; text: string }
   | {
@@ -37,9 +38,14 @@ export function assistantAction(input: Record<string, unknown>): AssistantAction
       const parsed = mindApprovalRespondParamsSchema.safeParse(input.input);
       return count === 2 && parsed.success ? { kind, input: parsed.data } : undefined;
     }
+    case "reconcile":
+      return count === 1
+        ? { kind }
+        : count === 2 && id(input.id)
+          ? { kind, id: input.id }
+          : undefined;
     case "skills":
     case "interrupt":
-    case "reconcile":
     case "refresh":
     case "attachFile":
     case "pasteAttachment":

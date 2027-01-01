@@ -458,19 +458,13 @@ export function AssistantRecoveryBanners({
   onAssistant: (action: AssistantAction) => void;
 }) {
   const [resolveConfirm, setResolveConfirm] = useState<string>();
-  const [retryConfirm, setRetryConfirm] = useState<string>();
-  const [editConfirm, setEditConfirm] = useState<string>();
   const disabled = !assistant.connected || assistant.busy;
   const unknown = assistant.unknown;
   const resolveAction = unknown && { kind: "resolveUnknown" as const, ...unknown };
-  // Explicit failures render inline directly beneath the failed user bubble;
-  // this banner only surfaces unknown-outcome pending deliveries for receipt reconciliation.
   const op = assistant.pending;
-  const isUnknownSend = Boolean(op && !op.waiting);
-
   return (
     <div className="m7RecoveryStack">
-      {!assistant.connected && assistant.connectionError && (
+      {!op && !assistant.connected && assistant.connectionError && (
         <div className="m7InlineAlert" role="status">
           <Icon name="circle-alert" size="sm" />
           <span>{assistant.connectionError}</span>
@@ -516,15 +510,12 @@ export function AssistantRecoveryBanners({
         </section>
       )}
 
-      {op && !assistant.busy && (
+      {op?.waiting && !assistant.busy && (
         <section className="m7RecoveryCard" role="status" data-assistant-send-recovery="true">
           <div className="m7RecoveryBody">
             <strong>
-              {op.waiting
-                ? `等待${assistant.binding?.displayName || "助理"}连接，超过 10 分钟需重新确认`
-                : "发送结果未知，请先核对发送结果"}
+              {`等待${assistant.binding?.displayName || "助理"}连接，超过 10 分钟需重新确认`}
             </strong>
-            {!op.waiting && op.input.text && <p className="m7RecoveryText">{op.input.text}</p>}
             {(op.input.references.length > 0 || op.input.attachments.length > 0) && (
               <div className="m7RecoveryMeta">
                 {op.input.references.map((ref) => {
@@ -548,116 +539,17 @@ export function AssistantRecoveryBanners({
                 ))}
               </div>
             )}
-            {(retryConfirm === op.clientActionId || editConfirm === op.clientActionId) && (
-              <p className="m7RecoveryWarn">这条消息可能已送达，再次发送可能导致重复执行。</p>
-            )}
           </div>
-          {!assistant.busy && (
-            <div className="m7RecoveryActions">
-              {(() => {
-                if (op.waiting)
-                  return (
-                    <Button
-                      size="sm"
-                      onClick={() =>
-                        onAssistant({
-                          kind: "editFailed",
-                          id: op.clientActionId,
-                          confirmUnknown: false,
-                        })
-                      }
-                    >
-                      取消待发并编辑
-                    </Button>
-                  );
-                const retryAction = {
-                  kind: "retry",
-                  id: op.clientActionId,
-                  confirmUnknown: isUnknownSend,
-                } as const;
-                const editAction = {
-                  kind: "editFailed",
-                  id: op.clientActionId,
-                  confirmUnknown: isUnknownSend,
-                } as const;
-                const discardAction = {
-                  kind: "discard",
-                  id: op.clientActionId,
-                  confirmUnknown: isUnknownSend,
-                } as const;
-                return (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={!assistant.connected}
-                      onClick={() => onAssistant({ kind: "reconcile" })}
-                    >
-                      核对发送结果
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      data-collaboration-target={targetKey}
-                      data-assistant-action={
-                        editConfirm === op.clientActionId ? JSON.stringify(editAction) : undefined
-                      }
-                      onClick={() => {
-                        if (editConfirm !== op.clientActionId) {
-                          setRetryConfirm(undefined);
-                          setEditConfirm(op.clientActionId);
-                          return;
-                        }
-                        setEditConfirm(undefined);
-                        onAssistant(editAction);
-                      }}
-                    >
-                      {editConfirm === op.clientActionId ? "确认退回编辑" : "退回编辑"}
-                    </Button>
-                    {assistant.checked && (
-                      <>
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={!assistant.connected}
-                          data-collaboration-target={targetKey}
-                          data-assistant-action={
-                            retryConfirm === op.clientActionId
-                              ? JSON.stringify(retryAction)
-                              : undefined
-                          }
-                          onClick={() => {
-                            if (retryConfirm !== op.clientActionId) {
-                              setEditConfirm(undefined);
-                              setRetryConfirm(op.clientActionId);
-                              return;
-                            }
-                            setRetryConfirm(undefined);
-                            onAssistant(retryAction);
-                          }}
-                        >
-                          {retryConfirm === op.clientActionId ? "确认重发" : "重新发送"}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          data-collaboration-target={targetKey}
-                          data-assistant-action={JSON.stringify(discardAction)}
-                          onClick={() => {
-                            setRetryConfirm(undefined);
-                            setEditConfirm(undefined);
-                            onAssistant(discardAction);
-                          }}
-                        >
-                          丢弃此消息
-                        </Button>
-                      </>
-                    )}
-                  </>
-                );
-              })()}
-            </div>
-          )}
+          <div className="m7RecoveryActions">
+            <Button
+              size="sm"
+              onClick={() =>
+                onAssistant({ kind: "editFailed", id: op.clientActionId, confirmUnknown: false })
+              }
+            >
+              取消待发并编辑
+            </Button>
+          </div>
         </section>
       )}
     </div>
