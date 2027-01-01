@@ -466,7 +466,7 @@ struct KotoIOSCodingSessionDetailView: View {
             ConversationTimeline(
                 insets: geometry.safeAreaInsets, horizontalInset: 16, spacing: KotoDesignTokens.ADE.rowGap,
                 entries: segments, bottomToken: scrollToBottomToken, controls: scrollControls,
-                localSendID: model.lastCodingSendID, flights: model.codingFlights,
+                localSendID: model.lastCodingSendID, sendAttempt: model.codingSendAttempt, flights: model.codingFlights,
                 isRejected: { row in
                     guard case .userMessage(let entry) = row,
                           case .userMessage(_, _, _, let state, _) = entry.kind,

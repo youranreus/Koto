@@ -46,6 +46,7 @@ private final class HubSyncServerStub: @unchecked Sendable {
     private weak var connection: MockLoopbackConnection?
     var currentTurn: KotoSessionTurn?
     private var sends = 0
+    var mindReceiptStatus: KotoMindTurnStatus?
     var supportsReceipt = true
     var historyAction: String?
     var deliveries: Int { lock.withLock { sends } }
@@ -256,11 +257,18 @@ private final class HubSyncServerStub: @unchecked Sendable {
                 if let encoded = try? KotoJSONCodec.encodeToValue(res) {
                     conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: encoded)))
                 }
+            case "mind.session.receipt":
+                let receipt = KotoMindSessionReceiptResult(sessionId: "s", clientActionId: "lost",
+                    confirmed: mindReceiptStatus == .streaming, status: mindReceiptStatus, turnId: "turn")
+                let result = try? KotoJSONCodec.encodeToValue(receipt)
+                conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: result)))
             case "mind.session.send":
                 lock.withLock { sends += 1 }
                 conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: nil)))
             case "mind.binding.get":
-                let res = KotoMindBindingStatus(status: "unpaired", displayName: "助理")
+                let res = mindReceiptStatus == nil
+                    ? KotoMindBindingStatus(status: "unpaired", displayName: "助理")
+                    : KotoMindBindingStatus(status: "online", displayName: "助理", bindingId: "b", sessionId: "s", adapter: "basic")
                 if let encoded = try? KotoJSONCodec.encodeToValue(res) {
                     conn.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: encoded)))
                 }
@@ -1074,6 +1082,107 @@ extension MobileConnectionLifecycleTests {
 }
 
 extension MobileConnectionLifecycleTests {
+    @MainActor private func restartedMindDelivery(_ status: KotoMindTurnStatus, staged: Bool = false) async throws
+        -> (KotoStore, MobileConnectionLifecycleController, HubSyncServerStub) {
+        let cache = try KotoCacheDatabase(inMemory: true)
+        let server = HubSyncServerStub()
+        let (first, controller, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        controller.start()
+        let ready = await waitForInitialHubSyncIdle(store: first, server: server)
+        #expect(ready)
+        first.mindBinding = .init(status: "online", displayName: "助理", bindingId: "b", sessionId: "s", adapter: "basic")
+        let file = KotoAttachmentMetadata(attachmentId: "file", filename: "note.txt",
+            mimeType: "text/plain", kind: .text, source: .pasteText, sizeBytes: 11,
+            sha256: String(repeating: "a", count: 64), status: .available,
+            createdAt: "2026-12-10T10:00:00.000Z", expiresAt: "2027-01-01T10:00:00.000Z")
+        _ = try? await first.sendMindMessage(sessionId: "s", text: "查看", attachments: [file], clientActionId: "lost")
+        await controller.stop()
+        if staged {
+            // Simulate an interrupted queued upload in the same durable manifest.
+            var interrupted = try #require(first.outbox.first)
+            let original = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: original) }
+            try Data("contents".utf8).write(to: original)
+            let local = WaitingFile(filename: "local.txt", mime: "text/plain", source: .upload)
+            interrupted.files = [local]
+            try cache.stageWaitingFiles([(local, original)])
+            try cache.saveOutbox([interrupted])
+        }
+        let syncCount = server.dispatchProposalListCount
+        server.mindReceiptStatus = status
+        let (next, reconnect, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
+        reconnect.start()
+        let connected = await waitUntilMain {
+            server.dispatchProposalListCount > syncCount && next.isHubConnected && !next.isSyncingDirectory
+        }
+        #expect(connected)
+        next.mindBinding = .init(status: "online", displayName: "助理", bindingId: "b", sessionId: "s", adapter: "basic")
+        await next.resumeOutbox()
+        return (next, reconnect, server)
+    }
+
+    @Test @MainActor func rejectedMindDeliveryRetryKeepsLocalAndUploadedFiles() async throws {
+        let (next, reconnect, server) = try await restartedMindDelivery(.error, staged: true)
+        let rejected = try #require(next.outbox.first)
+        try next.prepareRejectedMindRetry(rejected, actionId: "retry")
+        let retry = try #require(next.outbox.first)
+        #expect(retry.id == "retry")
+        #expect(retry.attachments?.first?.filename == "note.txt")
+        let local = try #require(retry.files?.first)
+        let copy = try next.waitingFileURL(local)
+        #expect(try Data(contentsOf: copy) == Data("contents".utf8))
+        #expect(next.mindTimelineEntries(sessionId: "s", transcript: []).map(\.id) == ["action:retry"])
+        #expect(server.deliveries == 1)
+        try next.cancelText(retry.id)
+        await reconnect.stop()
+    }
+
+    @Test @MainActor func rejectedMindDeliveryRetainsAttachmentAndDraftAfterRestart() async throws {
+        let (next, reconnect, server) = try await restartedMindDelivery(.error)
+        await reconnect.stop()
+        let rows = next.mindTimelineEntries(sessionId: "s", transcript: next.mindSessionDetailsById["s"]?.transcript ?? [])
+        #expect(rows.count == 1)
+        guard case .userMessage(_, _, _, _, .failed(let failure)) = rows.first?.kind else {
+            Issue.record("Missing failed bubble")
+            return
+        }
+        #expect(!failure.isUnknownSendOutcome)
+        let item = try #require(next.outbox.first)
+        #expect(item.attachments?.first?.filename == "note.txt")
+        next.setComposerDraft("新草稿", for: "mind:s")
+        try next.returnToDraft(item.id, key: "mind:s")
+        #expect(next.composerDraft(for: "mind:s") == "新草稿\n查看")
+        #expect(server.deliveries == 1)
+    }
+
+    @Test @MainActor func acceptedMindDeliverySurvivesMissingHistoryAfterRestart() async throws {
+        let (next, reconnect, server) = try await restartedMindDelivery(.streaming)
+        func rows() -> [MindTranscriptEntry] {
+            next.mindTimelineEntries(sessionId: "s", transcript: next.mindSessionDetailsById["s"]?.transcript ?? [])
+        }
+        #expect(rows().map(\.id) == ["action:lost"])
+        if case .userMessage(_, _, _, _, .confirmed) = rows().first?.kind {} else {
+            Issue.record("Accepted message must no longer offer receipt actions")
+        }
+        let session = KotoMindSession(sessionId: "s", title: "Test", status: .running, messageCount: 2,
+            linkedTaskIds: [], createdAt: "2026-12-12T00:00:00Z", updatedAt: "2026-12-12T00:10:00Z")
+        let old = KotoMindMessage(messageId: "old", sessionId: "s", role: .user, text: "查看",
+            turnId: "other", createdAt: session.createdAt)
+        next.applyMindSessionDetail(.init(session: session, messages: [old]))
+        #expect(rows().map(\.id) == ["msg:old", "action:lost"])
+        let current = KotoMindMessage(messageId: "new", sessionId: "s", role: .user, text: "查看附件",
+            turnId: "turn", createdAt: session.updatedAt)
+        let ambiguous = KotoMindMessage(messageId: "other", sessionId: "s", role: .user, text: "查看",
+            turnId: "turn", createdAt: session.updatedAt)
+        next.applyMindSessionDetail(.init(session: session, messages: [old, current, ambiguous]))
+        #expect(rows().contains { $0.id == "action:lost" })
+        next.applyMindSessionDetail(.init(session: session, messages: [old, current]))
+        #expect(rows().compactMap(\.messageId) == ["old", "new"])
+        #expect(rows().count == 2)
+        #expect(server.deliveries == 1)
+        await reconnect.stop()
+    }
+
     @Test @MainActor func unknownMindDeliveryKeepsAttachmentForEditingAfterRestart() async throws {
         let cache = try KotoCacheDatabase(inMemory: true)
         let server = HubSyncServerStub()

@@ -10,6 +10,71 @@ import XCTest
 @MainActor
 final class ComposerTests: XCTestCase {
 
+    func testReceiptActionsDistinguishMessages() throws {
+        struct Message: Identifiable, Equatable { let id: String }
+        let scroll = ConversationScrollView<Message>(frame: .zero)
+        defer { scroll.detach() }
+        let timeline = ConversationTimeline(
+            insets: EdgeInsets(), horizontalInset: 19, spacing: 14,
+            entries: [Message(id: "one"), Message(id: "two")], bottomToken: 0,
+            controls: ConversationScrollControls(), header: AnyView(EmptyView()), footer: AnyView(EmptyView()),
+            receiptActions: { _ in ReceiptActions(check: {}, requestEdit: {}) },
+            webRow: { .init(id: $0.id, mode: .coding, text: "同样的文字", user: true) },
+            row: { _, _ in AnyView(EmptyView()) }
+        )
+        scroll.update(timeline, size: .large)
+        let names = try XCTUnwrap(scroll.accessibilityCustomActions).map(\.name)
+        XCTAssertEqual(Set(names).count, 4)
+        XCTAssertEqual(names.filter { $0.contains("核对发送结果") }.count, 2)
+        XCTAssertEqual(names.filter { $0.contains("退回编辑") }.count, 2)
+    }
+
+    func testRetryReplaysOnlyTheNewAttempt() async throws {
+        struct Message: Identifiable, Equatable {
+            let id: String
+            let row: ReaderRow
+            init(_ row: ReaderRow) { self.id = row.id; self.row = row }
+        }
+        let controls = ConversationScrollControls()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let scroll = ConversationScrollView<Message>(frame: CGRect(x: 0, y: 90, width: 360, height: 500))
+        host.view.addSubview(scroll)
+        defer { scroll.detach(); window.isHidden = true }
+        var messages = (0..<12).map { Message(ReaderRow(id: "history-\($0)", mode: .assistant, text: "第 \($0) 条历史消息")) }
+        let flights = ConversationFlights()
+        var rejected = true
+        var attempt = UUID()
+        messages.append(Message(.init(id: "sent", mode: .coding, text: "重试", user: true)))
+        func display(bottom: CGFloat) {
+            let timeline = ConversationTimeline(
+                insets: EdgeInsets(top: 0, leading: 0, bottom: bottom, trailing: 0),
+                horizontalInset: 19, spacing: 14, entries: messages, bottomToken: 0, controls: controls,
+                localSendID: "sent", sendAttempt: attempt, flights: flights, isRejected: { _ in rejected },
+                header: AnyView(EmptyView()), footer: AnyView(EmptyView()), pagedHistory: true,
+                webRow: { $0.row }, row: { _, _ in AnyView(EmptyView()) }
+            )
+            scroll.update(timeline, size: .large)
+            scroll.layoutIfNeeded()
+        }
+        display(bottom: 130)
+        let page = try XCTUnwrap(scroll.subviews.compactMap { $0 as? WKWebView }.first)
+        try await waitUntil { !page.isLoading && page.alpha == 1 && scroll.contentOffset.y > 0 }
+        let y = scroll.contentOffset.y
+        rejected = false
+        attempt = UUID()
+        messages.append(Message(.init(id: "wait", mode: .coding, running: true)))
+        display(bottom: 60)
+        try await waitUntil { !flights.active.isEmpty }
+        XCTAssertEqual(scroll.contentOffset.y, y, accuracy: 0.5)
+        scroll.contentOffset.y -= 40
+        scroll.layoutIfNeeded()
+        XCTAssertTrue(flights.active.isEmpty, "Revealing the real message must dismiss its preview")
+    }
+
     func testSendingKeepsHistoryUntilVisibleReply() async throws {
         struct Message: Identifiable, Equatable {
             let id: String

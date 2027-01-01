@@ -85,7 +85,8 @@ struct KotoIOSMindTabView: View {
             draft: detail?.activeDraft,
             pendingEntry: session == nil ? model.pendingNewMindEntry : nil
         )
-        let isRunning = model.isActiveMindSessionRunning || model.isMindSubmitting
+        let isRunning = model.isActiveMindSessionRunning || model.isMindSubmitting ||
+            model.store.outbox.contains { $0.sessionId == session && $0.waitingForMindReply }
         var allRows = conversation.timelineRows(isRunning: isRunning)
         for proposal in model.activeMindSessionDispatchProposals {
             let id = "proposal:" + proposal.proposalId
@@ -221,13 +222,7 @@ struct KotoIOSMindTabView: View {
                         if let request = entry.questionHistory {
                             return AnyView(KotoADEWorkItemView(item: .requestHistory(request)))
                         }
-                        return AnyView(MindMessageActions(model: model, entry: entry) { entryId, isUnknown in
-                            if isUnknown {
-                                confirmReturnUnknownEntryId = entryId
-                            } else {
-                                model.editFailedMindUserMessage(entryId: entryId)
-                            }
-                        })
+                        return AnyView(MindMessageActions(model: model, entry: entry))
                     }
                     return AnyView(EmptyView())
                 }
@@ -438,7 +433,6 @@ private struct MindMessageActions: View {
     @Environment(\.conversationBubbleWidth) private var bubbleWidth
     let model: KotoIOSModel
     let entry: MindTranscriptEntry
-    let onRequestEditBack: (String, Bool) -> Void
 
     var body: some View {
         if case .userMessage(let text, let references, let resolved, _, let delivery) = entry.kind {
@@ -461,20 +455,22 @@ private struct MindMessageActions: View {
             .font(.footnote.weight(.medium))
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
+            .foregroundStyle(isSecondary ? KotoDesignTokens.Colors.textSecondary : KotoDesignTokens.Colors.textPrimary)
+            .background(
+                Capsule()
+                    .fill(KotoDesignTokens.Colors.surfaceElevated)
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        isSecondary ? KotoDesignTokens.Colors.borderTertiary : KotoDesignTokens.Colors.borderSecondary,
+                        lineWidth: KotoDesignTokens.hairlineWidth
+                    )
+            )
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(isSecondary ? KotoDesignTokens.Colors.textSecondary : KotoDesignTokens.Colors.textPrimary)
-        .background(
-            Capsule()
-                .fill(KotoDesignTokens.Colors.surfaceElevated)
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(
-                    isSecondary ? KotoDesignTokens.Colors.borderTertiary : KotoDesignTokens.Colors.borderSecondary,
-                    lineWidth: KotoDesignTokens.hairlineWidth
-                )
-        )
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.45)
     }
@@ -565,7 +561,7 @@ private struct MindMessageActions: View {
                                     isSecondary: true,
                                     isEnabled: failure.canEditBack
                                 ) {
-                                    onRequestEditBack(entry.id, false)
+                                    model.editFailedMindUserMessage(entryId: entry.id)
                                 }
                             }
                         }

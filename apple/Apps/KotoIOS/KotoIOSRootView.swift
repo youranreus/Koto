@@ -1085,7 +1085,7 @@ struct PendingTexts: View {
 
     var body: some View {
         let messages = model.store.outbox.filter { item in
-            !item.checking && item.sessionId == session && item.mind == mind && model.store.canReview(item)
+            !item.checking && !item.showsMindRetry && item.sessionId == session && item.mind == mind && model.store.canReview(item)
         }
         if !messages.isEmpty {
             TimelineView(.periodic(from: .now, by: 1)) { tick in
