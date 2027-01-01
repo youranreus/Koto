@@ -8,7 +8,6 @@ import { ConversationSkeleton, DelayedStatus } from "../design/waiting.tsx";
 import { initialTheme } from "../theme-preference.ts";
 import { CopyNotice } from "../use-copy-feedback.ts";
 import { AvatarProvider } from "./avatar-state.tsx";
-import { ChildProvider } from "./children.tsx";
 import { QuoteProvider } from "./quote-navigation.tsx";
 import { formatInlineQuoteToken, SelectionTools } from "./selection.tsx";
 import { activeSides, SidePanel, SidePicker, sideHistory, useSideChat } from "./side-chat.tsx";
@@ -893,23 +892,8 @@ export default function Desktop({
   );
 }
 
-function ConversationDesktop({
-  view,
-  bridge,
-  connected,
-}: {
-  view: View;
-  bridge: DesktopBridge;
-  connected: ConnectedDesktop;
-}) {
-  return (
-    <ChildProvider view={view} bridge={bridge} visible={connected.activeSurface === "coding"}>
-      <DesignDesktop connected={connected} />
-    </ChildProvider>
-  );
-}
-
 export interface ConnectedDesktop {
+  childSource?: { view: View; bridge: DesktopBridge };
   readingScope: string;
   restoringLayout?: boolean;
   openingId?: string | undefined;
@@ -4406,10 +4390,9 @@ function ConnectedWindow({
           ]}
         />
       )}
-      <ConversationDesktop
-        view={view}
-        bridge={bridge}
+      <DesignDesktop
         connected={{
+          childSource: { view, bridge },
           targetKey: view.targetKey,
           activeSurface,
           side: sessionId

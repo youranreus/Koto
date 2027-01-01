@@ -62,7 +62,9 @@ describe("ChildProvider & ChildDialog", () => {
       summary: parentSummary,
       description: "调研前端流程",
       partial: false,
-      items: [{ id: "m1", kind: "text", text: "已完成前端展示流程调研" }],
+      items: [
+        { id: "m1", kind: "text", text: "[项目](https://example.org) [文件](src/a.ts#L2-L4)" },
+      ],
     };
 
     const subagents = vi.fn(async (params: { threadId?: string }) =>
@@ -78,6 +80,8 @@ describe("ChildProvider & ChildDialog", () => {
       rows: [],
     } as unknown as View;
 
+    const onOpenLink = vi.fn();
+    const onOpenFile = vi.fn();
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -87,7 +91,12 @@ describe("ChildProvider & ChildDialog", () => {
       root?.render(
         createElement(
           ChildProvider,
-          { view, bridge, visible: true },
+          {
+            view,
+            bridge,
+            visible: true,
+            callbacks: { sessionKind: "coding", onOpenFile, onOpenLink },
+          },
           createElement(DesignProvider, null, createElement(ChildTree)),
         ),
       );
@@ -111,5 +120,12 @@ describe("ChildProvider & ChildDialog", () => {
     );
     expect(dialog?.querySelector(".childDialogIconBtn")).not.toBeNull();
     expect(dialog?.querySelector(".childCard")).not.toBeNull();
+    const buttons = [...dialog!.querySelectorAll("button")];
+    await act(async () => buttons.find((b) => b.textContent === "项目")?.click());
+    expect(onOpenLink).toHaveBeenCalledWith("https://example.org", "https://example.org");
+    await act(async () => buttons.find((b) => b.textContent?.includes("文件"))?.click());
+    expect(onOpenFile).toHaveBeenCalledWith(
+      expect.objectContaining({ href: "src/a.ts#L2-L4", line: 2 }),
+    );
   });
 });
