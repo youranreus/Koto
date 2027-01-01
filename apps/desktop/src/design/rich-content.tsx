@@ -286,9 +286,13 @@ export function CodeBlockView({
   const wrapSwitchId = useId();
   const linesSwitchId = useId();
 
+  // Completing a stream must not hide lines the reader is already looking at.
+  const preference = useRef(callbacks.collapseLongCode);
   useEffect(() => {
+    if (preference.current === callbacks.collapseLongCode) return;
+    preference.current = callbacks.collapseLongCode;
     setCollapsed(shouldAutoCollapse);
-  }, [shouldAutoCollapse]);
+  }, [shouldAutoCollapse, callbacks.collapseLongCode]);
 
   const prefixLines = split.prefix
     ? (split.prefix.endsWith("\n") ? split.prefix.slice(0, -1) : split.prefix).split("\n")

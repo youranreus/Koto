@@ -97,3 +97,28 @@ it("routes explicit image sources through an authorized reader without direct ne
   expect(container.querySelector("img")).toBeNull();
   act(() => root.unmount());
 });
+
+it("keeps visible code expanded through completion and preserves earlier paragraphs", () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const text = "段落\n\n```ts\n" + "const a = 1;\n".repeat(18);
+  const render = (source: string, streaming: boolean) =>
+    act(() =>
+      root.render(
+        createElement(RichMarkdown, {
+          text: source,
+          streaming,
+          callbacks: { sessionKind: "coding" },
+        }),
+      ),
+    );
+  render(text, true);
+  const p = host.querySelector("p");
+  const pre = host.querySelector("pre");
+  render(text + "```\n\n后续", true);
+  render(text + "```\n\n后续文字", false);
+  expect(host.querySelector("p")).toBe(p);
+  expect(host.querySelector("pre")).toBe(pre);
+  expect(host.querySelector(".codeBlock")?.getAttribute("data-collapsed")).toBe("false");
+  act(() => root.unmount());
+});
