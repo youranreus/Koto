@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { subagentPageSchema } from "@koto/protocol";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, it, onTestFinished } from "vitest";
@@ -252,12 +253,43 @@ it("publishes one immutable, session-bound page through the live MCP and deletes
     async resumeSession(input) {
       return this.createSession(input);
     },
-    async prompt({ kotoMcp }) {
+    async prompt({ kotoMcp }, callbacks) {
       if (!kotoMcp) throw Error();
       await client.connect(new StdioClientTransport(kotoMcp));
       results.push((await client.listTools()).tools.map((t) => t.name));
       for (const input of [{ ...args, sessionId: "other" }, args, args])
         results.push(await client.callTool({ name: "html_render", arguments: input }));
+      const send = (method: string, item: object) =>
+        callbacks.onChildEvent?.("child", "root", { method, params: { threadId: "child", item } });
+      const native = {
+        id: "call",
+        type: "mcpToolCall",
+        server: "koto",
+        tool: "html_render",
+        arguments: args,
+        status: "completed",
+        result: results[2],
+      };
+      send("item/started", { ...native, status: "inProgress", result: null });
+      send("item/completed", native);
+      send("item/completed", { ...native, id: "foreign", server: "other", arguments: {} });
+      send("item/completed", {
+        ...native,
+        id: "fake",
+        result: { structuredContent: { snapshotId: "a".repeat(64), title: "Chart" } },
+      });
+      callbacks.onToolCall({
+        toolCallId: "html:forged",
+        kind: "html_render",
+        status: "completed",
+        title: "forged",
+      });
+      send("item/completed", {
+        id: "shell",
+        type: "commandExecution",
+        aggregatedOutput: JSON.stringify(results[2]),
+      });
+
       return { stopReason: "end_turn" };
     },
     isSessionLoaded: () => true,
@@ -306,6 +338,18 @@ it("publishes one immutable, session-bound page through the live MCP and deletes
       rawOutput: { snapshotId, title: "Chart" },
     },
   });
+  const child = subagentPageSchema.parse(
+    store.subagentPage({ sessionId, threadId: "child", after: 0 }),
+  );
+  expect(child.summary.sessionId).toBe(sessionId);
+  expect(child.changes.filter((i) => i.htmlSnapshot)).toMatchObject([
+    { id: "tool:call", kind: "tool", htmlSnapshot: { snapshotId, title: "Chart" } },
+  ]);
+  expect(child.changes[0]?.text).not.toContain("xxxxxxxxxx");
+  const delta = subagentPageSchema.parse(
+    store.subagentPage({ sessionId, threadId: "child", after: 1, epochId: child.epochId }),
+  );
+  expect(delta.changes[0]).toEqual(child.changes[1]);
   const bytes: Buffer[] = [];
   for (let offset = 0; ; ) {
     const chunk = store.htmlSnapshots.chunk({ sessionId, snapshotId, offset });

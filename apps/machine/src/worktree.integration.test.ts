@@ -208,6 +208,8 @@ describe("MachineDaemon Worktree RPC & CodingSession isolation integration", () 
       expect(initial?.dynamic.match(/<\/koto_runtime>/g)).toHaveLength(1);
       expect(initial?.stable).not.toContain(sessionId);
       expect(initial?.stable).toContain("native plan");
+      expect(initial?.stable).toContain("fenced code");
+      expect(initial?.stable).not.toMatch(/html_render|html_preview|demo.mp4/);
       expect(Buffer.byteLength(String(initial?.stable) + initial?.dynamic)).toBeLessThan(1800);
       async function send(prompt: string, options = {}) {
         const index = prompts.mock.calls.length;

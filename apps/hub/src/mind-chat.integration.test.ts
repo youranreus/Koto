@@ -3,18 +3,27 @@ import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, type TestContext, vi } from "vitest";
 import WebSocket from "ws";
+import { MachineProxyRouter } from "./machine-proxy.ts";
 import { MindRelay } from "./mind-binding.ts";
+import { HubStore } from "./store.ts";
 
-async function chat({ onTestFinished }: TestContext) {
+async function chat({ onTestFinished }: TestContext, store?: HubStore) {
   const db = new DatabaseSync(":memory:");
   const publish = vi.fn();
-  const relay = new MindRelay(db, Date.now, publish);
+  const relay = store?.createMindRelay(Date.now, publish) ?? new MindRelay(db, Date.now, publish);
+  if (store)
+    relay.configureTools({
+      store,
+      proxyRouter: new MachineProxyRouter({ defaultTimeoutMs: 2000 }),
+      version: "test",
+    });
   const server = createServer();
   server.on("upgrade", relay.handleUpgrade.bind(relay));
   onTestFinished(() => {
     relay.close();
     server.close();
     db.close();
+    store?.close();
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -30,6 +39,7 @@ async function chat({ onTestFinished }: TestContext) {
         ? { type: "resume", token }
         : { type: "pair", code: relay.issue().code, adapter: "demo" }),
       capabilities: [
+        ...(store ? ["context"] : []),
         "streaming",
         "segments",
         "approvals",
@@ -435,4 +445,47 @@ it("corrects local expiry from the exact upstream receipt without reopening on r
     expect(approval()).toMatchObject({ status: "approved", decision: "once", actionable: false }),
   );
   expect(next.received.map((f) => f.type)).toEqual(["recover"]);
+});
+
+it("limits HTML discovery, guidance and publication to the current private turn", async (ctx) => {
+  vi.stubEnv("KOTO_HTML_TOOLS", undefined);
+  ctx.onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const store = new HubStore({ dbPath: ":memory:" });
+  const { sessionId, bindingId, relay, send, received } = await chat(ctx, store);
+  relay.update({ bindingId, trustedChannels: true });
+  const { turnId } = relay.sendMindMessage({ sessionId, text: "chart" });
+  const source = { kind: "koto", sessionId, turnId };
+  let count = 0;
+  const call = async (name: string, origin: object = source, args: object = {}) => {
+    const requestId = String(++count);
+    send({ type: "tool", source: origin, requestId, name, arguments: args });
+    return vi.waitFor(() => {
+      const reply = received.find((f) => f.requestId === requestId);
+      if (!reply) throw Error("no reply");
+      return reply.result;
+    });
+  };
+  expect(JSON.stringify(await call("tools/list"))).not.toContain("html_render");
+  expect(JSON.stringify(await call("situation"))).not.toContain("html_preview");
+  vi.stubEnv("KOTO_HTML_TOOLS", "1");
+  const external = { kind: "trusted", channel: "telegram", senderId: "user" };
+  expect(JSON.stringify(await call("tools/list", external))).not.toContain("html_render");
+  expect(await call("tools/list", { ...source, turnId: "old" })).toMatchObject({ isError: true });
+  const page = { title: "Chart", html: "<p>Chart</p>" };
+  expect(await call("html_render", external, page)).toMatchObject({ isError: true });
+  expect(await call("tools/list")).toMatchObject({
+    tools: expect.arrayContaining([expect.objectContaining({ name: "html_render" })]),
+  });
+  expect(await call("situation")).toMatchObject({
+    previewInstructions: expect.stringContaining("html_preview"),
+  });
+  expect(await call("html_render", source, { title: "Chart", path: "index.html" })).toMatchObject({
+    isError: true,
+  });
+  expect(await call("html_render", source, page)).toMatchObject({
+    structuredContent: { title: "Chart" },
+  });
+  expect(relay.getMindSession({ sessionId }).messages.at(-1)?.htmlSnapshot?.title).toBe("Chart");
 });

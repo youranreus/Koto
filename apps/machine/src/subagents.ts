@@ -257,13 +257,59 @@ export function interruptRunningSubagents(
   return updated;
 }
 
+export type PublishedPages = Map<string, NonNullable<SubagentItem["htmlSnapshot"]>>;
+
+// Only Codex supplies a structured MCP result together with the native
+// child thread. Never infer the caller from arguments or tool output text.
+export function childPage(event: unknown, thread: string, pages: PublishedPages) {
+  const e = object(event);
+  const p = object(e.params);
+  const item = object(p.item);
+  if (
+    p.threadId !== thread ||
+    item.type !== "mcpToolCall" ||
+    item.server !== "koto" ||
+    (item.tool !== "html_render" && item.tool !== "html_preview") ||
+    !str(item.id)
+  )
+    return;
+  const result = object(item.result);
+  const id = str(object(result.structuredContent).snapshotId);
+  const ref =
+    e.method === "item/completed" &&
+    item.tool === "html_render" &&
+    item.status === "completed" &&
+    !item.error &&
+    !result.isError &&
+    id
+      ? pages.get(id)
+      : undefined;
+  // Strip source and screenshots before both event storage and projection.
+  return {
+    event: {
+      method: e.method,
+      params: {
+        threadId: thread,
+        item: {
+          id: item.id,
+          type: item.type,
+          server: item.server,
+          tool: item.tool,
+          status: item.status,
+        },
+      },
+    },
+    ref,
+  };
+}
+
 export function projectChild(
   db: DatabaseSync,
   anchor: Anchor,
   threadId: string,
   parent: string,
   event: unknown,
-  options?: { collectAutoTitle?: boolean },
+  options?: { collectAutoTitle?: boolean; htmlSnapshot?: SubagentItem["htmlSnapshot"] },
 ): SubagentTitleCandidate[] {
   const collectAutoTitle = options?.collectAutoTitle ?? true;
   const candidates: SubagentTitleCandidate[] = [];
@@ -353,6 +399,9 @@ export function projectChild(
     projected,
     state,
     (item, append) => {
+      if (item.kind === "tool" && options?.htmlSnapshot) {
+        item = { ...item, htmlSnapshot: options.htmlSnapshot, title: options.htmlSnapshot.title };
+      }
       const key = `final:${item.id}`;
       if (
         append &&

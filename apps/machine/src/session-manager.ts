@@ -178,6 +178,7 @@ interface ActiveTurnDraft {
   readonly turnId: string;
   text: string;
   thinking: string;
+  readonly publishedPages: import("./subagents.ts").PublishedPages;
   readonly toolCalls: Map<string, ToolCallSummary>;
   chunkIndex: number;
   updatedAt: string;
@@ -459,6 +460,7 @@ export class SessionManager {
         if (!draft || draft.turnId !== activeTurnId) throw Error();
         draft.throttler.flush();
         const { event, toolCall, ref } = this.store.publishHtml(sessionId, draft.turnId, page);
+        draft.publishedPages.set(ref.snapshotId, ref);
         if (event && toolCall) {
           draft.toolCalls.set(toolCall.toolCallId, toolCall);
           this.onSessionEvent(sessionId, event);
@@ -3852,6 +3854,7 @@ export class SessionManager {
       turnId: turn.turnId,
       text: "",
       thinking: "",
+      publishedPages: new Map(),
       toolCalls: new Map(),
       chunkIndex: 0,
       updatedAt: new Date().toISOString(),
@@ -3915,7 +3918,7 @@ export class SessionManager {
 
   // Adapters may retain this callback after the prompt. Avoid keeping the
   // associated draft, attachments and entire turn closure alive.
-  private childSink(sessionId: string, turnId: string) {
+  private childSink({ sessionId, harnessId }: CodingSession, turnId: string) {
     return (threadId: string, parent: string, event: unknown) => {
       const active = this.activeDrafts.get(sessionId);
       const chunk = active?.turnId === turnId ? active.chunkIndex + 1 : 0;
@@ -3926,6 +3929,7 @@ export class SessionManager {
         parent,
         event,
         chunk,
+        harnessId === "codex" && active?.turnId === turnId ? active.publishedPages : undefined,
       );
       for (const candidate of candidates) this.enqueueSubagentTitleGeneration(candidate);
     };
@@ -4498,6 +4502,7 @@ export class SessionManager {
       };
       const onTool = (tool: ToolCallSummary | HarnessToolCallUpdate, isUpdate: boolean) => {
         if (this.activeDrafts.get(session.sessionId) !== draft) return;
+        if (tool.kind === "html_render" || tool.toolCallId.startsWith("html:")) return;
         if (session.harnessId === "cursor" && tool.kind === "subagent") return;
         this.handleToolCallEvent(draft, tool, isUpdate);
         if (session.harnessId !== "antigravity") return;
@@ -4516,7 +4521,7 @@ export class SessionManager {
       let previousTotal: number | undefined;
       const callbacks: HarnessPromptCallbacks = {
         // Background tasks may keep reporting after their launching turn ends.
-        onChildEvent: this.childSink(session.sessionId, turn.turnId),
+        onChildEvent: this.childSink(session, turn.turnId),
         onTextDelta: (delta, target) => this.queueMessage(draft, "text", delta, target),
         onThinkingDelta: (delta, target) => this.queueMessage(draft, "thinking", delta, target),
         onToolCall: (tool) => onTool(tool, false),

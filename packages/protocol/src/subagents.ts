@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { htmlSnapshotReferenceSchema } from "./mind.ts";
 
 const id = z.string().min(1);
 const index = z.number().int().nonnegative();
@@ -24,13 +25,16 @@ export const subagentSummarySchema = z.object({
   childCount: index.optional(),
 });
 export const subagentListSchema = z.object({ summaries: z.array(subagentSummarySchema) });
-export const subagentItemSchema = z.object({
-  id,
-  kind: z.enum(["text", "thinking", "tool", "diff", "child", "error"]),
-  text: z.string(),
-  title: id.optional(),
-  threadId: id.optional(),
-});
+export const subagentItemSchema = z
+  .object({
+    id,
+    kind: z.enum(["text", "thinking", "tool", "diff", "child", "error"]),
+    text: z.string(),
+    title: id.optional(),
+    htmlSnapshot: htmlSnapshotReferenceSchema.optional(),
+    threadId: id.optional(),
+  })
+  .refine((item) => !item.htmlSnapshot || item.kind === "tool");
 export const subagentPageSchema = z.object({
   summary: subagentSummarySchema,
   description: z.string().optional(),
@@ -39,7 +43,7 @@ export const subagentPageSchema = z.object({
   after: index,
   cursor: index,
   more: z.boolean(),
-  changes: z.array(subagentItemSchema.extend({ append: z.boolean() })),
+  changes: z.array(subagentItemSchema.safeExtend({ append: z.boolean() })),
 });
 export type SubagentSummary = z.infer<typeof subagentSummarySchema>;
 export type SubagentItem = z.infer<typeof subagentItemSchema>;
