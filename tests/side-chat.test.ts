@@ -107,6 +107,10 @@ it.each(["direct", "hub"])(
     expect(main.snapshot().session?.sessionId).toBe(f.streamId);
     b.release();
     expect(b.client.snapshot().connected).toBe(false);
+    expect(() => main.devService(f.streamId, "http://localhost:3000/", "unknown")).toThrow();
+    expect(() =>
+      main.devService(f.streamId, "http://localhost:3000/", created.sessionId),
+    ).not.toThrow();
     send("-hidden");
     f.done.resolve();
     const c = await open();

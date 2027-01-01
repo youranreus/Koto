@@ -1876,7 +1876,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
             connected.childSource.cwd,
             setZoomPayload,
           ),
-        onOpenLink: (href) => {
+        onOpenLink: (href, _title, sourceSessionId) => {
           if (href.startsWith("koto://") && connected.onOpenSource) {
             connected.onOpenSource(href);
             return;
@@ -1885,7 +1885,12 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
             connected.workbench.openFile({ path: href });
             return;
           }
-          void connected.openLink(href, !current ? { assistant: true } : undefined).then(notify);
+          void connected
+            .openLink(
+              href,
+              !current ? { assistant: true } : sourceSessionId ? { sourceSessionId } : undefined,
+            )
+            .then(notify);
         },
         onOpenFile: ({ path, line, href }) => {
           if (current && connected.workbench?.available) {

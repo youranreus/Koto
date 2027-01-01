@@ -5,6 +5,7 @@ import type { DesktopBridge, View } from "../access.ts";
 import { copyPathWithNotice } from "../clipboard.ts";
 import { SandboxedHtmlPreview } from "../design/html-sandbox.tsx";
 import { basename } from "../design/workbench-state.ts";
+import { ServicePanel } from "../dev-panel.tsx";
 import { type FileLocation, type FileTarget, isOutsideWorkspacePath } from "../file-access.ts";
 import { expandDirectory, type FileTab, treePaneSizes, type WorkspaceLayout } from "../layout.ts";
 import type { Editor } from "../settings-access.ts";
@@ -696,6 +697,13 @@ export function LiveWorkbenchPanel({
           ) : (
             <TerminalUnavailable />
           )
+        ) : activeTab.htmlTab?.service ? (
+          <ServicePanel
+            key={activeTab.id + ":" + activeTab.htmlTab.runId}
+            bridge={bridge.devService}
+            target={{ ...target, sessionId: activeTab.htmlTab.sourceSessionId ?? target.sessionId }}
+            url={activeTab.htmlTab.service}
+          />
         ) : activeTab.htmlTab ? (
           <SandboxedHtmlPreview
             key={activeTab.htmlTab.id}

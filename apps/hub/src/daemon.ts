@@ -333,6 +333,7 @@ async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unk
 }
 
 export class HubDaemon {
+  private readonly serviceClients = new WeakMap<TransportConnection, string>();
   readonly config: ResolvedHubConfig;
 
   private readonly options: HubDaemonOptions;
@@ -3285,9 +3286,35 @@ export class HubDaemon {
         );
       }
 
+      case "dev.service":
       case "hub.machine.proxy": {
         assertDeviceRole(device, "client", req.method);
-        const params = parseRpcParams(hubMachineProxyParamsSchema, req.params, req.method);
+        const params = parseRpcParams(
+          hubMachineProxyParamsSchema,
+          req.method === "dev.service"
+            ? { machineId: req.params?.machineId, method: req.method, params: req.params }
+            : req.params,
+          req.method,
+        );
+        if (params.method === "dev.service") {
+          const { sessionId } = params.params ?? {};
+          if (
+            typeof sessionId !== "string" ||
+            this.store.getSessionMachineId(sessionId) !== params.machineId
+          )
+            throw new KotoTransportError(
+              createKotoError("forbidden", "Service unavailable", false),
+            );
+          const client = this.serviceClients.get(connection) ?? crypto.randomUUID();
+          this.serviceClients.set(connection, client);
+          return this.proxyRouter.forwardRpc({
+            timing,
+            store: this.store,
+            machineId: params.machineId,
+            method: params.method,
+            params: { ...params.params, machineId: params.machineId, client },
+          });
+        }
         if (params.method === "html.snapshot.chunk") {
           const sessionId = params.params?.sessionId;
           if (

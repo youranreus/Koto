@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./dev-service": "./src/dev-service.ts",
     "./html-snapshots": "./src/html-snapshots.ts",
     "./html-network": "./src/html-network.ts",
     "./html-preview": "./src/html-preview.ts",
@@ -18,6 +19,7 @@
     "codegen": "node scripts/codegen.ts"
   },
   "dependencies": {
+    "@koto/design-tokens": "workspace:*",
     "es-module-lexer": "2.3.2",
     "parse5": "8.1.1",
     "zod": "^4.6.7"

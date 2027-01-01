@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { collectHtmlResources, type HtmlPreview, validateHtmlPreview } from "./html-preview.ts";
+import { inspectPage } from "./html-preflight.ts";
+import {
+  collectHtmlResources,
+  type HtmlPreview,
+  htmlBodyLimit,
+  validateHtmlPath,
+  validateHtmlPreview,
+} from "./html-preview.ts";
 
 const address = z.object({
   sessionId: z.string().min(1),
@@ -80,14 +87,72 @@ const common = {
   html: z.string().min(1),
   height: z.int().positive().max(100000).optional(),
 };
-const render = z.strictObject(common);
-export const htmlTools = () =>
+const files = z.array(z.strictObject({ path: z.string(), base64: z.string() }));
+const render = z.strictObject({ ...common, resources: files.optional() });
+const file = z.strictObject({
+  title: common.title,
+  height: common.height,
+  path: z.string().regex(/\.html?$/i),
+});
+type Reader = (path: string, limit: number) => Promise<Uint8Array>;
+async function prepare(input: unknown, read?: Reader) {
+  const result = (read ? z.union([render, file]) : render).safeParse(input);
+  if (!result.success) throw Error("请提供页面标题和完整的 HTML 内容。");
+  const source = result.data;
+  const { title, height } = source;
+  const entry = "path" in source ? source.path : "index.html";
+  validateHtmlPath(entry);
+  const supplied = new Map(
+    ("resources" in source ? source.resources : undefined)?.map((r) => [r.path, r.base64]),
+  );
+  const load: Reader = async (path, limit) => {
+    const data = supplied.get(path);
+    if (data !== undefined) {
+      const bytes = Buffer.from(data, "base64");
+      if (bytes.toString("base64") !== data) throw Error("页面资源无效。");
+      return bytes;
+    }
+    if (read) return read(path, limit);
+    throw Error("页面引用了无法读取的本地资源。");
+  };
+  const html =
+    "html" in source
+      ? source.html
+      : new TextDecoder("utf8", { fatal: true }).decode(await load(entry, htmlBodyLimit + 1));
+  if (!html.trim()) throw Error("页面内容为空。");
+  const resources = await collectHtmlResources(html, entry, load);
+  return { title, html, entry, resources, ...(height ? { height } : {}) };
+}
+const preflight = z.strictObject({
+  resources: files.optional(),
+  title: common.title.optional(),
+  html: common.html.optional(),
+  path: file.shape.path.optional(),
+  width: z.int().min(160).max(2400).optional(),
+  theme: z.enum(["light", "dark"]).optional(),
+});
+export const htmlTools = (allowFile = false) =>
   htmlEnabled()
     ? [
         {
+          name: "html_preview",
+          description:
+            "Check a complete page before display, returning a screenshot, height and errors when Chromium is available.",
+          inputSchema: z.toJSONSchema(
+            allowFile ? preflight.omit({ resources: true }) : preflight.omit({ path: true }),
+          ),
+        },
+        {
           name: "html_render",
           description: "Save and display a complete HTML page in this conversation.",
-          inputSchema: z.toJSONSchema(render),
+          inputSchema: z.toJSONSchema(
+            allowFile
+              ? render
+                  .omit({ resources: true })
+                  .partial({ html: true })
+                  .extend({ path: file.shape.path.optional() })
+              : render,
+          ),
         },
       ]
     : [];
@@ -95,15 +160,10 @@ export const htmlTools = () =>
 export async function renderHtml(
   input: unknown,
   publish: (page: HtmlPreview) => { snapshotId: string; title: string; height?: number },
+  read?: Reader,
 ) {
   try {
-    const result = render.safeParse(input);
-    if (!result.success) throw Error("请提供页面标题和完整的 HTML 内容。");
-    const { title, html, height } = result.data;
-    await collectHtmlResources(html, "index.html", async () => {
-      throw Error("页面引用了无法读取的本地资源。");
-    });
-    const ref = publish({ title, html, ...(height ? { height } : {}) });
+    const ref = publish(await prepare(input, read));
     return { content: [{ type: "text", text: JSON.stringify(ref) }], structuredContent: ref };
   } catch (error) {
     const text =
@@ -112,4 +172,50 @@ export async function renderHtml(
         : "无法保存页面，请检查页面内容后重试。";
     return { isError: true, content: [{ type: "text", text }] };
   }
+}
+
+export async function previewHtml(input: unknown, read?: Reader) {
+  const result = (
+    read ? preflight.omit({ resources: true }) : preflight.omit({ path: true })
+  ).safeParse(input);
+  if (!result.success)
+    return { isError: true, content: [{ type: "text", text: "请检查页面、宽度和主题。" }] };
+  const { width = 800, theme = "light", title = "HTML", ...source } = result.data;
+  try {
+    const missing = new Set<string>();
+    const page = await prepare({ ...source, title }, async (path, limit) => {
+      try {
+        if (!read) throw Error();
+        return await read(path, limit);
+      } catch (error) {
+        if (("path" in source && path === source.path) || String(error).includes("MiB"))
+          throw error;
+        if (missing.size < 40) missing.add(path.slice(0, 512));
+        return Buffer.alloc(0);
+      }
+    });
+    const shot = await inspectPage(page, width, theme, missing);
+    if (shot) {
+      const { data, ...detail } = shot;
+      const structuredContent = { checked: true, ...detail };
+      return {
+        structuredContent,
+        content: [
+          { type: "text", text: JSON.stringify(structuredContent) },
+          { type: "image", mimeType: "image/png", data },
+        ],
+      };
+    }
+  } catch (error) {
+    const reason =
+      error instanceof Error && error.message.endsWith("。")
+        ? error.message
+        : "页面尚未检查，请检查文件和浏览器后重试。";
+    return {
+      content: [{ type: "text", text: reason }],
+      structuredContent: { checked: false, reason },
+    };
+  }
+  const text = "没有可用的预检浏览器，页面尚未检查。仍可使用 html_render 展示。";
+  return { content: [{ type: "text", text }], structuredContent: { checked: false, reason: text } };
 }

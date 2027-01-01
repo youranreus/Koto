@@ -93,7 +93,25 @@ function exchange(
     alive = true;
   });
   ws.on("error", () => ws.terminate());
-  const send = (frame: MindConnectorFrame) => ws.send(JSON.stringify(frame));
+  const send = (frame: MindConnectorFrame) => {
+    const text = JSON.stringify(frame);
+    const size = 512 * 1024;
+    if (
+      frame.type !== "tool" ||
+      frame.source.kind !== "koto" ||
+      !["html_preview", "html_render"].includes(frame.name) ||
+      Buffer.byteLength(text) <= size
+    )
+      return ws.send(text);
+    // Only a private HTML tool call may span frames. The first byte is 1 for the final chunk.
+    const data = Buffer.from(text);
+    for (let offset = 0; offset < data.length; offset += size) {
+      const next = offset + size;
+      ws.send(
+        Buffer.concat([Buffer.from([Number(next >= data.length)]), data.subarray(offset, next)]),
+      );
+    }
+  };
   ws.on("open", () => send(auth));
   let failure: unknown;
   ws.on("message", (data) => {

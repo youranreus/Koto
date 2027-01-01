@@ -350,6 +350,30 @@ export class ProjectReadManager {
     );
   }
 
+  readHtmlFile(
+    session: { sessionId: string; projectId: string; cwd: string },
+    path: string,
+    limit: number,
+  ) {
+    const { sessionId, projectId, cwd } = session;
+    return this.withFile({ sessionId, projectId, expectedCwd: cwd, path }, async (file) => {
+      const { size } = await file.stat();
+      if (size > limit)
+        throw Error(
+          /\.html?$/i.test(path) ? "HTML 内容超过 2 MiB。" : "页面和资源总计超过 50 MiB。",
+        );
+      const bytes = Buffer.alloc(size);
+      let offset = 0;
+      while (offset < size) {
+        const { bytesRead } = await file.read(bytes, offset, size - offset, offset);
+        if (!bytesRead) throw Error("文件已更改，请重试。");
+        offset += bytesRead;
+      }
+      if ((await file.stat()).size !== size) throw Error("文件已更改，请重试。");
+      return bytes;
+    });
+  }
+
   readProjectFile(params: ProjectFileReadParams): Promise<ProjectFileReadResult> {
     return this.withFile(
       params,
