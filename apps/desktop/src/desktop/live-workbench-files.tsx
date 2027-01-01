@@ -1,13 +1,6 @@
 import { Button, ContextMenu, DropdownMenu, FileIcon, Icon, Input, Switch } from "@koto/design";
 import type { HtmlPreview } from "@koto/protocol/html-preview";
-import {
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useContext,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { DesktopBridge } from "../access.ts";
 import { copyPathWithNotice } from "../clipboard.ts";
 import { documentLocation, documentMedia } from "../design/document-media.tsx";
