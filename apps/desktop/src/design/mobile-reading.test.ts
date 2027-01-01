@@ -616,3 +616,15 @@ test("只读详情的完整 HTML 围栏提供手动预览，未完成时不执�
     expect(Boolean(root.querySelector(".codePillPreviewBtn"))).toBe(!running);
   }
 });
+
+test("已中断且缺少结束围栏的 HTML 仍然只读", () => {
+  const row = {
+    id: "partial",
+    mode: "assistant" as const,
+    stopped: true,
+    text: "```html\n<button>未完成",
+  };
+  const root = document.createElement("div");
+  root.innerHTML = renderToStaticMarkup(createElement(MobileRow, { row }));
+  expect(root.querySelector(".codePillPreviewBtn")).toBeNull();
+});
