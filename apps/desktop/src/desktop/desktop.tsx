@@ -1367,7 +1367,10 @@ export function turns(
   if (latest) {
     latest.isGenerating = !!(view.turnActive || opts.isSendingPending);
     latest.isStopping = opts.isStopping && latest.isGenerating;
-    latest.isReconnecting = !view.connected && latest.isGenerating;
+    latest.isReconnecting =
+      !view.connected &&
+      latest.isGenerating &&
+      latest.items.some((item) => item.kind === "markdown" && item.text.trim());
     latest.startingLabel = latest.isGenerating ? opts.startingLabel : undefined;
     const activeRequest = view.requests?.find(
       (request) => request.kind !== "elicitation" || !request.async,

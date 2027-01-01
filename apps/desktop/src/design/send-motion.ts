@@ -14,6 +14,8 @@ type Send = {
   edge: number | undefined;
   entered: boolean;
   covered?: HTMLElement;
+  preview?: HTMLElement;
+  revealAfterFlight?: boolean;
   thumbnail: string | undefined;
 };
 
@@ -109,7 +111,8 @@ export function useSendMotion(
       if (reply) rise(reply, reduced);
     }
     if (!matches || received || (!running && !starting)) {
-      uncover(pending);
+      if (received && pending.preview) pending.revealAfterFlight = true;
+      else uncover(pending);
       if (lane) lane.style.minHeight = "";
       if (matches) caughtUp.current = Boolean(received && pending.follow);
       send.current = null;
@@ -128,7 +131,8 @@ export function useSendMotion(
         }
       }
       const near = isNearBottom(distance(el));
-      if (near) uncover(pending);
+      if (near && pending.preview) pending.revealAfterFlight = true;
+      else if (near) uncover(pending);
       setAway(!near);
     };
     sync();
@@ -161,6 +165,8 @@ export function useSendMotion(
 }
 
 function uncover(send: Send) {
+  send.preview?.remove();
+  delete send.preview;
   if (!send.covered) return;
   send.covered.style.opacity = "";
   delete send.covered;
@@ -242,8 +248,11 @@ function enterUser(lane: HTMLElement, pending: Send, reduced: boolean) {
   // output resumes. This retains the real row and its full layout height.
   row.style.opacity = "0";
   pending.covered = row;
+  pending.preview = ghost;
   const remove = () => {
     ghost.remove();
+    delete pending.preview;
+    if (pending.revealAfterFlight) uncover(pending);
   };
   flight.onfinish = remove;
   flight.oncancel = remove;
