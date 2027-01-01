@@ -33,6 +33,10 @@ public struct WaitingText: Codable, Sendable, Identifiable, Equatable {
     var linkedTaskId: String?
     public internal(set) var tokens: [UUID: String]?
 
+    var awaitingDelivery: TranscriptDeliveryState {
+        .failed(KotoError(code: .timeout, message: "尚未收到发送确认", retryable: true))
+    }
+
     public func requiresConfirmation(at now: Date) -> Bool {
         let age = now.timeIntervalSince(confirmed ?? created)
         return age < 0 || age > 600
@@ -132,20 +136,54 @@ extension KotoStore {
         try? replace(item, with: nil)
     }
 
-    public func resumeOutbox() async {
+    public func mindTimelineEntries(sessionId: String, transcript: [MindTranscriptEntry]) -> [MindTranscriptEntry] {
+        var entries = transcript
+        for item in outbox where item.checking && item.mind && item.sessionId == sessionId {
+            let entryID = Self.actionEntryId(item.id)
+            guard !entries.contains(where: { entry in
+                if case .userMessage(_, _, _, let action, _) = entry.kind { return action == item.id || entry.id == entryID }
+                return false
+            }) else { continue }
+            entries.append(MindTranscriptEntry(id: entryID, timestamp: item.created.ISO8601Format(),
+                kind: .userMessage(text: item.text, references: item.references ?? [], resolvedReferences: [],
+                                   clientActionId: item.id, deliveryState: item.awaitingDelivery)))
+        }
+        return entries
+    }
+
+    public func resumeOutbox(checkingOnly actionID: String? = nil) async {
         guard !checkingOutbox, !isSyncingDirectory, isHubConnected, let hubRouter else { return }
         checkingOutbox = true
         defer { checkingOutbox = false }
         var visited = Set<String>()
         for item in outbox {
+            if let actionID, item.id != actionID || !item.checking { continue }
             guard !Task.isCancelled, isHubConnected else { return }
             guard visited.insert(item.sessionId).inserted, !item.retainForEditing,
                   !submittingActions.contains(item.id) else { continue }
             do {
                 if item.checking {
                     if !confirmedInHistory(item), (try? await accepted(item, via: hubRouter)) != true {
+                        guard outbox.contains(item) else { continue }
                         await refreshForConfirmation(item, via: hubRouter)
                         guard confirmedInHistory(item) else { continue }
+                    }
+                    guard outbox.contains(item) else { continue }
+                    if !item.mind, !confirmedInHistory(item) {
+                        // A positive receipt can precede the event. Keep the original bubble with
+                        // no event cursor until the matching session.user_message arrives.
+                        var detail = sessionDetailsById[item.sessionId] ?? SessionDetailState(sessionId: item.sessionId)
+                        let id = Self.actionEntryId(item.id)
+                        let entry = TranscriptEntry(
+                            id: id, seq: nil, turnId: nil, timestamp: item.created.ISO8601Format(),
+                            kind: .userMessage(text: item.text, attachments: (item.attachments ?? []) + (item.files ?? []).compactMap(\.receipt),
+                                               clientActionId: item.id, deliveryState: .confirmed(seq: detail.lastSessionSeq),
+                                               steered: item.turnId != nil)
+                        )
+                        if let index = detail.transcript.firstIndex(where: { $0.id == id }) {
+                            detail.transcript[index] = entry
+                        } else { detail.transcript.append(entry) }
+                        sessionDetailsById[item.sessionId] = detail
                     }
                     try replace(item, with: nil)
                     removeFailedEntry(item)
@@ -195,7 +233,21 @@ extension KotoStore {
                 method: "mind.session.receipt",
                 params: KotoMindSessionReceiptParams(sessionId: item.sessionId, clientActionId: item.id))
             guard receipt.sessionId == item.sessionId, receipt.clientActionId == item.id else { return false }
+            guard outbox.contains(item), mindBinding?.bindingId == item.target else { return false }
             switch receipt.status {
+            case .error:
+                var detail = mindSessionDetailsById[item.sessionId] ?? MindSessionDetailState(sessionId: item.sessionId)
+                let id = Self.actionEntryId(item.id)
+                let entry = MindTranscriptEntry(id: id, timestamp: item.created.ISO8601Format(),
+                    kind: .userMessage(text: item.text, references: item.references ?? [], resolvedReferences: [],
+                        clientActionId: item.id, deliveryState: .failed(KotoError(
+                            code: .internalError, message: "发送失败，请稍后重试", retryable: true))))
+                if let index = detail.transcript.firstIndex(where: { $0.id == id }) {
+                    detail.transcript[index] = entry
+                } else { detail.transcript.append(entry) }
+                try replace(item, with: nil)
+                mindSessionDetailsById[item.sessionId] = detail
+                return false
             case .streaming, .queued, .steered, .complete, .interrupted: return true
             default: return receipt.confirmed
             }

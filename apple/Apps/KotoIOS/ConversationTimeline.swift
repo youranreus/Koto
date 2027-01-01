@@ -178,6 +178,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     var assistantHTML: ReaderMedia? = nil
     var pagedHistory = false
     var spacingBetween: ((Item, Item) -> CGFloat?)? = nil
+    var receiptActions: ((Item) -> ReceiptActions?)? = nil
     var hasNativeFooter: (Item) -> Bool = { _ in false }
     let webRow: (Item) -> ReaderRow?
     let row: (Int, KotoBubbleMarkdownCache) -> AnyView
@@ -203,9 +204,14 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     }
 }
 
+struct ReceiptActions {
+    let check: () -> Void
+    let requestEdit: () -> Void
+}
+
 /// Index rows in content coordinates. Height corrections above the reading line
 /// move the scroll offset by exactly the same amount, including during deceleration.
-final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView where Item.ID == String {
+final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView, UIContextMenuInteractionDelegate where Item.ID == String {
     private typealias Row = KotoIOSMessageLayout.Row
     private var timeline = KotoIOSMessageLayout()
     private var rows: [Row] { timeline.rows }
@@ -299,6 +305,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     func update(_ next: ConversationTimeline<Item>, size: DynamicTypeSize) {
         if reader.view.superview == nil {
             insertSubview(reader.view, at: 0)
+            addInteraction(UIContextMenuInteraction(delegate: self))
             reader.event = { [weak self] action, value in self?.handle(action, value) }
             reader.loadReplyImage = { [weak self] row, id in
                 guard let source = self?.source,
@@ -340,6 +347,17 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         }
         let previous = source
         source = next
+        accessibilityCustomActions = next.receiptActions.map { actions in
+            next.entries.compactMap { entry -> UIAccessibilityCustomAction? in
+                guard actions(entry) != nil else { return nil }
+                let id = entry.id
+                return UIAccessibilityCustomAction(name: "核对发送结果") { [weak self] _ in
+                    guard let current = self?.receiptActions(for: id) else { return false }
+                    current.check()
+                    return true
+                }
+            }
+        }
         reader.media = next.media
         reader.assistantHTML = next.assistantHTML
         if textSize != size {
@@ -490,6 +508,29 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         guard height != (pending[key] ?? heights[key]) else { return }
         pending[key] = height
         setNeedsLayout()
+    }
+
+    // Resolve against the live row again at activation. A receipt may arrive while the menu is open.
+    private func receiptActions(for id: String) -> ReceiptActions? {
+        guard let source, let entry = source.entries.first(where: { $0.id == id }) else { return nil }
+        return source.receiptActions?(entry)
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        let index = timeline.index(at: location.y)
+        guard !selecting, let source, let actions = source.receiptActions,
+              rows.indices.contains(index), case .message(let id) = rows[index],
+              let height = bodyHeights[.message(id)], location.y < timeline.tops[index] + height,
+              source.entries.indices.contains(index - 1), source.entries[index - 1].id == id,
+              actions(source.entries[index - 1]) != nil else { return nil }
+        return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
+            guard self?.receiptActions(for: id) != nil else { return nil }
+            return UIMenu(children: [
+                UIAction(title: "核对发送结果") { [weak self] _ in self?.receiptActions(for: id)?.check() },
+                UIAction(title: "退回编辑") { [weak self] _ in self?.receiptActions(for: id)?.requestEdit() }
+            ])
+        }
     }
 
     private func handle(_ action: String, _ value: Any) {
@@ -1256,57 +1297,28 @@ func messageGalleryIDs(selected: String, text: String, images: [String]) -> [Str
 
 // MARK: - Shared Delivery Recovery Helpers (Coding & Mind)
 
-enum KotoIOSCodingDeliveryFooterMode: Equatable {
-    case failed(message: String)
-    case unknown(message: String)
-}
-
 struct KotoIOSCodingDeliveryFooter: View {
-    let mode: KotoIOSCodingDeliveryFooterMode
+    let message: String
     let canRetry: Bool
-    let canCheckOutcome: Bool
-    let isReconciling: Bool
     let onRetry: () -> Void
     let onEditFailed: () -> Void
-    let onCheckOutcome: () -> Void
-    let onRequestReturnUnknown: () -> Void
 
     var body: some View {
-        switch mode {
-        case .failed(let message):
-            VStack(alignment: .trailing, spacing: 6) {
-                Text(message)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
-                    .multilineTextAlignment(.trailing)
-                HStack(spacing: 12) {
-                    if canRetry {
-                        Button("重试", action: onRetry)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(KotoDesignTokens.accentColor)
-                    }
-                    Button("退回编辑", action: onEditFailed)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                }
-            }
-        case .unknown(let message):
-            VStack(alignment: .trailing, spacing: 6) {
-                Text(message)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
-                    .multilineTextAlignment(.trailing)
-                HStack(spacing: 12) {
-                    Button(isReconciling ? "正在核对…" : "核对发送结果", action: onCheckOutcome)
-                        .font(.system(size: 12, weight: .semibold))
+        VStack(alignment: .trailing, spacing: 6) {
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(KotoDesignTokens.Colors.statusDanger)
+                .multilineTextAlignment(.trailing)
+            HStack(spacing: 12) {
+                if canRetry {
+                    Button("重试", action: onRetry)
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(KotoDesignTokens.accentColor)
-                        .disabled(!canCheckOutcome)
-
-                    Button("退回编辑", action: onRequestReturnUnknown)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 }
-            }
+                Button("退回编辑", action: onEditFailed)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+            }.controlSize(.large)
         }
     }
 }

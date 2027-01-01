@@ -18,11 +18,6 @@ struct KotoIOSCodingSessionDetailView: View {
         routeId == KotoIOSModel.newRoute ? KotoIOSModel.newRoute : (model.activeCodingSessionId ?? routeId)
     }
 
-    private var canCheckNewCreationOutcome: Bool {
-        guard model.store.isHubConnected, let machine = model.newDraft.target?.machine else { return false }
-        return model.store.machinesById[machine]?.status == .online && !model.isReconcilingNewCreation
-    }
-
     private var readTarget: VisibleReadTarget? {
         guard scenePhase == .active, !isNewSessionMode, !model.isCodingDiffViewActive, model.selectedTab == .sessions,
               !model.isSessionSettingsSheetPresented, !model.isApprovalSheetPresented,
@@ -81,12 +76,9 @@ struct KotoIOSCodingSessionDetailView: View {
     private struct CodingRowContext: Hashable {
         let skills: Set<String>
         let workingContext: KotoCodingWorkingStateContext
-        let reconcilingEntryIds: Set<String>
         let isWritable: Bool
         let isNewSessionMode: Bool
         let canRetryNewCreation: Bool
-        let canCheckNewCreationOutcome: Bool
-        let isReconcilingNewCreation: Bool
     }
 
     private struct FileReference: Identifiable {
@@ -281,9 +273,11 @@ struct KotoIOSCodingSessionDetailView: View {
             if let entryId = confirmReturnUnknownEntryId {
                 confirmReturnUnknownEntryId = nil
                 if isNewSessionMode {
-                    model.returnPendingCreationToDraft()
+                    if let id = model.newDraft.pendingID, KotoStore.actionEntryId(id) == entryId {
+                        model.returnPendingCreationToDraft()
+                    }
                 } else {
-                    model.editFailedCodingUserMessage(entryId: entryId)
+                    model.returnUnconfirmedMessage(entryId: entryId, mind: false)
                 }
             }
         }
@@ -464,12 +458,9 @@ struct KotoIOSCodingSessionDetailView: View {
         let rowContext = CodingRowContext(
             skills: skillNames,
             workingContext: activeWorkingContext,
-            reconcilingEntryIds: model.reconcilingCodingEntryIds,
             isWritable: model.isActiveCodingSessionWritable,
             isNewSessionMode: isNewSessionMode,
-            canRetryNewCreation: model.newDraft.canSend(using: model.store),
-            canCheckNewCreationOutcome: canCheckNewCreationOutcome,
-            isReconcilingNewCreation: model.isReconcilingNewCreation
+            canRetryNewCreation: model.newDraft.canSend(using: model.store)
         )
         return GeometryReader { geometry in
             ConversationTimeline(
@@ -575,10 +566,25 @@ struct KotoIOSCodingSessionDetailView: View {
                 },
                 media: sessionID.map { ReaderMedia(store: model.store, sessionID: $0) },
                 pagedHistory: true,
+                receiptActions: { segment in
+                    guard case .userMessage(let entry) = segment,
+                          case .userMessage(_, _, let action, let delivery, _) = entry.kind,
+                          delivery.awaitingReceipt else { return nil }
+                    if isNewSessionMode {
+                        guard !model.creating, !model.newDraft.waitingForConnection,
+                              let action, action == model.newDraft.pendingID else { return nil }
+                    } else {
+                        guard case .failed = delivery else { return nil }
+                    }
+                    return ReceiptActions(check: {
+                        if isNewSessionMode { model.checkPendingCreationResult() }
+                        else { model.reconcileUnknownCodingUserMessage(entryId: entry.id) }
+                    }, requestEdit: { confirmReturnUnknownEntryId = entry.id })
+                },
                 hasNativeFooter: { segment in
                     guard case .userMessage(let entry) = segment,
                           case .userMessage(_, _, _, let delivery, _) = entry.kind else { return false }
-                    if case .failed = delivery { return true }
+                    if case .failed(let error) = delivery, !error.isUnknownSendOutcome { return true }
                     return isMindOrigin && entry.id == firstUserEntryId
                 },
                 webRow: { segment in
@@ -710,31 +716,20 @@ struct KotoIOSCodingSessionDetailView: View {
                 }
 
                 switch deliveryState {
-                case .failed(let error):
-                    if isNewSessionMode {
-                        KotoIOSCodingDeliveryFooter(
-                            mode: error.isUnknownSendOutcome ? .unknown(message: error.message) : .failed(message: error.message),
-                            canRetry: model.newDraft.canSend(using: model.store),
-                            canCheckOutcome: canCheckNewCreationOutcome,
-                            isReconciling: model.isReconcilingNewCreation,
-                            onRetry: { model.sendFirstMessage() },
-                            onEditFailed: { model.editFailedNewCreation() },
-                            onCheckOutcome: { model.checkPendingCreationResult() },
-                            onRequestReturnUnknown: { confirmReturnUnknownEntryId = entryId }
-                        )
-                    } else {
-                        let isReconciling = model.reconcilingCodingEntryIds.contains(entryId)
-                        KotoIOSCodingDeliveryFooter(
-                            mode: error.isUnknownSendOutcome ? .unknown(message: error.message) : .failed(message: error.message),
-                            canRetry: model.isActiveCodingSessionWritable,
-                            canCheckOutcome: model.isActiveCodingSessionWritable && !isReconciling,
-                            isReconciling: isReconciling,
-                            onRetry: { model.retryFailedCodingUserMessage(entryId: entryId) },
-                            onEditFailed: { model.editFailedCodingUserMessage(entryId: entryId) },
-                            onCheckOutcome: { model.reconcileUnknownCodingUserMessage(entryId: entryId) },
-                            onRequestReturnUnknown: { confirmReturnUnknownEntryId = entryId }
-                        )
-                    }
+                case .failed(let error) where !error.isUnknownSendOutcome:
+                    KotoIOSCodingDeliveryFooter(
+                        message: error.message,
+                        canRetry: isNewSessionMode ? model.newDraft.canSend(using: model.store) : model.isActiveCodingSessionWritable,
+                        onRetry: {
+                            if isNewSessionMode { model.sendFirstMessage() }
+                            else { model.retryFailedCodingUserMessage(entryId: entryId) }
+                        },
+                        onEditFailed: {
+                            if isNewSessionMode { model.editFailedNewCreation() }
+                            else { model.editFailedCodingUserMessage(entryId: entryId) }
+                        }
+                    )
+                case .failed: EmptyView()
                 case .pending, .confirmed:
                     EmptyView()
                 }

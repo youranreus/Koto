@@ -251,7 +251,11 @@ struct KotoIOSRootView: View {
     }
 
     private var needsRecoveryTip: Bool {
-        model.lifecycleController.scenePhase == .active && !model.showsUnpairedOnboarding &&
+        let mind = model.selectedTab == .mind
+        let session = mind ? model.activeMindSessionId : model.activeCodingSessionId
+        if model.store.outbox.contains(where: { $0.checking && $0.sessionId == session && $0.mind == mind }) { return false }
+        if !mind && model.newDraft.pendingID != nil && model.codingPath == [KotoIOSModel.newRoute] { return false }
+        return model.lifecycleController.scenePhase == .active && !model.showsUnpairedOnboarding &&
             (model.waitingForHub || mindConnectionTip != nil)
     }
 
@@ -1079,12 +1083,9 @@ struct PendingTexts: View {
     let session: String?
     let mind: Bool
 
-    @State private var editing: WaitingText?
-    @State private var checking = false
-
     var body: some View {
         let messages = model.store.outbox.filter { item in
-            item.sessionId == session && item.mind == mind && model.store.canReview(item)
+            !item.checking && item.sessionId == session && item.mind == mind && model.store.canReview(item)
         }
         if !messages.isEmpty {
             TimelineView(.periodic(from: .now, by: 1)) { tick in
@@ -1097,44 +1098,22 @@ struct PendingTexts: View {
                             if !names.isEmpty { Text(names.joined(separator: "、")).font(.caption) }
                             if let count = item.references?.count, count > 0 { Text("已引用 \(count) 项").font(.caption) }
                             HStack {
-                                if item.checking {
-                                    Text("发送结果未知")
-                                    Spacer()
-                                    Button("核对结果") {
-                                        checking = true
-                                        Task {
-                                            await model.store.resumeOutbox()
-                                            checking = false
-                                            if model.store.outbox.contains(item) {
-                                                model.showFeedback("仍无法确认，请核对会话记录")
-                                            }
-                                        }
+                                if item.retainForEditing {
+                                    Text("消息未发送")
+                                    Button("退回编辑") {
+                                        change { try model.editWaiting(item) }
                                     }
-                                    Button("退回编辑") { editing = item }
+                                } else if expired {
+                                    Button("确认发送") { change { try model.store.confirmText(item.id) } }
                                 } else {
-                                    if item.retainForEditing {
-                                        Text("消息未发送")
-                                        Button("退回编辑") {
-                                            change { try model.editWaiting(item) }
-                                        }
-                                    } else if expired {
-                                        Button("确认发送") { change { try model.store.confirmText(item.id) } }
-                                    } else {
-                                        Text("等待发送")
-                                    }
-                                    Spacer()
-                                    Button("取消") { change { try model.store.cancelText(item.id) } }
+                                    Text("等待发送")
                                 }
-                            }.font(.caption).disabled(checking)
+                                Spacer()
+                                Button("取消") { change { try model.store.cancelText(item.id) } }
+                            }.font(.caption)
                         }.padding(.horizontal, 12)
                     }
                 }.frame(maxHeight: 104)
-                .confirmationDialog("消息可能已经送达，请先核对会话记录。退回编辑后再次发送可能重复执行。",
-                    isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
-                    titleVisibility: .visible, presenting: editing) { item in
-                    Button("已核对，退回编辑") { change { try model.editWaiting(item, confirmUnknown: true) } }
-                    Button("取消", role: .cancel) {}
-                }
             }
         }
     }

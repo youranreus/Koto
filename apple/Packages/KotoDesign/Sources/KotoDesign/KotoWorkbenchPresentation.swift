@@ -772,7 +772,7 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
             default:
                 return true
             }
-        }), case .userMessage(_, _, _, .pending, _) = pendingUserEntry.kind {
+        }), case .userMessage(_, _, _, let delivery, _) = pendingUserEntry.kind, delivery.awaitingReceipt {
             // Zero-latency working state while awaiting first-turn / idle-session prompt confirmation.
             // Mid-turn steer/queue already has `isTurnRunning == true`, so no duplicate tail is created.
             activeStream = KotoActiveStreamPresentation(
