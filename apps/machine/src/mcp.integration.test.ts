@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { subagentPageSchema } from "@koto/protocol";
@@ -239,7 +239,13 @@ it("publishes one immutable, session-bound page through the live MCP and deletes
     vi.unstubAllEnvs();
   });
   const store = new MachineStore({ machineId: "local", dbPath: ":memory:" });
-  const project = store.registerProject({ name: "A", rootPath: process.cwd() }).project;
+  const folder = mkdtempSync(join(tmpdir(), "koto-preview-"));
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  const rootPath = join(folder, "workspace");
+  mkdirSync(rootPath);
+  writeFileSync(join(folder, "secret.html"), "<p>outside workspace</p>");
+  symlinkSync(join(folder, "secret.html"), join(rootPath, "page.html"));
+  const project = store.registerProject({ name: "A", rootPath }).project;
   const capabilities = new CodexHarnessAdapter().getDefaultCapabilities();
   const client = new Client({ name: "test", version: "1" });
   const args = { title: "Chart", html: `<div>${"x".repeat(1100000)}</div>` };
@@ -259,6 +265,12 @@ it("publishes one immutable, session-bound page through the live MCP and deletes
       results.push((await client.listTools()).tools.map((t) => t.name));
       for (const input of [{ ...args, sessionId: "other" }, args, args])
         results.push(await client.callTool({ name: "html_render", arguments: input }));
+      results.push(
+        await client.callTool({
+          name: "html_render",
+          arguments: { title: "outside", path: "page.html" },
+        }),
+      );
       const send = (method: string, item: object) =>
         callbacks.onChildEvent?.("child", "root", { method, params: { threadId: "child", item } });
       const native = {
@@ -327,6 +339,10 @@ it("publishes one immutable, session-bound page through the live MCP and deletes
   expect(results[0]).toContain("html_render");
   expect(results[1]).toMatchObject({ isError: true });
   expect(results[2]).toEqual(results[3]);
+  expect(results[4]).toMatchObject({ isError: true });
+  expect(await client.callTool({ name: "html_render", arguments: args })).toMatchObject({
+    isError: true,
+  });
   const events = store
     .getSessionEventsAfter(sessionId, 0)
     .filter((e) => e.event === "session.tool_call");

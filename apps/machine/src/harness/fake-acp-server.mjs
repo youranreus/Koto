@@ -547,9 +547,9 @@ async function handlePrompt(id, params) {
                       koto: {
                         mcp: {
                           server: promptText.includes("OTHER") ? "other" : "koto",
-                          tool: promptText.includes("UNKNOWN")
-                            ? "koto_delete"
-                            : "koto_session_read",
+                          tool:
+                            promptText.match(/html_(?:preview|render)/)?.[0] ??
+                            (promptText.includes("UNKNOWN") ? "koto_delete" : "koto_session_read"),
                         },
                       },
                     },
