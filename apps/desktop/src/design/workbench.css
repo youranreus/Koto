@@ -1804,3 +1804,27 @@ label.wbDiffCheck {
 .wbHtmlRoot[data-html-surface="inline"] .wbHtmlSource {
   max-height: 480px;
 }
+
+.wbHtmlRoot[data-html-surface="inline"] {
+  width: 100%;
+  min-width: 0;
+  border-radius: var(--koto-radius-base);
+}
+.wbHtmlRoot[data-html-surface="inline"] .wbToolbarActions {
+  min-width: min(100%, 330px);
+}
+
+.webMediaDialog {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.webMediaDialog > .wbToolbar {
+  min-height: 56px;
+}
+.webMediaDialog > [role="alert"],
+.webMediaDialog > [role="status"] {
+  margin: auto;
+  color: var(--koto-text-secondary);
+}

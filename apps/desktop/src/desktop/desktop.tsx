@@ -77,7 +77,12 @@ import type { Project, Session, Workspace } from "../design/scenes.ts";
 import type { SessionInfoBridge } from "../design/session-info-popover.tsx";
 import { Choice } from "../design/shared.tsx";
 import { blankWorkbench } from "../design/workbench-state.ts";
-import { type FileLocation, fileLocation, isOutsideWorkspacePath } from "../file-access.ts";
+import {
+  type FileLocation,
+  fileLocation,
+  isOutsideWorkspacePath,
+  isStreamPath,
+} from "../file-access.ts";
 import { resolveRuntimeModeForHarness } from "../harness-permissions.ts";
 import { defaultLayout, type FileTab, type WorkspaceLayout } from "../layout.ts";
 import { Failure } from "../onboarding.tsx";
@@ -142,6 +147,7 @@ import type { DevRuntimeControl, DevRuntimeMeta } from "./runtime.ts";
 import { computeMenuState, followDesktopRoute } from "./system-controller.ts";
 import { resolveActivityStatus, toolActivity } from "./tool-activity.ts";
 import { openTranscriptLink } from "./transcript-link.ts";
+import { WebMediaDialog } from "./web-media-dialog.tsx";
 import {
   closeLiveBatchTabs,
   closeLiveTab,
@@ -1245,6 +1251,16 @@ export function turns(
     }
 
     if (row.kind !== "step") continue;
+    if (row.htmlSnapshot) {
+      turn.items.push({
+        id: row.id,
+        kind: "markdown",
+        text: row.htmlSnapshot.title,
+        htmlSnapshot: row.htmlSnapshot,
+        startMs: time,
+      });
+      continue;
+    }
 
     // Handle structured lifecycle events without creating fake "other" tool steps
     if (row.eventKind === "turn_cancelled") {
@@ -3381,9 +3397,35 @@ function ConnectedWindow({
     [workbenchTarget, effectiveLayout, currentTransient, applyTransition],
   );
 
+  const mediaTarget =
+    activeSurface === "assistant"
+      ? view.targetKey && view.assistant?.sessionId
+        ? { targetKey: view.targetKey, sessionId: view.assistant.sessionId, scope: "assistant" }
+        : undefined
+      : workbenchTarget;
+  const mediaScope =
+    mediaTarget &&
+    JSON.stringify([mediaTarget.targetKey, mediaTarget.scope, mediaTarget.sessionId]);
+  const [webMedia, setWebMedia] = useState<{ path: string; scope: string }>();
+  useEffect(() => {
+    if (webMedia && webMedia.scope !== mediaScope) setWebMedia(undefined);
+  }, [webMedia, mediaScope]);
+
   function openLiveLink(href: string, options?: { assistant?: boolean; sourceSessionId?: string }) {
     const service = serviceURL(href);
-    if (!service) return openLink(href, options);
+    if (!service) {
+      if (
+        bridge.files &&
+        mediaScope &&
+        /^https?:\/\//i.test(href) &&
+        URL.canParse(href) &&
+        isStreamPath(new URL(href).pathname)
+      ) {
+        setWebMedia({ path: href, scope: mediaScope });
+        return Promise.resolve("");
+      }
+      return openLink(href, options);
+    }
     if (options?.assistant || !workbenchTarget || !sessionId || !bridge.devService)
       return Promise.resolve("无法确定开发服务所在的设备。");
     applyTransition(
@@ -4410,6 +4452,22 @@ function ConnectedWindow({
                 ]
               : []),
           ]}
+        />
+      )}
+      {webMedia && webMedia.scope === mediaScope && mediaTarget && bridge.files && (
+        <WebMediaDialog
+          key={webMedia.path}
+          files={bridge.files}
+          target={mediaTarget}
+          path={webMedia.path}
+          close={() => setWebMedia(undefined)}
+          external={() => {
+            void openLink(webMedia.path, { assistant: activeSurface === "assistant" }).then(
+              (message) => {
+                if (message) pushToast({ message });
+              },
+            );
+          }}
         />
       )}
       <DesignDesktop

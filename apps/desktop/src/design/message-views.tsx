@@ -779,7 +779,9 @@ export function AssistantTranscriptView({
               data-cont-next={isContNext ? "true" : "false"}
               data-media-only={isMediaOnly ? "true" : "false"}
             >
-              {isMediaOnly ? (
+              {msg.htmlSnapshot && callbacks.renderHTML ? (
+                callbacks.renderHTML(msg.htmlSnapshot, callbacks.onOpenHtml)
+              ) : isMediaOnly ? (
                 <div className="assistantMediaOnly">
                   <RichImageView
                     src={msg.imageUrl ?? TIDE_COAST_IMAGE}
@@ -1613,12 +1615,16 @@ export function renderGroupedRow(
         data-quote-row={row.item.id}
         className={`codingProseBlock richMarkdown message${animateEnter ? " messageEnter" : ""}`}
       >
-        <RichMarkdown
-          images={row.item.images}
-          text={row.item.text}
-          streaming={row.item.streaming}
-          callbacks={callbacks}
-        />
+        {row.item.htmlSnapshot && callbacks.renderHTML ? (
+          callbacks.renderHTML(row.item.htmlSnapshot, callbacks.onOpenHtml)
+        ) : (
+          <RichMarkdown
+            images={row.item.images}
+            text={row.item.text}
+            streaming={row.item.streaming}
+            callbacks={callbacks}
+          />
+        )}
       </div>
     );
   }

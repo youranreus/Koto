@@ -7,6 +7,7 @@ export interface FileTarget {
   scope: string;
 }
 export type FileAction =
+  | { kind: "snapshot"; snapshotId: string }
   | { kind: "html"; path: string }
   | { kind: "attachmentImage"; id: string; thumbnail: boolean; previewMaxPixel?: number }
   | { kind: "saveAttachment"; id: string }
@@ -98,7 +99,8 @@ export function parseFileRequest(args: unknown[]): FileRequest {
     text(request.targetKey) &&
     text(request.sessionId) &&
     text(request.scope) &&
-    (/^[0-9a-f]{64}$/.test(request.scope) ||
+    ((request.kind === "snapshot" && ["session", "assistant", "side"].includes(request.scope)) ||
+      /^[0-9a-f]{64}$/.test(request.scope) ||
       (request.scope === "side" &&
         (request.kind === "attachmentImage" || request.kind === "saveAttachment")) ||
       (request.scope === "assistant" &&
@@ -125,6 +127,14 @@ export function parseFileRequest(args: unknown[]): FileRequest {
           text(request.id, 128) &&
           /^[a-zA-Z0-9_-]+$/.test(request.id) &&
           typeof request.thumbnail === "boolean"
+        )
+          return request;
+        break;
+      case "snapshot":
+        if (
+          count === 5 &&
+          text(request.snapshotId, 64) &&
+          /^[0-9a-f]{64}$/.test(request.snapshotId)
         )
           return request;
         break;

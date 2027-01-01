@@ -2145,3 +2145,29 @@ test("transcript populates pending user bubble timestamp from pending.createdAt 
   expect(fallbackRows[0]?.id).toBe("pending");
   expect(fallbackRows[0]?.timestamp).toBeUndefined();
 });
+
+test("only completed html_render events with a matching snapshot ID project a page once", () => {
+  const base = {
+    type: "event",
+    epochId: "epoch",
+    channel: "session:s",
+    timestamp: "2026-12-15T00:00:00.000Z",
+    event: "session.tool_call",
+  } as const;
+  const rawOutput = { snapshotId: "a".repeat(64), title: "图表", height: 500 };
+  const toolCall = {
+    kind: "html_render",
+    toolCallId: "html:" + rawOutput.snapshotId,
+    status: "completed",
+    title: rawOutput.title,
+    rawOutput,
+  };
+  const events = [
+    toolCall,
+    toolCall,
+    { ...toolCall, toolCallId: "other" },
+    { ...toolCall, status: "failed", toolCallId: "html:" + "b".repeat(64) },
+  ].map((toolCall, index) => ({ ...base, seq: index + 1, payload: { turnId: "t", toolCall } }));
+  const rows = transcript({ events, draft: undefined, pending: undefined });
+  expect(rows.flatMap((row) => row.htmlSnapshot ?? [])).toEqual([rawOutput]);
+});

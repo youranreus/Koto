@@ -22,6 +22,7 @@ import { extractPendingApprovals, type TurnItem } from "./conversation-engine.ts
 import { ConversationSearch } from "./conversation-search.tsx";
 import { documentMedia } from "./document-media.tsx";
 import { DraftControls } from "./draft-controls.tsx";
+import { snapshotRenderer } from "./inline-snapshot.tsx";
 import { machineIcon } from "./machine-icon.ts";
 import {
   buildAssistantRailItems,
@@ -687,11 +688,13 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     },
   });
   const [htmlWidth, setHtmlWidth] = useState(480);
-  const assistantPage = live && connectedSurface === "assistant" ? assistantHtml : null;
+  const assistantPage = live ? assistantHtml : null;
   const htmlModal = !live && assistantHtml;
+  const previewScope = current ? scrollKey : connected?.childSource?.view.assistant?.sessionId;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close the standalone panel when its source conversation changes.
   useEffect(() => {
-    if (live && connectedSurface !== "assistant") setAssistantHtml(null);
-  }, [live, connectedSurface]);
+    if (live) setAssistantHtml(null);
+  }, [live, connectedSurface, previewScope]);
   const isAssistantDrawerOpen = Boolean(
     !assistantPage &&
       connected &&
@@ -1862,12 +1865,29 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     connected?.onModalChange?.(Boolean(modal || zoomPayload || htmlModal));
   }, [connected?.onModalChange, modal, zoomPayload, htmlModal]);
 
+  const source = connected?.childSource;
+  const snapshotSession = current ? source?.view.sessionId : source?.view.assistant?.sessionId;
+  const snapshotTarget =
+    source?.view.targetKey && snapshotSession
+      ? {
+          targetKey: source.view.targetKey,
+          sessionId: snapshotSession,
+          scope: current ? "session" : "assistant",
+        }
+      : undefined;
   const richCallbacks: RichContentCallbacks = connected
     ? {
         sessionKind: current ? "coding" : "assistant",
         collapseLongCode: prefs.collapseLongCode,
         collapseToolCalls: prefs.collapseToolCalls,
         onZoom: setZoomPayload,
+        htmlTheme: resolvedTheme,
+        renderHTML: snapshotRenderer(
+          source?.bridge.files,
+          snapshotTarget,
+          resolvedTheme,
+          source?.view.hubStatus === "connected" || !!source?.view.connected,
+        ),
         renderMedia:
           connected.childSource &&
           documentMedia(
@@ -1907,11 +1927,10 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                 connected.workbench?.revealFile?.({ path: href ?? path });
               }
             : undefined,
-        onOpenHtml: current
-          ? connected.workbench?.available
+        onOpenHtml:
+          current && connected.workbench?.available
             ? (payload) => connected.workbench?.openHtml(payload)
-            : undefined
-          : (payload) => setAssistantHtml(payload),
+            : (payload) => setAssistantHtml(payload),
         onQuoteReference: current && connected.quoteReference ? quoteReference : undefined,
       }
     : {
