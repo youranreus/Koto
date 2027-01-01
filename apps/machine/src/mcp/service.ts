@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import type { CodingSession } from "@koto/protocol";
+import { htmlEnabled, htmlTools, renderHtml } from "@koto/protocol/html-snapshots";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -72,7 +73,7 @@ open();
 const input = createInterface({input: process.stdin});
 input.on("close", () => process.exit());
 input.on("line", line => {
-  if (line.length > 1048576) process.exit(1);
+  if (line.length > 13631488) process.exit(1);
   const msg = JSON.parse(line);
   if (restoring || socket.destroyed) {
     if (msg.id != null) fail(msg.id);
@@ -100,12 +101,20 @@ export class LocalMcpService {
   private starting: Promise<number | undefined> | undefined;
   private disposed = false;
 
+  private readonly publish:
+    | ((
+        session: CodingSession,
+        page: import("@koto/protocol/html-preview").HtmlPreview,
+      ) => { snapshotId: string; title: string; height?: number })
+    | undefined;
   constructor(
     store: MachineStore,
     getMachineName?: () => string | undefined,
     projectOnly: (id: string) => boolean = () => false,
     ask?: (sessionId: string) => HarnessPermissionHandler,
+    publish?: LocalMcpService["publish"],
   ) {
+    this.publish = publish;
     this.ask = ask;
     this.store = store;
     this.getMachineName = getMachineName;
@@ -207,7 +216,7 @@ export class LocalMcpService {
         capabilities: { tools: { listChanged: binding.mode === "dynamic" } },
       },
     );
-    const transport = new StdioServerTransport(socket, socket, { maxBufferSize: 1024 * 1024 });
+    const transport = new StdioServerTransport(socket, socket, { maxBufferSize: 13 * 1024 * 1024 });
     const connection = new AbortController();
     socket.on("close", () => {
       connection.abort();
@@ -241,6 +250,7 @@ export class LocalMcpService {
         tools: [
           ...tools.map((t) => ({ ...t, annotations: { readOnlyHint: true } })),
           ...(this.ask ? [askUser] : []),
+          ...(this.publish ? htmlTools() : []),
         ],
       };
     });
@@ -248,6 +258,14 @@ export class LocalMcpService {
       try {
         const before = visible.size;
         const caller = authenticatedCaller();
+        if (params.name === "html_render" && this.publish && htmlEnabled() && caller.activeTurnId) {
+          const publish = this.publish;
+          return await renderHtml(params.arguments, (page) => {
+            if (signal.aborted || authenticatedCaller().activeTurnId !== caller.activeTurnId)
+              throw Error();
+            return publish(caller, page);
+          });
+        }
         const result =
           params.name === askUser.name
             ? await this.askUser(

@@ -454,6 +454,17 @@ export class SessionManager {
       this.getMachineName,
       (id) => this.delegatedSessions.has(id),
       (id) => this.wireAdapterCallbacks(id).onPermissionRequest,
+      ({ sessionId, activeTurnId }, page) => {
+        const draft = this.activeDrafts.get(sessionId);
+        if (!draft || draft.turnId !== activeTurnId) throw Error();
+        draft.throttler.flush();
+        const { event, toolCall, ref } = this.store.publishHtml(sessionId, draft.turnId, page);
+        if (event && toolCall) {
+          draft.toolCalls.set(toolCall.toolCallId, toolCall);
+          this.onSessionEvent(sessionId, event);
+        }
+        return ref;
+      },
     );
     this.worktrees = options.worktrees;
     this.attachments = options.attachments;
