@@ -14,11 +14,12 @@ export type FileAction =
   | { kind: "list"; path: string }
   | { kind: "search"; query: string; mode: "name" | "text" }
   | { kind: "cancelRead"; readId: string }
+  | { kind: "media"; readId: string; path: string }
   | { kind: "read"; readId: string; path: string; revision?: string };
 export type FileRequest = FileTarget & FileAction;
 export type FileDocument = { path: string; revision: string; byteLength: number } & (
   | { kind: "text"; text: string }
-  | { kind: "image" | "pdf"; mime: string; url: string }
+  | { kind: "image" | "pdf" | "audio" | "video"; mime: string; url: string }
 );
 export type SourceHandle = {
   kind: "utf8";
@@ -97,7 +98,10 @@ export function parseFileRequest(args: unknown[]): FileRequest {
     text(request.scope) &&
     (/^[0-9a-f]{64}$/.test(request.scope) ||
       (request.scope === "assistant" &&
-        (request.kind === "attachmentImage" || request.kind === "saveAttachment")))
+        (request.kind === "attachmentImage" ||
+          request.kind === "saveAttachment" ||
+          request.kind === "media" ||
+          request.kind === "cancelRead")))
   ) {
     const count = Object.keys(request).length;
     switch (request.kind) {
@@ -139,6 +143,18 @@ export function parseFileRequest(args: unknown[]): FileRequest {
         break;
       case "cancelRead":
         if (count === 5 && text(request.readId, 64)) return request;
+        break;
+      case "media":
+        if (count !== 6 || !text(request.readId, 64) || !text(request.path, 12288)) break;
+        if (/^https?:\/\//i.test(request.path)) {
+          const url = new URL(request.path);
+          if (!url.username && !url.password) return request;
+        } else if (
+          request.scope !== "assistant" &&
+          sessionFilePath(request.path) &&
+          (isImagePath(request.path) || isStreamPath(request.path))
+        )
+          return request;
         break;
       case "read":
         if (
@@ -232,4 +248,11 @@ export function fileLocation(href: string, cwd: string): FileLocation | undefine
     return;
   }
   if (workspacePath(cleanRel)) return { path: isDir ? `${cleanRel}/` : cleanRel, line };
+}
+
+export function isImagePath(path: string) {
+  return /\.(?:png|jpe?g|gif|webp|heic|heif|avif|bmp|tiff?|svg)$/i.test(path);
+}
+export function isStreamPath(path: string) {
+  return /\.(?:mp3|flac|aac|wav|ogg|opus|m4a|mp4|m4v|mov|webm|pdf)$/i.test(path);
 }
