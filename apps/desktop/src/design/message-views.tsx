@@ -1,4 +1,5 @@
 import {
+  AlertDialog,
   Button,
   ContextMenu,
   FileIcon,
@@ -42,6 +43,7 @@ import {
   getTailStatusKey,
   getToolVerbAndTarget,
   type InlineDiffLine,
+  type MarkdownTurnItem,
   parseThinkingHeader,
   parseUnifiedDiffLines,
   reconcileTailStatusHysteresis,
@@ -90,6 +92,8 @@ export interface CodingTurn {
   interruptionMessage?: string | undefined;
   errorKind?: "business" | "technical" | "unresumable" | undefined;
   errorMessage?: string | undefined;
+  returnUnconfirmed?: (() => void) | undefined;
+  checkReceipt?: (() => void) | undefined;
   failedDelivery?: FailedUserDelivery | undefined;
   completedAtMs?: number | undefined;
 }
@@ -253,6 +257,8 @@ export function UserMessageBubble({
   timestampMs,
   attachments,
   references,
+  returnUnconfirmed,
+  checkReceipt,
   failedDelivery,
   compactCorners,
   extraTopMarginPx = 0,
@@ -275,6 +281,8 @@ export function UserMessageBubble({
   references?: readonly string[] | undefined;
   skillLabels?: ReadonlyMap<string, string> | undefined;
   steered?: boolean | undefined;
+  returnUnconfirmed?: (() => void) | undefined;
+  checkReceipt?: (() => void) | undefined;
   failedDelivery?: FailedUserDelivery | undefined;
   compactCorners?: { prev: boolean; next: boolean } | undefined;
   extraTopMarginPx?: number | undefined;
@@ -540,7 +548,7 @@ export function UserMessageBubble({
       ),
     };
   };
-  return (
+  const content = (
     <div
       className={`userMessageWrap${animateEnter ? " messageEnter" : ""}`}
       style={extraTopMarginPx ? { marginTop: `${extraTopMarginPx}px` } : undefined}
@@ -654,6 +662,42 @@ export function UserMessageBubble({
       ) : null}
     </div>
   );
+  const [confirmReturn, setConfirmReturn] = useState(false);
+  return (
+    <>
+      <ContextMenu.Root>
+        <ContextMenu.Trigger asChild disabled={!checkReceipt}>
+          {content}
+        </ContextMenu.Trigger>
+        {checkReceipt && (
+          <ContextMenu.Content>
+            <ContextMenu.Item onSelect={checkReceipt}>核对发送结果</ContextMenu.Item>
+            {returnUnconfirmed && (
+              <ContextMenu.Item onSelect={() => setConfirmReturn(true)}>退回编辑</ContextMenu.Item>
+            )}
+          </ContextMenu.Content>
+        )}
+      </ContextMenu.Root>
+      {returnUnconfirmed && (
+        <AlertDialog.Root open={confirmReturn} onOpenChange={setConfirmReturn}>
+          <AlertDialog.Content className="sheet wbDiscardDialog">
+            <AlertDialog.Title>退回编辑？</AlertDialog.Title>
+            <AlertDialog.Description className="wbDiscardBody">
+              这条消息可能已送达，再次发送可能导致重复执行。
+            </AlertDialog.Description>
+            <div className="sheetActions">
+              <AlertDialog.Cancel asChild>
+                <Button variant="secondary">取消</Button>
+              </AlertDialog.Cancel>
+              <AlertDialog.Action asChild>
+                <Button onClick={returnUnconfirmed}>确认退回编辑</Button>
+              </AlertDialog.Action>
+            </div>
+          </AlertDialog.Content>
+        </AlertDialog.Root>
+      )}
+    </>
+  );
 }
 
 import { type ApprovalHandler, CommandApproval } from "./compact-approval.tsx";
@@ -661,6 +705,7 @@ export function AssistantTranscriptView({
   renderDispatch,
   onApproval,
   messages,
+  messageKey,
   waitingVariant,
   assistantName = "助理",
   callbacks,
@@ -674,6 +719,7 @@ export function AssistantTranscriptView({
   renderDispatch?: ((id: string) => import("react").ReactNode) | undefined;
   onApproval?: ApprovalHandler | undefined;
   messages: readonly AssistantMessage[];
+  messageKey?: (id: string) => string;
   waitingVariant: AssistantWaitingVariant;
   assistantName?: string;
   callbacks: RichContentCallbacks;
@@ -708,7 +754,11 @@ export function AssistantTranscriptView({
           );
         if (msg.role === "user") {
           return (
-            <div key={msg.id} className="assistantRowGroup" data-rail-item={msg.id}>
+            <div
+              key={messageKey?.(msg.id) ?? msg.id}
+              className="assistantRowGroup"
+              data-rail-item={msg.id}
+            >
               {showSep && (
                 <div className="timeSeparator">
                   <span>{formatDayDivider(msg.timestampMs, nowMs)}</span>
@@ -718,6 +768,8 @@ export function AssistantTranscriptView({
                 text={msg.text}
                 attachments={msg.attachments}
                 references={msg.references}
+                returnUnconfirmed={msg.returnUnconfirmed}
+                checkReceipt={msg.checkReceipt}
                 failedDelivery={msg.failedDelivery}
                 compactCorners={{
                   prev: msg.contPrev ?? Boolean(meta?.isContinuedFromPrev),
@@ -1633,6 +1685,65 @@ function ActivityGroupView({
   );
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function nextPrefix(text: string, from: number, stride: number) {
+  // Advance by whole graphemes. Large bursts drain in at most twelve frames.
+  const target = from + stride;
+  if (target >= text.length) return text;
+  const part = graphemes.segment(text.slice(from)).containing(target - from - 1);
+  return part ? text.slice(0, from + part.index + part.segment.length) : text;
+}
+
+function StreamingMarkdown({
+  item,
+  callbacks,
+  entering,
+}: {
+  item: MarkdownTurnItem;
+  callbacks: RichContentCallbacks;
+  entering: boolean;
+}) {
+  const { text, streaming } = item;
+  const [prefix, setPrefix] = useState(text);
+  const entered = useRef(false);
+  const reduced =
+    typeof document !== "undefined" &&
+    (document.documentElement.dataset.reducedMotion === "reduce" ||
+      (document.documentElement.dataset.reducedMotion !== "no-preference" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
+  // A hidden iOS row may already have been measured at full height. Only the
+  // first visible placement of this specific reply can start at its beginning.
+  const first = entering && !entered.current;
+  const shown =
+    !streaming || reduced || !text.startsWith(prefix)
+      ? text
+      : first
+        ? nextPrefix(text, 0, Math.max(1, Math.ceil(text.length / 12)))
+        : prefix;
+  const target = useRef({ text, stride: 1 });
+  useLayoutEffect(() => {
+    if (entering) entered.current = true;
+    if (first || text !== target.current.text) {
+      target.current = { text, stride: Math.max(1, Math.ceil((text.length - shown.length) / 12)) };
+    }
+    if (shown !== prefix) setPrefix(shown);
+  }, [text, shown, prefix, first, entering]);
+  const pending = shown.length < text.length;
+  useEffect(() => {
+    if (!pending) return;
+    // A stream of fresh snapshots must not keep restarting the display clock.
+    const timer = setInterval(() => {
+      const { text, stride } = target.current;
+      setPrefix((before) => nextPrefix(text, before.length, stride));
+    }, 38);
+    return () => clearInterval(timer);
+  }, [pending]);
+  return (
+    <RichMarkdown images={item.images} text={shown} streaming={streaming} callbacks={callbacks} />
+  );
+}
+
 export function renderGroupedRow(
   row: GroupedRow,
   sessionId: string,
@@ -1642,7 +1753,7 @@ export function renderGroupedRow(
   agentFontSize: number,
   callbacks: RichContentCallbacks,
   planningInGroup?: { groupKey: string; label: string } | undefined,
-  animateEnter = false,
+  entering = false,
 ) {
   if (row.type === "markdown") {
     if (!row.item.text.trim()) return null;
@@ -1650,17 +1761,12 @@ export function renderGroupedRow(
       <div
         key={row.id}
         data-quote-row={row.item.id}
-        className={`codingProseBlock richMarkdown message${animateEnter ? " messageEnter" : ""}`}
+        className="codingProseBlock richMarkdown message"
       >
         {row.item.htmlSnapshot && callbacks.renderHTML ? (
           callbacks.renderHTML(row.item.htmlSnapshot, callbacks.onOpenHtml)
         ) : (
-          <RichMarkdown
-            images={row.item.images}
-            text={row.item.text}
-            streaming={row.item.streaming}
-            callbacks={callbacks}
-          />
+          <StreamingMarkdown item={row.item} callbacks={callbacks} entering={entering} />
         )}
       </div>
     );
@@ -1712,6 +1818,7 @@ export function CodingTurnView({
   onDiscardFailed,
   onQuoteMessage,
   animateEnter = false,
+  firstReply = false,
 }: {
   sessionId: string;
   turn: CodingTurn;
@@ -1727,7 +1834,9 @@ export function CodingTurnView({
   onDiscardFailed?: ((id: string) => void) | undefined;
   onQuoteMessage?: ((seq: number) => void) | undefined;
   animateEnter?: boolean | undefined;
+  firstReply?: boolean | undefined;
 }) {
+  const [initialItems] = useState(() => new Set(turn.items.map((item) => item.id)));
   const [showAllChanges, setShowAllChanges] = useState(false);
 
   const rows = buildTurnRows(turn.items, {
@@ -1813,6 +1922,8 @@ export function CodingTurnView({
           timestampMs={turn.userTimestampMs}
           attachments={turn.userAttachments}
           references={turn.userReferences}
+          returnUnconfirmed={turn.returnUnconfirmed}
+          checkReceipt={turn.checkReceipt}
           failedDelivery={turn.failedDelivery}
           animateEnter={animateEnter}
           onCopyRecord={callbacks.onCopyRecord}
@@ -1842,7 +1953,7 @@ export function CodingTurnView({
                 agentFontSize,
                 callbacks,
                 planningInGroup,
-                animateEnter || turn.isGenerating,
+                row.type === "markdown" && (firstReply || !initialItems.has(row.item.id)),
               )}
               <ChildCards
                 turn={turn.id}

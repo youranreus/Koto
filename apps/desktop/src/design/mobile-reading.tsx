@@ -354,7 +354,7 @@ function activity(item: Item, running: boolean, rowId: string): TurnItem {
 // There is one JS realm per session. Keep disclosure choices when UIKit
 // unmounts offscreen rows, without storing any message content.
 const disclosures = new Map<string, Record<string, boolean>>();
-export function MobileRow({ row }: { row: ReaderRow }) {
+export function MobileRow({ row, firstReply = false }: { row: ReaderRow; firstReply?: boolean }) {
   const [folds, setFolds] = useState<Record<string, boolean>>(() => disclosures.get(row.id) ?? {});
   const callbacks: RichContentCallbacks = {
     sessionKind: row.mode === "assistant" ? "assistant" : "coding",
@@ -465,6 +465,7 @@ export function MobileRow({ row }: { row: ReaderRow }) {
   });
   return (
     <CodingTurnView
+      firstReply={firstReply}
       sessionId="local"
       turn={{
         id: row.id,

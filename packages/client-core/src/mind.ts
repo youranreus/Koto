@@ -120,7 +120,22 @@ export class MindClient {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
+  private receiptTimer?: ReturnType<typeof setTimeout> | undefined;
+  private scheduleReceiptCheck() {
+    const op = this.store.state.pending;
+    if (!this.ready || !this.hub?.connected || !op || op.unsent || this.receiptTimer) return;
+    const timer = setTimeout(async () => {
+      if (this.store.state.pending?.clientActionId === op.clientActionId)
+        await this.reconcile().catch(() => {});
+      if (this.receiptTimer !== timer) return;
+      this.receiptTimer = undefined;
+      this.scheduleReceiptCheck();
+    }, 5000);
+    timer.unref?.();
+    this.receiptTimer = timer;
+  }
   private publish() {
+    this.scheduleReceiptCheck();
     for (const listener of this.listeners) listener();
   }
   snapshot() {
@@ -184,6 +199,8 @@ export class MindClient {
     return hub;
   }
   disconnect() {
+    clearTimeout(this.receiptTimer);
+    this.receiptTimer = undefined;
     this.ready = false;
     this.checked = false;
     this.generation++;
@@ -225,7 +242,8 @@ export class MindClient {
       await this.findPrimary(hub);
       this.current(hub);
       this.ready = true;
-      if (this.store.state.pending && !this.store.state.pending.unsent) await this.reconcile();
+      if (this.store.state.pending && !this.store.state.pending.unsent)
+        await this.reconcile().catch(() => {});
       this.publish();
     } catch (error) {
       if (this.hub === hub) this.disconnect();
@@ -514,7 +532,12 @@ export class MindClient {
     }
     this.current(hub);
     if (this.store.state.pending?.clientActionId !== clientActionId) return;
-    if (receipt?.status) this.settle(pending, { status: receipt.status, turnId: receipt.turnId });
+    if (receipt?.status)
+      this.settle(
+        pending,
+        { status: receipt.status, turnId: receipt.turnId },
+        this.optimisticUser?.priorMessageIds,
+      );
     if (this.store.state.pending) {
       this.checked = true;
       this.publish();
@@ -546,6 +569,10 @@ export class MindClient {
       this.store.attachments.releaseUnused(refs, this.store.state.draft.attachments);
       throw error;
     }
+  }
+  async draftImage(id: string) {
+    const image = this.store.state.draft.attachments.find((file) => file.id === id);
+    if (image) return this.store.attachments.previewImage(image);
   }
   async importFiles(paths: readonly string[], current: () => boolean) {
     const session = this.session?.sessionId;

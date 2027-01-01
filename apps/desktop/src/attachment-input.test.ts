@@ -413,3 +413,27 @@ test("dropping a directory (inside or outside workspace) inserts an inline folde
   expect(fourth.composer?.prompt).toContain(`[shot.png](${outsideImage})`);
   expect(fourth.composer?.attachments).toHaveLength(2);
 });
+
+test.skipIf(process.platform !== "darwin")(
+  "已暂存图片的发送缩略图只在当前草稿中可用",
+  async ({ onTestFinished }) => {
+    const { desktop, client, path } = fixture(onTestFinished);
+    const image = join(path, "..", "preview.png");
+    writeFileSync(
+      image,
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    );
+    const result = await desktop.run(attach, [image]);
+    const id = result.composer?.attachments?.[0]?.id;
+    if (!id) throw Error("missing image");
+    await vi.waitFor(() =>
+      expect(desktop.view().draftThumbnail).toMatch(/^data:image\/png;base64,/u),
+    );
+    expect(JSON.stringify(client.snapshot())).not.toContain("data:image");
+    await desktop.run({ kind: "removeAttachment", projectId: "p", attachmentId: id });
+    expect(desktop.view().draftThumbnail).toBeUndefined();
+  },
+);

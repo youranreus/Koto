@@ -8,7 +8,7 @@ import {
   nextCaughtUpAfterScroll,
   SCROLL_BUTTON_DISTANCE_PX,
   shouldAutoFollow,
-  shouldPinOnSend,
+  shouldFollowReply,
   shouldShowScrollToBottomButton,
   shouldUseSmoothFollow,
   USER_INPUT_WINDOW_MS,
@@ -31,14 +31,13 @@ describe("scroll-follow: reading position, 80px auto-pin & button boundaries", (
     expect(isWithinAutoPinThreshold(81)).toBe(false);
   });
 
-  test("re-pins on send when already caught up or within auto-pin threshold (no scroll button)", () => {
-    expect(shouldPinOnSend({ distanceFromBottom: 0, caughtUp: true })).toBe(true);
-    expect(shouldPinOnSend({ distanceFromBottom: 40, caughtUp: false })).toBe(true);
-    expect(shouldPinOnSend({ distanceFromBottom: 80, caughtUp: false })).toBe(true);
-    expect(shouldPinOnSend({ distanceFromBottom: 81, caughtUp: false })).toBe(false);
-    expect(shouldPinOnSend({ distanceFromBottom: 240, caughtUp: false })).toBe(false);
-    // Keep pinned if composer grew while user was already caught up
-    expect(shouldPinOnSend({ distanceFromBottom: 140, caughtUp: true })).toBe(true);
+  test("resumes on first reply only if still at the bottom when sending", () => {
+    expect(shouldFollowReply({ distanceFromBottom: 0, caughtUp: true })).toBe(true);
+    expect(shouldFollowReply({ distanceFromBottom: 40, caughtUp: false })).toBe(false);
+    expect(shouldFollowReply({ distanceFromBottom: 80, caughtUp: false })).toBe(false);
+    expect(shouldFollowReply({ distanceFromBottom: 81, caughtUp: false })).toBe(false);
+    expect(shouldFollowReply({ distanceFromBottom: 240, caughtUp: false })).toBe(false);
+    expect(shouldFollowReply({ distanceFromBottom: 140, caughtUp: true })).toBe(false);
   });
 
   test("unpins on active upward scroll and re-pins when scrolling down into <= 80px", () => {

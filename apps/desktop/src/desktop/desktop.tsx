@@ -909,7 +909,9 @@ export interface ConnectedDesktop {
     target: import("../file-access.ts").FileTarget | undefined;
     cwd: string;
   };
+  creationId?: string | undefined;
   readingScope: string;
+  draftThumbnail?: string | undefined;
   restoringLayout?: boolean;
   openingId?: string | undefined;
   targetKey?: string | undefined;
@@ -1062,7 +1064,6 @@ function PendingReceiptBanner({
   busy: boolean;
   run: Run;
 }) {
-  const [confirmReturn, setConfirmReturn] = useState(false);
   if (view.unsentId) {
     const pendingId = view.unsentId;
     return (
@@ -1082,63 +1083,7 @@ function PendingReceiptBanner({
       </section>
     );
   }
-  const returnId = view.returnableId ?? view.manualReturnId;
-  const isManual = Boolean(view.manualReturnId && !view.returnableId);
-
-  return (
-    <section
-      className="pendingReceiptBanner"
-      role="status"
-      aria-label="发送确认状态"
-      data-pending-receipt="true"
-    >
-      <div>
-        <strong>消息正在等待确认，请勿重复发送。</strong>
-        {isManual
-          ? " 后台服务已重启，请先点击「核对发送结果」确认历史记录；若确定未生效，再退回编辑。"
-          : " 连接中断或回执延迟时不会自动重发，请先核对发送结果。"}
-      </div>
-      <div className="pendingReceiptActions">
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={busy || !view.connected}
-          onClick={() => void run({ kind: "refresh" })}
-        >
-          核对发送结果
-        </Button>
-        {returnId && !confirmReturn && (
-          <Button size="sm" variant="quiet" disabled={busy} onClick={() => setConfirmReturn(true)}>
-            退回编辑
-          </Button>
-        )}
-        {returnId && confirmReturn && (
-          <>
-            <span>如果原消息已在后台执行，再次发送可能导致重复执行。确认退回草稿？</span>
-            <Button
-              size="sm"
-              variant="quiet"
-              disabled={busy}
-              onClick={() => setConfirmReturn(false)}
-            >
-              取消
-            </Button>
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={busy}
-              onClick={() => {
-                setConfirmReturn(false);
-                void run({ kind: "returnToDraft", projectId, pendingId: returnId });
-              }}
-            >
-              确认退回编辑
-            </Button>
-          </>
-        )}
-      </div>
-    </section>
-  );
+  return null;
 }
 
 function formatStartingHarnessLabel(name: string): string {
@@ -1155,6 +1100,8 @@ export function turns(
     watchedTurnIds: ReadonlySet<string>;
     isStopping: boolean;
     startingLabel?: string | undefined;
+    returnUnconfirmed?: (id: string) => void;
+    checkReceipt?: (id: string) => void;
     isSendingPending: boolean;
     optimisticSteerRowId?: string | undefined;
     busy: boolean;
@@ -1214,8 +1161,14 @@ export function turns(
       : undefined;
     if (row.kind === "user" || !turn) {
       const userAttachments = row.kind === "user" ? messageFiles : undefined;
+      const pendingId =
+        row.id === "pending" && !view.unsentId ? (view.pendingId ?? view.returnableId) : undefined;
+      const returnId = view.manualReturnId ?? view.returnableId;
       turn = {
         id: row.id,
+        checkReceipt: pendingId ? () => opts.checkReceipt?.(pendingId) : undefined,
+        returnUnconfirmed:
+          pendingId && returnId ? () => opts.returnUnconfirmed?.(returnId) : undefined,
         userSeq: row.kind === "user" ? row.seq : undefined,
         userText: row.kind === "user" ? (row.body ?? row.text) : "",
         ...(userAttachments ? { userAttachments } : {}),
@@ -2915,30 +2868,14 @@ function ConnectedWindow({
       }
     },
   };
-  const isPendingInFlight = Boolean(
-    view.pending &&
-      view.connected &&
-      !view.returnableId &&
-      !view.manualReturnId &&
-      !view.unsentId &&
-      (view.pendingSending ?? (submitting || busy)),
+  const showPendingReceiptBanner = Boolean(view.unsentId);
+  const isSendingPending = Boolean(
+    submitting || (view.pending && !view.unsentId) || view.rows.at(-1)?.id.startsWith("confirmed:"),
   );
-  const showPendingReceiptBanner = Boolean(view.pending && !isPendingInFlight);
-  const isSendingPending = Boolean(submitting || isPendingInFlight);
-  const isStartingNewSession = Boolean(
-    !sessionId &&
-      view.connected &&
-      !view.returnableId &&
-      !view.manualReturnId &&
-      !view.unsentId &&
-      (submitting || isPendingInFlight),
-  );
+  const isStartingNewSession = !sessionId && isSendingPending;
   const isResumingUnloadedSession = Boolean(
     sessionId &&
-      view.connected &&
       view.session?.harnessLoaded === false &&
-      !view.returnableId &&
-      !view.manualReturnId &&
       !submission?.steered &&
       (isSendingPending || view.turnActive),
   );
@@ -2960,6 +2897,9 @@ function ConnectedWindow({
         watchedTurnIds: watchedTurnIdsRef.current,
         isStopping,
         startingLabel,
+        returnUnconfirmed: (pendingId) =>
+          void restoreComposerDraft({ kind: "returnToDraft", projectId, pendingId }),
+        checkReceipt: (pendingId) => void run({ kind: "refresh", pendingId }),
         isSendingPending,
         optimisticSteerRowId,
         busy,
@@ -2972,6 +2912,9 @@ function ConnectedWindow({
       isStopping,
       startingLabel,
       isSendingPending,
+      run,
+      projectId,
+      restoreComposerDraft,
       optimisticSteerRowId,
       busy,
     ],
@@ -2996,7 +2939,29 @@ function ConnectedWindow({
     model: model?.id ?? "",
     effort: draft.thinkingLevel ?? "",
     codingTurns,
-    assistantMessages: assistantTranscript.messages,
+    assistantMessages: assistantTranscript.messages.map((message) => {
+      const op = view.assistant?.pending;
+      return op &&
+        !op.waiting &&
+        (message.id === op.clientActionId || message.id === `msg:pending:${op.clientActionId}`)
+        ? {
+            ...message,
+            returnUnconfirmed: view.assistant?.checked
+              ? () =>
+                  void handleAssistantAction({
+                    kind: "editFailed",
+                    id: op.clientActionId,
+                    confirmUnknown: true,
+                  })
+              : undefined,
+            checkReceipt: () =>
+              void runCollaboration({
+                kind: "assistant",
+                action: { kind: "reconcile", id: op.clientActionId },
+              }),
+          }
+        : message;
+    }),
     assistantWaiting: assistantTranscript.waitingVariant,
     usage: composerUsage(view.tokenUsage, view.strategy?.harnessId),
     workbench: blankWorkbench(current.id, path),
@@ -3800,17 +3765,16 @@ function ConnectedWindow({
       }
     : undefined;
 
-  const historyNotice =
-    view.connected && view.detail === "failed" ? (
-      <div className="historyLoadMore">
-        会话更新失败，正在显示本机记录。
-        <Button disabled={busy} onClick={() => run({ kind: "refresh" })}>
-          重新加载
-        </Button>
-      </div>
-    ) : view.connected && view.detail === "loading" ? (
-      <div className="historyLoadMore">正在更新会话…</div>
-    ) : null;
+  const historyNotice = isSendingPending ? null : view.connected && view.detail === "failed" ? (
+    <div className="historyLoadMore">
+      会话更新失败，正在显示本机记录。
+      <Button disabled={busy} onClick={() => run({ kind: "refresh" })}>
+        重新加载
+      </Button>
+    </div>
+  ) : view.connected && view.detail === "loading" ? (
+    <div className="historyLoadMore">正在更新会话…</div>
+  ) : null;
 
   const mindQuestions = view.assistant?.questions ?? [];
   const mindDrafts = useQuestionDrafts(
@@ -4919,6 +4883,11 @@ function ConnectedWindow({
           openLink: openLiveLink,
           onToast: pushToast,
           revision: view.revision,
+          creationId:
+            activeCreationId ??
+            activeDirectoryRow?.replacesId?.slice(`creation:${location.machineId}:`.length),
+          draftThumbnail:
+            activeSurface === "assistant" ? view.assistant?.draftThumbnail : view.draftThumbnail,
           readingScope: JSON.stringify([location.machineId, projectId, sessionId]),
           restoringLayout: Boolean(view.layoutPreview),
           openingId,

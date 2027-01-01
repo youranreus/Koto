@@ -3678,7 +3678,7 @@ test("non-blocking creation exposes starting row, suppresses idle duplicate, all
   client.disconnect();
 });
 
-test("failed and timed-out background creations move to attention, preserve draft workspace until discard, and reconcile on reconnect", async () => {
+test("only failed background creations move to attention, preserve draft workspace until discard, and reconcile on reconnect", async () => {
   const storage = memory();
   let seq = 0;
   const wsId = crypto.randomUUID();
@@ -3743,7 +3743,7 @@ test("failed and timed-out background creations move to attention, preserve draf
   expect(client.draftWorkspace).toBeUndefined();
   expect(client.creationRows()).toEqual([]);
 
-  // Transport timeout moves entry to attention, and reconnecting auto-reconciles parked creation.
+  // Transport timeout keeps entry working, and reconnecting auto-reconciles parked creation.
   const timeoutGate = Promise.withResolvers<unknown>();
   client.disconnect();
   await client.connect(
@@ -3760,7 +3760,7 @@ test("failed and timed-out background creations move to attention, preserve draf
   timeoutGate.reject(new Error("timeout"));
   await expect(started3.done).rejects.toThrow("timeout");
   expect(client.creationRows()).toMatchObject([
-    { id: "act-3", status: "attention", selected: false },
+    { id: "act-3", status: "starting", selected: false },
   ]);
   client.disconnect();
 
@@ -4434,4 +4434,36 @@ test("pre-wire session.create schema validation errors never strand pending", as
     errorCode: "protocol_error",
     input: { prompt: "hello" },
   });
+});
+
+test("a timed-out creation keeps checking the original operation through unavailable receipts without resending", async () => {
+  vi.useFakeTimers();
+  const client = new LocalClient({ storage: memory(), newId: () => "action" });
+  const writes: string[] = [];
+  let checks = 0;
+  try {
+    await client.connect(
+      connection({
+        request: async (method) => {
+          if (method === "project.list") return directory;
+          if (method === "session.create") writes.push(method);
+          if (method === "session.creation.get" && ++checks >= 2)
+            return { session, firstTurnAccepted: true };
+          throw Error("timeout");
+        },
+      }),
+    );
+    client.startSession("p");
+    const sent = await client.startCreateSession({ prompt: "原消息", harnessId: "codex" });
+    await expect(sent.done).rejects.toThrow("timeout");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(client.snapshot().session?.sessionId).toBe("s");
+    expect(client.snapshot().confirmedPrompts).toMatchObject([
+      { clientActionId: "action", input: { prompt: "原消息" } },
+    ]);
+    expect(writes).toEqual(["session.create"]);
+  } finally {
+    client.disconnect();
+    vi.useRealTimers();
+  }
 });

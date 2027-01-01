@@ -62,11 +62,11 @@ import {
   isWithinAutoPinThreshold,
   nextCaughtUpAfterScroll,
   shouldAutoFollow,
-  shouldPinOnSend,
   shouldShowScrollToBottomButton,
   shouldUseSmoothFollow,
   USER_INPUT_WINDOW_MS,
 } from "./scroll-follow.ts";
+import { useReadingScope, useSendMotion } from "./send-motion.ts";
 import { resolveSessionInfoMode, SessionInfoPanel } from "./session-info-popover.tsx";
 import { initial, motions, Settings, scrollbars, themes } from "./settings.tsx";
 import { Modal } from "./shared.tsx";
@@ -595,11 +595,6 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   const lastUserScrollInputRef = useRef(0);
   const programmaticFollowUntilRef = useRef(0);
   const settleUntilRef = useRef(0);
-  const sentAfter = useRef<{ session: string; last: string | undefined } | null>(null);
-  function markSending() {
-    sentAfter.current = { session: active, last: w.codingTurns.at(-1)?.id };
-  }
-
   const available = connected?.projects ?? previewProjects;
   const sessions = connected?.sessions ?? previewSessions;
   const connectedSurface = connected?.activeSurface ?? "coding";
@@ -610,7 +605,10 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         ? "mind"
         : (connected.current?.id ?? "mind")
     : previewActive;
-  const scrollKey = connectedSurface === "coding" && connected ? connected.readingScope : active;
+  const scrollKey = useReadingScope(
+    connectedSurface === "coding" && connected ? connected.readingScope : active,
+    connectedSurface === "coding" ? connected?.creationId : undefined,
+  );
   const expirations = useRef(new Map<string, number>());
   useLayoutEffect(() => {
     const timers = expirations.current;
@@ -1102,40 +1100,23 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     [sessions],
   );
 
-  const pinToBottomOnSendIfWithinThreshold = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const distance = Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
-    if (!shouldPinOnSend({ distanceFromBottom: distance, caughtUp: caughtUpRef.current })) return;
-    const now = Date.now();
-    lastUserScrollInputRef.current = 0;
-    settleUntilRef.current = Math.max(settleUntilRef.current, now + 2000);
-    caughtUpRef.current = true;
-    if (distance > DRIFT_TOLERANCE_PX) {
-      const behavior: ScrollBehavior =
-        allowSmoothFollowRef.current && shouldUseSmoothFollow(distance, el.clientHeight)
-          ? "smooth"
-          : "auto";
-      programmaticFollowUntilRef.current = now + (behavior === "smooth" ? 650 : 60);
-      el.scrollTo({ top: el.scrollHeight, behavior });
-    }
-    const targetScrollTop = Math.max(0, Math.round(el.scrollHeight - el.clientHeight));
-    setScrollState((prev) =>
-      prev.distanceFromBottom === 0 && prev.caughtUp
-        ? prev
-        : { distanceFromBottom: 0, caughtUp: true },
-    );
-    scrollPositionsRef.current[scrollKey] = {
-      scrollTop: targetScrollTop,
-      distanceFromBottom: 0,
-      caughtUp: true,
-    };
-  }, [scrollKey]);
+  const reduceMotion =
+    motions[prefs.motion] === "always" || (motions[prefs.motion] === "user" && Boolean(reduced));
 
+  const motion = useSendMotion(
+    scrollKey,
+    Boolean(current),
+    starting,
+    w,
+    scrollRef,
+    caughtUpRef,
+    reduceMotion,
+    connected?.draftThumbnail,
+  );
+  const sending = motion.send;
   function send() {
-    markSending();
     if (connected) {
-      pinToBottomOnSendIfWithinThreshold();
+      motion.begin();
       connected.send();
       return;
     }
@@ -1146,7 +1127,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
       return;
     }
     setSendError("");
-    pinToBottomOnSendIfWithinThreshold();
+    motion.begin();
     if (fresh && fresh.id === active) {
       const row = { ...fresh, title: w.draft.trim().slice(0, 40) || fresh.title };
       setSessions((prev) => [row, ...prev]);
@@ -1158,7 +1139,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   function steerWith() {
     const text = w.draft.trim();
     if (!text || !w.pending) return;
-    pinToBottomOnSendIfWithinThreshold();
+    motion.begin();
     const now = Date.now();
     store((prev) => {
       const target = prev[active];
@@ -1474,20 +1455,20 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         animation.cancel();
     }
     const el = scrollRef.current;
-    if (!el?.animate || !fade || rapid) return;
+    if (sending.current || !el?.animate || !fade || rapid) return;
     const animation = el.animate([{ opacity: 0 }, { opacity: 1 }], {
       duration: 100,
       easing: "ease-out",
     });
     return () => animation.cancel();
-  }, [scrollKey, fade]);
+  }, [scrollKey, fade, sending]);
 
   // A cached transcript, its layout and missing image sizes can arrive in
   // different frames. Follow real size changes until the user takes over.
   useLayoutEffect(() => {
     const el = scrollRef.current;
     const lane = laneRef.current;
-    if (!el || !lane) return;
+    if (!el || !lane || sending.current) return;
     if (restoreStart.current.key !== scrollKey)
       restoreStart.current = { key: scrollKey, time: Date.now() };
     const started = restoreStart.current.time;
@@ -1497,7 +1478,8 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     const caughtUp = saved?.caughtUp ?? true;
     caughtUpRef.current = caughtUp;
     const restore = () => {
-      if (scrollRef.current !== el || lastUserScrollInputRef.current >= started) return;
+      if (sending.current || scrollRef.current !== el || lastUserScrollInputRef.current >= started)
+        return;
       programmaticFollowUntilRef.current = Date.now() + 80;
       el.scrollTop =
         !saved || caughtUp
@@ -1531,17 +1513,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     });
     observer.observe(lane);
     return () => observer.disconnect();
-  }, [scrollKey, live, waitingForRows, restoringLayout]);
-
-  // Only a locally initiated send may animate the incoming user bubble.
-  const latestTurnId = w.codingTurns.at(-1)?.id;
-  const enteringTurn =
-    sentAfter.current?.session === active && sentAfter.current.last !== latestTurnId
-      ? latestTurnId
-      : undefined;
-  useEffect(() => {
-    if (enteringTurn || sentAfter.current?.session !== active) sentAfter.current = null;
-  }, [active, enteringTurn]);
+  }, [scrollKey, live, waitingForRows, restoringLayout, sending]);
 
   const totalDiffFiles = w.codingTurns.reduce(
     (sum, t) => sum + (t.diffFileChanges?.length ?? 0),
@@ -1576,6 +1548,8 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     const el = scrollRef.current;
     if (!el) return;
     const now = Date.now();
+    if (sending.current) return;
+    if (motion.received) prevActiveForScrollRef.current = active;
     if (prevActiveForScrollRef.current !== active) {
       prevActiveForScrollRef.current = active;
       prevPendingForScrollRef.current = isSessionGenerating;
@@ -1588,7 +1562,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     const prevDiffCount = prevDiffCountForScrollRef.current;
     prevDiffCountForScrollRef.current = totalDiffFiles;
 
-    const justFinished = wasPending && !isSessionGenerating;
+    const justFinished = motion.received || (wasPending && !isSessionGenerating);
     const diffGrew = totalDiffFiles > prevDiffCount;
     if (isSessionGenerating || justFinished || diffGrew) {
       settleUntilRef.current = Math.max(settleUntilRef.current, now + 2000);
@@ -1635,7 +1609,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     if (!lane || typeof ResizeObserver === "undefined") return;
     const followOnGrow = () => {
       const el = scrollRef.current;
-      if (!el) return;
+      if (!el || sending.current) return;
       const now = Date.now();
       const userRecentlyInteracted = now - lastUserScrollInputRef.current <= USER_INPUT_WINDOW_MS;
       const isFollowing = isSessionGeneratingRef.current || now < settleUntilRef.current;
@@ -1670,7 +1644,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     const ro = new ResizeObserver(followOnGrow);
     ro.observe(lane);
     return () => ro.disconnect();
-  }, [active, starting, scrollKey]);
+  }, [active, starting, scrollKey, sending]);
 
   useEffect(() => {
     function resize() {
@@ -1996,12 +1970,15 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     setSendError("");
   };
 
-  const showScrollButton = shouldShowScrollToBottomButton({
-    distanceFromBottom: scrollState.distanceFromBottom,
-    isPinnedToBottom: scrollState.caughtUp,
-    isObstructed: Boolean(modal || zoomPayload || htmlModal),
-    hasNewMessageBanner: false,
-  });
+  const showScrollButton =
+    motion.waiting && motion.visible
+      ? motion.away && !(modal || zoomPayload || htmlModal)
+      : shouldShowScrollToBottomButton({
+          distanceFromBottom: scrollState.distanceFromBottom,
+          isPinnedToBottom: scrollState.caughtUp,
+          isObstructed: Boolean(modal || zoomPayload || htmlModal),
+          hasNewMessageBanner: false,
+        });
 
   const railItems = useMemo(
     () =>
@@ -2014,15 +1991,15 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     !connected?.loading &&
     railItems.length >= 2 &&
     chatWidth >= 380;
-  const railInset = showMessageRail && chatWidth < (prefs.wide ? 1200 : 780) + 76;
-  const reduceMotion =
-    motions[prefs.motion] === "always" || (motions[prefs.motion] === "user" && Boolean(reduced));
-
+  // Reserve the rail before a second prompt can change the text width.
+  const railInset =
+    Boolean(current) && !starting && chatWidth >= 380 && chatWidth < (prefs.wide ? 1200 : 780) + 76;
   const handleJumpToRailItem = useCallback(
     (_id: string, element: HTMLElement, isLast: boolean) => {
       const el = scrollRef.current;
       if (!el) return;
       const behavior: ScrollBehavior = reduceMotion ? "auto" : "smooth";
+      if (sending.current) sending.current.follow = isLast;
       if (isLast) {
         programmaticFollowUntilRef.current = Date.now() + (reduceMotion ? 80 : 700);
         el.scrollTo({ top: el.scrollHeight, behavior });
@@ -2048,7 +2025,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         Math.max(topClearance, (el.clientHeight - targetRect.height) / 3);
       el.scrollTo({ top: Math.max(0, centeredTop), behavior });
     },
-    [scrollKey, reduceMotion],
+    [scrollKey, reduceMotion, sending],
   );
 
   const content = (
@@ -2260,6 +2237,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                 ref={bindScroll}
                 className="scroll koto-scroll-area"
                 data-reading-session={active}
+                data-hide-wait={(motion.waiting && (!motion.visible || motion.away)) || undefined}
                 data-distance-from-bottom={scrollState.distanceFromBottom}
                 data-caught-up={scrollState.caughtUp ? "true" : "false"}
                 key={scrollKey}
@@ -2267,6 +2245,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                   lastUserScrollInputRef.current = Date.now();
                   programmaticFollowUntilRef.current = 0;
                   if (e.deltaY < 0) {
+                    motion.follow(false);
                     settleUntilRef.current = 0;
                     historyAutoLoad.onIntentUp();
                   }
@@ -2291,6 +2270,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                   const isProgrammatic = !isUserWindow && now < programmaticFollowUntilRef.current;
                   if (isProgrammatic) {
                     if (isNearBottom(distanceFromBottom)) {
+                      motion.onScroll(el, false);
                       programmaticFollowUntilRef.current = 0;
                       caughtUpRef.current = true;
                       setScrollState({ distanceFromBottom: 0, caughtUp: true });
@@ -2302,13 +2282,15 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                     }
                     return;
                   }
-                  const nextCaughtUp = nextCaughtUpAfterScroll({
-                    prevCaughtUp: caughtUpRef.current,
-                    prevScrollTop,
-                    scrollTop,
-                    distanceFromBottom,
-                    isUserScroll: true,
-                  });
+                  const nextCaughtUp =
+                    motion.onScroll(el, isUserWindow) ??
+                    nextCaughtUpAfterScroll({
+                      prevCaughtUp: caughtUpRef.current,
+                      prevScrollTop,
+                      scrollTop,
+                      distanceFromBottom,
+                      isUserScroll: true,
+                    });
                   caughtUpRef.current = nextCaughtUp;
                   setScrollState({
                     distanceFromBottom,
@@ -2341,6 +2323,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                         ) : (
                           <AssistantTranscriptView
                             messages={w.assistantMessages}
+                            messageKey={motion.messageKey}
                             onApproval={connected?.onAssistantApprove}
                             renderDispatch={connected?.renderDispatch}
                             waitingVariant={w.assistantWaiting}
@@ -2357,7 +2340,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                       </>
                     )
                   ) : (
-                    (connected?.loading ??
+                    ((w.codingTurns.length ? null : connected?.loading) ??
                     (!available.length ? (
                       <>
                         <div className="empty">
@@ -2404,9 +2387,10 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                           );
                           return (
                             <CodingTurnView
-                              key={turn.id}
+                              key={motion.messageKey(turn.id)}
                               sessionId={active}
                               turn={turn}
+                              firstReply={Boolean(isLatestTurn && motion.received)}
                               foldOverrides={foldOverrides}
                               onToggleFold={(key, next, sourceIds) =>
                                 setFoldOverrides((prev) => {
@@ -2446,7 +2430,6 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                               onEditFailed={connected?.onEditFailed}
                               onDiscardFailed={connected?.onDiscardFailed}
                               onQuoteMessage={connected?.quoteMessage}
-                              animateEnter={enteringTurn === turn.id}
                             />
                           );
                         })}
@@ -2517,11 +2500,13 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               pendingApproval={current ? approvalState.current : null}
               queuedApprovalsBehind={current ? approvalState.queuedBehind : 0}
               showScrollToBottom={showScrollButton}
+              waitingOffscreen={motion.waiting && motion.visible && motion.away}
               onScrollToBottom={() => {
                 const el = scrollRef.current;
                 if (!el) return;
                 const distance = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
-                const useSmooth = distance <= el.clientHeight * 2;
+                motion.follow(true);
+                const useSmooth = !reduceMotion && distance <= el.clientHeight * 2;
                 programmaticFollowUntilRef.current = Date.now() + (useSmooth ? 700 : 80);
                 el.scrollTo({ top: el.scrollHeight, behavior: useSmooth ? "smooth" : "auto" });
                 caughtUpRef.current = true;
@@ -2567,7 +2552,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               onSend={
                 !current && connected?.onAssistantSend
                   ? () => {
-                      pinToBottomOnSendIfWithinThreshold();
+                      motion.begin();
                       connected.onAssistantSend?.();
                     }
                   : send
@@ -2575,8 +2560,8 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               onSteer={
                 connected
                   ? () => {
-                      pinToBottomOnSendIfWithinThreshold();
-                      markSending();
+                      motion.begin();
+
                       connected.send();
                     }
                   : steerWith

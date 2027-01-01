@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { MobileRow } from "./mobile-reading.tsx";
 
 test("离线编程会话保留适配器说明和工具之间的 GFM", () => {
@@ -672,4 +672,40 @@ test("普通文件引用和附件与助理正文共用气泡", () => {
   expect(el.querySelector(".assistantBubble button[data-mention-kind=file]")?.textContent).toBe(
     "flight.pdf",
   );
+});
+
+test("新到的开发正文在可见时逐步显示，重新打开时直接显示完整已有内容", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { act } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const element = document.createElement("div");
+  const root = createRoot(element);
+  const text = "欢迎回来，我们已经整理好了周末行程。";
+  const render = (firstReply: boolean, key: string) =>
+    act(() =>
+      root.render(
+        createElement(MobileRow, {
+          key,
+          firstReply,
+          row: {
+            id: "reply",
+            mode: "coding",
+            running: true,
+            items: [{ id: "text", kind: "markdown", text }],
+          },
+        }),
+      ),
+    );
+  try {
+    await render(false, "measure");
+    expect(element.textContent).toContain(text);
+    await render(true, "measure");
+    expect(element.textContent).toContain("欢");
+    expect(element.textContent).not.toContain(text);
+    await render(false, "reopen");
+    expect(element.textContent).toContain(text);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
 });

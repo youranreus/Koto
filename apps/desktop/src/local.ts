@@ -25,6 +25,7 @@ import {
   sessionTelemetryUpdatedPayloadSchema,
 } from "@koto/protocol";
 import type { Intent, View } from "./access.ts";
+import { DraftThumbnail } from "./attachment-display.ts";
 import { attachmentError } from "./attachment-error.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
 import { asPlainObject, extractToolData } from "./desktop/tool-data.ts";
@@ -1121,7 +1122,9 @@ export class LocalDesktop {
       lastSeq = seq;
     });
   }
+  private readonly draftThumbnail = new DraftThumbnail();
   close() {
+    this.draftThumbnail.clear();
     this.generation++;
     this.directConnection = undefined;
     this.client.invalidateUploads();
@@ -1448,6 +1451,9 @@ export class LocalDesktop {
       returnableId: state.returnableId,
       attachmentUploads: state.attachmentUploads,
       ...(state.importingAttachments ? { importingAttachments: state.importingAttachments } : {}),
+      draftThumbnail: this.draftThumbnail.read(state.composer?.attachments, this.client, () =>
+        this.publish(this.view()),
+      ),
       composerTarget: state.composerTarget,
       composer: state.composer && {
         ...state.composer,
@@ -1993,6 +1999,10 @@ export class LocalDesktop {
           break;
         }
         case "refresh":
+          if (intent.pendingId) {
+            await this.client.checkReceipt(intent.pendingId);
+            break;
+          }
           await this.client.refreshSession(false);
           break;
       }

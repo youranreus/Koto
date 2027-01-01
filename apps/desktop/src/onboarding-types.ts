@@ -102,6 +102,7 @@ type DisplayAttachments = readonly {
 }[];
 
 export interface LocalView {
+  draftThumbnail?: string | undefined;
   activeDraftId?: string | undefined;
   draftWorkspace?: { sessionId: string; cwd: string } | undefined;
   sessionDrafts?: {
