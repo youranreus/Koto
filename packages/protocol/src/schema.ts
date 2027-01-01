@@ -301,6 +301,7 @@ import {
   runtimeModeSchema,
 } from "./machine.ts";
 import {
+  htmlSnapshotReferenceSchema,
   mindAdmissionStatusSchema,
   mindApprovalListResultSchema,
   mindContextReferenceInputSchema,
@@ -867,6 +868,7 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(mindUnknownTurnSchema, { id: "MindUnknownTurn" });
   registry.add(mindQuestionDecisionSchema, { id: "MindQuestionDecision" });
   registry.add(mindQuestionResponseSchema, { id: "MindQuestionResponse" });
+  registry.add(htmlSnapshotReferenceSchema, { id: "HtmlSnapshotReference" });
   registry.add(mindMessageSchema, { id: "MindMessage" });
   registry.add(mindTaskLinkSchema, { id: "MindTaskLink" });
   registry.add(mindSessionSchema, { id: "MindSession" });
