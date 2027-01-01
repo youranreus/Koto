@@ -574,3 +574,31 @@ test("移动端播放器随排版移动，重复更新不重新播放，收起�
     vi.unstubAllGlobals();
   }
 });
+
+test("开发服务上的媒体需要用户点击链接，不交给普通播放器自动请求", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { flushSync } = await import("react-dom");
+  const { vi } = await import("vitest");
+  const postMessage = vi.fn();
+  vi.stubGlobal("webkit", { messageHandlers: { reader: { postMessage } } });
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  const url = "http://127.0.0.1:3000/demo.mp4";
+  try {
+    flushSync(() =>
+      root.render(
+        createElement(MobileRow, {
+          row: { id: "local", mode: "preview", text: `![演示](${url})` },
+        }),
+      ),
+    );
+    expect(postMessage).not.toHaveBeenCalled();
+    const open = el.querySelector<HTMLButtonElement>("button[aria-label='打开开发服务，演示']");
+    expect(open).toBeTruthy();
+    open?.click();
+    expect(postMessage).toHaveBeenCalledWith({ action: "link", value: url });
+  } finally {
+    root.unmount();
+    vi.unstubAllGlobals();
+  }
+});

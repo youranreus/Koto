@@ -1,4 +1,5 @@
 import type { ToolCallStatus } from "@koto/protocol";
+import { serviceURL } from "@koto/protocol/dev-service";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { resolveActivityStatus, toolActivity } from "../desktop/tool-activity.ts";
 import { extractToolData } from "../desktop/tool-data.ts";
@@ -148,7 +149,7 @@ function MobilePlayer({
     <button
       ref={ref}
       type="button"
-      aria-label={alt ? title + "，" + alt : title}
+      aria-label={alt ? `${title}，${alt}` : title}
       aria-hidden={playing}
       disabled={playing}
       style={{
@@ -160,7 +161,7 @@ function MobilePlayer({
       }}
       onClick={() => setPlaying(true)}
     >
-      {!playing && (alt ? title + " · " + alt : title)}
+      {!playing && (alt ? `${title} · ${alt}` : title)}
     </button>
   );
 }
@@ -168,6 +169,18 @@ function MobilePlayer({
 function MobileMedia({ row, src, alt }: { row: string; src: string; alt: string }) {
   const load = useCallback((signal: AbortSignal) => loadImage(row, { src }, signal), [row, src]);
   const key = JSON.stringify(["source", row, src]);
+  if (serviceURL(src)) {
+    return (
+      <button
+        type="button"
+        style={{ minHeight: 44 }}
+        aria-label={alt ? `打开开发服务，${alt}` : "打开开发服务"}
+        onClick={() => post("link", src)}
+      >
+        {alt || "打开开发服务"}
+      </button>
+    );
+  }
   const path = src.split(/[?#]/, 1)[0] ?? "";
   const video = /\.(mp4|mov|m4v|webm)$/i.test(path);
   if (video || /\.(mp3|m4a|wav|aac|flac|ogg|opus|aiff|caf)$/i.test(path)) {
