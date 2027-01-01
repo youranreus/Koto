@@ -68,11 +68,19 @@ export class ServiceBrowser {
       });
       const start = url.pathname + url.search + url.hash;
       let path = start;
+      let committed = false;
+      const connect = () => {
+        void web.loadURL(proxy.launch(start)).catch((error) => {
+          // A replacement navigation cancels the previous loadURL promise.
+          if (error.code !== "ERR_ABORTED" && error.errno !== -3) failed = true;
+        });
+      };
       const update = (_event: unknown, location: string) => {
         const page = URL.parse(location);
         if (page?.origin === origin) path = page.pathname + page.search + page.hash;
       };
       web.on("did-navigate", (event, location, code) => {
+        committed = true;
         update(event, location);
         if (code === 403) failed = true;
       });
@@ -125,7 +133,9 @@ export class ServiceBrowser {
             if (history.canGoForward()) history.goForward();
             break;
           case "reload":
-            web.reloadIgnoringCache();
+            // Until the first commit Chromium would reload the consumed ticket.
+            if (committed) web.reloadIgnoringCache();
+            else connect();
             break;
           case "external":
             await shell.openExternal(proxy.launch(path));
@@ -135,9 +145,7 @@ export class ServiceBrowser {
       };
       this.current = { id: action.id, handle, dispose };
       this.opening = undefined;
-      void web.loadURL(proxy.launch(start)).catch(() => {
-        failed = true;
-      });
+      connect();
       return state();
     } catch (error) {
       proxy.close();
