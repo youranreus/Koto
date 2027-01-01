@@ -1078,6 +1078,48 @@ function codingHarness(prompts: string[] = []): HarnessAdapter {
   };
 }
 
+it("opens dev services on direct and paired remote machines", async () => {
+  const { server, enrollUri, dir } = await setup();
+  const direct = await attach(server, dir, "direct", codingHarness());
+  const remote = await attach(server, dir, "remote", codingHarness());
+  const hub = await connectHub(await enrollHub(enrollUri, "test", options), options);
+  cleanup.push(() => hub.close());
+  const http = (await import("node:http"))
+    .createServer((req, res) => res.end("from " + req.url))
+    .listen(0, "127.0.0.1");
+  await (await import("node:events")).once(http, "listening");
+  cleanup.push(() => {
+    http.close();
+  });
+  for (const machine of [direct, remote]) {
+    const client = new LocalClient({
+      storage: new FileLocalStorage(join(dir, machine.machineId, "profile")),
+    });
+    cleanup.push(() => client.disconnect());
+    const connection = machine === direct ? direct.local : hub.remoteConnection(machine.machineId);
+    await client.connect(connection);
+    client.startSession(client.snapshot().projects[0]?.projectId ?? "");
+    const { sessionId } = await client.createSession({ harnessId: "codex", prompt: "ready" });
+    await vi.waitFor(() => expect(client.snapshot().session?.status).toBe("idle"));
+
+    const url = "http://localhost:" + (http.address() as import("node:net").AddressInfo).port;
+    const send = client.devService(sessionId, url);
+    const { id } = await send({ op: "open" });
+    if (typeof id !== "string") throw Error("Missing stream");
+    await send({
+      id,
+      op: "write",
+      data: Buffer.from("GET /hello HTTP/1.0\r\n\r\n").toString("base64"),
+    });
+    expect(
+      Buffer.from(String((await send({ id, op: "read" })).data), "base64").toString(),
+    ).toContain("from /hello");
+    await send({ id, op: "close" });
+    await expect(
+      connection.request("dev.service", { sessionId: "missing", url, op: "open" }),
+    ).rejects.toThrow();
+  }
+});
 it("reads complete matching revisions from the selected local and remote workspaces", async () => {
   const { server, enrollUri, dir } = await setup();
   const direct = await attach(server, dir, "direct", codingHarness());

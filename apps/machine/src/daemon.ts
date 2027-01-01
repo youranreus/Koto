@@ -320,7 +320,9 @@ interface SessionSubscriber {
   readonly pendingLiveEphemerals: EphemeralFrame[];
 }
 
+import { ServiceStreams } from "./dev-service.ts";
 export class MachineDaemon {
+  private readonly serviceStreams = new ServiceStreams();
   private formFactor: MachineState["formFactor"];
   readonly paths: MachinePaths;
   readonly ownerId: string;
@@ -1651,6 +1653,7 @@ export class MachineDaemon {
       this.eventSubscribers.delete(connection);
       this.removeConnectionFromSessionSubscribers(connection);
       this.metricsMonitor?.removeConnection(connection);
+      this.serviceStreams.disconnect(connection);
       this.ptyManager?.disconnect(connection);
     });
 
@@ -1670,6 +1673,26 @@ export class MachineDaemon {
 
     try {
       switch (req.method) {
+        case "dev.service": {
+          this.assertAcceptingMutations();
+          const params = req.params ?? {};
+          const { sessionId, machineId, expectedMachineId } = params;
+          if (
+            !this.machineId ||
+            (machineId ?? expectedMachineId) !== this.machineId ||
+            typeof sessionId !== "string" ||
+            this.store.getSession(sessionId)?.machineId !== this.machineId ||
+            readPanicLock(this.paths.panicLockPath) !== null ||
+            hasMindAttribution(params)
+          )
+            throw new KotoTransportError(
+              createKotoError("forbidden", "Service unavailable", false),
+            );
+          return await this.serviceStreams.request(connection, {
+            ...params,
+            machineId: this.machineId,
+          });
+        }
         case "machine.status": {
           return machineStatusResultSchema.parse({
             machine: this.getMachineState(),

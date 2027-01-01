@@ -1686,6 +1686,22 @@ export class LocalClient {
     }
     throw Error("missing_image");
   }
+  devService(sessionId: string, url: string) {
+    const [connection, session, check] = this.workspaceTarget(sessionId);
+    return async (command: import("@koto/protocol/dev-service").ServiceCommand) => {
+      if (command.op !== "close") check();
+      const response = await connection.request("dev.service", {
+        sessionId,
+        expectedMachineId: session.machineId,
+        url,
+        ...command,
+      });
+      if (command.op !== "close") check();
+      if (!response || typeof response !== "object" || Array.isArray(response))
+        throw Error("Invalid service response");
+      return response as Record<string, unknown>;
+    };
+  }
   workspaceFiles(sessionId: string) {
     const [connection, session, check] = this.workspaceTarget(sessionId);
     return workspaceFiles(connection, session, check);
