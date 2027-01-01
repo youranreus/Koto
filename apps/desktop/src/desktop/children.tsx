@@ -14,6 +14,7 @@ import type { DesktopBridge, View } from "../access.ts";
 
 import { buildTurnRows, formatWorkDuration, type TurnItem } from "../design/conversation-engine.ts";
 import { renderGroupedRow, UserMessageBubble } from "../design/message-views.tsx";
+import type { RichContentCallbacks } from "../design/rich-content.tsx";
 import type { Tool } from "../design/scenes.ts";
 import { DelayedStatus } from "../design/waiting.tsx";
 
@@ -284,19 +285,23 @@ function position(list: Summary[], rows: View["rows"]): Child[] {
   });
 }
 
+export const TranscriptActions = createContext<RichContentCallbacks>({ sessionKind: "coding" });
 export function ChildProvider({
+  callbacks,
   view,
   bridge,
   children,
   visible,
   side = false,
 }: {
+  callbacks?: RichContentCallbacks;
   view: View;
   bridge: DesktopBridge;
   children?: ReactNode;
   visible: boolean;
   side?: boolean;
 }) {
+  const inherited = useContext(TranscriptActions);
   const { sessionId, targetKey, connected } = view;
   const scope = JSON.stringify([view.machineId, targetKey, sessionId, visible]);
   const [state, set] = useState<{
@@ -356,21 +361,23 @@ export function ChildProvider({
     };
   }, [scope, visible, sessionId, targetKey, bridge, connected, view.turnActive, view.detail]);
   return (
-    <Children.Provider value={{ list: position(list, view.rows), open }}>
-      {children}
-      {active && targetKey && bridge.subagents && (
-        <ChildDialog
-          key={scope + active.threadId}
-          cacheKey={JSON.stringify([view.machineId ?? targetKey, sessionId, active.threadId])}
-          child={active}
-          targetKey={targetKey}
-          read={bridge.subagents}
-          connected={connected}
-          side={side}
-          close={() => open()}
-        />
-      )}
-    </Children.Provider>
+    <TranscriptActions.Provider value={callbacks ?? inherited}>
+      <Children.Provider value={{ list: position(list, view.rows), open }}>
+        {children}
+        {active && targetKey && bridge.subagents && (
+          <ChildDialog
+            key={scope + active.threadId}
+            cacheKey={JSON.stringify([view.machineId ?? targetKey, sessionId, active.threadId])}
+            child={active}
+            targetKey={targetKey}
+            read={bridge.subagents}
+            connected={connected}
+            side={side}
+            close={() => open()}
+          />
+        )}
+      </Children.Provider>
+    </TranscriptActions.Provider>
   );
 }
 function ChildDialog({
@@ -441,6 +448,23 @@ function ChildDialog({
       clearTimeout(timer);
     };
   }, [cacheKey, targetKey, sessionId, threadId, read, connected, status, retry]);
+  const actions = useContext(TranscriptActions);
+  const callbacks: RichContentCallbacks = {
+    ...actions,
+    sessionKind: "coding",
+    offline: !connected,
+    onQuoteReference: undefined,
+    onOpenFile: (file) => {
+      close();
+      actions.onOpenFile?.(file);
+    },
+    onOpenHtml:
+      actions.onOpenHtml &&
+      ((page) => {
+        close();
+        actions.onOpenHtml?.(page);
+      }),
+  };
   const items = detail?.items ?? [];
   const nested = list.filter((c) => c.parentThreadId === threadId);
   const generating = connected && !error && status === "running";
@@ -450,12 +474,7 @@ function ChildDialog({
   function flush(live: boolean) {
     if (!batch.length) return;
     for (const row of buildTurnRows(batch, { isGenerating: live })) {
-      content.push(
-        renderGroupedRow(row, sessionId, threadId, folds, toggle, 15, {
-          sessionKind: "coding",
-          offline: !connected,
-        }),
-      );
+      content.push(renderGroupedRow(row, sessionId, threadId, folds, toggle, 15, callbacks));
     }
     batch.length = 0;
   }
@@ -580,7 +599,13 @@ function ChildDialog({
                 ) : null}
                 {detail && (
                   <div className="codingTurn" data-child-thread={threadId} aria-busy={generating}>
-                    {detail.description && <UserMessageBubble text={detail.description} />}
+                    {detail.description && (
+                      <UserMessageBubble
+                        text={detail.description}
+                        onOpenFile={callbacks.onOpenFile}
+                        onOpenLink={callbacks.onOpenLink}
+                      />
+                    )}
                     <div className="codingReplyLane">
                       {content}
                       {Array.from(nestedById.values(), (c) => (
