@@ -3,6 +3,7 @@ export interface ReadingAnchor {
   turn: string;
   row?: string | undefined;
   offset: number;
+  block?: { start: string; offset: number };
   image?: { index: number; fraction: number };
 }
 
@@ -43,6 +44,18 @@ export function captureReadingAnchor(el: HTMLElement): ReadingAnchor | undefined
       break;
     }
   }
+  if (!anchor.image) {
+    const block = firstVisible(
+      target,
+      "p[data-md-start],tr[data-md-start],h1[data-md-start],h2[data-md-start],h3[data-md-start]",
+      y,
+    );
+    if (block?.dataset.mdStart)
+      anchor.block = {
+        start: block.dataset.mdStart,
+        offset: block.getBoundingClientRect().top - y,
+      };
+  }
   return anchor;
 }
 
@@ -57,6 +70,10 @@ export function readingTop(el: HTMLElement, anchor: ReadingAnchor) {
   if (image) {
     const rect = row.querySelectorAll(".richFigure")[image.index]?.getBoundingClientRect();
     if (rect) return origin + rect.top + rect.height * image.fraction;
+  }
+  if (anchor.block) {
+    const block = row.querySelector(`[data-md-start="${CSS.escape(anchor.block.start)}"]`);
+    if (block) return origin + block.getBoundingClientRect().top - anchor.block.offset;
   }
   return origin + row.getBoundingClientRect().top - anchor.offset;
 }

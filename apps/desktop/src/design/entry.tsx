@@ -20,6 +20,7 @@ import type { AssistantMessage, AssistantWaitingVariant } from "./assistant-bubb
 import { type ComposerAttachment, ComposerPanel, OpenSessionUsage } from "./composer-panel.tsx";
 import { extractPendingApprovals, type TurnItem } from "./conversation-engine.ts";
 import { ConversationSearch } from "./conversation-search.tsx";
+import { documentMedia } from "./document-media.tsx";
 import { DraftControls } from "./draft-controls.tsx";
 import { machineIcon } from "./machine-icon.ts";
 import {
@@ -34,6 +35,7 @@ import { ResizeSash } from "./resize-sash.tsx";
 import {
   AssistantHtmlOverlay,
   AssistantHtmlPanel,
+  BrowserActions,
   type CopyRecord,
   type FileOpenPayload,
   type HtmlPreviewPayload,
@@ -1634,7 +1636,19 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
       const now = Date.now();
       const userRecentlyInteracted = now - lastUserScrollInputRef.current <= USER_INPUT_WINDOW_MS;
       const isFollowing = isSessionGeneratingRef.current || now < settleUntilRef.current;
-      if (userRecentlyInteracted || !caughtUpRef.current || !isFollowing) return;
+      if (!caughtUpRef.current) {
+        const saved = scrollPositionsRef.current[scrollKey];
+        // A wheel event may precede its scroll event. Never undo pending input.
+        if (saved?.anchor && !saved.caughtUp && Math.abs(el.scrollTop - saved.scrollTop) < 1) {
+          const adjusted = readingTop(el, saved.anchor);
+          if (adjusted !== undefined && Math.abs(el.scrollTop - adjusted) >= 1) {
+            el.scrollTop = adjusted;
+            saved.scrollTop = Math.round(el.scrollTop);
+          }
+        }
+        return;
+      }
+      if (userRecentlyInteracted || !isFollowing) return;
       const distance = Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
       if (distance <= DRIFT_TOLERANCE_PX) return;
       const behavior =
@@ -1653,7 +1667,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     const ro = new ResizeObserver(followOnGrow);
     ro.observe(lane);
     return () => ro.disconnect();
-  }, [active, starting]);
+  }, [active, starting, scrollKey]);
 
   useEffect(() => {
     function resize() {
@@ -1854,6 +1868,14 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         collapseLongCode: prefs.collapseLongCode,
         collapseToolCalls: prefs.collapseToolCalls,
         onZoom: setZoomPayload,
+        renderMedia:
+          connected.childSource &&
+          documentMedia(
+            connected.childSource.bridge.files,
+            connected.childSource.target,
+            connected.childSource.cwd,
+            setZoomPayload,
+          ),
         onOpenLink: (href) => {
           if (href.startsWith("koto://") && connected.onOpenSource) {
             connected.onOpenSource(href);
@@ -2272,6 +2294,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                     scrollTop,
                     distanceFromBottom,
                     caughtUp: nextCaughtUp,
+                    anchor: nextCaughtUp ? undefined : captureReadingAnchor(el),
                   };
                   historyAutoLoad.onScroll();
                 }}
@@ -2771,29 +2794,55 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
       )}
     </DesignProvider>
   );
-  if (connected)
+  if (connected) {
+    const system = connected.childSource?.bridge.system;
+    const targetKey = connected.targetKey;
     return (
-      <OpenSessionUsage.Provider
-        value={(source) => {
-          setUsageTarget(
-            source.scope === parentScope ? undefined : { owner: active, source, parentScope },
-          );
-          setSessionInfoOpen(true);
-        }}
+      <BrowserActions.Provider
+        value={
+          system && targetKey
+            ? {
+                list: async () => (await system({ kind: "browsers" })).browsers ?? [],
+                open: (url, browserId) =>
+                  void system({
+                    kind: "web",
+                    url,
+                    browserId,
+                    targetKey,
+                    ...(!current ? { assistant: true } : {}),
+                  }).then(
+                    (result) => {
+                      if (result.message) notify(result.message);
+                    },
+                    () => notify("无法打开链接，请重试"),
+                  ),
+              }
+            : undefined
+        }
       >
-        {connected.childSource ? (
-          <ChildProvider
-            {...connected.childSource}
-            visible={connected.activeSurface === "coding"}
-            callbacks={richCallbacks}
-          >
-            {content}
-          </ChildProvider>
-        ) : (
-          content
-        )}
-      </OpenSessionUsage.Provider>
+        <OpenSessionUsage.Provider
+          value={(source) => {
+            setUsageTarget(
+              source.scope === parentScope ? undefined : { owner: active, source, parentScope },
+            );
+            setSessionInfoOpen(true);
+          }}
+        >
+          {connected.childSource ? (
+            <ChildProvider
+              {...connected.childSource}
+              visible={connected.activeSurface === "coding"}
+              callbacks={richCallbacks}
+            >
+              {content}
+            </ChildProvider>
+          ) : (
+            content
+          )}
+        </OpenSessionUsage.Provider>
+      </BrowserActions.Provider>
     );
+  }
   const byId = new Map(
     previewProjects.map((project) => [project.device, machineIcon(project.formFactor)] as const),
   );

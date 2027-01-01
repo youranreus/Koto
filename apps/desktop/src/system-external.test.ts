@@ -377,3 +377,21 @@ test("reveal and file open local workspace and outside-workspace paths while blo
   expect(io.reveal).not.toHaveBeenCalled();
   expect(io.open).not.toHaveBeenCalled();
 });
+
+test("one-off web browser choices are installed, non-loopback and never change preferences", async ({
+  onTestFinished,
+}) => {
+  const { tools, io } = fixture(onTestFinished);
+  const web = {
+    kind: "web",
+    targetKey: "k",
+    url: "https://example.org/",
+    browserId: "com.browser.test",
+  } as const;
+  await tools.run(web);
+  expect(io.open).toHaveBeenCalledWith(web.url, web.browserId);
+  expect((await tools.run({ kind: "browsers" })).browserId).toBe("");
+  await tools.run({ ...web, browserId: "com.apple.Terminal" });
+  await tools.run({ ...web, url: "http://localhost/" });
+  expect(io.open).toHaveBeenCalledTimes(1);
+});

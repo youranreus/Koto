@@ -73,6 +73,7 @@ struct KotoIOSCodingSessionDetailView: View {
     @State private var scrollToBottomToken = 0
     @State private var reopening = false
     @State private var fileReference: FileReference?
+    @State private var childFile: FileReference?
     @State private var confirmReturnUnknownEntryId: String?
     @State private var newCreationSentISO = ISO8601DateFormatter().string(from: Date())
 
@@ -134,7 +135,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     .environment(\.openURL, OpenURLAction { url in
                         guard url.scheme == KotoSessionFileLocation.previewURLScheme else { return .systemAction }
                         guard let session = model.activeCodingSession,
-                              let location = KotoSessionFileLocation(url: url, cwd: session.cwd) else { return .discarded }
+                              let location = KotoSessionFileLocation(readerLink: url.absoluteString, cwd: session.cwd) else { return .discarded }
                         fileReference = FileReference(sessionID: session.sessionId, location: location)
                         return .handled
                     })
@@ -156,11 +157,14 @@ struct KotoIOSCodingSessionDetailView: View {
         .task(id: scenePhase == .active ? childTarget : nil) { await refreshChildren() }
         .sheet(item: $selectedChild) { child in
             if let session = model.activeCodingSession, childOwner == childTarget, session.sessionId == child.sessionId {
-                ChildSheet(store: model.store, session: session, root: child, summaries: children, cache: $childCache)
+                ChildSheet(store: model.store, session: session, root: child, summaries: children, cache: $childCache) { location in
+                    childFile = FileReference(sessionID: session.sessionId, location: location)
+                }
+                .sheet(item: $childFile) { reference in filePreview(reference, selection: $childFile) }
             }
         }
         .sheet(item: $fileReference) { reference in
-            filePreview(reference)
+            filePreview(reference, selection: $fileReference)
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -267,7 +271,7 @@ struct KotoIOSCodingSessionDetailView: View {
         .sensoryFeedback(.selection, trigger: model.isCodingDiffViewActive)
     }
 
-    private func filePreview(_ reference: FileReference) -> some View {
+    private func filePreview(_ reference: FileReference, selection: Binding<FileReference?>) -> some View {
         let pane = model.store.sessionFilePanes[reference.sessionID]
         let location = reference.location
         return NavigationStack {
@@ -281,9 +285,10 @@ struct KotoIOSCodingSessionDetailView: View {
                 if let tab = pane?.selectedTab, tab.path == location.path, pane?.failure == nil || pane?.failure == .offline,
                    pane?.pendingLocation == nil, tab.targetLines == location.lines, !tab.snapshot.content.isEmpty {
                     if location.lines == nil && ["md", "markdown", "mdown"].contains((location.path as NSString).pathExtension.lowercased()) {
-                        ReaderPreview(text: tab.snapshot.content, cwd: model.activeCodingSession?.cwd ?? "") { target in
+                        ReaderPreview(text: tab.snapshot.content, cwd: model.activeCodingSession?.cwd ?? "",
+                                      media: ReaderMedia(store: model.store, sessionID: reference.sessionID, document: location.path)) { target in
                             guard model.activeCodingSessionId == reference.sessionID else { return }
-                            fileReference = FileReference(sessionID: reference.sessionID, location: target)
+                            selection.wrappedValue = FileReference(sessionID: reference.sessionID, location: target)
                         }
                     } else {
                         ScrollView([.horizontal, .vertical]) {
@@ -305,6 +310,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     ProgressView()
                 } else {
                     Text("暂时无法预览此文件").foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    Button("重试") { selection.wrappedValue = FileReference(sessionID: reference.sessionID, location: location) }
                 }
                 Spacer(minLength: 0)
             }
@@ -313,7 +319,7 @@ struct KotoIOSCodingSessionDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button { fileReference = nil } label: { KotoIcon(.x) }
+                    Button { selection.wrappedValue = nil } label: { KotoIcon(.x) }
                         .accessibilityLabel("关闭")
                 }
             }
@@ -506,10 +512,17 @@ struct KotoIOSCodingSessionDetailView: View {
                         target: model.store.attachmentTarget(forSessionId: sessionID))
                 },
                 loadReplyImage: { segment, id in
-                    guard let sessionID, sessionID == model.activeCodingSessionId,
-                          case .assistantTurn(let turn) = segment,
-                          let file = turn.replyImages.values.joined().first(where: { $0.file.attachmentId == id })?.file,
-                          file.kind == .image, file.sizeBytes <= 64 * 1024 * 1024 else { return nil }
+                    guard let sessionID, sessionID == model.activeCodingSessionId else { return nil }
+                    let attachment: KotoAttachmentMetadata? = switch segment {
+                    case .assistantTurn(let turn):
+                        turn.replyImages.values.joined().first(where: { $0.file.attachmentId == id })?.file
+                    case .userMessage(let entry):
+                        if case .userMessage(_, let files, _, _, _) = entry.kind {
+                            files.first(where: { $0.attachmentId == id })
+                        } else { nil }
+                    default: nil
+                    }
+                    guard let file = attachment, file.kind == .image, file.sizeBytes <= 64 * 1024 * 1024 else { return nil }
                     let target = model.store.attachmentTarget(forSessionId: sessionID)
                     let result = try? await model.store.fetchAttachmentData(for: file, target: target)
                     if result?.isExpired == true { return "expired" }
@@ -518,13 +531,14 @@ struct KotoIOSCodingSessionDetailView: View {
                     let height = Double((rotated ? file.pixelWidth : file.pixelHeight) ?? 1)
                     // Keep text in tall screenshots legible without decoding an unbounded bitmap.
                     let longEdge = Int(min(4096, 1280 * max(1, height / max(1, width))))
-                    guard case .available(let data, _) = result,
+                    guard !Task.isCancelled, case .available(let data, _) = result,
                           let image = await scaledImage(data, maxPixel: longEdge),
                           sessionID == model.activeCodingSessionId else { return nil }
                     return await Task.detached(priority: .utility) {
                         UIImage(cgImage: image).pngData().map { "data:image/png;base64," + $0.base64EncodedString() }
                     }.value
                 },
+                media: sessionID.map { ReaderMedia(store: model.store, sessionID: $0) },
                 pagedHistory: true,
                 hasNativeFooter: { segment in
                     guard case .userMessage(let entry) = segment,
@@ -1332,7 +1346,7 @@ private struct CodingImagePreview: View {
                 Text("图片已过期")
             } else {
                 if let image = original ?? preview {
-                    Image(decorative: image, scale: 1).resizable().scaledToFit()
+                    ReaderPhotoScroll(image: image, title: attachment.filename)
                         .accessibilityLabel(attachment.filename)
                 }
                 if unavailable {
@@ -1358,7 +1372,7 @@ private struct CodingImagePreview: View {
         guard thumbnail || attachment.sizeBytes <= 64 * 1024 * 1024 else { return nil }
         let result = try? await store.fetchAttachmentData(for: attachment, target: target, thumbnail: thumbnail)
         if !thumbnail && result?.isExpired == true { expired = true }
-        guard case .available(let data, _) = result, !Task.isCancelled else { return nil }
+        guard !Task.isCancelled, case .available(let data, _) = result, !Task.isCancelled else { return nil }
         return await scaledImage(data, maxPixel: thumbnail ? 480 : 3072)
     }
 }
@@ -1457,6 +1471,7 @@ private struct ChildSheet: View {
     let root: KotoSubagentSummary
     let summaries: [KotoSubagentSummary]
     @Binding var cache: [String: KotoSubagentDetail]
+    let navigate: (KotoSessionFileLocation) -> Void
     @State private var path: [KotoSubagentSummary] = []
     @State private var failed = false
     @State private var syncing = true
@@ -1498,6 +1513,21 @@ private struct ChildSheet: View {
         }
     }
 
+    @ViewBuilder
+    private func childText(_ text: String) -> some View {
+        if text.contains("![") {
+            ChildReader(text: text, session: session, store: store, navigate: navigate)
+        } else {
+            KotoStreamingMarkdownView(markdown: text, isStreaming: selected.status == "running", sessionCwd: session.cwd)
+                .environment(\.openURL, OpenURLAction { url in
+                    if ["https", "http", "koto"].contains(url.scheme?.lowercased() ?? "") { return .systemAction }
+                    guard let target = KotoSessionFileLocation(readerLink: url.absoluteString, cwd: session.cwd) else { return .discarded }
+                    navigate(target)
+                    return .handled
+                })
+        }
+    }
+
     private func page(_ child: KotoSubagentSummary) -> some View {
         let detail = cache[child.id]
         return ScrollView {
@@ -1525,13 +1555,10 @@ private struct ChildSheet: View {
                         }
                     } else if item.kind == "thinking" {
                         DisclosureGroup("思考") {
-                            KotoStreamingMarkdownView(markdown: item.text, sessionCwd: session.cwd)
+                            childText(item.text)
                         }
                     } else if item.kind == "text" {
-                        KotoStreamingMarkdownView(
-                            markdown: item.text, isStreaming: detail?.summary.status == "running",
-                            sessionCwd: session.cwd
-                        )
+                        childText(item.text)
                     } else {
                         Text(item.text)
                     }
@@ -1550,6 +1577,20 @@ private struct ChildSheet: View {
     }
 }
 
+
+private struct ChildReader: View {
+    let text: String
+    let session: KotoCodingSession
+    let store: KotoStore
+    let navigate: (KotoSessionFileLocation) -> Void
+    @State private var height: CGFloat = 44
+
+    var body: some View {
+        ReaderPreview(text: text, cwd: session.cwd, media: .init(store: store, sessionID: session.sessionId),
+                      measured: { height = max(44, $0) }, navigate: navigate)
+            .frame(height: height)
+    }
+}
 
 private struct ChildSyncStatus: View {
     @State private var visible = false

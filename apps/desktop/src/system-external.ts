@@ -257,10 +257,16 @@ export class ExternalTools {
         const resolve = () => {
           const target = this.io.target();
           if (!target || intent.targetKey !== target.targetKey) throw Error();
-          return externalUrl(intent.url, target, intent.assistant ? "assistant" : "transcript");
+          return externalUrl(
+            intent.url,
+            target,
+            intent.assistant || intent.browserId !== undefined ? "assistant" : "transcript",
+          );
         };
         const url = resolve();
-        return await this.open(url, this.browsers().browserId, () => resolve() === url);
+        const choices = this.browsers();
+        if (intent.browserId && !choices.browsers.includes(intent.browserId)) throw Error();
+        return await this.open(url, intent.browserId ?? choices.browserId, () => resolve() === url);
       }
       throw Error();
     } catch {

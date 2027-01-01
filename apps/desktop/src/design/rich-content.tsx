@@ -1,6 +1,6 @@
 import { Button, ContextMenu, FileIcon, Icon, Markdown, Popover, Switch } from "@koto/design";
 import type { HtmlPreview } from "@koto/protocol/html-preview";
-import { Fragment, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, Fragment, useContext, useEffect, useId, useRef, useState } from "react";
 import { copyFailure, copyText } from "../clipboard.ts";
 import { CopyNotice, useCopyFeedback } from "../use-copy-feedback.ts";
 import { AttachmentImage, type BubbleAttachment } from "./attachment-image.tsx";
@@ -46,6 +46,7 @@ export interface RichContentCallbacks {
   onOpenHtml?: ((payload: HtmlPreviewPayload) => void) | undefined;
   onOpenLink?: ((url: string, title: string) => void) | undefined;
   onQuoteReference?: ((refStr: string, snippet?: string) => void) | undefined;
+  renderMedia?: ((src: string, alt: string) => React.ReactNode) | undefined;
   onZoom?: ((payload: ZoomPayload) => void) | undefined;
   onCopyRecord?: ((record: CopyRecord) => void) | undefined;
 }
@@ -77,6 +78,54 @@ export function decodeFileLinkHref(href: string): FileOpenPayload | undefined {
     line: line ? Number(line[1]) : undefined,
     label: href,
   };
+}
+
+export const BrowserActions = createContext<
+  { list: () => Promise<string[]>; open: (url: string, browserId: string) => void } | undefined
+>(undefined);
+
+function BrowserMenu({ href, children }: { href: string; children: React.ReactElement }) {
+  const actions = useContext(BrowserActions);
+  const [installed, setInstalled] = useState<string[]>([]);
+  const notify = useContext(CopyNotice);
+  const url = URL.parse(href);
+  if (
+    !actions ||
+    !url ||
+    url.username ||
+    url.password ||
+    /(?:^|\.)localhost\.*$|^(?:127\.|0\.0\.0\.0$|\[::(?:1|ffff:.*)?\]$)/i.test(url.hostname)
+  )
+    return children;
+  return (
+    <ContextMenu.Root
+      onOpenChange={(open) => {
+        if (open) void actions.list().then(setInstalled, () => setInstalled([]));
+      }}
+    >
+      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
+      <ContextMenu.Content aria-label="链接菜单">
+        <ContextMenu.Item onSelect={() => actions.open(href, "")}>
+          用系统默认浏览器打开
+        </ContextMenu.Item>
+        {installed.map((id) => (
+          <ContextMenu.Item key={id} onSelect={() => actions.open(href, id)}>
+            用 {id.split(".").at(-1)} 打开
+          </ContextMenu.Item>
+        ))}
+        <ContextMenu.Item
+          onSelect={() =>
+            void copyText(href).then(
+              () => notify("链接已复制"),
+              () => notify(copyFailure),
+            )
+          }
+        >
+          复制链接
+        </ContextMenu.Item>
+      </ContextMenu.Content>
+    </ContextMenu.Root>
+  );
 }
 
 export function FileLinkContextMenu({
@@ -283,9 +332,13 @@ export function CodeBlockView({
   const wrapSwitchId = useId();
   const linesSwitchId = useId();
 
+  // Completing a stream must not hide lines the reader is already looking at.
+  const preference = useRef(callbacks.collapseLongCode);
   useEffect(() => {
+    if (preference.current === callbacks.collapseLongCode) return;
+    preference.current = callbacks.collapseLongCode;
     setCollapsed(shouldAutoCollapse);
-  }, [shouldAutoCollapse]);
+  }, [shouldAutoCollapse, callbacks.collapseLongCode]);
 
   const prefixLines = split.prefix
     ? (split.prefix.endsWith("\n") ? split.prefix.slice(0, -1) : split.prefix).split("\n")
@@ -674,6 +727,13 @@ export function RichMarkdown({
         if (file?.renderPreview) return file.renderPreview(alt);
         if (file?.image && images)
           return <AttachmentImage attachment={file} gallery={images} alt={alt} />;
+        if (src && !src.startsWith("data:") && src !== TIDE_COAST_IMAGE) {
+          return (
+            callbacks.renderMedia?.(src, alt) ?? (
+              <span className="imageFallback">{alt}（图片暂不可用）</span>
+            )
+          );
+        }
         if (!src && streaming) return <span className="imageFallback">{alt}</span>;
         return <RichImageView src={src} alt={alt} broken={!src} callbacks={callbacks} />;
       }}
@@ -712,6 +772,7 @@ export function RichMarkdown({
       onCopy={async (value) => {
         await writeClipboardText(value, "code", callbacks.onCopyRecord);
       }}
+      renderWebLink={(href, element) => <BrowserMenu href={href}>{element}</BrowserMenu>}
       renderFileLink={({ href, element }) => {
         const payload = decodeFileLinkHref(href);
         if (!payload) return element;

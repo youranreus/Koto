@@ -39,6 +39,7 @@ export type ReadingActions = {
   renderDiff?: (patch: string) => import("react").ReactNode;
   renderCommandAction?: (command: string) => import("react").ReactNode;
   skillNames?: readonly string[] | undefined;
+  renderWebLink?: (href: string, element: React.ReactElement) => React.ReactNode;
   renderFileLink?:
     | ((link: { href: string; path: string; element: React.ReactElement }) => React.ReactNode)
     | undefined;
@@ -85,7 +86,7 @@ export function CopyButton({
 
 type Tokens = Awaited<ReturnType<typeof highlight>>;
 const Code = memo(function Code({ text, lang }: { text: string; lang: string }) {
-  const [paint, setPaint] = useState<{ text: string; tokens: Tokens }>();
+  const [paint, setPaint] = useState<{ text: string; lang: string; tokens: Tokens }>();
   const node = useRef<HTMLElement>(null);
   useEffect(() => {
     let active = true;
@@ -102,7 +103,7 @@ const Code = memo(function Code({ text, lang }: { text: string; lang: string }) 
             )
               return;
             document.removeEventListener("selectionchange", apply);
-            setPaint({ text, tokens });
+            setPaint({ text, lang, tokens });
           }
           if (active) {
             release = () => document.removeEventListener("selectionchange", apply);
@@ -118,10 +119,11 @@ const Code = memo(function Code({ text, lang }: { text: string; lang: string }) 
       clearTimeout(request);
     };
   }, [lang, text]);
+  const prefix = paint?.lang === lang && text.startsWith(paint.text) ? paint : undefined;
   return (
     <code ref={node}>
-      {paint?.text === text && paint.tokens
-        ? paint.tokens.map((line, index) => (
+      {prefix?.tokens
+        ? prefix.tokens.map((line, index) => (
             <Fragment key={line[0]?.offset ?? `empty-${index}`}>
               {index > 0 ? "\n" : ""}
               {line.map((token) => (
@@ -139,7 +141,8 @@ const Code = memo(function Code({ text, lang }: { text: string; lang: string }) 
               ))}
             </Fragment>
           ))
-        : text}
+        : null}
+      {text.slice(prefix?.text.length ?? 0)}
     </code>
   );
 });
@@ -338,7 +341,11 @@ function documentPath(href: string) {
     !/^(README|LICENSE|Makefile|Dockerfile|CHANGELOG|CONTRIBUTING|NOTICE)$/i.test(path)
   )
     return;
-  return workspacePath(path) ? href.replace(/^file:(?!\/)/, "") : undefined;
+  // Preserve explicit parent references for the authorized file resolver.
+  // Validate the remaining path too, including encoded separators and schemes.
+  return workspacePath(path.replace(/^(?:\.\.\/)+/, ""))
+    ? href.replace(/^file:(?!\/)/, "")
+    : undefined;
 }
 // Keep earlier text nodes mounted while appending. Bound the animated tail,
 // but defer coalescing selected nodes until the selection is released.
@@ -379,7 +386,7 @@ const components: Components = {
     );
   },
   a: function RoutedLink({ href, children, node, ...props }) {
-    const { onLink, renderFileLink } = useContext(Actions);
+    const { onLink, renderFileLink, renderWebLink } = useContext(Actions);
     const source = useContext(Source);
     const start = node?.position?.start.offset;
     // GFM also recognizes a bare URL inside an unfinished link destination.
@@ -407,6 +414,7 @@ const components: Components = {
           {children}
         </button>
       );
+      if (renderWebLink && /^https?:\/\//i.test(href)) return renderWebLink(href, button);
       return path && renderFileLink ? renderFileLink({ href, path, element: button }) : button;
     }
     return (
@@ -534,6 +542,8 @@ const ParsedMarkdown = memo(function ParsedMarkdown({
       urlTransform={(href, key) =>
         key === "src"
           ? href === "tide-coast" ||
+            /^https?:\/\//i.test(href) ||
+            documentPath(href) ||
             /^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/]+=*$/i.test(href)
             ? href
             : ""

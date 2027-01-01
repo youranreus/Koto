@@ -88,7 +88,27 @@ it("retires desktop panel leases on same-device navigation and rejects out-of-da
     close: false,
   });
   expect(side?.targetKey).toBeTruthy();
+  const key = side!.targetKey!;
+  const sent = await app.run({
+    kind: "send",
+    projectId,
+    harnessId: "codex",
+    prompt: "side",
+    targetKey: key,
+  });
+  const image = {
+    kind: "attachmentImage",
+    targetKey: key,
+    sessionId: sent.sessionId!,
+    scope: "side",
+    id: "missing",
+    thumbnail: false,
+  } as const;
+  expect(sent.sessionId).toBeTruthy();
+  await expect(app.files(image)).resolves.toMatchObject({ kind: "error" });
+  await expect(app.files({ ...image, sessionId: f.streamId })).rejects.toThrow();
   expect((await select(f.statusId)).sessionId).toBe(f.statusId);
+  await expect(app.files(image)).rejects.toThrow();
   await expect(
     app.run({ kind: "draft", projectId, targetKey: side?.targetKey ?? "", prompt: "stale" }),
   ).rejects.toThrow();
