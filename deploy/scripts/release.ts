@@ -69,6 +69,8 @@ async function build(version: string, previous: string | undefined, dir: string)
     "apps/hub/package.json",
     "packages/protocol",
     "packages/transport",
+    "packages/design-tokens/package.json",
+    "packages/design-tokens/generated/tokens.ts",
     "packages/diff-web/package.json",
     "deploy/apple",
     "deploy/scripts/build-machine-payload.sh",

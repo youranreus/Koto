@@ -27,9 +27,10 @@ export async function checkSandbox(content: WebContents, rejectedByMain: () => b
           !window.kotoDevRuntime && !window.kotoDevMock,
         illegal,
         await window.koto.system({kind:"terminal",harness:"codex",action:"login"}).then(()=>false,()=>true),
-        Object.keys(window.koto).sort().join() === "complete,copy,diff,files,html,listen,listenSide,local,onSystem,onTerminal,onUpdates,projects,readStatus,settings,side,subagents,subscriptionUsage,system,terminal",
+        Object.keys(window.koto).sort().join() === "complete,copy,devService,diff,files,html,listen,listenSide,local,onSystem,onTerminal,onUpdates,projects,readStatus,settings,side,subagents,subscriptionUsage,system,terminal",
         await window.koto.settings({kind:"update",targetKey:"test",action:"install",version:"1.0.0"}).then(()=>false,()=>true),
         await window.koto.copy("sandbox").then(()=>false,()=>true),
+        await window.koto.devService({kind:"external",id:"test"}).then(()=>false,()=>true),
         await window.koto.diff({kind:"file",action:"stage",path:"test",reviewId:"test",targetKey:"test",scope:"0".repeat(64),sessionId:"test"}).then(()=>false,()=>true),
         await window.koto.files({kind:"read",readId:"test",targetKey:"test",scope:"0".repeat(64),sessionId:"test",path:"../private"}).then(()=>false,()=>true),
         await window.koto.side({targetKey:"test",sessionId:"test",draftId:"test",lease:"test",close:false}).then(()=>false,()=>true),
@@ -47,7 +48,7 @@ export async function checkSandbox(content: WebContents, rejectedByMain: () => b
     })()`);
     if (
       !Array.isArray(result) ||
-      result.length !== 19 ||
+      result.length !== 20 ||
       !result.every((value) => value === true) ||
       !rejectedByMain()
     )

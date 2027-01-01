@@ -111,12 +111,14 @@ cp "${REPO_ROOT}/package.json" \
    "${STAGING_DIR}/app/"
 
 mkdir -p \
+  "${STAGING_DIR}/app/packages/design-tokens/generated" \
   "${STAGING_DIR}/app/packages/protocol" \
   "${STAGING_DIR}/app/packages/transport" \
   "${STAGING_DIR}/app/packages/diff-web" \
   "${STAGING_DIR}/app/apps/hub" \
   "${STAGING_DIR}/app/apps/machine"
 
+cp "${REPO_ROOT}/packages/design-tokens/package.json" "${STAGING_DIR}/app/packages/design-tokens/"
 cp "${REPO_ROOT}/packages/protocol/package.json" "${REPO_ROOT}/packages/protocol/tsconfig.json" "${STAGING_DIR}/app/packages/protocol/"
 cp "${REPO_ROOT}/packages/transport/package.json" "${REPO_ROOT}/packages/transport/tsconfig.json" "${STAGING_DIR}/app/packages/transport/"
 cp "${REPO_ROOT}/packages/diff-web/package.json" "${STAGING_DIR}/app/packages/diff-web/"
@@ -128,9 +130,16 @@ cp "${REPO_ROOT}/apps/machine/package.json" "${REPO_ROOT}/apps/machine/tsconfig.
   pnpm install --frozen-lockfile --prod --ignore-scripts --filter @koto/machine...
 )
 
+cp "${REPO_ROOT}/packages/design-tokens/generated/tokens.ts" "${STAGING_DIR}/app/packages/design-tokens/generated/"
 cp -R "${REPO_ROOT}/packages/protocol/src" "${STAGING_DIR}/app/packages/protocol/src"
 cp -R "${REPO_ROOT}/packages/transport/src" "${STAGING_DIR}/app/packages/transport/src"
 cp -R "${REPO_ROOT}/apps/machine/src" "${STAGING_DIR}/app/apps/machine/src"
+
+# Resolve from the staged workspace before signing, away from repo dependencies.
+(
+  cd "${STAGING_DIR}/app/packages/transport"
+  "${STAGING_DIR}/bin/node" --input-type=module -e 'import "./src/html-preflight.ts"'
+)
 
 # Strip test files from production payload
 find "${STAGING_DIR}/app/packages" "${STAGING_DIR}/app/apps" -type f -name "*.test.ts" -delete
