@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import type { CodingSession } from "@koto/protocol";
-import { htmlEnabled, htmlTools, renderHtml } from "@koto/protocol/html-snapshots";
+import { htmlEnabled, htmlTools, previewHtml, renderHtml } from "@koto/protocol/html-snapshots";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -259,9 +259,18 @@ export class LocalMcpService {
       try {
         const before = visible.size;
         const caller = authenticatedCaller();
-        if (params.name === "html_render" && this.publish && htmlEnabled() && caller.activeTurnId) {
+        if (
+          (params.name === "html_preview" || params.name === "html_render") &&
+          this.publish &&
+          htmlEnabled() &&
+          caller.activeTurnId
+        ) {
           const publish = this.publish;
           const reader = new ProjectReadManager({ store: this.store, getEnv: () => ({}) });
+          if (params.name === "html_preview")
+            return await previewHtml(params.arguments, (path, remaining) =>
+              reader.readHtmlFile(caller, path, remaining),
+            );
           return await renderHtml(
             params.arguments,
             (page) => {

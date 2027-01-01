@@ -616,3 +616,36 @@ it("retains the private assistant page once across replay and reads it after dis
   };
   expect(JSON.parse(Buffer.from(chunk.data, "base64").toString())).toMatchObject(page);
 });
+
+it("reports skipped HTML inspection without Chrome and leaves publishing available", async ({
+  onTestFinished,
+}) => {
+  vi.stubEnv("KOTO_HTML_TOOLS", "1");
+  vi.stubEnv("KOTO_HTML_BROWSER", "/missing/browser");
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const { open, connect } = await setup();
+  const c = await open();
+  const { code } = mindBindingPairResultSchema.parse(await c.request("mind.binding.pair", {}));
+  const pa = await connect({ type: "pair", adapter: "demo", capabilities: ["context"], code });
+  const sessionId = String(pa.reply.sessionId);
+  const prompt = pa.next();
+  await c.request("mind.session.send", { sessionId, text: "show" }, randomUUID());
+  const { turnId } = await prompt;
+  for (const name of ["html_preview", "html_render"]) {
+    const response = pa.next();
+    pa.ws.send(
+      JSON.stringify({
+        type: "tool",
+        requestId: randomUUID(),
+        source: { kind: "koto", sessionId, turnId },
+        name,
+        arguments: { title: "Demo", html: "<b>Hi</b>" },
+      }),
+    );
+    expect((await response).result).toMatchObject({
+      structuredContent: name === "html_preview" ? { checked: false } : { title: "Demo" },
+    });
+  }
+});

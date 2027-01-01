@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { inspectPage } from "./html-preflight.ts";
 import {
   collectHtmlResources,
   type HtmlPreview,
@@ -113,9 +114,22 @@ async function prepare(input: unknown, read?: Reader) {
   const resources = await collectHtmlResources(html, entry, load);
   return { title, html, entry, resources, ...(height ? { height } : {}) };
 }
+const preflight = z.strictObject({
+  title: common.title.optional(),
+  html: common.html.optional(),
+  path: file.shape.path.optional(),
+  width: z.int().min(160).max(2400).optional(),
+  theme: z.enum(["light", "dark"]).optional(),
+});
 export const htmlTools = (allowFile = false) =>
   htmlEnabled()
     ? [
+        {
+          name: "html_preview",
+          description:
+            "Check a complete page before display, returning a screenshot, height and errors when Chromium is available.",
+          inputSchema: z.toJSONSchema(allowFile ? preflight : preflight.omit({ path: true })),
+        },
         {
           name: "html_render",
           description: "Save and display a complete HTML page in this conversation.",
@@ -143,4 +157,47 @@ export async function renderHtml(
         : "无法保存页面，请检查页面内容后重试。";
     return { isError: true, content: [{ type: "text", text }] };
   }
+}
+
+export async function previewHtml(input: unknown, read?: Reader) {
+  const result = preflight.safeParse(input);
+  if (!result.success)
+    return { isError: true, content: [{ type: "text", text: "请检查页面、宽度和主题。" }] };
+  const { width = 800, theme = "light", title = "HTML", ...source } = result.data;
+  try {
+    const missing = new Set<string>();
+    const page = await prepare({ ...source, title }, async (path, limit) => {
+      try {
+        if (!read) throw Error();
+        return await read(path, limit);
+      } catch (error) {
+        if (path === source.path || String(error).includes("MiB")) throw error;
+        if (missing.size < 40) missing.add(path.slice(0, 512));
+        return Buffer.alloc(0);
+      }
+    });
+    const shot = await inspectPage(page, width, theme, missing);
+    if (shot) {
+      const { data, ...detail } = shot;
+      const structuredContent = { checked: true, ...detail };
+      return {
+        structuredContent,
+        content: [
+          { type: "text", text: JSON.stringify(structuredContent) },
+          { type: "image", mimeType: "image/png", data },
+        ],
+      };
+    }
+  } catch (error) {
+    const reason =
+      error instanceof Error && error.message.endsWith("。")
+        ? error.message
+        : "页面尚未检查，请检查文件和浏览器后重试。";
+    return {
+      content: [{ type: "text", text: reason }],
+      structuredContent: { checked: false, reason },
+    };
+  }
+  const text = "没有可用的预检浏览器，页面尚未检查。仍可使用 html_render 展示。";
+  return { content: [{ type: "text", text }], structuredContent: { checked: false, reason: text } };
 }
