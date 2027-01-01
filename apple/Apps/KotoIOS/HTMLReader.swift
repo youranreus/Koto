@@ -278,6 +278,7 @@ struct HTMLPanel: View {
     @State private var revision = 0
     @State private var stopped = false
     @State private var exporting = false
+    @State private var exportFailed = false
     @State private var sourceVisible = false
     @State private var expanded = false
     @State private var height: CGFloat = 320
@@ -322,7 +323,7 @@ struct HTMLPanel: View {
         }
         .fileExporter(isPresented: $exporting, document: page.map { HTMLExport(html: $0.html) },
                       contentType: .html, defaultFilename: (source.title as NSString).lastPathComponent) { result in
-            if case .failure = result { issue = "保存失败，请重新选择位置。" }
+            if case .failure = result { exportFailed = true }
         }
         .task(id: revision) {
             guard !stopped, lastRevision != revision || current == nil else { return }
@@ -345,7 +346,7 @@ struct HTMLPanel: View {
 
     private var menu: some View {
         Menu {
-            Button(sourceVisible ? "显示预览" : "查看源码") { sourceVisible.toggle() }.disabled(page == nil)
+            Button(sourceVisible ? "返回预览" : "查看源码") { sourceVisible.toggle() }.disabled(page == nil)
             Button("刷新") { refresh() }.keyboardShortcut("r")
             Button("停止") {
                 stopped = true
@@ -357,7 +358,7 @@ struct HTMLPanel: View {
                 loading = false
                 issue = nil
             }.disabled(stopped)
-            Button("保存 HTML") { exporting = true }.disabled(page == nil)
+            Button("保存 HTML", action: save).disabled(page == nil)
         } label: {
             Text("更多").frame(minWidth: 44, minHeight: 44)
         }
@@ -383,13 +384,23 @@ struct HTMLPanel: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom) {
-            if let issue {
+            if exportFailed {
+                HStack {
+                    Text("保存失败，请重新选择位置。").font(.callout)
+                    Button("重试", action: save).frame(minWidth: 44, minHeight: 44)
+                }.padding(.horizontal).background(.background)
+            } else if let issue {
                 HStack {
                     Text(issue).font(.callout)
                     Button("重试") { refresh() }.frame(minWidth: 44, minHeight: 44)
                 }.padding(.horizontal).background(.background)
             }
         }
+    }
+
+    private func save() {
+        exportFailed = false
+        exporting = true
     }
 
     private func refresh() {
