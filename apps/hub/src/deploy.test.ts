@@ -75,6 +75,9 @@ describe("Hub single-container deployment deliverables & ADR-0009 compliance (#5
       ).toContain(requiredManifest);
     }
 
+    expect(dockerfile).toContain(
+      "COPY packages/design-tokens/generated/tokens.ts ./packages/design-tokens/generated/",
+    );
     expect(dockerfile).toContain("chmod -R a-w /opt/koto");
     expect(dockerfile).toContain("KOTO_HUB_DATA_DIR=/data/hub");
     expect(dockerfile).toContain("KOTO_HUB_DRAIN_TIMEOUT_MS=60000");

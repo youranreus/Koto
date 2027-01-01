@@ -19,6 +19,7 @@ COPY apps/website/package.json ./apps/website/
 
 RUN pnpm install --frozen-lockfile --prod --filter @koto/hub...
 
+COPY packages/design-tokens/generated/tokens.ts ./packages/design-tokens/generated/
 COPY packages/protocol/src ./packages/protocol/src
 COPY packages/transport/src ./packages/transport/src
 COPY apps/hub/src ./apps/hub/src
