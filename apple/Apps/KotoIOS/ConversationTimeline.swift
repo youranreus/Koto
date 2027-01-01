@@ -877,6 +877,11 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
             return
         }
         if action == "link", let source = value as? String, let url = URL(string: source),
+           KotoDevService.isLoopback(url) {
+            DevServicePreview.present(url, owner: media, from: view)
+            return
+        }
+        if action == "link", let source = value as? String, let url = URL(string: source),
            ["https", "http"].contains(url.scheme?.lowercased() ?? ""), let kind = KotoMediaKind(source: source) {
             players.present(source, kind: kind, in: view, owner: media)
             return

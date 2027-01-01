@@ -73,6 +73,7 @@ struct KotoIOSCodingSessionDetailView: View {
     @State private var scrollToBottomToken = 0
     @State private var reopening = false
     @State private var fileReference: FileReference?
+    @State private var developmentPage: DevelopmentPage?
     @State private var childFile: FileReference?
     @State private var confirmReturnUnknownEntryId: String?
     @State private var newCreationSentISO = ISO8601DateFormatter().string(from: Date())
@@ -147,6 +148,11 @@ struct KotoIOSCodingSessionDetailView: View {
             } else {
                 sessionTimelineView
                     .environment(\.openURL, OpenURLAction { url in
+                        if KotoDevService.isLoopback(url) {
+                            guard let session = model.activeCodingSession else { return .discarded }
+                            developmentPage = DevelopmentPage(url, owner: .init(store: model.store, sessionID: session.sessionId))
+                            return .handled
+                        }
                         guard url.scheme == KotoSessionFileLocation.previewURLScheme else { return .systemAction }
                         guard let session = model.activeCodingSession,
                               let location = KotoSessionFileLocation(readerLink: url.absoluteString, cwd: session.cwd) else { return .discarded }
@@ -178,6 +184,7 @@ struct KotoIOSCodingSessionDetailView: View {
                 .sheet(item: fileSelection($childFile, html: false)) { filePreview($0, selection: $childFile) }
             }
         }
+        .fullScreenCover(item: $developmentPage) { DevServicePreview(page: $0) }
         .fullScreenCover(item: fileSelection($fileReference, html: true)) { htmlFile($0) }
         .sheet(item: fileSelection($fileReference, html: false)) { reference in
             filePreview(reference, selection: $fileReference)
@@ -1514,6 +1521,7 @@ private struct ChildSheet: View {
     @State private var syncing = true
     @State private var retry = 0
 
+    @State private var developmentPage: DevelopmentPage?
     private var selected: KotoSubagentSummary { path.last ?? root }
     private var online: Bool {
         store.isHubConnected && store.machinesById[session.machineId]?.status == .online
@@ -1524,6 +1532,7 @@ private struct ChildSheet: View {
             page(root)
                 .navigationDestination(for: KotoSubagentSummary.self) { child in page(child) }
         }
+        .fullScreenCover(item: $developmentPage) { DevServicePreview(page: $0) }
         .task(id: [selected.id, String(retry), String(scenePhase == .active), String(online)]) {
             guard scenePhase == .active, online else { return }
             let target = selected
@@ -1557,6 +1566,10 @@ private struct ChildSheet: View {
         } else {
             KotoStreamingMarkdownView(markdown: text, isStreaming: selected.status == "running", sessionCwd: session.cwd)
                 .environment(\.openURL, OpenURLAction { url in
+                    if KotoDevService.isLoopback(url) {
+                        developmentPage = DevelopmentPage(url, owner: .init(store: store, sessionID: session.sessionId))
+                        return .handled
+                    }
                     if ["https", "http", "koto"].contains(url.scheme?.lowercased() ?? "") { return .systemAction }
                     guard let target = KotoSessionFileLocation(readerLink: url.absoluteString, cwd: session.cwd) else { return .discarded }
                     navigate(target)
