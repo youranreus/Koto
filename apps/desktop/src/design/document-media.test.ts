@@ -56,3 +56,51 @@ it("resolves relative references against the current document, releases image on
     readId: expect.any(String),
   });
 });
+
+it.each(["audio", "video"] as const)(
+  "plays verified %s without autoplay, reacquires on retry and releases on unmount",
+  async (kind) => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const target = { targetKey: "key", sessionId: "s", scope: "assistant" };
+    const files = vi.fn(
+      async (request: FileRequest): Promise<FileResult> => ({
+        kind: "read",
+        document: {
+          kind,
+          url: "koto-preview://document/" + crypto.randomUUID(),
+          mime: kind + "/mp4",
+          revision: "v1",
+          byteLength: 100,
+          path: "demo",
+        },
+      }),
+    );
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    await act(async () =>
+      root.render(
+        createElement(RichMarkdown, {
+          text: "![演示](https://example.org/demo.mp4)",
+          callbacks: {
+            sessionKind: "assistant",
+            renderMedia: documentMedia(files, target, "", undefined),
+          },
+        }),
+      ),
+    );
+    const player = host.querySelector(kind);
+    expect(player?.controls).toBe(true);
+    expect(player?.autoplay).toBe(false);
+    expect(player?.preload).toBe("metadata");
+    act(() => player!.dispatchEvent(new Event("error")));
+    await act(async () => host.querySelector("button")?.click());
+    expect(host.querySelector(kind)?.src).not.toBe(player?.src);
+    act(() => root.unmount());
+    expect(files.mock.calls.map(([req]) => req.kind)).toEqual([
+      "media",
+      "cancelRead",
+      "media",
+      "cancelRead",
+    ]);
+  },
+);
