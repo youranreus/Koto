@@ -338,7 +338,11 @@ function documentPath(href: string) {
     !/^(README|LICENSE|Makefile|Dockerfile|CHANGELOG|CONTRIBUTING|NOTICE)$/i.test(path)
   )
     return;
-  return workspacePath(path) ? href.replace(/^file:(?!\/)/, "") : undefined;
+  // Preserve explicit parent references for the authorized file resolver.
+  // Validate the remaining path too, including encoded separators and schemes.
+  return workspacePath(path.replace(/^(?:\.\.\/)+/, ""))
+    ? href.replace(/^file:(?!\/)/, "")
+    : undefined;
 }
 // Keep earlier text nodes mounted while appending. Bound the animated tail,
 // but defer coalescing selected nodes until the selection is released.
@@ -534,6 +538,8 @@ const ParsedMarkdown = memo(function ParsedMarkdown({
       urlTransform={(href, key) =>
         key === "src"
           ? href === "tide-coast" ||
+            /^https?:\/\//i.test(href) ||
+            documentPath(href) ||
             /^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/]+=*$/i.test(href)
             ? href
             : ""

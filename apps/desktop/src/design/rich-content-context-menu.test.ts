@@ -75,3 +75,25 @@ describe("RichMarkdown file context menu", () => {
     act(() => root.unmount());
   });
 });
+
+it("routes explicit image sources through an authorized reader without direct network requests", () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const renderMedia = vi.fn((src: string) => src);
+  act(() =>
+    root.render(
+      createElement(RichMarkdown, {
+        text: "![a](../pic.png) ![b](file:///tmp/b.jpg) ![c](https://example.org/c.png) ![d](~/d.jpg) ![e](javascript:alert) ![f](//example.org/f.png)",
+        callbacks: { sessionKind: "coding", renderMedia },
+      }),
+    ),
+  );
+  expect(renderMedia.mock.calls.map(([src]) => src)).toEqual([
+    "../pic.png",
+    "file:///tmp/b.jpg",
+    "https://example.org/c.png",
+    "~/d.jpg",
+  ]);
+  expect(container.querySelector("img")).toBeNull();
+  act(() => root.unmount());
+});

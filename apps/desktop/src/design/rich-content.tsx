@@ -48,6 +48,7 @@ export interface RichContentCallbacks {
   onOpenHtml?: ((payload: HtmlPreviewPayload) => void) | undefined;
   onOpenLink?: ((url: string, title: string) => void) | undefined;
   onQuoteReference?: ((refStr: string, snippet?: string) => void) | undefined;
+  renderMedia?: ((src: string, alt: string) => React.ReactNode) | undefined;
   onZoom?: ((payload: ZoomPayload) => void) | undefined;
   onCopyRecord?: ((record: CopyRecord) => void) | undefined;
 }
@@ -676,6 +677,13 @@ export function RichMarkdown({
         if (file?.renderPreview) return file.renderPreview(alt);
         if (file?.image && images)
           return <AttachmentImage attachment={file} gallery={images} alt={alt} />;
+        if (src && !src.startsWith("data:") && src !== TIDE_COAST_IMAGE) {
+          return (
+            callbacks.renderMedia?.(src, alt) ?? (
+              <span className="imageFallback">{alt}（图片暂不可用）</span>
+            )
+          );
+        }
         if (!src && streaming) return <span className="imageFallback">{alt}</span>;
         return <RichImageView src={src} alt={alt} broken={!src} callbacks={callbacks} />;
       }}

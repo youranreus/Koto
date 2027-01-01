@@ -96,7 +96,7 @@ export function parseFileRequest(args: unknown[]): FileRequest {
     text(request.sessionId) &&
     text(request.scope) &&
     (/^[0-9a-f]{64}$/.test(request.scope) ||
-      (request.scope === "assistant" &&
+      ((request.scope === "assistant" || request.scope === "side") &&
         (request.kind === "attachmentImage" || request.kind === "saveAttachment")))
   ) {
     const count = Object.keys(request).length;
