@@ -6,16 +6,19 @@ import { expect, it, vi } from "vitest";
 import { fixture } from "../../../tests/session-sync-fixture.ts";
 import { createDefaultCodexCapabilities } from "./harness/codex-adapter.ts";
 
-it("syncs a multi-chunk HTML page before its timeline event and serves it offline", async ({
-  onTestFinished,
-}) => {
+it("syncs a multi-chunk HTML page before its timeline event and serves it offline", {
+  timeout: 45000,
+}, async ({ onTestFinished }) => {
   vi.stubEnv("KOTO_HTML_TOOLS", "1");
   onTestFinished(() => {
     vi.unstubAllEnvs();
   });
   const page = { title: "Demo", path: "index.html" };
   const html = '<img src="a.png">';
-  const bytes = Buffer.alloc(1200000, 123);
+  const bytes = Buffer.alloc(
+    process.env.KOTO_TEST_HTML_LIMIT ? 50 * 1024 * 1024 - Buffer.byteLength(html) : 1200000,
+    123,
+  );
   const rejected = Promise.withResolvers<unknown>();
   const published = Promise.withResolvers<string>();
   const { b, remote, streamId } = await fixture(undefined, undefined, {
@@ -76,7 +79,7 @@ it("syncs a multi-chunk HTML page before its timeline event and serves it offlin
   const params = { sessionId: streamId, snapshotId, offset: 0 };
   const local = await b.local.request("html.snapshot.chunk", params);
   await expect
-    .poll(() => remote.request("html.snapshot.chunk", params), { timeout: 3500 })
+    .poll(() => remote.request("html.snapshot.chunk", params), { timeout: 20000 })
     .toEqual(local);
   await b.machine.shutdown({ drainTimeoutMs: 1000 });
   const buffers: Buffer[] = [];

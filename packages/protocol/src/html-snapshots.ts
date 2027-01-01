@@ -87,7 +87,8 @@ const common = {
   html: z.string().min(1),
   height: z.int().positive().max(100000).optional(),
 };
-const render = z.strictObject(common);
+const files = z.array(z.strictObject({ path: z.string(), base64: z.string() }));
+const render = z.strictObject({ ...common, resources: files.optional() });
 const file = z.strictObject({
   title: common.title,
   height: common.height,
@@ -101,11 +102,19 @@ async function prepare(input: unknown, read?: Reader) {
   const { title, height } = source;
   const entry = "path" in source ? source.path : "index.html";
   validateHtmlPath(entry);
-  const load =
-    read ??
-    (async () => {
-      throw Error("页面引用了无法读取的本地资源。");
-    });
+  const supplied = new Map(
+    ("resources" in source ? source.resources : undefined)?.map((r) => [r.path, r.base64]),
+  );
+  const load: Reader = async (path, limit) => {
+    const data = supplied.get(path);
+    if (data !== undefined) {
+      const bytes = Buffer.from(data, "base64");
+      if (bytes.toString("base64") !== data) throw Error("页面资源无效。");
+      return bytes;
+    }
+    if (read) return read(path, limit);
+    throw Error("页面引用了无法读取的本地资源。");
+  };
   const html =
     "html" in source
       ? source.html
@@ -115,6 +124,7 @@ async function prepare(input: unknown, read?: Reader) {
   return { title, html, entry, resources, ...(height ? { height } : {}) };
 }
 const preflight = z.strictObject({
+  resources: files.optional(),
   title: common.title.optional(),
   html: common.html.optional(),
   path: file.shape.path.optional(),
@@ -128,14 +138,19 @@ export const htmlTools = (allowFile = false) =>
           name: "html_preview",
           description:
             "Check a complete page before display, returning a screenshot, height and errors when Chromium is available.",
-          inputSchema: z.toJSONSchema(allowFile ? preflight : preflight.omit({ path: true })),
+          inputSchema: z.toJSONSchema(
+            allowFile ? preflight.omit({ resources: true }) : preflight.omit({ path: true }),
+          ),
         },
         {
           name: "html_render",
           description: "Save and display a complete HTML page in this conversation.",
           inputSchema: z.toJSONSchema(
             allowFile
-              ? render.partial({ html: true }).extend({ path: file.shape.path.optional() })
+              ? render
+                  .omit({ resources: true })
+                  .partial({ html: true })
+                  .extend({ path: file.shape.path.optional() })
               : render,
           ),
         },
@@ -160,7 +175,9 @@ export async function renderHtml(
 }
 
 export async function previewHtml(input: unknown, read?: Reader) {
-  const result = preflight.safeParse(input);
+  const result = (
+    read ? preflight.omit({ resources: true }) : preflight.omit({ path: true })
+  ).safeParse(input);
   if (!result.success)
     return { isError: true, content: [{ type: "text", text: "请检查页面、宽度和主题。" }] };
   const { width = 800, theme = "light", title = "HTML", ...source } = result.data;
@@ -171,7 +188,8 @@ export async function previewHtml(input: unknown, read?: Reader) {
         if (!read) throw Error();
         return await read(path, limit);
       } catch (error) {
-        if (path === source.path || String(error).includes("MiB")) throw error;
+        if (("path" in source && path === source.path) || String(error).includes("MiB"))
+          throw error;
         if (missing.size < 40) missing.add(path.slice(0, 512));
         return Buffer.alloc(0);
       }

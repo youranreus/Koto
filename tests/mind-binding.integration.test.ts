@@ -588,12 +588,30 @@ it("retains the private assistant page once across replay and reads it after dis
   await c.request("mind.session.send", { sessionId, text: "show" }, randomUUID());
   const { turnId } = await prompt;
   const source = { kind: "koto", sessionId, turnId };
-  const page = { title: "Demo", html: "<b>ok</b>" };
+  const page = {
+    title: "Demo",
+    html: '<script src="chart.js"></script>',
+    resources: [
+      { path: "chart.js", base64: "dHJ1ZQ==" },
+      { path: "other.js", base64: Buffer.alloc(1024 * 1024).toString("base64") },
+    ],
+  };
   async function call(name: string, args: object) {
     const response = pa.next();
-    pa.ws.send(
+    const bytes = Buffer.from(
       JSON.stringify({ type: "tool", requestId: randomUUID(), source, name, arguments: args }),
     );
+    if (bytes.length <= 512 * 1024) pa.ws.send(bytes.toString());
+    else
+      for (let offset = 0; offset < bytes.length; offset += 512 * 1024) {
+        const next = offset + 512 * 1024;
+        pa.ws.send(
+          Buffer.concat([
+            Buffer.from([Number(next >= bytes.length)]),
+            bytes.subarray(offset, next),
+          ]),
+        );
+      }
     return (await response).result;
   }
   expect(JSON.stringify(await call("tools/list", {}))).toContain("html_render");
@@ -614,7 +632,10 @@ it("retains the private assistant page once across replay and reads it after dis
   const chunk = (await c.request("html.snapshot.chunk", { sessionId, snapshotId, offset: 0 })) as {
     data: string;
   };
-  expect(JSON.parse(Buffer.from(chunk.data, "base64").toString())).toMatchObject(page);
+  expect(JSON.parse(Buffer.from(chunk.data, "base64").toString())).toMatchObject({
+    ...page,
+    resources: [page.resources[0]],
+  });
 });
 
 it("reports skipped HTML inspection without Chrome and leaves publishing available", async ({
