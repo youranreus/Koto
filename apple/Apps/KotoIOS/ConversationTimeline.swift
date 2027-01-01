@@ -14,7 +14,28 @@ extension EnvironmentValues {
 @Observable
 final class ConversationScrollControls {
     var showsBottomButton = false
+    var showsWaitingDots = false
     var displayedReply: VisibleReadTarget?
+}
+
+private struct ConversationWaitingDots: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { frame in
+            HStack(spacing: 3) {
+                ForEach(0..<3) { index in
+                    let time = frame.date.timeIntervalSinceReferenceDate - Double(index) * 0.13
+                    let wave = reduceMotion ? 0 : max(0, sin(time * 2 * .pi))
+                    Circle().frame(width: 5, height: 5)
+                        .offset(y: -3 * wave)
+                        .opacity(reduceMotion ? 1 : 0.5 + wave * 0.5)
+                }
+            }
+        }
+        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+        .accessibilityHidden(true)
+    }
 }
 
 struct ConversationBottomButton: View {
@@ -24,16 +45,112 @@ struct ConversationBottomButton: View {
     var body: some View {
         if controls.showsBottomButton {
             Button(action: action) {
-                KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
-                    .frame(width: 36, height: 36)
+                Group {
+                    if controls.showsWaitingDots {
+                        ConversationWaitingDots()
+                    } else {
+                        KotoIcon(.arrowDown, size: KotoDesignTokens.Icon.Size.sm, color: KotoDesignTokens.Colors.textPrimary)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("回到底部")
+            .accessibilityValue(controls.showsWaitingDots ? "正在等待回复" : "")
             .kotoFloatingOrbGlass(interactive: true)
             .padding(.trailing, 16)
             .padding(.bottom, 12)
-            .transition(.scale(scale: 0.85).combined(with: .opacity))
+            .transition(.opacity)
         }
+    }
+}
+
+// The same clock survives the new-session composer being replaced by the
+// regular editor. The real row remains in WebKit and supplies the final size.
+@MainActor @Observable
+final class ConversationFlights {
+    struct Flight: Identifiable {
+        let id: String
+        let text: String
+        let image: CGImage?
+        let assistant: Bool
+        let start = Date.now
+    }
+    private(set) var active: [Flight] = []
+    private let thumbnails = NSCache<NSString, UIImage>()
+
+    func cacheThumbnail(_ image: CGImage, for id: String) {
+        thumbnails.countLimit = 12
+        thumbnails.setObject(UIImage(cgImage: image), forKey: id as NSString)
+    }
+
+    func play(_ row: ReaderRow) {
+        let image = row.attachments.lazy.compactMap { self.thumbnails.object(forKey: $0.id as NSString)?.cgImage }.first
+        let text = row.attachments.isEmpty
+            ? String((row.text ?? "").prefix(300))
+            : row.attachments.map(\.name).joined(separator: "、")
+        active.append(Flight(id: row.id, text: text, image: image, assistant: row.mode == .assistant))
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(360))
+            self?.active.removeAll { $0.id == row.id }
+        }
+    }
+}
+
+struct ConversationFlightLayer: View {
+    let flights: ConversationFlights
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { box in
+            ZStack(alignment: .bottomTrailing) {
+                ForEach(flights.active) { flight in
+                    TimelineView(.animation) { frame in
+                        let t = min(1, max(0, frame.date.timeIntervalSince(flight.start) / 0.36))
+                        let up = 1 - pow(1 - min(1, t / 0.44), 3)
+                        let down = pow(max(0, (t - 0.44) / 0.56), 2)
+                        bubble(flight)
+                            .frame(maxWidth: min(400, max(1, box.size.width - 40)), alignment: .trailing)
+                            .scaleEffect(reduceMotion ? 1 : 0.9 + up * 0.1 - down * 0.75,
+                                         anchor: UnitPoint(x: 0.85, y: 0.65))
+                            .offset(x: reduceMotion ? 0 : -17 * up + 23 * sqrt(down),
+                                    y: reduceMotion ? -20 : -40 * up + 75 * down)
+                            .opacity(reduceMotion ? min(1, t * 4, (1 - t) * 4) : up)
+                    }
+                    .padding(.trailing, 20)
+                    .padding(.bottom, box.size.height - 14)
+                }
+            }
+            .frame(width: box.size.width, height: box.size.height + 180, alignment: .bottomTrailing)
+            // Even transparent glass must occlude the descending preview.
+            .overlay(alignment: .bottom) {
+                RoundedRectangle(cornerRadius: 23, style: .continuous)
+                    .frame(height: box.size.height)
+                    .blendMode(.destinationOut)
+            }
+            .compositingGroup()
+            .offset(y: -180)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func bubble(_ flight: ConversationFlights.Flight) -> some View {
+        HStack(spacing: 6) {
+            if let image = flight.image {
+                Image(decorative: image, scale: 3).resizable().scaledToFill()
+                    .frame(width: 30, height: 30)
+                    .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base))
+            }
+            Text(verbatim: flight.text).font(.subheadline).lineLimit(2)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .foregroundStyle(KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Bubbles.onMindUserIOS))
+        .background(flight.assistant ? KotoDesignTokens.Colors.adaptive(KotoGeneratedTokens.Bubbles.mindUserIOS)
+                                    : KotoDesignTokens.Colors.bubbleUserMono,
+                    in: RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.bubble, style: .continuous))
     }
 }
 
@@ -45,6 +162,9 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     let entries: [Item]
     let bottomToken: Int
     let controls: ConversationScrollControls
+    var localSendID: String?
+    var flights: ConversationFlights?
+    var isRejected: (Item) -> Bool = { _ in false }
     let header: AnyView
     let footer: AnyView
     var showsEdgeEffects = true
@@ -111,9 +231,33 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     private var columnWidth: CGFloat = 0
     private var lastOffset: CGFloat = 0
     private var following = true
+    private var awaitingReplyTo: String?
+    private var firstReply: Row?
+    private var hasLocalRow = false
+    private var incoming: [Row: CGFloat] = [:]
+    private var rising = Set<Row>()
+    private var flying = Set<Row>()
+    private var resumingFollow = false
     private var disclosureRow: Row?
     private var previousEnd: CGFloat = 0
     private var bottomButton: Bool?
+    private var waitingDelay: Task<Void, Never>?
+    private var waitingReady = false
+
+    private func updateWaiting(_ waiting: Bool) {
+        if !waiting {
+            waitingDelay?.cancel()
+            waitingDelay = nil
+            waitingReady = false
+        } else if waitingDelay == nil {
+            waitingDelay = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled else { return }
+                self?.waitingReady = true
+                self?.setNeedsLayout()
+            }
+        }
+    }
     private var buffer: CGFloat = 0
     private var needsRebuild = true
     private var jumpToEnd = false
@@ -170,7 +314,23 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             }
         }
         contentInsetAdjustmentBehavior = .never
+        if let old = source, let id = next.localSendID, old.localSendID != id {
+            // Capture intent before the editor collapses, even if optimistic insertion
+            // is deferred to the next main actor turn.
+            awaitingReplyTo = id
+            hasLocalRow = false
+            firstReply = nil
+            incoming[.message(id)] = following ? bounds.maxY - adjustedContentInset.bottom : -.infinity
+            resumingFollow = false
+            if isScrollAnimating { stopScrollingAndZooming() }
+        }
         let insets = UIEdgeInsets(top: next.insets.top, left: 0, bottom: next.insets.bottom, right: 0)
+        // UIKit clamps synchronously when a multiline editor or the keyboard
+        // collapses. Keep only the missing extent until real rows have measured.
+        if awaitingReplyTo != nil {
+            let minimum = contentOffset.y + bounds.height - insets.bottom
+            if contentSize.height < minimum { contentSize.height = minimum }
+        }
         if contentInset != insets {
             contentInset = insets
             verticalScrollIndicatorInsets = insets
@@ -180,6 +340,10 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         if let old = source, old.bottomToken != next.bottomToken {
             stopScrollingAndZooming()
             jumpToEnd = true
+            if !flying.isEmpty {
+                flying.removeAll()
+                needsRebuild = true
+            }
         }
         let previous = source
         source = next
@@ -203,11 +367,32 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         let contextChanged = previous?.rowContext != next.rowContext
         if contextChanged || previous?.entries != next.entries {
             let oldEntries = previous?.entries ?? []
+            updateWaiting(next.entries.reversed().lazy.compactMap { next.webRow($0) }.first?.isWaiting == true)
+            if let id = awaitingReplyTo {
+                // A snapshot can replace a local Mind entry with its server ID.
+                let sent = next.entries.lastIndex(where: { $0.id == id }) ??
+                    (hasLocalRow ? next.entries.lastIndex(where: { next.webRow($0)?.user == true }) : nil)
+                if let sent {
+                    hasLocalRow = true
+                    let user = next.entries[sent]
+                    if next.isRejected(user) {
+                        awaitingReplyTo = nil
+                        firstReply = nil
+                        flying.removeAll()
+                        following = false
+                    } else if let reply = next.entries.suffix(from: sent + 1).lazy
+                        .compactMap({ next.webRow($0) }).first(where: { $0.hasReplyBody }),
+                        firstReply != .message(reply.id) {
+                        if reply.mode == .assistant && firstReply == nil { incoming[.message(reply.id)] = .infinity }
+                        firstReply = .message(reply.id)
+                    }
+                }
+            }
             if next.pagedHistory && !next.entries.isEmpty {
                 if oldEntries.isEmpty {
                     // Only mask initial mount or bulk history hydration; live first sends
                     // on an already-open empty session measure smoothly without alpha-0 blink.
-                    if previous == nil || next.entries.count > 2 {
+                    if previous == nil || (awaitingReplyTo == nil && next.entries.count > 2) {
                         beginPage(anchor: nil)
                     }
                 } else if let anchor = oldEntries.first?.id, next.entries.first?.id != anchor,
@@ -312,6 +497,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
 
     func detach() {
         finishPage()
+        updateWaiting(false)
         reader.detach()
         source = nil
     }
@@ -350,6 +536,14 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     private func handle(_ action: String, _ value: Any) {
         guard let source else { return }
         switch action {
+        case "replyVisible":
+            guard let id = value as? String, awaitingReplyTo == id else { return }
+            awaitingReplyTo = nil
+            firstReply = nil
+            flying.removeAll()
+            resumingFollow = following
+            needsRebuild = true
+            setNeedsLayout()
         case "height":
             guard let data = value as? [String: Any], let id = data["id"] as? String,
                   let height = data["height"] as? Double, height.isFinite, height > 0,
@@ -390,11 +584,15 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         let endBeforeLayout = max(-inset.top, contentSize.height - bounds.height + inset.bottom)
         if pageAnchor != nil {
             following = false
-        } else if endBeforeLayout <= -inset.top {
+        } else if endBeforeLayout <= -inset.top && awaitingReplyTo == nil {
             following = true
         } else if !rows.isEmpty && (isDragging || isDecelerating || abs(previousEnd - endBeforeLayout) < 0.5) {
             if movement < -0.5 && contentOffset.y < previousEnd - 1 { following = false }
             if movement > 0 && contentOffset.y >= previousEnd - 1 { following = true }
+        }
+        if !flying.isEmpty && (isDragging || abs(movement) > 0.5) {
+            flying.removeAll()
+            needsRebuild = true
         }
         if abs(movement) > 0.5 {
             let target = min(3 * viewport, viewport + abs(movement) * 16) * (movement < 0 ? -1 : 1)
@@ -448,27 +646,47 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                 fallbackHeights: fallbackHeights
             )
             needsRebuild = false
-            contentSize = CGSize(width: bounds.width, height: timeline.height)
+            let minimum = awaitingReplyTo == nil ? 0 : oldOffset + bounds.height - inset.bottom
+            contentSize = CGSize(width: bounds.width, height: max(timeline.height, minimum))
             correction += oldOffset - contentOffset.y
         }
+        if contentSize.height > timeline.height {
+            let minimum = awaitingReplyTo == nil ? 0 : contentOffset.y + bounds.height - inset.bottom
+            let required = max(timeline.height, minimum)
+            if required != contentSize.height { contentSize.height = required }
+        }
         let end = max(-inset.top, contentSize.height - bounds.height + inset.bottom)
+        let requestedJump = jumpToEnd
         if jumpToEnd {
             following = true
             jumpToEnd = false
         }
-        if following && !selecting && !isDragging && !isDecelerating {
-            if abs(contentOffset.y - end) > 0.1 { contentOffset.y = end }
+        if following && (awaitingReplyTo == nil || requestedJump)
+            && !selecting && !isDragging && !isDecelerating && !isScrollAnimating {
+            if abs(contentOffset.y - end) > 0.1 {
+                setContentOffset(CGPoint(x: 0, y: end), animated: resumingFollow && !UIAccessibility.isReduceMotionEnabled)
+                resumingFollow = false
+            }
         } else if correction != 0 {
             bounds.origin.y = min(end, max(-inset.top, contentOffset.y + correction))
         }
         lastOffset = contentOffset.y
         previousEnd = end
-        let show = !following && end - contentOffset.y > 64
-        if bottomButton != show {
+        let offscreen = end - contentOffset.y > 1
+        if !offscreen && !flying.isEmpty && source.flights?.active.isEmpty == true {
+            flying.removeAll()
+            needsRebuild = true
+        }
+        let pendingButton = waitingDelay != nil && !waitingReady && bottomButton != true
+        let show = (!following || awaitingReplyTo != nil) && offscreen && !pendingButton
+        let dots = show && waitingReady
+        reader.hideWaiting(waitingDelay != nil && (show || !waitingReady))
+        if bottomButton != show || source.controls.showsWaitingDots != dots {
             bottomButton = show
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.bottomButton == show, self.source?.controls.showsBottomButton != show else { return }
-                self.source?.controls.showsBottomButton = show
+                guard let self, self.bottomButton == show, let controls = self.source?.controls else { return }
+                controls.showsWaitingDots = show && self.waitingReady
+                controls.showsBottomButton = show
             }
         }
         if source.pagedHistory {
@@ -524,8 +742,29 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             let key = rows[i]
             if mounted[key] == nil && webRows[key] == nil { configure(key, at: i) }
             if let row = webRows[key] {
-                let isHidden = hideUnmeasuredLiveRows && heights[key] == nil && fallbackHeights[key] == nil
-                placements.append(.init(row: row, top: timeline.tops[i] - origin, hidden: isHidden))
+                if let edge = incoming[key], let height = heights[key] {
+                    incoming[key] = nil
+                    let required = timeline.tops[i] + height + 68 * UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize / 17
+                    if required <= edge {
+                        rising.insert(key)
+                        Task { [weak self] in
+                            try? await Task.sleep(for: .milliseconds(230))
+                            self?.rising.remove(key)
+                        }
+                    } else {
+                        flying.insert(key)
+                        Task { [weak self] in
+                            self?.source?.flights?.play(row)
+                            try? await Task.sleep(for: .milliseconds(360))
+                            if self?.awaitingReplyTo == nil { self?.flying.remove(key) }
+                            self?.needsRebuild = true
+                            self?.setNeedsLayout()
+                        }
+                    }
+                }
+                let isHidden = flying.contains(key) || hideUnmeasuredLiveRows && heights[key] == nil && (incoming[key] != nil || fallbackHeights[key] == nil)
+                placements.append(.init(row: row, top: timeline.tops[i] - origin, hidden: isHidden,
+                                        rise: rising.contains(key), replyTo: key == firstReply && !isHidden ? awaitingReplyTo : nil))
             }
             mounted[key]?.frame = CGRect(
                 x: (bounds.width - width) / 2, y: timeline.tops[i] + (bodyHeights[key] ?? 0),
@@ -630,6 +869,18 @@ struct ReaderRow: Encodable, Equatable {
     }
     var attachments: [Attachment] = []
     var htmlSnapshot: KotoHtmlSnapshotReference?
+
+    var isWaiting: Bool {
+        if mode == .assistant { return waiting != nil }
+        guard running, stopping != true, pendingApprovalTitle == nil, pendingQuestionTitle == nil else { return false }
+        return items.last?.kind != .markdown || items.last?.text?.contains(where: { !$0.isWhitespace }) != true
+    }
+
+    var hasReplyBody: Bool {
+        guard !user else { return false }
+        if mode == .assistant { return text?.contains(where: { !$0.isWhitespace }) == true }
+        return items.contains { $0.kind == .markdown && $0.text?.contains(where: { !$0.isWhitespace }) == true }
+    }
 
     static func mindUser(id: String, text: String, timestamp: Double?) -> Self {
         var row = Self(id: id, mode: .assistant, text: text, user: true, timestamp: timestamp)
@@ -740,10 +991,24 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
         let row: ReaderRow
         let top: CGFloat
         var hidden: Bool = false
+        var rise: Bool = false
+        var replyTo: String?
     }
 
     let view: WKWebView
     private var loaded = false
+    private var waitingHidden = false
+
+    func hideWaiting(_ hidden: Bool) {
+        guard hidden != waitingHidden else { return }
+        waitingHidden = hidden
+        if loaded { applyWaitingVisibility() }
+    }
+
+    private func applyWaitingVisibility() {
+        view.callAsyncJavaScript("document.documentElement.classList.toggle('readerHideWaiting', hidden)",
+                                 arguments: ["hidden": waitingHidden], in: nil, in: .page, completionHandler: nil)
+    }
     private var placements: [Placement] = []
     private var displayed: [String: ReaderRow] = [:]
     private var hasReplyImages = false
@@ -810,12 +1075,14 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
         cancelImages()
         loaded = false
         displayed.removeAll()
+        for i in placements.indices { placements[i].rise = false }
         view.loadFileURL(dir.appendingPathComponent("reader.html"), allowingReadAccessTo: dir)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { load() }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loaded = true
+        applyWaitingVisibility()
         render()
     }
 
@@ -843,6 +1110,8 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
             let id: String
             let top: CGFloat
             let hidden: Bool?
+            let rise: Bool?
+            let replyTo: String?
             let row: ReaderRow?
         }
         guard loaded else { return }
@@ -852,6 +1121,8 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
                 id: row.id,
                 top: placement.top,
                 hidden: placement.hidden ? true : nil,
+                rise: placement.rise ? true : nil,
+                replyTo: placement.replyTo,
                 row: displayed[row.id] == row ? nil : row
             )
         }

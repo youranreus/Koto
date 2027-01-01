@@ -173,3 +173,42 @@ body {
   background: currentColor;
   transform: translateY(-2px);
 }
+
+/* UIKit owns the only offscreen waiting indicator. Keep the measured slot. */
+.readerHideWaiting
+  .readerRow
+  :is(.waitingRow, [data-tail-status]:not([data-tail-status="blocking"])) {
+  visibility: hidden;
+}
+
+/* Only transform the bubble. The outer measured box stays at its final width and height. */
+.readerRise :is(.userBubble, .assistantBubble) {
+  animation: readerRise 175ms cubic-bezier(0.2, 0.78, 0.3, 1);
+  transform-origin: bottom right;
+}
+.readerRise .assistantBubble {
+  transform-origin: bottom left;
+}
+@keyframes readerRise {
+  from {
+    transform: translateY(22px) scale(0.96);
+    opacity: 0;
+  }
+  44% {
+    opacity: 1;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes readerFade {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .readerRise :is(.userBubble, .assistantBubble) {
+    animation: readerFade 150ms ease-out;
+  }
+}

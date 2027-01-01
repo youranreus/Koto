@@ -215,7 +215,6 @@ struct KotoIOSCodingSessionDetailView: View {
                     if isNewSessionMode {
                         NewCodingComposerInset(model: model, skills: skillNames) {
                             newCreationSentISO = ISO8601DateFormatter().string(from: Date())
-                            scrollToBottomToken += 1
                         }
                     } else {
                         bottomComposerInset
@@ -467,6 +466,13 @@ struct KotoIOSCodingSessionDetailView: View {
             ConversationTimeline(
                 insets: geometry.safeAreaInsets, horizontalInset: 16, spacing: KotoDesignTokens.ADE.rowGap,
                 entries: segments, bottomToken: scrollToBottomToken, controls: scrollControls,
+                localSendID: model.lastCodingSendID, flights: model.codingFlights,
+                isRejected: { row in
+                    guard case .userMessage(let entry) = row,
+                          case .userMessage(_, _, _, let state, _) = entry.kind,
+                          case .failed(let error) = state else { return false }
+                    return !error.isUnknownSendOutcome
+                },
                 header: AnyView(VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
                     if !isNewSessionMode {
                         if start > 0 {
@@ -1212,11 +1218,9 @@ struct KotoIOSCodingSessionDetailView: View {
                 .padding(.top, 30)
                 .padding(.bottom, 6)
             } else {
-                KotoIOSCodingFloatingComposer(model: model, skills: skillNames) {
-                    scrollToBottomToken += 1
-                }
-                .padding(.horizontal, 19)
-                .padding(.bottom, 6)
+                KotoIOSCodingFloatingComposer(model: model, skills: skillNames)
+                    .padding(.horizontal, 19)
+                    .padding(.bottom, 6)
             }
         }
         .padding(.top, 6)
@@ -1242,7 +1246,6 @@ private struct DiffFilePatchTaskKey: Hashable {
 private struct KotoIOSCodingFloatingComposer: View {
     @Bindable var model: KotoIOSModel
     let skills: Set<String>
-    let onDidSubmitMessage: () -> Void
 
     @State private var composing = false
     @State private var selection = ComposerSelection()
@@ -1290,6 +1293,7 @@ private struct KotoIOSCodingFloatingComposer: View {
             }
             .padding(3)
             .kotoFloatingComposerGlass(cornerRadius: 23)
+            .background { ConversationFlightLayer(flights: model.codingFlights) }
         }
         .overlay(alignment: .top) {
             if let session = model.activeCodingSession, !gate.isReadOnly {
@@ -1316,7 +1320,6 @@ private struct KotoIOSCodingFloatingComposer: View {
         case .send(_, let isEnabled):
             Button {
                 model.sendCodingPrompt()
-                onDidSubmitMessage()
             } label: {
                 KotoIOSComposerIcon(.arrowUp)
             }
@@ -1357,15 +1360,18 @@ struct LocalImagePreview: View {
         Color.clear.frame(width: 30, height: 30).overlay {
             if let preview { Image(decorative: preview, scale: 1).resizable().scaledToFit() }
         }.task(id: file) {
-            let url = file
-            preview = await Task.detached(priority: .utility) {
-                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil as CGImage? }
-                let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                               kCGImageSourceCreateThumbnailWithTransform: true,
-                               kCGImageSourceThumbnailMaxPixelSize: 90] as CFDictionary
-                return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
-            }.value
+            preview = await Self.thumbnail(file)
         }
+    }
+
+    static func thumbnail(_ url: URL) async -> CGImage? {
+        await Task.detached(priority: .utility) {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil as CGImage? }
+            let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                           kCGImageSourceCreateThumbnailWithTransform: true,
+                           kCGImageSourceThumbnailMaxPixelSize: 90] as CFDictionary
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+        }.value
     }
 }
 
