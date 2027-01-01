@@ -504,6 +504,17 @@ export class LocalClient {
       // Never turn a confirmed send into an unknown write because a cache update failed.
     }
   }
+  private bridgeReceipt(
+    sessionId: string,
+    pending: PendingCreate,
+    sessionSeq = Number.POSITIVE_INFINITY,
+  ) {
+    const existing = this.confirmedPrompts.get(sessionId) ?? [];
+    if (existing.some((item) => item.clientActionId === pending.clientActionId)) return;
+    // Receipt reads don't include a reliable event cursor. Wait for the matching user event.
+    existing.push({ ...pending, sessionSeq });
+    this.confirmedPrompts.set(sessionId, existing);
+  }
   private readonly confirmedPrompts = new Map<
     string,
     Array<PendingCreate & { sessionSeq: number; steered?: boolean }>
@@ -569,7 +580,47 @@ export class LocalClient {
     this.uploads.retry(id);
     this.publish();
   }
+  private promptPoll?: ReturnType<typeof setTimeout> | undefined;
+  private scheduleReceiptChecks() {
+    const connection = this.connection;
+    if (!connection?.connected || !this.ready || !this.record) return;
+    const pending = this.record.pending;
+    if (
+      pending &&
+      !pending.unsent &&
+      !this.sending.has(pending.clientActionId) &&
+      !this.promptPoll &&
+      pending.sessionId &&
+      this.record.epochId === connection.epochId
+    ) {
+      const timer = setTimeout(() => {
+        void this.checkReceipt(pending.clientActionId)
+          .catch(() => {})
+          .finally(() => {
+            if (this.promptPoll !== timer) return;
+            this.promptPoll = undefined;
+            this.scheduleReceiptChecks();
+          });
+      }, 5000);
+      timer.unref?.();
+      this.promptPoll = timer;
+    }
+    for (const entry of [this.record, ...(this.record.inactive ?? [])]) {
+      const op = entry.pending;
+      if (
+        op &&
+        !entry.session &&
+        !op.sessionId &&
+        !op.unsent &&
+        entry.epochId === connection.epochId &&
+        !this.sending.has(op.clientActionId) &&
+        !this.pollingCreations.has(op.clientActionId)
+      )
+        this.scheduleCreationPoll(connection, op.clientActionId);
+    }
+  }
   private publish() {
+    this.scheduleReceiptChecks();
     this.uploads.sync(
       this.connected ? this.connection : undefined,
       this.storage.attachments,
@@ -1084,6 +1135,8 @@ export class LocalClient {
     for (const parked of this.recent.values()) parked.close();
     for (const timer of this.pollingCreations.values()) clearTimeout(timer);
     this.pollingCreations.clear();
+    clearTimeout(this.promptPoll);
+    this.promptPoll = undefined;
     const previous = this.connection;
     this.connection = undefined;
     this.ready = false;
@@ -1176,13 +1229,8 @@ export class LocalClient {
         status = requiresConfirmation(Date.parse(pending.createdAt), this.now())
           ? "attention"
           : "queued";
-      } else if (
-        this.sending.has(entry.clientActionId) ||
-        this.pollingCreations.has(entry.clientActionId)
-      ) {
-        status = "starting";
       } else {
-        status = "attention";
+        status = "starting";
       }
       rows.push({
         id: entry.clientActionId,
@@ -3437,6 +3485,7 @@ export class LocalClient {
       const update = (item: LocalRecord): LocalRecord => {
         if ("session" in result) {
           if (!retry) {
+            this.bridgeReceipt(result.session.sessionId, pending, result.session.sessionSeq);
             this.creationOrigins.set(result.session.sessionId, {
               actionId: pending.clientActionId,
               createdAt: pending.createdAt,
@@ -3756,6 +3805,7 @@ export class LocalClient {
       if (parsedReceipt.success) {
         const { status } = parsedReceipt.data;
         if (status === "accepted") {
+          this.bridgeReceipt(pending.sessionId, pending);
           this.save(this.confirmed(this.record ?? record, record.session, false));
           return "confirmed";
         }
@@ -3784,6 +3834,7 @@ export class LocalClient {
     if (result.status === "created") {
       const latest = this.record ?? record;
       const { session, accepted } = result;
+      if (accepted) this.bridgeReceipt(session.sessionId, pending, session.sessionSeq);
       if (this.revisions.get(session.sessionId) === Number.POSITIVE_INFINITY) return "incomplete";
       if (!pending.sessionId) {
         this.creationOrigins.set(session.sessionId, {
@@ -3841,25 +3892,23 @@ export class LocalClient {
       this.clearCreationPoll(actionId);
       return;
     }
-    if (attempt >= 45) {
-      this.clearCreationPoll(actionId);
-      this.publish();
-      return;
-    }
     this.clearCreationPoll(actionId);
-    const timer = setTimeout(() => {
-      if (this.pollingCreations.get(actionId) !== timer) return;
-      if (this.connection !== connection || !connection.connected) {
-        this.pollingCreations.delete(actionId);
-        return;
-      }
-      void this.reconcileParkedCreation(connection, actionId, attempt + 1).catch(() => {
-        if (this.pollingCreations.get(actionId) === timer) {
+    const timer = setTimeout(
+      () => {
+        if (this.pollingCreations.get(actionId) !== timer) return;
+        if (this.connection !== connection || !connection.connected) {
           this.pollingCreations.delete(actionId);
-          this.publish();
+          return;
         }
-      });
-    }, 2000);
+        void this.reconcileParkedCreation(connection, actionId, attempt + 1).catch(() => {
+          if (this.pollingCreations.get(actionId) === timer) {
+            this.pollingCreations.delete(actionId);
+            this.publish();
+          }
+        });
+      },
+      Math.min(30000, 2000 * 2 ** Math.min(4, Math.floor(attempt / 3))),
+    );
     timer.unref?.();
     this.pollingCreations.set(actionId, timer);
   }
@@ -3927,6 +3976,7 @@ export class LocalClient {
       const session = result.status === "created" ? result.session : result.feed.session;
       const accepted = result.status === "created" ? result.accepted : true;
       if (this.revisions.get(session.sessionId) === Number.POSITIVE_INFINITY) return;
+      if (accepted) this.bridgeReceipt(session.sessionId, latest.pending, session.sessionSeq);
       this.creationOrigins.set(session.sessionId, {
         actionId,
         createdAt: latest.pending.createdAt,
@@ -3976,6 +4026,7 @@ export class LocalClient {
       if (latest.active) this.checkedPending = this.record?.pending;
       this.checkedPendingIds.add(actionId);
     }
+    this.scheduleCreationPoll(connection, actionId, attempt);
     this.publish();
   }
   async returnToDraft(projectId: string, pendingId: string) {
@@ -4088,6 +4139,15 @@ export class LocalClient {
       failed: keepSeparate ? { ...pending, unconfirmed: true } : undefined,
     });
     if (pending.sessionId) await this.refreshSession();
+  }
+  async checkReceipt(actionId: string) {
+    const pending = this.record?.pending;
+    const connection = this.connection;
+    if (!connection?.connected || !pending || pending.unsent || pending.clientActionId !== actionId)
+      return;
+    const outcome = await this.reconcile(connection);
+    if (outcome === "confirmed" && this.connection === connection && this.record?.session)
+      await this.subscribeSession(false, false).catch(() => {});
   }
   async refreshSession(fullHistory = false) {
     if (this.record?.pending?.unsent) {

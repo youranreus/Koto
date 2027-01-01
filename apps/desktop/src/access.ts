@@ -72,15 +72,9 @@ export type Intent = { targetKey?: string } & (
   | ({ kind: "prompt" } & Followup)
   | { kind: "retryTurn"; sessionId: string; prompt: string; attachmentIds?: string[] }
   | {
-      kind:
-        | "read"
-        | "enable"
-        | "connect"
-        | "pick"
-        | "refresh"
-        | "refreshWorkspace"
-        | "loadOlderHistory";
+      kind: "read" | "enable" | "connect" | "pick" | "refreshWorkspace" | "loadOlderHistory";
     }
+  | { kind: "refresh"; pendingId?: string }
   | { kind: "select"; projectId: string }
   | { kind: "returnToDraft"; projectId: string; pendingId: string }
   | ({ kind: "draft" } & LocalDraft)
@@ -530,10 +524,15 @@ function parsePayload(request: Record<string, unknown>): Intent {
     case "connect":
     case "pick":
     case "refreshWorkspace":
-    case "refresh":
     case "loadOlderHistory":
       if (keys.length === 1) return { kind };
       break;
+    case "refresh": {
+      const { pendingId } = request as Record<string, unknown>;
+      if (keys.length === 1) return { kind };
+      if (keys.length === 2 && nonempty(pendingId)) return { kind, pendingId };
+      break;
+    }
     case "returnToDraft": {
       const { pendingId } = request as Record<string, unknown>;
       if (keys.length === 3 && nonempty(projectId) && nonempty(pendingId))
