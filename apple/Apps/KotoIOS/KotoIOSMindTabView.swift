@@ -138,6 +138,19 @@ struct KotoIOSMindTabView: View {
                     preview = MindAttachment(id: id, files: readerRow.attachments,
                         ids: messageGalleryIDs(selected: id, text: readerRow.text ?? "", images: images.map(\.id)))
                 },
+                loadReplyImage: { _, id in
+                    guard session == model.activeMindSessionId else { return nil }
+                    switch try? await model.store.fetchMindAttachment(id: id) {
+                    case .available(let data, _):
+                        guard !Task.isCancelled, session == model.activeMindSessionId,
+                              let image = await scaledImage(data, maxPixel: 2048) else { return nil }
+                        return await Task.detached(priority: .utility) {
+                            UIImage(cgImage: image).pngData().map { "data:image/png;base64," + $0.base64EncodedString() }
+                        }.value
+                    case .expired: return "expired"
+                    default: return nil
+                    }
+                },
                 pagedHistory: true,
                 spacingBetween: { prev, next in
                     (prev.groupedWithNext && next.groupedWithPrevious) ? 2 : 14
@@ -583,7 +596,7 @@ private struct MindAttachmentPreview: View {
     var body: some View {
         Group {
             if let image {
-                Image(decorative: image, scale: 1).resizable().scaledToFit()
+                ReaderPhotoScroll(image: image, title: item.name)
                     .accessibilityLabel(item.name)
             } else if let text {
                 ScrollView { Text(text).textSelection(.enabled).padding() }

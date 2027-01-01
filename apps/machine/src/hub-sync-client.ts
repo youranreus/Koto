@@ -212,6 +212,7 @@ export class MachineHubSyncClient {
   private activeMux: StreamMux | null = null;
   private synced = false;
   private supportsParts = false;
+  private supportsHtml = false;
   private supportsContent = false;
   private readonly deferredChannels = new Set<string>();
   private closed = false;
@@ -601,6 +602,7 @@ export class MachineHubSyncClient {
       }
 
       const helloResult = hubMachineSyncHelloResultSchema.parse(rawHelloRes);
+      this.supportsHtml = (rawHelloRes as JsonObject).htmlSnapshotVersion === 1;
       this.supportsParts = (rawHelloRes as JsonObject).syncPartVersion === 1;
       this.supportsContent = (rawHelloRes as JsonObject).syncContentVersion === 1;
       this.deferredChannels.clear();
@@ -750,6 +752,30 @@ export class MachineHubSyncClient {
   }
 
   private async pushBatch(mux: StreamMux, batch: HubMachineSyncBatchParams, bytes: number) {
+    // Send page bytes before acknowledging or forwarding the reference. The
+    // durable event cursor also provides replay after interrupted uploads.
+    if (this.supportsHtml)
+      for (const frame of batch.events) {
+        const { sessionId, turnId, toolCall } = frame.payload;
+        if (
+          frame.event !== "session.tool_call" ||
+          typeof sessionId !== "string" ||
+          typeof turnId !== "string" ||
+          !toolCall ||
+          typeof toolCall !== "object" ||
+          Array.isArray(toolCall) ||
+          toolCall.kind !== "html_render" ||
+          typeof toolCall.toolCallId !== "string" ||
+          !/^html:[0-9a-f]{64}$/.test(toolCall.toolCallId)
+        )
+          continue;
+        const snapshotId = toolCall.toolCallId.slice(5);
+        for (let offset = 0; this.store.getSession(sessionId); offset += 256 * 1024) {
+          const chunk = this.store.htmlSnapshots.chunk({ sessionId, snapshotId, offset });
+          await mux.request("hub.machine.sync.html", { ...chunk, turnId });
+          if (offset + 256 * 1024 >= chunk.size) break;
+        }
+      }
     if (
       (!this.supportsParts && !this.supportsContent) ||
       bytes <= MACHINE_BACKFILL_MAX_BATCH_BYTES ||

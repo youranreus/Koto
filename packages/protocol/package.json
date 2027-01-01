@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./dev-service": "./src/dev-service.ts",
+    "./html-snapshots": "./src/html-snapshots.ts",
     "./html-network": "./src/html-network.ts",
     "./html-preview": "./src/html-preview.ts",
     "./message-quote": "./src/message-quote.ts",

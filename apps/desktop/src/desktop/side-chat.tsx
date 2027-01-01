@@ -19,6 +19,7 @@ import {
 } from "../design/composer-panel.tsx";
 import { toolForHarnessId } from "../design/harness-meta.tsx";
 import { CodingTurnView } from "../design/message-views.tsx";
+import { captureReadingAnchor, type ReadingAnchor, readingTop } from "../design/reading-anchor.ts";
 import { DelayedStatus } from "../design/waiting.tsx";
 import { thinkingLevelName } from "../session-options.tsx";
 import { HoistedRequests } from "./approval-card.tsx";
@@ -516,15 +517,22 @@ function SideBody({
     "koto.side.scroll." +
     JSON.stringify([parent.machineId, parent.sessionId, side.current!.draftId]);
   const top = useRef(sessionStorage.getItem(position));
+  const reading = useRef<ReadingAnchor | undefined>(undefined);
   useLayoutEffect(() => {
     const el = scroll.current;
-    if (el) el.scrollTop = top.current === null ? el.scrollHeight : Number(top.current);
+    if (el)
+      el.scrollTop =
+        top.current === null
+          ? el.scrollHeight
+          : ((reading.current && readingTop(el, reading.current)) ?? Number(top.current));
   });
   useLayoutEffect(() => {
     const el = scroll.current;
     if (!el || !el.firstElementChild) return;
     const observer = new ResizeObserver(() => {
       if (top.current === null) el.scrollTop = el.scrollHeight;
+      else if (reading.current && Math.abs(el.scrollTop - Number(top.current)) < 1)
+        el.scrollTop = readingTop(el, reading.current) ?? el.scrollTop;
     });
     // The floating composer changes the lane's bottom padding, not its content size.
     observer.observe(el.firstElementChild, { box: "border-box" });
@@ -568,6 +576,7 @@ function SideBody({
     preview ? { ...view, rows: [...view.rows, preview] } : view,
     catalog.labels,
     {
+      files: bridge.files,
       optimisticSteerRowId: submission?.steered ? preview?.id : undefined,
       startingLabel:
         !sessionId || view.session?.harnessLoaded === false
@@ -641,6 +650,8 @@ function SideBody({
           const el = e.currentTarget;
           top.current =
             el.scrollHeight - el.scrollTop - el.clientHeight <= 20 ? null : String(el.scrollTop);
+          reading.current =
+            top.current === null ? undefined : captureReadingAnchor(e.currentTarget);
           if (top.current === null) sessionStorage.removeItem(position);
           else sessionStorage.setItem(position, top.current);
           sideHistoryAutoLoad.onScroll();

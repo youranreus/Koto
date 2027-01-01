@@ -27,6 +27,8 @@ const staged = new WeakMap<
 >();
 
 export function clearSyncParts(connection: object) {
+  clearTimeout(pages.get(connection)?.expire);
+  pages.delete(connection);
   const partial = staged.get(connection);
   if (partial) {
     clearTimeout(partial.expire);
@@ -135,4 +137,61 @@ export function stageSyncContent(connection: object, store: HubStore, params?: J
     invalid();
   }
   return { key: item.key, batch, ref: { partCount: item.next, bytes: item.length, sha256 } };
+}
+
+// Keep half-written snapshots invisible. A reconnect restarts from byte zero.
+const pages = new WeakMap<
+  object,
+  { key: string; parts: Buffer[]; bytes: number; expire: NodeJS.Timeout }
+>();
+export function acceptHtmlPart(
+  connection: object,
+  store: HubStore,
+  machineId: string,
+  params: JsonObject = {},
+) {
+  const { sessionId, snapshotId, turnId, data, offset, size } = params;
+  if (
+    typeof sessionId !== "string" ||
+    store.getSession(sessionId)?.machineId !== machineId ||
+    typeof snapshotId !== "string" ||
+    !/^[0-9a-f]{64}$/.test(snapshotId) ||
+    typeof turnId !== "string" ||
+    typeof data !== "string" ||
+    data.length > 350000 ||
+    typeof size !== "number" ||
+    size > 96 * 1024 * 1024 ||
+    typeof offset !== "number" ||
+    offset < 0 ||
+    offset >= size
+  )
+    invalid();
+  const key = JSON.stringify([sessionId, turnId, snapshotId, size]);
+  let current = pages.get(connection);
+  if (offset === 0) {
+    clearTimeout(current?.expire);
+    current = {
+      key,
+      parts: [],
+      bytes: 0,
+      expire: setTimeout(() => pages.delete(connection), 60000).unref(),
+    };
+    pages.set(connection, current);
+  }
+  const part = Buffer.from(data, "base64");
+  if (
+    !current ||
+    current.key !== key ||
+    current.bytes !== offset ||
+    part.length !== Math.min(256 * 1024, size - offset)
+  )
+    invalid();
+  current.parts.push(part);
+  current.bytes += part.length;
+  current.expire.refresh();
+  if (current.bytes < size) return { pending: true };
+  pages.delete(connection);
+  clearTimeout(current.expire);
+  store.htmlSnapshots.import(sessionId, turnId, snapshotId, Buffer.concat(current.parts));
+  return { pending: false };
 }

@@ -258,6 +258,7 @@ export function UserMessageBubble({
   extraTopMarginPx = 0,
   animateEnter = false,
   onCopyRecord,
+  renderMedia,
   onOpenFile,
   onOpenSource,
   onOpenLink,
@@ -279,6 +280,7 @@ export function UserMessageBubble({
   extraTopMarginPx?: number | undefined;
   animateEnter?: boolean | undefined;
   onCopyRecord?: ((record: CopyRecord) => void) | undefined;
+  renderMedia?: RichContentCallbacks["renderMedia"];
   onOpenFile?: ((payload: FileOpenPayload) => void) | undefined;
   onOpenSource?: ((uri: string) => void) | undefined;
   resolveSourceLabel?: ((uri: string) => string | undefined) | undefined;
@@ -410,6 +412,7 @@ export function UserMessageBubble({
     function render(group: typeof segments) {
       return group.map(({ seg, key }) => {
         const att = inline.get(key);
+        if (att?.renderPreview) return att.renderPreview(att.name);
         if (att?.open) return openTag(att, key);
         if (att?.image) return <AttachmentImage gallery={gallery} key={key} attachment={att} />;
         if (att?.download && seg.kind === "attachment")
@@ -512,7 +515,9 @@ export function UserMessageBubble({
           {separateAttachments.map((att, idx) => (
             <Fragment key={att.id}>
               {idx > 0 || segments.length > 0 ? " " : null}
-              {att.download ? (
+              {att.renderPreview ? (
+                att.renderPreview(att.name)
+              ) : att.download ? (
                 <AttachmentFile attachment={att} />
               ) : att.open ? (
                 openTag(att, att.id)
@@ -560,6 +565,7 @@ export function UserMessageBubble({
               .map((a) => a.name.replace(/（已过期）$/, ""))}
             callbacks={{
               sessionKind: "coding",
+              renderMedia,
               onOpenFile,
               onOpenLink: onOpenLink ?? onOpenSource,
               onCopyRecord,
@@ -719,6 +725,7 @@ export function AssistantTranscriptView({
                 }}
                 extraTopMarginPx={meta?.extraTopMarginPx ?? 0}
                 onCopyRecord={callbacks.onCopyRecord}
+                renderMedia={callbacks.renderMedia}
                 onOpenFile={callbacks.onOpenFile}
                 onOpenLink={callbacks.onOpenLink}
                 onOpenSource={onOpenSource}
@@ -1766,6 +1773,7 @@ export function CodingTurnView({
           failedDelivery={turn.failedDelivery}
           animateEnter={animateEnter}
           onCopyRecord={callbacks.onCopyRecord}
+          renderMedia={callbacks.renderMedia}
           onOpenFile={callbacks.onOpenFile}
           onOpenLink={callbacks.onOpenLink}
           onRetryFailed={onRetryFailed}

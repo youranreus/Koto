@@ -50,6 +50,7 @@ import {
   type ToolCallSummary,
   type TurnStatus,
 } from "@koto/protocol";
+import { HtmlSnapshots } from "@koto/protocol/html-snapshots";
 import {
   createKotoError,
   EVENTS_CHANNEL,
@@ -507,6 +508,7 @@ function directoryIdentity(path: string) {
 }
 
 export class MachineStore {
+  readonly htmlSnapshots: HtmlSnapshots;
   lastCompletedWindow(sessionId: string, model: string | undefined): string {
     const row = this.db
       .prepare(`SELECT context_window FROM session_turns
@@ -542,6 +544,7 @@ export class MachineStore {
     this.db.exec("PRAGMA busy_timeout = 5000;");
 
     this.migrateIfNeeded(options.appVersion ?? "0.1.0");
+    this.htmlSnapshots = new HtmlSnapshots(this.db);
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_session_plan
       ON session_events(session_id, epoch_id, seq) WHERE event = 'session.plan.updated'`);
     this.epochId = this.loadOrInitEpochId();
@@ -2986,6 +2989,32 @@ export class MachineStore {
     return this.withTransaction(() => this.promoteMessages(sessionId, turnId, Date.now(), images));
   }
 
+  publishHtml(
+    sessionId: string,
+    turnId: string,
+    page: import("@koto/protocol/html-preview").HtmlPreview,
+  ) {
+    return this.withTransaction(() => {
+      const { ref, inserted } = this.htmlSnapshots.save(sessionId, turnId, page);
+      if (!inserted) return { ref };
+      const position = this.getLatestSessionSeq(sessionId) + 1;
+      const toolCall = {
+        position,
+        toolCallId: `html:${ref.snapshotId}`,
+        kind: "html_render",
+        title: ref.title,
+        status: "completed" as const,
+        rawOutput: ref,
+      };
+      const event = this.insertSessionEventInTx(
+        sessionId,
+        "session.tool_call",
+        { sessionId, turnId, toolCall, afterSeq: position },
+        Date.now(),
+      );
+      return { ref, toolCall, event };
+    });
+  }
   appendSessionEvent(
     sessionId: string,
     eventName: SessionEventType,

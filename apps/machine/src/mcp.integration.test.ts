@@ -230,3 +230,92 @@ it("enforces local koto MCP proxy discovery and Mind project-only boundary on Gr
     ),
   ).toBe(false);
 });
+
+it("publishes one immutable, session-bound page through the live MCP and deletes it with its session", async () => {
+  const { vi } = await import("vitest");
+  vi.stubEnv("KOTO_HTML_TOOLS", "1");
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const store = new MachineStore({ machineId: "local", dbPath: ":memory:" });
+  const project = store.registerProject({ name: "A", rootPath: process.cwd() }).project;
+  const capabilities = new CodexHarnessAdapter().getDefaultCapabilities();
+  const client = new Client({ name: "test", version: "1" });
+  const args = { title: "Chart", html: `<div>${"x".repeat(1100000)}</div>` };
+  const results: unknown[] = [];
+  const adapter: HarnessAdapter = {
+    harnessId: "codex",
+    getDefaultCapabilities: () => capabilities,
+    async createSession({ sessionId }) {
+      return { harnessId: "codex", harnessSessionId: sessionId, capabilities };
+    },
+    async resumeSession(input) {
+      return this.createSession(input);
+    },
+    async prompt({ kotoMcp }) {
+      if (!kotoMcp) throw Error();
+      await client.connect(new StdioClientTransport(kotoMcp));
+      results.push((await client.listTools()).tools.map((t) => t.name));
+      for (const input of [{ ...args, sessionId: "other" }, args, args])
+        results.push(await client.callTool({ name: "html_render", arguments: input }));
+      return { stopReason: "end_turn" };
+    },
+    isSessionLoaded: () => true,
+    async cancel() {},
+    async unloadSession() {},
+    async dispose() {},
+  };
+  let turn: Promise<unknown> | undefined;
+  const manager = new SessionManager({
+    store,
+    adapters: new Map([["codex", adapter]]),
+    getMaxRuntimeMode: () => "full-access",
+    getMindMaxRuntimeMode: () => "approval-required",
+    trackActiveTurn: (_, p) => (turn = p),
+    onMachineEvent() {},
+    onSessionEvent() {},
+    onSessionEphemeral() {},
+  });
+  onTestFinished(async () => {
+    await client.close();
+    await manager.dispose();
+    store.close();
+  });
+  const {
+    session: { sessionId },
+  } = await manager.createSession({
+    projectId: project.projectId,
+    harnessId: "codex",
+    title: "Page",
+  });
+  await manager.promptSession({ sessionId, prompt: "show" });
+  await turn;
+  expect(results[0]).toContain("html_render");
+  expect(results[1]).toMatchObject({ isError: true });
+  expect(results[2]).toEqual(results[3]);
+  const events = store
+    .getSessionEventsAfter(sessionId, 0)
+    .filter((e) => e.event === "session.tool_call");
+  expect(events).toHaveLength(1);
+  const { snapshotId } = (results[2] as { structuredContent: { snapshotId: string } })
+    .structuredContent;
+  expect(events[0]?.payload).toMatchObject({
+    toolCall: {
+      kind: "html_render",
+      status: "completed",
+      rawOutput: { snapshotId, title: "Chart" },
+    },
+  });
+  const bytes: Buffer[] = [];
+  for (let offset = 0; ; ) {
+    const chunk = store.htmlSnapshots.chunk({ sessionId, snapshotId, offset });
+    const data = Buffer.from(chunk.data, "base64");
+    bytes.push(data);
+    offset += data.length;
+    if (offset === chunk.size) break;
+  }
+  expect(JSON.parse(Buffer.concat(bytes).toString())).toMatchObject(args);
+  expect(() => store.htmlSnapshots.chunk({ sessionId: "other", snapshotId, offset: 0 })).toThrow();
+  store.deleteSession({ sessionId });
+  expect(() => store.htmlSnapshots.chunk({ sessionId, snapshotId, offset: 0 })).toThrow();
+});

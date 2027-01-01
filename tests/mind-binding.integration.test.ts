@@ -571,3 +571,48 @@ it("opens a previous binding in the desktop client without sending its history t
   await mind.send();
   expect(await prompt).toMatchObject({ text: "new draft", sessionId: current.reply.sessionId });
 });
+
+it("retains the private assistant page once across replay and reads it after disconnect", async ({
+  onTestFinished,
+}) => {
+  vi.stubEnv("KOTO_HTML_TOOLS", "1");
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const { open, connect } = await setup();
+  const c = await open();
+  const { code } = mindBindingPairResultSchema.parse(await c.request("mind.binding.pair", {}));
+  const pa = await connect({ type: "pair", adapter: "demo", capabilities: ["context"], code });
+  const sessionId = String(pa.reply.sessionId);
+  const prompt = pa.next();
+  await c.request("mind.session.send", { sessionId, text: "show" }, randomUUID());
+  const { turnId } = await prompt;
+  const source = { kind: "koto", sessionId, turnId };
+  const page = { title: "Demo", html: "<b>ok</b>" };
+  async function call(name: string, args: object) {
+    const response = pa.next();
+    pa.ws.send(
+      JSON.stringify({ type: "tool", requestId: randomUUID(), source, name, arguments: args }),
+    );
+    return (await response).result;
+  }
+  expect(JSON.stringify(await call("tools/list", {}))).toContain("html_render");
+  expect(await call("html_render", { ...page, path: "/etc/passwd" })).toMatchObject({
+    isError: true,
+  });
+  const reply = await call("html_render", page);
+  expect(await call("html_render", page)).toEqual(reply);
+  pa.ws.close();
+  await pa.closed;
+  const { messages } = mindSessionGetResultSchema.parse(
+    await c.request("mind.session.get", { sessionId }),
+  );
+  const pages = messages.filter((m) => m.htmlSnapshot);
+  expect(pages).toHaveLength(1);
+  const snapshotId = pages[0]?.htmlSnapshot?.snapshotId;
+  expect(reply).toMatchObject({ structuredContent: { title: "Demo", snapshotId } });
+  const chunk = (await c.request("html.snapshot.chunk", { sessionId, snapshotId, offset: 0 })) as {
+    data: string;
+  };
+  expect(JSON.parse(Buffer.from(chunk.data, "base64").toString())).toMatchObject(page);
+});

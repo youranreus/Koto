@@ -121,6 +121,13 @@ export const mindUnknownTurnSchema = z.object({
 export type MindUnknownTurn = z.infer<typeof mindUnknownTurnSchema>;
 
 export const mindMessageSchema = z.object({
+  htmlSnapshot: z
+    .object({
+      snapshotId: z.string().regex(/^[0-9a-f]{64}$/),
+      title: nonEmptyString,
+      height: z.int().positive().optional(),
+    })
+    .optional(),
   messageId: nonEmptyString,
   sessionId: nonEmptyString,
   role: mindMessageRoleSchema,

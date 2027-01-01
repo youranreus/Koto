@@ -87,7 +87,7 @@ export class MindRelay {
   private code: { value: string; deadline: number } | undefined;
   private history: ConnectionHistory | undefined;
   private active: WebSocket | undefined;
-  private readonly server = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  private readonly server = new WebSocketServer({ noServer: true, maxPayload: 13 * 1024 * 1024 });
   private readonly publish: Publish;
   private readonly store: HubStore | undefined;
   stream?: (sessionId: string, payload: JsonObject) => void;
@@ -137,6 +137,7 @@ export class MindRelay {
         message TEXT NOT NULL,
         UNIQUE(session_id,turn_id,role)
       );
+      ${store ? `CREATE TRIGGER IF NOT EXISTS delete_mind_html AFTER DELETE ON mind_visible_messages WHEN OLD.role LIKE 'html:%' BEGIN DELETE FROM html_snapshots WHERE session_id=OLD.session_id AND id=substr(OLD.role,6);END;` : ""}
       ${cancelFinishedQuestions};
     `);
     const current = this.getStatus().sessionId;
@@ -432,7 +433,41 @@ export class MindRelay {
                 );
             };
             void this.tools
-              ?.call(status, frame, this.getActiveTurnId(status.sessionId ?? ""))
+              ?.call(status, frame, this.getActiveTurnId(status.sessionId ?? ""), (page) => {
+                if (!this.store || this.active !== ws || frame.source.kind !== "koto")
+                  throw Error();
+                const { sessionId, turnId } = frame.source;
+                if (
+                  this.getStatus().sessionId !== sessionId ||
+                  this.getActiveTurnId(sessionId) !== turnId
+                )
+                  throw Error();
+                this.db.exec("BEGIN");
+                let message: MindMessage | undefined;
+                try {
+                  const { inserted, ref } = this.store.htmlSnapshots.save(sessionId, turnId, page);
+                  if (inserted) {
+                    message = {
+                      sessionId,
+                      turnId,
+                      role: "assistant",
+                      messageId: `html:${ref.snapshotId}`,
+                      text: ref.title,
+                      htmlSnapshot: ref,
+                      status: "complete",
+                      createdAt: new Date(this.now()).toISOString(),
+                    };
+                    this.save(message, message.messageId);
+                  }
+                  this.db.exec("COMMIT");
+                  if (message)
+                    this.publish("mind.message.assistant", jsonObjectSchema.parse({ message }));
+                  return ref;
+                } catch (error) {
+                  if (this.db.isTransaction) this.db.exec("ROLLBACK");
+                  throw error;
+                }
+              })
               .then(send, () => send(toolDenied()));
             return;
           }

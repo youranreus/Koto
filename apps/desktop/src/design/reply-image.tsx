@@ -13,17 +13,23 @@ let retained = 0;
 
 // UIKit scrolls the whole WKWebView, so its IntersectionObserver alone sees
 // every loaded history page. Check the native viewport without rerendering rows.
-const waitingImages = new Map<HTMLElement, () => void>();
+const waitingImages = new Map<HTMLElement, (visible: boolean) => void>();
 let nativeWindow: { top: number; bottom: number } | undefined;
 export function setImageWindow(top: number, bottom: number) {
   nativeWindow = { top, bottom };
-  for (const [element, show] of waitingImages) {
-    const bounds = element.getBoundingClientRect();
-    if (bounds.bottom >= top && bounds.top <= bottom) {
-      waitingImages.delete(element);
-      show();
-    }
-  }
+  refreshImageWindow();
+}
+
+// DOMRect already includes CSS zoom. UIKit sends bounds in the same viewport
+// coordinates. A React placement commit can move rows after the bridge call.
+function inWindow(element: HTMLElement) {
+  if (!nativeWindow || element.closest<HTMLElement>(".readerRow")?.style.visibility === "hidden")
+    return false;
+  const bounds = element.getBoundingClientRect();
+  return bounds.bottom >= nativeWindow.top && bounds.top <= nativeWindow.bottom;
+}
+export function refreshImageWindow() {
+  for (const [element, show] of waitingImages) show(inWindow(element));
 }
 
 function forget(key: string) {
@@ -77,14 +83,14 @@ export function ReplyImage({
 
   useEffect(() => {
     const el = button.current;
-    if (!el || visible || gone || preview) return;
+    if (!el || gone || preview) return;
+    const update = (next: boolean) => {
+      setVisible(next);
+      if (!next) setFailure((previous) => (previous === "failed" ? undefined : previous));
+    };
     if (nativeWindow) {
-      const bounds = el.getBoundingClientRect();
-      if (bounds.bottom >= nativeWindow.top && bounds.top <= nativeWindow.bottom) {
-        setVisible(true);
-        return;
-      }
-      waitingImages.set(el, () => setVisible(true));
+      waitingImages.set(el, update);
+      update(inWindow(el));
       return () => {
         waitingImages.delete(el);
       };
@@ -95,13 +101,13 @@ export function ReplyImage({
     }
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry?.isIntersecting) setVisible(true);
+        update(!!entry?.isIntersecting);
       },
       { rootMargin: "320px 0px" },
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [visible, gone, preview]);
+  }, [gone, preview]);
 
   useEffect(() => {
     if (gone) {
