@@ -274,6 +274,7 @@ struct KotoIOSCodingSessionDetailView: View {
     private func filePreview(_ reference: FileReference, selection: Binding<FileReference?>) -> some View {
         let pane = model.store.sessionFilePanes[reference.sessionID]
         let location = reference.location
+        let binary = location.lines == nil ? KotoMediaKind(source: location.path) : nil
         return NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -282,7 +283,11 @@ struct KotoIOSCodingSessionDetailView: View {
                     Spacer()
                     KotoADEIconCopyButton(payload: location.path)
                 }
-                if let tab = pane?.selectedTab, tab.path == location.path, pane?.failure == nil || pane?.failure == .offline,
+                if let binary, let source = location.previewURL?.absoluteString {
+                    ReaderBinary(source: source, kind: binary,
+                                 owner: ReaderMedia(store: model.store, sessionID: reference.sessionID),
+                                 title: location.path).id(reference.id)
+                } else if let tab = pane?.selectedTab, tab.path == location.path, pane?.failure == nil || pane?.failure == .offline,
                    pane?.pendingLocation == nil, tab.targetLines == location.lines, !tab.snapshot.content.isEmpty {
                     if location.lines == nil && ["md", "markdown", "mdown"].contains((location.path as NSString).pathExtension.lowercased()) {
                         ReaderPreview(text: tab.snapshot.content, cwd: model.activeCodingSession?.cwd ?? "",
@@ -325,10 +330,11 @@ struct KotoIOSCodingSessionDetailView: View {
             }
         }
         .task(id: reference.id) {
+            guard binary == nil else { return }
             await model.store.openSessionFile(location, sessionID: reference.sessionID)
         }
         .task(id: scenePhase == .active ? reference.id : nil) {
-            guard scenePhase == .active else { return }
+            guard binary == nil, scenePhase == .active else { return }
             while !Task.isCancelled {
                 await model.store.waitForWorkspaceChange(sessionID: reference.sessionID)
                 guard !Task.isCancelled else { return }
@@ -589,6 +595,9 @@ struct KotoIOSCodingSessionDetailView: View {
                     if let file = item.files.first(where: { $0.attachmentId == id }) {
                         if file.kind == .image {
                             CodingImagePreview(attachment: file, store: model.store, target: item.target)
+                        } else if let kind = KotoMediaKind(source: file.filename), kind != .image {
+                            ReaderBinary(source: file.filename, kind: kind, owner: nil, title: file.filename,
+                                         attachment: { try await model.store.fetchAttachmentData(for: file, target: item.target) })
                         } else {
                             ScrollView {
                                 Text(file.textPreview ?? file.filename).textSelection(.enabled).padding()
