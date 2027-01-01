@@ -309,3 +309,18 @@ extension ComposerTests {
         XCTAssertGreaterThan(pdf.scaleFactor, initial)
     }
 }
+
+extension HTMLReaderTests {
+    func testOnlyCompletedPublishingToolCanAuthorizeASnapshot() throws {
+        let id = String(repeating: "a", count: 64)
+        func row(_ kind: String, _ status: KotoToolCallStatus) -> ReaderRow {
+            let tool = KotoToolCallSummary(toolCallId: "html:" + id, title: "页面", kind: kind, status: status,
+                rawOutput: .object(["snapshotId": .string(id), "title": .string("页面")]))
+            return ReaderRow(id: "turn", mode: .coding, items: [.init(id: "one", kind: .tool, tool: tool)])
+        }
+        XCTAssertNil(row("read", .completed).snapshot(id))
+        XCTAssertNil(row("html_render", .inProgress).snapshot(id))
+        XCTAssertNil(row("html_render", .completed).snapshot("other"))
+        XCTAssertEqual(row("html_render", .completed).snapshot(id)?.snapshotId, id)
+    }
+}

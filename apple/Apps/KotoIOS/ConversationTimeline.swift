@@ -55,6 +55,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     var openAttachment: ((Item, String) -> Void)? = nil
     var loadReplyImage: (@MainActor (Item, String) async -> String?)? = nil
     var media: ReaderMedia? = nil
+    var assistantHTML: ReaderMedia? = nil
     var pagedHistory = false
     var spacingBetween: ((Item, Item) -> CGFloat?)? = nil
     var hasNativeFooter: (Item) -> Bool = { _ in false }
@@ -176,6 +177,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         let previous = source
         source = next
         reader.media = next.media
+        reader.assistantHTML = next.assistantHTML
         if textSize != size {
             textSize = size
             columnWidth = 0
@@ -586,6 +588,7 @@ struct ReaderRow: Encodable, Equatable {
         let kind: String
     }
     var attachments: [Attachment] = []
+    var htmlSnapshot: KotoHtmlSnapshotReference?
 
     static func mindUser(id: String, text: String, timestamp: Double?) -> Self {
         var row = Self(id: id, mode: .assistant, text: text, user: true, timestamp: timestamp)
@@ -740,10 +743,13 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
         load()
     }
 
+    var assistantHTML: ReaderMedia?
+    private let htmlSlots = HTMLSlots()
     private let players = ReaderPlayers()
     private var imageTasks: [String: Task<Void, Never>] = [:]
     private func cancelImages() {
         players.clear()
+        htmlSlots.clear()
         for task in imageTasks.values { task.cancel() }
         imageTasks.removeAll()
     }
@@ -753,6 +759,7 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
         view.configuration.userContentController.removeScriptMessageHandler(forName: "reader")
         view.configuration.userContentController.removeScriptMessageHandler(forName: "replyImage", contentWorld: .page)
         media = nil
+        assistantHTML = nil
         loadReplyImage = nil
         event = nil
     }
@@ -846,6 +853,20 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let data = message.body as? [String: Any],
               let action = data["action"] as? String, let value = data["value"] else { return }
+        if action == "htmlSlot", let fields = value as? [String: Any],
+           let key = fields["row"] as? String, let row = displayed[key] {
+            htmlSlots.place(fields, row: row, page: self)
+            return
+        }
+        if action == "releaseHTML", let fields = value as? [String: Any], let id = fields["id"] as? String {
+            htmlSlots.remove(id)
+            return
+        }
+        if action == "htmlCode", let fields = value as? [String: Any],
+           let row = fields["row"] as? String, let owner = displayed[row] {
+            openHTMLCode(fields, owner: owner)
+            return
+        }
         if action == "player", let fields = value as? [String: Any],
            let key = fields["row"] as? String, let row = displayed[key] {
             players.place(fields, row: row, in: view, owner: media)

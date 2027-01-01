@@ -151,6 +151,7 @@ struct KotoIOSMindTabView: View {
                     default: return nil
                     }
                 },
+                assistantHTML: session.map { ReaderMedia(store: model.store, sessionID: $0) },
                 pagedHistory: true,
                 spacingBetween: { prev, next in
                     (prev.groupedWithNext && next.groupedWithPrevious) ? 2 : 14
@@ -185,7 +186,7 @@ struct KotoIOSMindTabView: View {
                                              contNext: row.groupedWithNext ? true : nil,
                                              stopped: stopped ? true : nil,
                                              errorMessage: errorMessage,
-                                             timestamp: date)
+                                             timestamp: date, htmlSnapshot: entry.htmlSnapshot)
                         case .userMessage(let text, _, _, _, _):
                             var userRow = ReaderRow.mindUser(id: entry.id, text: text, timestamp: date)
                             userRow.contPrev = row.groupedWithPrevious ? true : nil

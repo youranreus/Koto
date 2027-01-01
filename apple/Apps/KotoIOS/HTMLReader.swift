@@ -161,6 +161,8 @@ final class HTMLBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func stop() {
         observation = nil
+        finished = nil
+        resized = nil
         view.navigationDelegate = nil
         view.stopLoading()
         resources.cancel()
@@ -183,4 +185,326 @@ final class HTMLBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finished?(false) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finished?(false) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finished?(false) }
+}
+
+private struct HTMLExport: FileDocument {
+    static let readableContentTypes: [UTType] = [.html]
+    let data: Data
+    init(html: String) { data = Data(html.utf8) }
+    init(configuration: ReadConfiguration) throws {
+        guard let bytes = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        data = bytes
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { .init(regularFileWithContents: data) }
+}
+
+private struct HTMLSurface: UIViewRepresentable {
+    let browser: HTMLBrowser
+    func makeUIView(context: Context) -> WKWebView { browser.view }
+    func updateUIView(_ view: WKWebView, context: Context) {
+        browser.theme(context.environment.colorScheme == .dark)
+    }
+    static func dismantleUIView(_ view: WKWebView, coordinator: ()) {
+        view.stopLoading()
+        view.navigationDelegate = nil
+        view.loadHTMLString("", baseURL: nil)
+    }
+}
+
+enum HTMLSource {
+    case code(String, String)
+    case snapshot(ReaderMedia, KotoHtmlSnapshotReference, assistant: Bool)
+    case file(ReaderMedia, String)
+    case loaded(String, KotoHTMLPage)
+
+    var title: String {
+        switch self {
+        case .code(let title, _), .loaded(let title, _): title
+        case .snapshot(_, let ref, _): ref.title
+        case .file(_, let path): (path as NSString).lastPathComponent
+        }
+    }
+
+    @MainActor func load() async throws -> KotoHTMLPage {
+        switch self {
+        case .code(_, let html): try KotoHTMLPage(html: html)
+        case .loaded(_, let page): page
+        case .file(let owner, let path): try await owner.store.htmlFile(path: path, sessionID: owner.sessionID)
+        case .snapshot(let owner, let reference, let assistant):
+            try await owner.store.htmlSnapshot(reference, sessionID: owner.sessionID, assistant: assistant)
+        }
+    }
+}
+
+struct HTMLPanel: View {
+    let source: HTMLSource
+    var inline = false
+    var resized: ((CGFloat) -> Void)?
+    @Environment(\.colorScheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var page: KotoHTMLPage?
+    @State private var current: HTMLBrowser?
+    @State private var pending: HTMLBrowser?
+    @State private var issue: String?
+    @State private var loading = false
+    @State private var revision = 0
+    @State private var stopped = false
+    @State private var exporting = false
+    @State private var sourceVisible = false
+    @State private var expanded = false
+    @State private var height: CGFloat = 320
+    @State private var changes = 0
+
+    var body: some View {
+        Group {
+            if inline {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text(source.title).font(.headline).lineLimit(1)
+                        Spacer()
+                        Button("全屏") { expanded = true }.disabled(page == nil).frame(minWidth: 44, minHeight: 44)
+                        menu
+                    }
+                    .padding(.horizontal, 8)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { value in
+                        headerHeight = value
+                        resized?(height + value)
+                    }
+                    content.frame(height: height)
+                }
+                .background(KotoDesignTokens.Colors.paneBackground)
+                .clipShape(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base))
+                .fullScreenCover(isPresented: $expanded) {
+                    if let page { HTMLPanel(source: .loaded(source.title, page)) }
+                }
+            } else {
+                NavigationStack {
+                    content
+                        .navigationTitle(source.title)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                            }
+                            ToolbarItem(placement: .primaryAction) { menu }
+                        }
+                }
+            }
+        }
+        .fileExporter(isPresented: $exporting, document: page.map { HTMLExport(html: $0.html) },
+                      contentType: .html, defaultFilename: (source.title as NSString).lastPathComponent) { result in
+            if case .failure = result { issue = "保存失败，请重新选择位置。" }
+        }
+        .task(id: revision) {
+            guard !stopped else { return }
+            if case .snapshot(_, let ref, _) = source, page == nil { measure(CGFloat(ref.height ?? 320)) }
+            await load(force: true)
+        }
+        .task(id: phase) {
+            guard case .file(let owner, _) = source, phase == .active else { return }
+            while !Task.isCancelled {
+                await owner.store.waitForWorkspaceChange(sessionID: owner.sessionID)
+                if !Task.isCancelled && !stopped && !loading && pending == nil && !sourceVisible {
+                    await load(force: false)
+                }
+            }
+        }
+    }
+
+    @State private var headerHeight: CGFloat = 52
+
+    private var menu: some View {
+        Menu {
+            Button(sourceVisible ? "显示预览" : "查看源码") { sourceVisible.toggle() }.disabled(page == nil)
+            Button("刷新") { refresh() }.keyboardShortcut("r")
+            Button("停止") {
+                stopped = true
+                revision += 1
+                current?.stop()
+                pending?.stop()
+                current = nil
+                pending = nil
+                loading = false
+                issue = nil
+            }.disabled(stopped)
+            Button("保存 HTML") { exporting = true }.disabled(page == nil)
+        } label: {
+            Text("更多").frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("更多页面操作")
+    }
+
+    private var content: some View {
+        ZStack {
+            ForEach([current, pending].compactMap { $0 }, id: \.self) { browser in
+                HTMLSurface(browser: browser)
+                    .opacity(browser === current && !sourceVisible ? 1 : 0)
+                    .allowsHitTesting(browser === current && !sourceVisible)
+            }
+            if sourceVisible, let page {
+                ScrollView([.horizontal, .vertical]) {
+                    Text(verbatim: page.html).font(.system(.body, design: .monospaced)).textSelection(.enabled).padding()
+                }
+            } else if stopped {
+                VStack { Text("已停止"); Button("重新运行") { refresh() } }
+            } else if current == nil && issue == nil {
+                ProgressView("正在加载页面")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .bottom) {
+            if let issue {
+                HStack {
+                    Text(issue).font(.callout)
+                    Button("重试") { refresh() }.frame(minWidth: 44, minHeight: 44)
+                }.padding(.horizontal).background(.background)
+            }
+        }
+    }
+
+    private func refresh() {
+        stopped = false
+        sourceVisible = false
+        revision += 1
+    }
+
+    private func measure(_ value: CGFloat) {
+        guard inline else { return }
+        let next = min(820, max(120, ceil(value)))
+        guard height != next, changes < 12 else { return }
+        changes += 1
+        height = next
+        resized?(next + headerHeight)
+    }
+
+    private func load(force: Bool) async {
+        let token = revision
+        loading = true
+        defer { if revision == token { loading = false } }
+        if force {
+            issue = nil
+            pending?.stop()
+            pending = nil
+        }
+        do {
+            let next = try await source.load()
+            guard !Task.isCancelled, token == revision, !stopped else { return }
+            if !force, let page, next.html == page.html && next.resources == page.resources {
+                issue = nil
+                return
+            }
+            let browser = HTMLBrowser(page: next, dark: theme == .dark, inline: inline)
+            pending = browser
+            changes = 0
+            browser.resized = { [weak browser] height in
+                guard let browser, browser === current || browser === pending else { return }
+                measure(height)
+            }
+            browser.finished = { [weak browser] success in
+                guard let browser, browser === pending || browser === current else { return }
+                if success {
+                    current?.stop()
+                    page = next
+                    current = browser
+                    issue = nil
+                } else {
+                    issue = "页面加载失败，请刷新后重试。"
+                }
+                pending = nil
+            }
+        } catch {
+            guard !Task.isCancelled, token == revision else { return }
+            if (error as? KotoSessionFileFailure) == .tooLarge {
+                issue = "页面正文不能超过 2 MiB，含资源最多 50 MiB。"
+            } else {
+                issue = "暂时无法加载页面，请检查连接和页面资源。"
+            }
+        }
+    }
+}
+
+@MainActor
+extension ReaderPage {
+    func openHTMLCode(_ fields: [String: Any], owner: ReaderRow) {
+        guard let html = fields["html"] as? String, !html.isEmpty,
+              ([owner.text] + owner.items.map(\.text)).compactMap({ $0 }).contains(where: {
+                  $0.replacingOccurrences(of: "\r\n", with: "\n").contains(html)
+              }), let parent = htmlPresenter, parent.presentedViewController == nil else { return }
+        let title = String((fields["title"] as? String ?? "HTML 预览").prefix(128))
+        let panel = UIHostingController(rootView: HTMLPanel(source: .code(title, html)))
+        panel.modalPresentationStyle = .fullScreen
+        parent.present(panel, animated: true)
+    }
+
+    var htmlPresenter: UIViewController? {
+        var responder: UIResponder? = view
+        while let current = responder, !(current is UIViewController) { responder = current.next }
+        return responder as? UIViewController
+    }
+}
+
+extension ReaderRow {
+    func snapshot(_ snapshotID: String) -> KotoHtmlSnapshotReference? {
+        guard !user else { return nil }
+        if mode == .assistant, let htmlSnapshot, htmlSnapshot.isValid, htmlSnapshot.snapshotId == snapshotID {
+            return htmlSnapshot
+        }
+        guard mode == .coding else { return nil }
+        for item in items where item.kind == .tool {
+            guard let tool = item.tool, tool.kind == "html_render", tool.status == .completed,
+                  tool.toolCallId == "html:" + snapshotID,
+                  case .object(let fields) = tool.rawOutput, fields["snapshotId"] == .string(snapshotID),
+                  case .string(let title) = fields["title"] else { continue }
+            var height: Int?
+            if case .int(let value) = fields["height"] { height = value }
+            let ref = KotoHtmlSnapshotReference(snapshotId: snapshotID, title: title, height: height)
+            return ref.isValid ? ref : nil
+        }
+        return nil
+    }
+}
+
+@MainActor
+final class HTMLSlots {
+    private var hosts: [String: UIHostingController<HTMLPanel>] = [:]
+
+    func remove(_ id: String) {
+        guard let host = hosts.removeValue(forKey: id) else { return }
+        host.willMove(toParent: nil)
+        host.view.removeFromSuperview()
+        host.removeFromParent()
+    }
+
+    func clear() { for id in Array(hosts.keys) { remove(id) } }
+
+    func place(_ fields: [String: Any], row: ReaderRow, page: ReaderPage) {
+        guard let id = fields["id"] as? String, let reference = row.snapshot(id),
+              let owner = row.mode == .assistant ? page.assistantHTML : page.media,
+              let x = fields["x"] as? Double, let y = fields["y"] as? Double,
+              let w = fields["width"] as? Double, let h = fields["height"] as? Double,
+              x.isFinite, y.isFinite, w > 0, w <= page.view.bounds.width + 1, h > 0, h <= 2048,
+              let parent = page.htmlPresenter else { return }
+        let frame = CGRect(x: x, y: y, width: w, height: h)
+        let hidden = fields["hidden"] as? Bool ?? true
+        if let host = hosts[id] {
+            host.view.frame = frame
+            host.view.isHidden = hidden
+            return
+        }
+        guard !hidden else { return }
+        let source = HTMLSource.snapshot(owner, reference, assistant: row.mode == .assistant)
+        let panel = HTMLPanel(source: source, inline: true) { [weak page] height in
+            page?.view.callAsyncJavaScript("window.resizeHTML(id, height)", arguments: ["id": id, "height": height],
+                                          in: nil, in: .page, completionHandler: nil)
+        }
+        let host = UIHostingController(rootView: panel)
+        host.safeAreaRegions = []
+        hosts[id] = host
+        parent.addChild(host)
+        host.view.backgroundColor = .clear
+        host.view.frame = frame
+        page.view.scrollView.addSubview(host.view)
+        host.didMove(toParent: parent)
+    }
 }
