@@ -570,7 +570,7 @@ function SideBody({
     submission && !view.pending && !view.failed && latest === submission.last
       ? submission.row
       : undefined;
-  const unknown = Boolean(view.unsentId);
+  const isUnsent = Boolean(view.unsentId);
   const failedId = view.failed?.id;
   const inherited = useContext(TranscriptActions);
   const mediaTarget = sessionId ? { targetKey, sessionId, scope: "side" } : undefined;
@@ -604,7 +604,7 @@ function SideBody({
       isStopping: false,
       returnUnconfirmed: (pendingId) => void edit({ kind: "returnToDraft", projectId, pendingId }),
       checkReceipt: (pendingId) => void act({ kind: "refresh", pendingId }),
-      isSendingPending: !unknown && (sending || view.pending),
+      isSendingPending: !isUnsent && (sending || view.pending),
       busy: sending,
     },
   );
@@ -728,7 +728,7 @@ function SideBody({
             ) : view.detail === "loading" ? (
               <DelayedStatus>正在同步…</DelayedStatus>
             ) : null}
-            {unknown && (
+            {isUnsent && (
               <ReceiptBanner
                 view={view}
                 projectId={projectId}

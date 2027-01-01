@@ -104,7 +104,10 @@ final class KotoIOSModel {
     let mindFlights = ConversationFlights()
     let codingFlights = ConversationFlights()
     var lastMindSendID: String?
-    var lastCodingSendID: String?
+    var codingSendAttempt = UUID()
+    var lastCodingSendID: String? {
+        didSet { codingSendAttempt = UUID() }
+    }
     var selectedMindSessionId: String?
     var pendingNewMindEntry: MindTranscriptEntry?
     var seamlessNewMindSessionId: String?
@@ -1294,6 +1297,21 @@ final class KotoIOSModel {
         }
         mindInlineErrorMessage = nil
 
+        let recovered = rejectedMindMessage(entryId)
+        let retryID = UUID().uuidString
+        if let recovered {
+            do {
+                try store.prepareRejectedMindRetry(recovered, actionId: retryID)
+            } catch {
+                showFeedback("未能重新发送，请重试")
+                return
+            }
+            if recovered.files?.isEmpty == false {
+                lastMindSendID = KotoStore.actionEntryId(retryID)
+                Task { await store.resumeOutbox() }
+                return
+            }
+        }
         let saved = mindFailedSubmissionsByEntryId.removeValue(forKey: entryId)
         reconciledMindEntryIds.remove(entryId)
 
@@ -1311,7 +1329,7 @@ final class KotoIOSModel {
             targetSessionId = nil
         }
 
-        let nextActionId = KotoStore.retryClientActionId(for: removedEntry)
+        let nextActionId = KotoStore.retryClientActionId(for: removedEntry, fallback: retryID)
         let nextEntryId = KotoStore.actionEntryId(nextActionId)
         if let saved {
             let nextPayload = MindSubmissionPayload(
@@ -1331,10 +1349,15 @@ final class KotoIOSModel {
             return
         }
 
-        guard let removedEntry,
-              case .userMessage(let text, let refs, _, _, _) = removedEntry.kind else {
-            return
-        }
+        let text: String
+        let refs: [KotoMindContextReferenceInput]
+        if let recovered {
+            text = recovered.text
+            refs = recovered.references ?? []
+        } else if let removedEntry, case .userMessage(let body, let references, _, _, _) = removedEntry.kind {
+            text = body
+            refs = references
+        } else { return }
         let linkedTaskId: String? = refs.compactMap { ref in
             if case .kanbanTask(let taskId) = KotoMindReferenceParser.parse(uri: ref.uri) {
                 return taskId
@@ -1349,8 +1372,8 @@ final class KotoIOSModel {
             outboundText: text,
             resolvedText: text,
             stagedReferences: refs,
-            pendingAttachments: [],
-            linkedTaskId: linkedTaskId,
+            pendingAttachments: recovered?.attachments ?? [],
+            linkedTaskId: recovered?.linkedTaskId ?? linkedTaskId,
             sessionId: targetSessionId
         )
         submitMindPayload(fallbackPayload)
@@ -1387,10 +1410,23 @@ final class KotoIOSModel {
         }
     }
 
+    private func rejectedMindMessage(_ entryId: String) -> WaitingText? {
+        store.outbox.first {
+            $0.rejectedMindDelivery && $0.sessionId == activeMindSessionId && KotoStore.actionEntryId($0.id) == entryId
+        }
+    }
+
     func editFailedMindUserMessage(entryId: String) {
         guard !reconcilingMindEntryIds.contains(entryId) else { return }
         mindInlineErrorMessage = nil
         reconciledMindEntryIds.remove(entryId)
+        if let item = rejectedMindMessage(entryId) {
+            do {
+                try editWaiting(item)
+                mindFailedSubmissionsByEntryId[entryId] = nil
+            } catch { showFeedback("未能退回编辑，请重试") }
+            return
+        }
 
         let removedEntry: MindTranscriptEntry?
         if pendingNewMindEntry?.id == entryId {

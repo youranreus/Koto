@@ -681,9 +681,9 @@ export function UserMessageBubble({
       {returnUnconfirmed && (
         <AlertDialog.Root open={confirmReturn} onOpenChange={setConfirmReturn}>
           <AlertDialog.Content className="sheet wbDiscardDialog">
-            <AlertDialog.Title>退回编辑？</AlertDialog.Title>
+            <AlertDialog.Title>确认退回编辑？</AlertDialog.Title>
             <AlertDialog.Description className="wbDiscardBody">
-              这条消息可能已送达，再次发送可能导致重复执行。
+              如果原消息已在后台执行，再次发送可能导致重复执行。
             </AlertDialog.Description>
             <div className="sheetActions">
               <AlertDialog.Cancel asChild>

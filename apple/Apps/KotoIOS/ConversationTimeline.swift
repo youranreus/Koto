@@ -85,15 +85,21 @@ final class ConversationFlights {
         thumbnails.setObject(UIImage(cgImage: image), forKey: id as NSString)
     }
 
+    func dismiss(_ id: String) {
+        active.removeAll { $0.id == id }
+    }
+
     func play(_ row: ReaderRow) {
         let image = row.attachments.lazy.compactMap { self.thumbnails.object(forKey: $0.id as NSString)?.cgImage }.first
         let text = row.attachments.isEmpty
             ? String((row.text ?? "").prefix(300))
             : row.attachments.map(\.name).joined(separator: "、")
-        active.append(Flight(id: row.id, text: text, image: image, assistant: row.mode == .assistant))
+        dismiss(row.id)
+        let flight = Flight(id: row.id, text: text, image: image, assistant: row.mode == .assistant)
+        active.append(flight)
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(360))
-            self?.active.removeAll { $0.id == row.id }
+            self?.active.removeAll { $0.id == row.id && $0.start == flight.start }
         }
     }
 }
@@ -163,6 +169,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     let bottomToken: Int
     let controls: ConversationScrollControls
     var localSendID: String?
+    var sendAttempt: UUID?
     var flights: ConversationFlights?
     var isRejected: (Item) -> Bool = { _ in false }
     let header: AnyView
@@ -314,7 +321,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             }
         }
         contentInsetAdjustmentBehavior = .never
-        if let old = source, let id = next.localSendID, old.localSendID != id {
+        if let old = source, let id = next.localSendID, old.localSendID != id || old.sendAttempt != next.sendAttempt {
             // Capture intent before the editor collapses, even if optimistic insertion
             // is deferred to the next main actor turn.
             awaitingReplyTo = id
@@ -341,21 +348,30 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             stopScrollingAndZooming()
             jumpToEnd = true
             if !flying.isEmpty {
-                flying.removeAll()
+                revealFlyingRows()
                 needsRebuild = true
             }
         }
         let previous = source
         source = next
         accessibilityCustomActions = next.receiptActions.map { actions in
-            next.entries.compactMap { entry -> UIAccessibilityCustomAction? in
-                guard actions(entry) != nil else { return nil }
+            let pending = next.entries.filter { actions($0) != nil }
+            return pending.enumerated().flatMap { index, entry -> [UIAccessibilityCustomAction] in
                 let id = entry.id
-                return UIAccessibilityCustomAction(name: "核对发送结果") { [weak self] _ in
-                    guard let current = self?.receiptActions(for: id) else { return false }
-                    current.check()
-                    return true
-                }
+                let preview = String((next.webRow(entry)?.text ?? "").prefix(18))
+                let suffix = pending.count > 1 ? "，第 \(index + 1) 条消息，\(preview)" : ""
+                return [
+                    UIAccessibilityCustomAction(name: "核对发送结果" + suffix) { [weak self] _ in
+                        guard let current = self?.receiptActions(for: id) else { return false }
+                        current.check()
+                        return true
+                    },
+                    UIAccessibilityCustomAction(name: "退回编辑" + suffix) { [weak self] _ in
+                        guard let current = self?.receiptActions(for: id) else { return false }
+                        current.requestEdit()
+                        return true
+                    }
+                ]
             }
         }
         reader.media = next.media
@@ -378,7 +394,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                     if next.isRejected(user) {
                         awaitingReplyTo = nil
                         firstReply = nil
-                        flying.removeAll()
+                        revealFlyingRows()
                         following = false
                     } else if let reply = next.entries.suffix(from: sent + 1).lazy
                         .compactMap({ next.webRow($0) }).first(where: { $0.hasReplyBody }),
@@ -533,6 +549,11 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         }
     }
 
+    private func revealFlyingRows() {
+        for case .message(let id) in flying { source?.flights?.dismiss(id) }
+        flying.removeAll()
+    }
+
     private func handle(_ action: String, _ value: Any) {
         guard let source else { return }
         switch action {
@@ -540,7 +561,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             guard let id = value as? String, awaitingReplyTo == id else { return }
             awaitingReplyTo = nil
             firstReply = nil
-            flying.removeAll()
+            revealFlyingRows()
             resumingFollow = following
             needsRebuild = true
             setNeedsLayout()
@@ -591,7 +612,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             if movement > 0 && contentOffset.y >= previousEnd - 1 { following = true }
         }
         if !flying.isEmpty && (isDragging || abs(movement) > 0.5) {
-            flying.removeAll()
+            revealFlyingRows()
             needsRebuild = true
         }
         if abs(movement) > 0.5 {
@@ -674,7 +695,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         previousEnd = end
         let offscreen = end - contentOffset.y > 1
         if !offscreen && !flying.isEmpty && source.flights?.active.isEmpty == true {
-            flying.removeAll()
+            revealFlyingRows()
             needsRebuild = true
         }
         let pendingButton = waitingDelay != nil && !waitingReady && bottomButton != true
@@ -754,6 +775,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                     } else {
                         flying.insert(key)
                         Task { [weak self] in
+                            guard self?.flying.contains(key) == true else { return }
                             self?.source?.flights?.play(row)
                             try? await Task.sleep(for: .milliseconds(360))
                             if self?.awaitingReplyTo == nil { self?.flying.remove(key) }

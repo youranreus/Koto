@@ -192,7 +192,11 @@ extension KotoStore {
         let hub = try requireConnectedHubRouter()
         if let item = outbox.first(where: { $0.mind && $0.sessionId == sessionId && Self.actionEntryId($0.id) == entryId && $0.checking }) {
             await resumeOutbox(checkingOnly: item.id)
-            if outbox.contains(item) { return .notConfirmed }
+            if let current = outbox.first(where: { $0.id == item.id }) {
+                if current.rejectedMindDelivery { return .rejected }
+                guard let receipt = current.mindReceipt else { return .notConfirmed }
+                return .confirmed(turnId: receipt.turnId)
+            }
             if let entry = mindSessionDetailsById[sessionId]?.transcript.first(where: { $0.id == entryId }),
                case .userMessage(_, _, _, _, .failed(let error)) = entry.kind, !error.isUnknownSendOutcome {
                 return .rejected
@@ -418,7 +422,7 @@ extension KotoStore {
         }
 
         let tracked = trackDelivery(id: clientActionId, session: sessionId, text: text, mind: true,
-                                    attachments: attachments, references: mergedRefs)
+                                    attachments: attachments, references: mergedRefs, linkedTaskId: linkedTaskId)
         do {
             let result = try await hub.sendMindMessage(
                 KotoMindSessionSendParams(
