@@ -272,6 +272,8 @@ it("publishes one immutable, session-bound page through the live MCP and deletes
       };
       send("item/started", { ...native, status: "inProgress", result: null });
       send("item/completed", native);
+      send("item/started", { ...native, status: "inProgress", result: null });
+      send("item/completed", native); // replay after reconnect
       send("item/completed", { ...native, id: "foreign", server: "other", arguments: {} });
       send("item/completed", {
         ...native,
@@ -345,6 +347,7 @@ it("publishes one immutable, session-bound page through the live MCP and deletes
   expect(child.changes.filter((i) => i.htmlSnapshot)).toMatchObject([
     { id: "tool:call", kind: "tool", htmlSnapshot: { snapshotId, title: "Chart" } },
   ]);
+  expect(child.changes.filter((i) => i.id === "tool:call")).toHaveLength(2);
   expect(child.changes[0]?.text).not.toContain("xxxxxxxxxx");
   const delta = subagentPageSchema.parse(
     store.subagentPage({ sessionId, threadId: "child", after: 1, epochId: child.epochId }),
