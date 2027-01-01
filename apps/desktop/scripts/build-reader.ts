@@ -1,7 +1,8 @@
-import { writeFile } from "node:fs/promises";
+import { copyFile, writeFile } from "node:fs/promises";
 import { build } from "esbuild";
 
 const out = "../../apple/Packages/KotoDiffWeb/Reader";
+await copyFile("../../packages/design-tokens/generated/koto-tokens.css", `${out}/html-tokens.css`);
 await build({
   entryPoints: ["src/design/reader-entry.tsx"],
   bundle: true,
