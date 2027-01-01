@@ -48,3 +48,18 @@ import CoreGraphics
     #expect(doc.numberOfPages == 1)
     #expect(doc.page(at: 1)?.getBoxRect(.mediaBox).width == 300)
 }
+
+import AVFoundation
+
+@MainActor @Test func mediaAudioPlayerLoadsPCMThroughCustomAsset() async throws {
+    // One second of mono 8 kHz silence.
+    let header = Data("RIFF".utf8) + Data([0xa4, 0x3e, 0, 0]) + Data("WAVEfmt ".utf8)
+    let format = Data([16,0,0,0, 1,0,1,0, 0x40,0x1f,0,0, 0x80,0x3e,0,0, 2,0,16,0])
+    let samples = Data("data".utf8) + Data([0x80,0x3e,0,0]) + Data(count: 16000)
+    let data = header + format + samples
+    let reader = try await KotoMediaReader.open { _, _ in KotoMediaBlock(data: data, size: data.count, revision: "a") }
+    let media = try KotoMediaAsset(reader: reader, fileExtension: "wav")
+    let duration = try await media.asset.load(.duration)
+    #expect(duration.seconds == 1)
+    media.cancel()
+}
