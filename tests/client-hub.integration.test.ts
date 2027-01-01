@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { StatusDenied } from "../apps/desktop/src/access.ts";
 import { closedFiles } from "../apps/desktop/src/file-tabs.ts";
 import type { WorkspaceLayout } from "../apps/desktop/src/layout.ts";
 import { LocalDesktop } from "../apps/desktop/src/local.ts";
@@ -1652,8 +1653,8 @@ it("restores pinned worktree files and review across a desktop restart without k
   if (!selected.workbench || !selected.targetKey) throw Error("missing workbench");
   const { scope } = selected.workbench;
   const target = { scope, sessionId, targetKey: selected.targetKey };
-  const read = { kind: "read", readId: crypto.randomUUID(), path } as const;
-  const result = await first.files({ ...target, ...read });
+  const read = () => ({ kind: "read", readId: crypto.randomUUID(), path }) as const;
+  const result = await first.files({ ...target, ...read() });
   if (result.kind !== "read") throw Error("missing file");
   expect(result.document).toMatchObject({ text: `left${"\n".repeat(926)}` });
   const { revision } = result.document;
@@ -1714,7 +1715,7 @@ it("restores pinned worktree files and review across a desktop restart without k
     expect(cached.connected).toBe(false);
     expect(cached.workbench).toBeUndefined();
     const stale = { scope, sessionId, targetKey: cached.targetKey ?? "" };
-    await expect(disconnected.files({ ...stale, ...read })).rejects.toThrow();
+    await expect(disconnected.files({ ...stale, ...read() })).rejects.toThrow();
     await expect(disconnected.files({ ...stale, kind: "list", path: "." })).rejects.toThrow();
     await expect(
       disconnected.files({ ...stale, kind: "search", query: path, mode: "name" }),
@@ -1728,8 +1729,10 @@ it("restores pinned worktree files and review across a desktop restart without k
   });
   const targetKey = next.currentView().targetKey ?? "";
   const restored = { scope, sessionId, targetKey };
-  await expect(next.files({ ...target, ...read })).rejects.toThrow();
-  expect(await next.files({ ...restored, ...read, revision })).toEqual(result);
+  await expect(next.files({ ...target, ...read() })).rejects.toThrow();
+  const restoredRead = { ...restored, ...read(), revision };
+  expect(await next.files(restoredRead)).toEqual(result);
+  await expect(next.files(restoredRead)).rejects.toThrow(StatusDenied);
   expect(await next.diff({ ...restored, kind: "summary" })).toMatchObject({
     summary: { branch: "left", files: [{ path, diffHash: version }] },
   });
@@ -1747,16 +1750,17 @@ it("restores pinned worktree files and review across a desktop restart without k
       });
       throw Error("expected large document");
     });
-  const denied = await next.files({ ...restored, ...read, path: large });
+  const largeRead = { ...restored, ...read(), path: large };
+  const denied = await next.files(largeRead);
   expect(received).toBeGreaterThan(2 * 1024 * 1024);
   expect(denied).toEqual({ kind: "error", message: "文件太大，无法在此设备上预览。" });
   expect(preview).toHaveBeenCalledOnce();
   preview.mockRestore();
-  expect(await next.files({ ...restored, ...read, path: large })).toMatchObject({
+  expect(await next.files(largeRead)).toMatchObject({
     kind: "read",
     document: { kind: "utf8", byteLength: 3 * 1024 * 1024 },
   });
-  expect(await next.files({ ...restored, ...read, revision })).toEqual(result);
+  expect(await next.files({ ...restored, ...read(), revision })).toEqual(result);
   await vi.waitFor(() => expect(next.currentView().terminals?.items).toMatchObject(live));
   const config = await machine.local.request("machine.config.get", {});
   expect(config).toMatchObject({ config: { allowRemoteTerminal: true } });
@@ -1780,9 +1784,9 @@ it("restores pinned worktree files and review across a desktop restart without k
     await next.terminal({ ...restored, kind: "close", id });
   }
   writeFileSync(join(left.cwd, path), "changed");
-  expect(await next.files({ ...restored, ...read, revision })).toMatchObject({ kind: "error" });
+  expect(await next.files({ ...restored, ...read(), revision })).toMatchObject({ kind: "error" });
   rmSync(join(left.cwd, path));
-  expect(await next.files({ ...restored, ...read })).toMatchObject({ kind: "error" });
+  expect(await next.files({ ...restored, ...read() })).toMatchObject({ kind: "error" });
   await next.run({
     kind: "openProject",
     targetKey,
@@ -1792,11 +1796,11 @@ it("restores pinned worktree files and review across a desktop restart without k
   });
   await vi.waitFor(() => expect(next.currentView().workbench?.layout.pinned).toEqual([]));
   const other = next.currentView();
-  await expect(next.files({ ...restored, ...read })).rejects.toThrow();
+  await expect(next.files({ ...restored, ...read() })).rejects.toThrow();
   await expect(next.run({ kind: "layout", scope, targetKey, layout })).rejects.toThrow();
   expect(
     await next.files({
-      ...read,
+      ...read(),
       targetKey,
       sessionId: right.sessionId,
       scope: other.workbench?.scope ?? "",
