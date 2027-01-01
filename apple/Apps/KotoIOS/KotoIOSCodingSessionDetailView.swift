@@ -1310,8 +1310,20 @@ private struct KotoIOSCodingFloatingComposer: View {
 }
 
 func scaledImage(_ data: Data, maxPixel: Int) async -> CGImage? {
-    await Task.detached(priority: .utility) {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil as CGImage? }
+    guard !Task.isCancelled else { return nil }
+    let bytes: Data
+    if String(decoding: data.prefix(4096), as: UTF8.self).contains("<svg") {
+        guard let png = try? await KotoReaderSVG.bitmap(data, maxPixel: maxPixel) else { return nil }
+        bytes = png
+    } else {
+        bytes = data
+    }
+    return await Task.detached(priority: .utility) {
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0,
+              width <= 100_000_000 / height else { return nil as CGImage? }
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                        kCGImageSourceCreateThumbnailWithTransform: true,
                        kCGImageSourceThumbnailMaxPixelSize: maxPixel,

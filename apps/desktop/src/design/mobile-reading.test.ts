@@ -515,3 +515,62 @@ test.each(["assistant", "preview", "coding"] as const)(
     expect(el.querySelector("audio,video,img")).toBeNull();
   },
 );
+
+test("移动端播放器随排版移动，重复更新不重新播放，收起时停止", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { flushSync } = await import("react-dom");
+  const { vi } = await import("vitest");
+  const postMessage = vi.fn();
+  vi.stubGlobal("webkit", { messageHandlers: { reader: { postMessage } } });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  try {
+    const render = (text: string) =>
+      flushSync(() =>
+        root.render(
+          createElement(MobileRow, {
+            row: { id: "turn", mode: "assistant", text },
+          }),
+        ),
+      );
+    render("![试听](voice.mp3)");
+    const play = el.querySelector<HTMLButtonElement>("button[aria-label='播放音频，试听']");
+    expect(play).toBeTruthy();
+    let y = 30;
+    if (!play) return;
+    play.getBoundingClientRect = () => new DOMRect(0, y, 200, 100);
+    expect(postMessage).not.toHaveBeenCalled();
+    flushSync(() => play.click());
+    const id = postMessage.mock.calls[0]?.[0].value.id;
+    expect(postMessage).toHaveBeenCalledWith({
+      action: "player",
+      value: {
+        id,
+        row: "turn",
+        src: "voice.mp3",
+        alt: "试听",
+        x: 0,
+        y: 30,
+        width: 200,
+        height: 100,
+      },
+    });
+    window.dispatchEvent(new Event("readerPlacement"));
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    y = 120;
+    window.dispatchEvent(new Event("readerPlacement"));
+    expect(postMessage.mock.calls[1]?.[0].value).toMatchObject({ id, y });
+    render("已收起");
+    expect(postMessage).toHaveBeenLastCalledWith({ action: "releasePlayer", value: id });
+  } finally {
+    root.unmount();
+    vi.unstubAllGlobals();
+  }
+});

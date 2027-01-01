@@ -74,3 +74,19 @@ import AVFoundation
     let reader = try await KotoMediaReader.attachment(Data(count: 300000))
     #expect(try await reader.read(offset: 299999, count: 1) == Data([0]))
 }
+
+import ImageIO
+
+@MainActor @Test func mediaSVGProducesBoundedBitmapWithoutRunningScript() async throws {
+    let xml = """
+    <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="500">
+      <rect width="1000" height="500" fill="red"/>
+      <script>document.documentElement.setAttribute("width", 1)</script>
+    </svg>
+    """
+    let png = try await KotoReaderSVG.bitmap(Data(xml.utf8), maxPixel: 120)
+    let source = try #require(CGImageSourceCreateWithData(png as CFData, nil))
+    let bitmap = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    #expect(bitmap.width == 120)
+    #expect(bitmap.height == 60)
+}
