@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { HtmlPreview } from "@koto/protocol/html-preview";
 import { z } from "zod";
 import { inspectPage } from "./html-preflight.ts";
 import {
   collectHtmlResources,
-  type HtmlPreview,
   htmlBodyLimit,
   validateHtmlPath,
   validateHtmlPreview,

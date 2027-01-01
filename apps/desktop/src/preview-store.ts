@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WorkspaceDocument, WorkspaceFiles, WorkspaceMedia } from "@koto/client-core";
 
-import { fetchPreviewResource } from "@koto/protocol/html-network";
+import { fetchPreviewResource } from "@koto/transport/html-network";
 import { isImagePath, isStreamPath } from "./file-access.ts";
 import { imageByteLimit, previewImage } from "./media-image.ts";
 import { openWebMedia } from "./web-media.ts";

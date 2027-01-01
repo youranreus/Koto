@@ -20,7 +20,7 @@ import {
   hubEnrollIssueMachineResultSchema,
   parseKotoUri,
 } from "@koto/protocol";
-import { collectHtmlResources, htmlBodyLimit } from "@koto/protocol/html-preview";
+import { collectHtmlResources, htmlBodyLimit } from "@koto/transport/html-preview";
 import { type HubStatus, type Intent, type Mode, StatusDenied, type View } from "./access.ts";
 import { AssistantDesktop, assistantFailure } from "./assistant.ts";
 import { displayAttachment } from "./attachment-display.ts";

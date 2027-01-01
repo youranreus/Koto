@@ -93,7 +93,6 @@ import {
   sessionDiffUpdatedPayloadSchema,
   sessionTurnEndedPayloadSchema,
 } from "@koto/protocol";
-import { HtmlSnapshots } from "@koto/protocol/html-snapshots";
 import {
   ConnectionHistory,
   createKotoError,
@@ -103,6 +102,7 @@ import {
   KotoTransportError,
   parseLogicalChannel,
 } from "@koto/transport";
+import { HtmlSnapshots } from "@koto/transport/html-snapshots";
 import {
   ACTIVITY_RUNNING_TTL_MS,
   ACTIVITY_TERMINAL_TTL_MS,

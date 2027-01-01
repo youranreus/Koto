@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { type HtmlPreview, validateHtmlPreview } from "@koto/protocol/html-preview";
+import type { HtmlPreview } from "@koto/protocol/html-preview";
+import { validateHtmlPreview } from "@koto/transport/html-preview";
 import { buildSandboxedHtmlDocument, htmlPolicy } from "./design/workbench-state.ts";
 
 export class HtmlStore {

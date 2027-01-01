@@ -7,8 +7,8 @@ import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { KOTO_TOKENS_CSS } from "@koto/design-tokens/generated";
+import type { HtmlPreview } from "@koto/protocol/html-preview";
 import { fetchPreviewResource } from "./html-network.ts";
-import type { HtmlPreview } from "./html-preview.ts";
 
 const browser = () =>
   process.env.KOTO_HTML_BROWSER ??
@@ -74,6 +74,8 @@ export async function inspectPage(
     executable,
     [
       "--headless",
+      // A disposable profile must not block navigation on a macOS Keychain prompt.
+      ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
       "--remote-debugging-pipe",
       `--user-data-dir=${profile}`,
       "--no-first-run",

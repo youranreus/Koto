@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mediaMime, type WorkspaceMedia } from "@koto/client-core";
-import { fetchPreviewResource } from "@koto/protocol/html-network";
+import { fetchPreviewResource } from "@koto/transport/html-network";
 
 const chunk = 256 * 1024;
 

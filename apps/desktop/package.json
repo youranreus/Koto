@@ -39,6 +39,7 @@
     "@koto/design-tokens": "workspace:*",
     "@koto/diff-web": "workspace:*",
     "@koto/protocol": "workspace:*",
+    "@koto/transport": "workspace:*",
     "@lezer/highlight": "^1.2.5",
     "@meowsora/bloub-react": "^3.0.1",
     "@pierre/diffs": "^1.7.3",

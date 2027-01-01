@@ -31,7 +31,6 @@ import {
   parseKotoUri,
   parseMindCommand,
 } from "@koto/protocol";
-import { htmlEnabled } from "@koto/protocol/html-snapshots";
 import {
   type ConnectionHistory,
   createKotoError,
@@ -39,6 +38,7 @@ import {
   validAvatarDimensions,
   validAvatarUpload,
 } from "@koto/transport";
+import { htmlEnabled } from "@koto/transport/html-snapshots";
 import { WebSocket, WebSocketServer } from "ws";
 import type { HubMcpServerOptions } from "./context/mcp-server.ts";
 import { MindTools, toolDenied } from "./context/mind-tools.ts";

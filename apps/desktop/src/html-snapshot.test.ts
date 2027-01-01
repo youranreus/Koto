@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { HtmlSnapshots } from "@koto/protocol/html-snapshots";
+import { HtmlSnapshots } from "@koto/transport/html-snapshots";
 import { expect, it } from "vitest";
 import { parseFileRequest } from "./file-access.ts";
 import { readHtmlSnapshot } from "./html-snapshot.ts";

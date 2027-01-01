@@ -7,7 +7,7 @@ import {
   htmlTools,
   previewHtml,
   renderHtml,
-} from "@koto/protocol/html-snapshots";
+} from "@koto/transport/html-snapshots";
 import {
   HUB_MCP_TOOL_DESCRIPTORS,
   HUB_MCP_WRITE_TOOL_NAMES,

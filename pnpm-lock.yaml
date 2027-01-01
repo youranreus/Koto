@@ -251,6 +251,9 @@ importers:
       '@koto/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@koto/transport':
+        specifier: workspace:*
+        version: link:../../packages/transport
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5
@@ -559,30 +562,33 @@ importers:
 
   packages/protocol:
     dependencies:
-      '@koto/design-tokens':
-        specifier: workspace:*
-        version: link:../design-tokens
-      es-module-lexer:
-        specifier: 2.3.2
-        version: 2.3.2
-      parse5:
-        specifier: 8.1.1
-        version: 8.1.1
       zod:
         specifier: ^4.6.7
         version: 4.6.7
 
   packages/transport:
     dependencies:
+      '@koto/design-tokens':
+        specifier: workspace:*
+        version: link:../design-tokens
       '@koto/protocol':
         specifier: workspace:*
         version: link:../protocol
+      es-module-lexer:
+        specifier: 2.3.2
+        version: 2.3.2
       image-size:
         specifier: ^2.4.0
         version: 2.4.0
+      parse5:
+        specifier: 8.1.1
+        version: 8.1.1
       ws:
         specifier: ^8.23.1
         version: 8.23.1
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/ws':
         specifier: ^8.18.2

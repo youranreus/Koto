@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { HtmlSnapshots } from "@koto/protocol/html-snapshots";
+import { HtmlSnapshots } from "@koto/transport/html-snapshots";
 import { expect, test } from "@playwright/test";
 import { startDevServer } from "../dev/vite-server.ts";
 import type { View } from "../src/access.ts";

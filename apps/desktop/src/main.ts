@@ -3,8 +3,8 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { hostname, networkInterfaces, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { connectHub, connectLoopback, enrollHub, preflightLocalStop } from "@koto/client-core";
-import { fetchPreviewResource } from "@koto/protocol/html-network";
-import { htmlBodyLimit } from "@koto/protocol/html-preview";
+import { fetchPreviewResource } from "@koto/transport/html-network";
+import { htmlBodyLimit } from "@koto/transport/html-preview";
 import {
   app,
   BrowserWindow,

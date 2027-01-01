@@ -1,4 +1,5 @@
-import { type HtmlPreview, validateHtmlPreview } from "@koto/protocol/html-preview";
+import type { HtmlPreview } from "@koto/protocol/html-preview";
+import { validateHtmlPreview } from "@koto/transport/html-preview";
 import { z } from "zod";
 
 // JSON includes base64 resources and escaped body characters. Enforce decoded

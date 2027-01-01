@@ -50,7 +50,6 @@ import {
   type ToolCallSummary,
   type TurnStatus,
 } from "@koto/protocol";
-import { HtmlSnapshots } from "@koto/protocol/html-snapshots";
 import {
   createKotoError,
   EVENTS_CHANNEL,
@@ -59,6 +58,7 @@ import {
   KotoTransportError,
   sessionChannel,
 } from "@koto/transport";
+import { HtmlSnapshots } from "@koto/transport/html-snapshots";
 import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts";
 import { firstQuestionTitle } from "./session-title.ts";
 import {
