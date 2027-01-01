@@ -320,3 +320,20 @@ describe("workbench-controller (Seam 1)", () => {
     expect(resolved.tabs[0]).toMatchObject({ path: "docs/guide.md", pinned: true, preview: false });
   });
 });
+
+it("does not substitute an older snapshot with identical source but different assets", () => {
+  const page = {
+    title: "Demo",
+    html: "<script src='app.js'></script>",
+    entry: "index.html",
+    resources: [{ path: "app.js", mimeType: "text/javascript", base64: "MQ==" }],
+  };
+  const first = openHtmlPreviewTab(defaultLayout(), createEmptyTransient(), page);
+  const updated = {
+    ...page,
+    resources: [{ path: "app.js", mimeType: "text/javascript", base64: "Mg==" }],
+  };
+  const second = openHtmlPreviewTab(first.layout, first.transient, updated);
+  expect(second.transient.htmlTabs.at(-1)).toMatchObject(updated);
+  expect(second.transient.htmlTabs).toHaveLength(2);
+});

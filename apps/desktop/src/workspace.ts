@@ -20,6 +20,7 @@ import {
   hubEnrollIssueMachineResultSchema,
   parseKotoUri,
 } from "@koto/protocol";
+import { collectHtmlResources, htmlBodyLimit } from "@koto/protocol/html-preview";
 import { type HubStatus, type Intent, type Mode, StatusDenied, type View } from "./access.ts";
 import { AssistantDesktop, assistantFailure } from "./assistant.ts";
 import { displayAttachment } from "./attachment-display.ts";
@@ -1187,6 +1188,24 @@ export class DesktopWorkspace {
         }
       }
       const client = active.workspaceFiles(input.sessionId);
+      if (input.kind === "html") {
+        const entry = input.path;
+        const bytes = await client.readResource(entry, htmlBodyLimit).catch((error: unknown) => {
+          if (error instanceof Error && error.message.includes("50 MiB"))
+            throw Error("HTML 内容超过 2 MiB。");
+          throw error;
+        });
+        const html = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        const resources = await collectHtmlResources(html, entry, async (path, remaining) => {
+          if (!current()) throw new StatusDenied();
+          return client.readResource(path, remaining);
+        });
+        if (!current()) throw new StatusDenied();
+        return {
+          kind: "html",
+          payload: { entry, title: entry.split("/").at(-1) ?? entry, html, resources },
+        };
+      }
       if (input.kind === "watch") {
         await client.watch();
         if (!current()) throw new StatusDenied();
@@ -1226,6 +1245,14 @@ export class DesktopWorkspace {
       )
         return { kind: "error", message: "文件太大，无法在此设备上预览。" };
       const issue = error instanceof Error ? error.message : "";
+      if (input.kind === "html")
+        return {
+          kind: "error",
+          message:
+            issue === "HTML 内容超过 2 MiB。" || issue === "页面和资源总计超过 50 MiB。"
+              ? issue
+              : "无法加载页面，请确认设备在线，且引用的文件都在项目内。",
+        };
       const message =
         issue === "unsupported_file" || issue === "invalid_preview"
           ? "文件损坏或不支持预览。"

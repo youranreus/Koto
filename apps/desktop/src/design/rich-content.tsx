@@ -1,4 +1,5 @@
 import { Button, ContextMenu, FileIcon, Icon, Markdown, Popover, Switch } from "@koto/design";
+import type { HtmlPreview } from "@koto/protocol/html-preview";
 import { Fragment, useContext, useEffect, useId, useRef, useState } from "react";
 import { copyFailure, copyText } from "../clipboard.ts";
 import { CopyNotice, useCopyFeedback } from "../use-copy-feedback.ts";
@@ -29,10 +30,7 @@ export interface FileOpenPayload {
   label: string;
 }
 
-export interface HtmlPreviewPayload {
-  title: string;
-  html: string;
-}
+export type HtmlPreviewPayload = HtmlPreview;
 
 export type ZoomPayload =
   | { kind: "table"; title: string; table: TableData }
@@ -881,5 +879,45 @@ export function AssistantHtmlOverlay({
         />
       </div>
     </Modal>
+  );
+}
+
+export function AssistantHtmlPanel({
+  payload,
+  theme,
+  close,
+}: {
+  payload: HtmlPreview;
+  theme: "light" | "dark";
+  close: () => void;
+}) {
+  const [showSource, setSource] = useState(false);
+  const [stopped, stop] = useState(false);
+  const [runId, reload] = useState(1);
+  return (
+    <div className="wbShell" data-workbench-shell="true">
+      <div className="wbTabBar">
+        <div className="wbTabStripArea">{payload.title}</div>
+        <Button aria-label="关闭 HTML 预览" size="sm" variant="ghost" onClick={close}>
+          <Icon name="x" size="sm" />
+        </Button>
+      </div>
+      <SandboxedHtmlPreview
+        {...payload}
+        theme={theme}
+        showSource={showSource}
+        stopped={stopped}
+        runId={runId}
+        surface="workbench-tab"
+        onRefresh={() => {
+          stop(false);
+          setSource(false);
+          reload((n) => n + 1);
+        }}
+        onStop={() => stop(true)}
+        onToggleSource={() => setSource((v) => !v)}
+        onEscapeFromFrame={close}
+      />
+    </div>
   );
 }

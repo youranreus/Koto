@@ -1,9 +1,10 @@
 import { Button, ContextMenu, DropdownMenu, FileIcon, Icon, Input, Switch } from "@koto/design";
+import type { HtmlPreview } from "@koto/protocol/html-preview";
 import {
   useCallback,
   useEffect,
   useEffectEvent,
-  useContext as useReaderContext,
+  useContext,
   useRef,
   useState,
 } from "react";
@@ -37,10 +38,12 @@ import type { FileTab } from "../layout.ts";
 import { type Editor, editors } from "../settings-access.ts";
 import { TranscriptActions } from "./children.tsx";
 import { useFileToolbarLayout } from "./file-toolbar-layout.ts";
+import { ProjectHtml } from "./project-html.tsx";
 import { revealWorkspacePath } from "./reveal-file.ts";
 
 export interface LiveWorkbenchFilesProps {
   workspaceTick?: number;
+  theme?: "light" | "dark";
   bridge: DesktopBridge;
   target: FileTarget;
   directory: string;
@@ -59,7 +62,7 @@ export interface LiveWorkbenchFilesProps {
   onOpenLink: (href: string) => void;
   onOpenFile: (location: FileLocation, opts: { pin: boolean }) => void;
   onUpdateTab: (tab: FileTab, throttle?: boolean) => void;
-  onOpenHtmlPreview: (payload: { title: string; html: string }) => void;
+  onOpenHtmlPreview: (payload: HtmlPreview) => void;
   onQuoteToDraft: (reference: string, snippet?: string) => void;
   onNotify: (message: string) => void;
 }
@@ -277,6 +280,7 @@ function FileName({ label }: { label: string }) {
 
 export function LiveWorkbenchFiles({
   workspaceTick = 0,
+  theme = "light",
   bridge,
   target,
   directory,
@@ -299,7 +303,7 @@ export function LiveWorkbenchFiles({
   onQuoteToDraft,
   onNotify,
 }: LiveWorkbenchFilesProps) {
-  const { onZoom } = useReaderContext(TranscriptActions);
+  const { onZoom } = useContext(TranscriptActions);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchMode, setSearchMode] = useState<"name" | "text">("name");
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
@@ -398,9 +402,16 @@ export function LiveWorkbenchFiles({
 
   const readFileAction = useEffectEvent((action: FileAction) => requestFiles(action));
   const readInitialRevision = useEffectEvent(() => currentLoc?.revision);
-  const readKey = currentPath
-    ? `${target.scope}:${currentPath}:${currentVisit}:${reloadToken}`
-    : "";
+  const projectPage =
+    currentPath &&
+    !isOutsideWorkspacePath(currentPath) &&
+    /\.html?$/i.test(currentPath) &&
+    (currentLoc?.mode === "preview" ||
+      (!currentLoc?.mode && currentLoc?.line === 1 && currentLoc.lineByteOffset === undefined));
+  const readKey =
+    currentPath && !projectPage
+      ? `${target.scope}:${currentPath}:${currentVisit}:${reloadToken}`
+      : "";
 
   useEffect(() => {
     if (!readKey || !currentPath) {
@@ -619,6 +630,10 @@ export function LiveWorkbenchFiles({
     if (!treeOpen) onToggleTree();
   }
   function previewHtml() {
+    if (currentPath && !outside) {
+      updateCurrentLocation({ mode: "preview" });
+      return;
+    }
     if (currentPath && loadedDoc?.kind === "text")
       onOpenHtmlPreview({ title: basename(currentPath), html: loadedDoc.text });
   }
@@ -1141,6 +1156,15 @@ export function LiveWorkbenchFiles({
                 )}
               </div>
             </div>
+          ) : projectPage && currentPath ? (
+            <ProjectHtml
+              key={currentPath}
+              path={currentPath}
+              tick={workspaceTick}
+              theme={theme}
+              read={requestFiles}
+              onSource={() => updateCurrentLocation({ mode: "source", revision: null })}
+            />
           ) : loading ? (
             <div className="wbLiveStatus" role="status">
               正在读取文件…

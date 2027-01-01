@@ -643,34 +643,57 @@ export function formatDiffQuote(
   return { reference, snippet };
 }
 
-// Strict CSP mirroring Grok Bot 1.11.0 chunk-html-preview-url-wYert2TE.js (REA ev_a7108247...)
-export const HTML_SANDBOX_CSP = [
-  "default-src 'none'",
-  "script-src 'unsafe-inline'",
-  "style-src 'unsafe-inline'",
-  "img-src data: blob:",
-  "media-src data: blob:",
-  "font-src data:",
-  "connect-src 'none'",
-  "worker-src 'none'",
-  "child-src 'none'",
-  "frame-src 'none'",
-  "object-src 'none'",
-  "base-uri 'none'",
-  "form-action 'none'",
-].join("; ");
+export function htmlPolicy(origin?: string) {
+  const sources = origin ? " " + origin + " https: http:" : "";
+  return [
+    "default-src 'none'",
+    "script-src 'unsafe-inline'" + sources,
+    "style-src 'unsafe-inline'" + sources,
+    "img-src data: blob:" + sources,
+    "media-src data: blob:" + sources,
+    "font-src data:" + sources,
+    origin ? "connect-src" + sources : "connect-src 'none'",
+    "worker-src 'none'",
+    "frame-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+}
+export const HTML_SANDBOX_CSP = htmlPolicy();
 
-export function buildSandboxedHtmlDocument(rawHtml: string, theme: "light" | "dark"): string {
-  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${HTML_SANDBOX_CSP}">`;
-  const tokenStyle = `<style>${KOTO_TOKENS_CSS}\n:root{color-scheme:${theme};--koto-preview-bg:var(--koto-bg-pane);--koto-preview-fg:var(--koto-text-primary);--koto-preview-card:var(--koto-bg-elevated);--koto-preview-border:var(--koto-border-secondary);--koto-preview-btn:var(--koto-bg-workbench-hover);}</style>`;
-  // Escape forwarding mirrors Grok Bot 1.11.0 chunk-visualization-document-DIOgWgL5.js
-  const escBridge = `<script>(function(){window.addEventListener("keydown",function(e){if(e.key==="Escape"){try{window.parent.postMessage({type:"koto-html-escape"},"*")}catch(_){}}},true);})();</script>`;
-  const inject = `${cspMeta}\n${tokenStyle}\n${escBridge}`;
-
-  if (/<html[^>]*>/i.test(rawHtml) && /<head[^>]*>/i.test(rawHtml)) {
-    return rawHtml
-      .replace(/<html([^>]*)>/i, `<html$1 data-theme="${theme}">`)
-      .replace(/<head[^>]*>/i, (match) => `${match}\n${inject}`);
-  }
-  return `<!doctype html><html lang="zh-CN" data-theme="${theme}"><head><meta charset="utf-8" />${inject}</head><body>${rawHtml}</body></html>`;
+export function buildSandboxedHtmlDocument(
+  rawHtml: string,
+  theme: "light" | "dark",
+  origin?: string,
+): string {
+  const inject = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${htmlPolicy(origin)}">
+<style>${KOTO_TOKENS_CSS}
+:where(:root){color-scheme:${theme};--koto-preview-bg:var(--koto-bg-pane);--koto-preview-fg:var(--koto-text-primary);--koto-preview-card:var(--koto-bg-elevated);--koto-preview-border:var(--koto-border-secondary);--koto-preview-btn:var(--koto-bg-workbench-hover)}
+:where(body){background:var(--koto-preview-bg);color:var(--koto-preview-fg);font-family:var(--koto-font-sans)}
+</style>
+<script>(() => {
+ const post=(type,height)=>parent.postMessage({type,height,id:location.hostname},"*");
+ addEventListener("keydown",e=>{if(e.key==="Escape")post("koto-html-escape")},true);
+ addEventListener("message",e=>{
+   const d=e.data;
+   if(e.source===parent && e.origin==="koto-app://desktop" && d?.id===location.hostname && d.type==="koto-theme" && ["light","dark"].includes(d.theme)){
+     document.documentElement.dataset.theme=d.theme;
+     document.documentElement.style.colorScheme=d.theme;
+   }
+ });
+ addEventListener("DOMContentLoaded",()=>{
+   const measure=()=>post("koto-html-height",Math.ceil(document.body.getBoundingClientRect().bottom));
+   new ResizeObserver(measure).observe(document.body);
+   measure();
+ });
+})()</script>`;
+  const doc = rawHtml.replace(/^\s*<!doctype[^>]*>/i, "");
+  const start = /^\s*<html\b[^>]*>/i.exec(doc)?.[0] ?? "";
+  const root = start
+    ? start.replace(/>$/, ' data-theme="' + theme + '">')
+    : '<html lang="zh-CN" data-theme="' + theme + '">';
+  const rest = doc.slice(start.length);
+  const head = /^\s*<head\b[^>]*>/i.exec(rest)?.[0] ?? "";
+  return "<!doctype html>" + root + (head || "<head>") + inject + rest.slice(head.length);
 }

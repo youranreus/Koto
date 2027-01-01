@@ -44,7 +44,7 @@ const types = new Map(
 
 function cssLinks(css: string, add: (value: string) => void) {
   for (const m of css.matchAll(
-    /\/\*[\s\S]*?\*\/|(?:url\(\s*|@import\s+(?!url\())(?:"([^"]*)"|'([^']*)'|([^\s)'";]+))/gi,
+    /\/\*[\s\S]*?(?:\*\/|$)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\burl\(\s*|@import\s+(?!url\())(?:"([^"]*)"|'([^']*)'|([^\s)'";]+))/gi,
   )) {
     const link = m[1] ?? m[2] ?? m[3];
     if (link && link !== "url(") add(link);
@@ -124,6 +124,7 @@ export async function collectHtmlResources(
       /^(stylesheet|modulepreload|preload|icon)$/i.test(attrs.get("rel") ?? "")
     )
       add(attrs.get("href") ?? "");
+    if (node.tagName === "image" || node.tagName === "use") add(attrs.get("href") ?? "");
     if (node.tagName === "video") add(attrs.get("poster") ?? "");
     if (node.tagName === "img" || node.tagName === "source")
       for (const src of (attrs.get("srcset") ?? "").split(","))

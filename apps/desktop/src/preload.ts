@@ -21,6 +21,7 @@ import {
 import { copyChannel } from "./clipboard.ts";
 import { diffChannel, gitGesture, parseDiffRequest } from "./diff-access.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
+import { htmlChannel } from "./html-access.ts";
 import { parseSettings, settingsChannel, settingsGesture } from "./settings-access.ts";
 import { parseSystemIntent, systemChannel, systemEvent } from "./system-access.ts";
 import type { SystemEvent } from "./system-types.ts";
@@ -311,6 +312,7 @@ contextBridge.exposeInMainWorld("koto", {
     }
     return ipcRenderer.invoke(diffChannel, request);
   },
+  html: (input) => ipcRenderer.invoke(htmlChannel, input),
   files: async (...args: unknown[]) => ipcRenderer.invoke(fileChannel, parseFileRequest(args)),
   subscriptionUsage: async (...args: unknown[]) =>
     ipcRenderer.invoke(usageChannel, parseUsage(args)),

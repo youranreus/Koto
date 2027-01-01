@@ -367,6 +367,22 @@ describe("Machine independent localCeiling validator, policy tightening, red-lin
     }
     const outsideFile = join(repoDir, "..", "outside-preview.html");
     writeFileSync(outsideFile, "<h1>preview</h1>");
+    symlinkSync("large.md", join(repoDir, "inside.js"));
+    symlinkSync(outsideFile, join(repoDir, "outside.js"));
+    for (const mux of [localMux, remoteHubMux]) {
+      const asset = {
+        projectId,
+        sessionId: session.sessionId,
+        expectedCwd: session.cwd,
+        offset: 0,
+      };
+      expect(
+        await mux.request("project.file.asset", { ...asset, path: "inside.js" }),
+      ).toMatchObject({ revision, path: "inside.js" });
+      await expect(
+        mux.request("project.file.asset", { ...asset, path: "outside.js" }),
+      ).rejects.toMatchObject({ kotoError: { code: "forbidden" } });
+    }
     // User workbench chunk/stat can read outside-workspace files on both local and remote connections,
     // while Mind-attributed chunk/stat stays confined to the workspace.
     for (const mux of [localMux, remoteHubMux]) {

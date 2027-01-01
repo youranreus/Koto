@@ -165,6 +165,9 @@ _Avoid_: Shell 命令历史
 **Attachment**:
 随消息提供的文件、图片或文本内容。目标 **Machine** 无需访问发送方的原始路径即可读取内容。
 
+**HTML Preview Snapshot**（HTML 预览快照）:
+Agent 在 **Session** 中展示交互页面时保存的 HTML 和所需本地资源。快照随会话保留，原文件的修改或删除不会改变已保存的内容。
+
 **Available Desktop Update**:
 已公开、适配本机且版本高于当前安装版本的 Koto 桌面正式版。跳过某个版本只关闭该版本的提醒，用户仍可手动发现并安装它。
 

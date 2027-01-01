@@ -1786,3 +1786,21 @@ label.wbDiffCheck {
 .htmlOverlay .wbHtmlFrame {
   min-height: 400px;
 }
+.wbHtmlStage {
+  position: relative;
+}
+.wbHtmlToolbar .wbToolbarActions {
+  overflow-x: auto;
+  flex-shrink: 1;
+}
+.wbHtmlToolbar .wbToolbarActions button {
+  flex: none;
+}
+.wbHtmlRoot[data-html-surface="inline"] .wbHtmlStage,
+.wbHtmlRoot[data-html-surface="inline"] .wbHtmlFrame {
+  min-height: 0;
+  flex: none;
+}
+.wbHtmlRoot[data-html-surface="inline"] .wbHtmlSource {
+  max-height: 480px;
+}

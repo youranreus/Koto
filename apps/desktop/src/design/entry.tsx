@@ -34,6 +34,7 @@ import { captureReadingAnchor, type ReadingAnchor, readingTop } from "./reading-
 import { ResizeSash } from "./resize-sash.tsx";
 import {
   AssistantHtmlOverlay,
+  AssistantHtmlPanel,
   type CopyRecord,
   type FileOpenPayload,
   type HtmlPreviewPayload,
@@ -684,26 +685,38 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
       }
     },
   });
+  const [htmlWidth, setHtmlWidth] = useState(480);
+  const assistantPage = live && connectedSurface === "assistant" ? assistantHtml : null;
+  const htmlModal = !live && assistantHtml;
+  useEffect(() => {
+    if (live && connectedSurface !== "assistant") setAssistantHtml(null);
+  }, [live, connectedSurface]);
   const isAssistantDrawerOpen = Boolean(
-    connected && connectedSurface === "assistant" && connected.assistantDrawerOpen,
+    !assistantPage &&
+      connected &&
+      connectedSurface === "assistant" &&
+      connected.assistantDrawerOpen,
   );
   const opened = live
     ? Boolean(
         (current && (liveWb?.available || connected?.restoringLayout) && liveWb?.open) ||
-          (connectedSurface === "assistant" && connected?.assistantDrawerOpen),
+          (connectedSurface === "assistant" && connected?.assistantDrawerOpen) ||
+          assistantPage,
       )
     : !!current && wb.open;
   const floating = width < (opened ? 920 : 628);
   const overlay = width < 700;
   const nav = floating ? 0 : Math.min(left, width - (opened ? 700 : 360));
   const maximized = live
-    ? Boolean(opened && !overlay && !isAssistantDrawerOpen && liveWb?.maximized)
+    ? Boolean(opened && !overlay && !isAssistantDrawerOpen && !assistantPage && liveWb?.maximized)
     : opened && !overlay && wb.maximized;
-  const wbWidth = live
-    ? isAssistantDrawerOpen
-      ? (connected?.assistantDrawerWidth ?? 360)
-      : (liveWb?.width ?? 480)
-    : wb.width;
+  const wbWidth = assistantPage
+    ? htmlWidth
+    : live
+      ? isAssistantDrawerOpen
+        ? (connected?.assistantDrawerWidth ?? 360)
+        : (liveWb?.width ?? 480)
+      : wb.width;
   const panel = overlay
     ? width
     : maximized
@@ -1703,7 +1716,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
           show("搜索会话");
           return;
         }
-        if (modal || zoomPayload || assistantHtml) return;
+        if (modal || zoomPayload || htmlModal) return;
         if (e.key === "Escape" && opened) {
           const activeEl = document.activeElement;
           const inTerminal =
@@ -1711,7 +1724,8 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
             Boolean(activeEl.closest("[data-terminal-viewport], .xterm"));
           if (!inTerminal) {
             e.preventDefault();
-            if (isAssistantDrawerOpen) {
+            if (assistantPage) setAssistantHtml(null);
+            else if (isAssistantDrawerOpen) {
               connected.onCloseAssistantDrawer?.();
             } else {
               connected.workbench?.close();
@@ -1747,7 +1761,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         }
         return;
       }
-      if (modal || zoomPayload || assistantHtml) return;
+      if (modal || zoomPayload || htmlModal) return;
       if (e.key === "Escape" && opened) {
         updateWorkbench((prev) => ({ ...prev, open: false, maximized: false }));
         requestAnimationFrame(() => draftRef.current?.focus());
@@ -1844,8 +1858,8 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   }, [connected?.onboardingOpen, modal]);
 
   useEffect(() => {
-    connected?.onModalChange?.(Boolean(modal || zoomPayload || assistantHtml));
-  }, [connected?.onModalChange, modal, zoomPayload, assistantHtml]);
+    connected?.onModalChange?.(Boolean(modal || zoomPayload || htmlModal));
+  }, [connected?.onModalChange, modal, zoomPayload, htmlModal]);
 
   const richCallbacks: RichContentCallbacks = connected
     ? {
@@ -1960,7 +1974,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   const showScrollButton = shouldShowScrollToBottomButton({
     distanceFromBottom: scrollState.distanceFromBottom,
     isPinnedToBottom: scrollState.caughtUp,
-    isObstructed: Boolean(modal || zoomPayload || assistantHtml),
+    isObstructed: Boolean(modal || zoomPayload || htmlModal),
     hasNewMessageBanner: false,
   });
 
@@ -2088,7 +2102,10 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                     aria-expanded={isAssistantDrawerOpen}
                     aria-label={isAssistantDrawerOpen ? `收起${name}面板` : `打开${name}面板`}
                     title={isAssistantDrawerOpen ? "收起面板" : "查看概览、设备与任务看板"}
-                    onClick={connected.onToggleAssistantDrawer}
+                    onClick={() => {
+                      setAssistantHtml(null);
+                      connected.onToggleAssistantDrawer?.();
+                    }}
                   >
                     {identity}
                     {(connected.assistantSidebar?.globalLocked ||
@@ -2566,23 +2583,32 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               max={Math.max(isAssistantDrawerOpen ? 300 : 340, width - nav - 360)}
               value={panel}
               onResize={(nextWidth) => {
-                if (isAssistantDrawerOpen) connected?.onResizeAssistantDrawer?.(nextWidth);
+                if (assistantPage) setHtmlWidth(nextWidth);
+                else if (isAssistantDrawerOpen) connected?.onResizeAssistantDrawer?.(nextWidth);
                 else if (live) liveWb?.resize(nextWidth);
                 else updateWorkbench((prev) => ({ ...prev, width: nextWidth }));
               }}
             />
           )}
-          {isAssistantDrawerOpen
-            ? connected?.renderAssistantDrawer?.((tab) => settings(tab))
-            : (liveWb?.available || (restoringLayout && opened)) &&
-              liveWb?.render({
-                shortcut: prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter",
-                panelWidth: panel,
-                overlay,
-                theme: resolvedTheme,
-                onNotify: notify,
-                onQuoteToDraft: quoteReference,
-              })}
+          {assistantPage ? (
+            <AssistantHtmlPanel
+              payload={assistantPage}
+              theme={resolvedTheme}
+              close={() => setAssistantHtml(null)}
+            />
+          ) : isAssistantDrawerOpen ? (
+            connected?.renderAssistantDrawer?.((tab) => settings(tab))
+          ) : (
+            (liveWb?.available || (restoringLayout && opened)) &&
+            liveWb?.render({
+              shortcut: prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter",
+              panelWidth: panel,
+              overlay,
+              theme: resolvedTheme,
+              onNotify: notify,
+              onQuoteToDraft: quoteReference,
+            })
+          )}
         </aside>
       </div>
 
@@ -2603,7 +2629,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         />
       )}
 
-      {assistantHtml && (
+      {htmlModal && (
         <AssistantHtmlOverlay
           title={assistantHtml.title}
           html={assistantHtml.html}
