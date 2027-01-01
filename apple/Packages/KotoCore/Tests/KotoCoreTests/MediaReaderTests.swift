@@ -63,3 +63,14 @@ import AVFoundation
     #expect(duration.seconds == 1)
     media.cancel()
 }
+
+@Test func mediaAttachmentDetectsAudioAndPDFAndPreservesLineLinks() async throws {
+    #expect(KotoMediaKind(source: "https://example.org/demo.MP4?raw=1") == .video)
+    #expect(KotoMediaKind(source: "/a/voice.MP3") == .audio)
+    #expect(KotoMediaKind(source: "report.pdf") == .pdf)
+    #expect(KotoMediaKind(source: "report.pdf#L2") == nil)
+    #expect(KotoMediaKind(source: "https://localhost:3000/music.mp3") == nil)
+    #expect(KotoMediaKind(source: "https://127.0.0.2:3000/music.mp3") == nil)
+    let reader = try await KotoMediaReader.attachment(Data(count: 300000))
+    #expect(try await reader.read(offset: 299999, count: 1) == Data([0]))
+}

@@ -86,3 +86,31 @@ extension KotoStore {
         return KotoMediaBlock(data: bytes, size: chunk.size, revision: chunk.revision)
     }
 }
+
+extension KotoMediaReader {
+    /// Existing message attachments arrive via the attachment cache. Reuse
+    /// that download instead of interpreting its filename as a workspace path.
+    public static func attachment(_ bytes: Data) async throws -> KotoMediaReader {
+        try await open { offset, _ in
+            KotoMediaBlock(data: Data(bytes.dropFirst(offset).prefix(stride)), size: bytes.count, revision: "attachment")
+        }
+    }
+}
+
+public enum KotoMediaKind: Sendable {
+    case audio, video, pdf, image
+
+    public init?(source: String) {
+        guard let url = URL(string: source), url.fragment?.wholeMatch(of: /^L?[0-9]+(?:-L?[0-9]+)?$/) == nil else { return nil }
+        if let host = url.host()?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".[]")),
+           host == "localhost" || host.hasSuffix(".localhost") || host == "::1" || host.hasPrefix("127.")
+           || host.hasPrefix("::ffff:127.") { return nil }
+        switch url.pathExtension.lowercased() {
+        case "mp4", "mov", "m4v", "webm": self = .video
+        case "mp3", "m4a", "wav", "aac", "flac", "ogg", "opus", "aiff", "caf": self = .audio
+        case "pdf": self = .pdf
+        case "png", "jpg", "jpeg", "gif", "heic", "heif", "tiff", "tif", "webp", "bmp", "avif", "svg": self = .image
+        default: return nil
+        }
+    }
+}
