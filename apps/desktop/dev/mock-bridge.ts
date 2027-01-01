@@ -974,6 +974,7 @@ export function createMockScenarioController(
       }
       if (
         request.kind === "watch" ||
+        request.kind === "snapshot" ||
         request.kind === "saveAttachment" ||
         request.kind === "attachmentImage"
       )

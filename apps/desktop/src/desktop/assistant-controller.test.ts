@@ -886,3 +886,27 @@ it("keeps stages, command approvals and busy input receipts separate", () => {
     { delivery: "已补充" },
   ]);
 });
+
+it("keeps one complete assistant snapshot across replay without promoting ordinary messages", () => {
+  const htmlSnapshot = { snapshotId: "a".repeat(64), title: "示例", height: 421 };
+  const message = {
+    messageId: "html:" + htmlSnapshot.snapshotId,
+    sessionId: "mind-1",
+    turnId: "turn-1",
+    role: "assistant" as const,
+    status: "complete" as const,
+    text: htmlSnapshot.title,
+    createdAt: "2026-12-19T01:00:03.000Z",
+    references: [],
+    attachments: [],
+    htmlSnapshot,
+  };
+  const { messages } = mapAssistantTranscript(
+    makeAssistant({
+      groups: [
+        { role: "assistant", messages: [message, message, { ...message, messageId: "normal" }] },
+      ],
+    }),
+  );
+  expect(messages.map((m) => m.htmlSnapshot)).toEqual([htmlSnapshot, undefined]);
+});

@@ -84,6 +84,7 @@ export interface ActivityTurnItem {
 }
 
 export interface MarkdownTurnItem {
+  htmlSnapshot?: import("../snapshot-ref.ts").HtmlSnapshotRef;
   images?: import("./attachment-image.tsx").BubbleAttachment[] | undefined;
   id: string;
   kind: "markdown";

@@ -907,6 +907,7 @@ test("routes files through the session, keeps independent tab history and restor
             }
             if (
               request.kind === "watch" ||
+              request.kind === "snapshot" ||
               request.kind === "saveAttachment" ||
               request.kind === "attachmentImage"
             )

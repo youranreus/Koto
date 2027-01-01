@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useRef } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { MediaPlayer } from "../binary-reader.tsx";
 import { type FileBridge, type FileTarget, fileLocation } from "../file-access.ts";
 import { ReplyImage } from "./reply-image.tsx";
 import type { RichContentCallbacks } from "./rich-content.tsx";
@@ -26,10 +27,10 @@ export function documentMedia(
       : target.scope === "assistant"
         ? undefined
         : documentLocation(src, cwd, document)?.path;
-    if (!path) return <span className="imageFallback">{alt}（无法访问图片）</span>;
+    if (!path) return <span className="imageFallback">{alt}（无法访问此文件）</span>;
     const key = JSON.stringify([target.targetKey, target.sessionId, target.scope, path, revision]);
     return (
-      <DocumentImage
+      <DocumentMedia
         key={key}
         files={files}
         target={target}
@@ -41,7 +42,7 @@ export function documentMedia(
   };
 }
 
-function DocumentImage({
+function DocumentMedia({
   files,
   target,
   path,
@@ -55,6 +56,7 @@ function DocumentImage({
   onZoom: Zoom;
 }) {
   const key = useId();
+  const [player, setPlayer] = useState<{ kind: "audio" | "video"; url: string }>();
   const { targetKey, sessionId, scope } = target;
   const release = useRef<() => void>(undefined);
   useEffect(() => () => release.current?.(), []);
@@ -75,6 +77,16 @@ function DocumentImage({
         const result = await files({ ...base, kind: "media", path });
         if (!closed && result.kind === "read" && result.document.kind === "image")
           return result.document.url;
+        if (!closed && result.kind === "read") {
+          const doc = result.document;
+          if (
+            (doc.kind === "audio" || doc.kind === "video") &&
+            doc.mime.startsWith(doc.kind + "/")
+          ) {
+            setPlayer({ kind: doc.kind, url: doc.url });
+            return null;
+          }
+        }
         cancel();
         return null;
       } finally {
@@ -83,6 +95,7 @@ function DocumentImage({
     },
     [targetKey, sessionId, scope, path, files],
   );
+  if (player) return <MediaPlayer {...player} label={alt} onRetry={() => setPlayer(undefined)} />;
   return (
     <ReplyImage
       cacheKey={key}

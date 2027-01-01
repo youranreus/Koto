@@ -2,6 +2,7 @@ import type { HandoffSourceSummary } from "@koto/protocol";
 import type { Device, View } from "../access.ts";
 import type { AssistantMessage, AssistantWaitingVariant } from "../design/assistant-bubble.ts";
 import { toolForHarnessId } from "../design/harness-meta.tsx";
+import { snapshotRef } from "../snapshot-ref.ts";
 
 import type { HandoffLineageTarget } from "./dev-env-controls.tsx";
 
@@ -159,6 +160,7 @@ export function mapAssistantTranscript(
   waitingVariant: AssistantWaitingVariant;
 } {
   const messages: AssistantMessage[] = [];
+  const pages = new Set<string>();
   let activelyStreamingProse = false;
 
   for (const group of assistant.groups) {
@@ -229,6 +231,16 @@ export function mapAssistantTranscript(
         continue;
       }
 
+      const page =
+        message.status === "complete" && message.sessionId === assistant.sessionId
+          ? snapshotRef(message.htmlSnapshot)
+          : undefined;
+      const htmlSnapshot =
+        page && message.messageId === "html:" + page.snapshotId ? page : undefined;
+      if (htmlSnapshot) {
+        if (pages.has(htmlSnapshot.snapshotId)) continue;
+        pages.add(htmlSnapshot.snapshotId);
+      }
       const isFailed = message.status === "error" || message.status === "unknown_outcome";
       const isStopped = message.status === "interrupted";
       const mappedAttachments = mapMindAttachments(message.messageId, message.attachments);
@@ -258,6 +270,7 @@ export function mapAssistantTranscript(
       messages.push({
         id: `msg:${message.messageId}`,
         role: "assistant",
+        ...(htmlSnapshot ? { htmlSnapshot } : {}),
         text: message.text,
         timestampMs: ts,
         ...(message.approval && { approval: message.approval }),

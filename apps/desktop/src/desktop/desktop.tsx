@@ -1245,6 +1245,16 @@ export function turns(
     }
 
     if (row.kind !== "step") continue;
+    if (row.htmlSnapshot) {
+      turn.items.push({
+        id: row.id,
+        kind: "markdown",
+        text: row.htmlSnapshot.title,
+        htmlSnapshot: row.htmlSnapshot,
+        startMs: time,
+      });
+      continue;
+    }
 
     // Handle structured lifecycle events without creating fake "other" tool steps
     if (row.eventKind === "turn_cancelled") {
