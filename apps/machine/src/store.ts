@@ -63,8 +63,10 @@ import { createDiskSpaceGuard, type DiskSpaceCheckOptions } from "./fs-atomic.ts
 import { firstQuestionTitle } from "./session-title.ts";
 import {
   applySubagentAutoTitle,
+  childPage,
   interruptRunningSubagents,
   migrateSubagents,
+  type PublishedPages,
   projectChild,
   readSubagents,
   type SubagentTitleCandidate,
@@ -2859,12 +2861,15 @@ export class MachineStore {
     parentId: string,
     event: unknown,
     firstChunk = 0,
+    pages?: PublishedPages,
   ): SubagentTitleCandidate[] {
     if (
       this.closed ||
       !this.db.prepare("SELECT 1 FROM coding_sessions WHERE session_id=?").get(sessionId)
     )
       return [];
+    const page = pages && childPage(event, threadId, pages);
+    if (page) event = page.event;
     return this.withTransaction(() => {
       this.db
         .prepare(
@@ -2883,6 +2888,7 @@ export class MachineStore {
         threadId,
         parentId,
         event,
+        { htmlSnapshot: page?.ref },
       );
     });
   }
