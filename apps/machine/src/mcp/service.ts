@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import type { CodingSession } from "@koto/protocol";
-import { htmlEnabled, htmlTools, renderHtml } from "@koto/protocol/html-snapshots";
+import { htmlEnabled, htmlTools, previewHtml, renderHtml } from "@koto/protocol/html-snapshots";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { HarnessPermissionHandler, KotoMcp } from "../harness/adapter.ts";
+import { ProjectReadManager } from "../project-reader.ts";
 import { questionsFrom } from "../questions.ts";
 import type { MachineStore } from "../store.ts";
 import { askUser, capabilities, catalog, type Mode, proxy, search } from "./catalog.ts";
@@ -250,7 +251,7 @@ export class LocalMcpService {
         tools: [
           ...tools.map((t) => ({ ...t, annotations: { readOnlyHint: true } })),
           ...(this.ask ? [askUser] : []),
-          ...(this.publish ? htmlTools() : []),
+          ...(this.publish ? htmlTools(true) : []),
         ],
       };
     });
@@ -258,13 +259,27 @@ export class LocalMcpService {
       try {
         const before = visible.size;
         const caller = authenticatedCaller();
-        if (params.name === "html_render" && this.publish && htmlEnabled() && caller.activeTurnId) {
+        if (
+          (params.name === "html_preview" || params.name === "html_render") &&
+          this.publish &&
+          htmlEnabled() &&
+          caller.activeTurnId
+        ) {
           const publish = this.publish;
-          return await renderHtml(params.arguments, (page) => {
-            if (signal.aborted || authenticatedCaller().activeTurnId !== caller.activeTurnId)
-              throw Error();
-            return publish(caller, page);
-          });
+          const reader = new ProjectReadManager({ store: this.store, getEnv: () => ({}) });
+          if (params.name === "html_preview")
+            return await previewHtml(params.arguments, (path, remaining) =>
+              reader.readHtmlFile(caller, path, remaining),
+            );
+          return await renderHtml(
+            params.arguments,
+            (page) => {
+              if (signal.aborted || authenticatedCaller().activeTurnId !== caller.activeTurnId)
+                throw Error();
+              return publish(caller, page);
+            },
+            (path, remaining) => reader.readHtmlFile(caller, path, remaining),
+          );
         }
         const result =
           params.name === askUser.name

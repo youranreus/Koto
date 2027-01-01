@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { JsonObject, MindBindingStatus, MindConnectorFrame } from "@koto/protocol";
-import { htmlEnabled, htmlTools, renderHtml } from "@koto/protocol/html-snapshots";
+import { htmlEnabled, htmlTools, previewHtml, renderHtml } from "@koto/protocol/html-snapshots";
 import {
   HUB_MCP_TOOL_DESCRIPTORS,
   HUB_MCP_WRITE_TOOL_NAMES,
@@ -74,6 +74,8 @@ export class MindTools {
         }),
       );
     if (!allowed(name)) return toolDenied();
+    if (name === "html_preview" && htmlEnabled() && source.kind === "koto" && publish)
+      return JSON.parse(JSON.stringify(await previewHtml(frame.arguments)));
     if (name === "html_render" && htmlEnabled() && source.kind === "koto" && publish)
       return JSON.parse(JSON.stringify(await renderHtml(frame.arguments, publish)));
     if (name === "situation") {

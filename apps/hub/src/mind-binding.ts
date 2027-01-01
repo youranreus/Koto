@@ -31,6 +31,7 @@ import {
   parseKotoUri,
   parseMindCommand,
 } from "@koto/protocol";
+import { htmlEnabled } from "@koto/protocol/html-snapshots";
 import {
   type ConnectionHistory,
   createKotoError,
@@ -87,7 +88,7 @@ export class MindRelay {
   private code: { value: string; deadline: number } | undefined;
   private history: ConnectionHistory | undefined;
   private active: WebSocket | undefined;
-  private readonly server = new WebSocketServer({ noServer: true, maxPayload: 13 * 1024 * 1024 });
+  private readonly server = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   private readonly publish: Publish;
   private readonly store: HubStore | undefined;
   stream?: (sessionId: string, payload: JsonObject) => void;
@@ -335,12 +336,44 @@ export class MindRelay {
         }
       });
       let pending: ReturnType<typeof candidate> | undefined;
+      let parts: Buffer[] = [];
+      let length = 0;
+      let timeout: NodeJS.Timeout | undefined;
+      ws.once("close", () => clearTimeout(timeout));
       ws.on("message", (data, binary) => {
         if (ws.readyState !== WebSocket.OPEN) return;
         if (this.active === ws) this.history?.communication();
         let frame: MindConnectorFrame;
         try {
-          frame = mindConnectorFrameSchema.parse(binary ? null : JSON.parse(data.toString()));
+          if (binary) {
+            if (
+              this.active !== ws ||
+              !htmlEnabled() ||
+              !Buffer.isBuffer(data) ||
+              data.length <= 1 ||
+              (data[0] !== 0 && data[0] !== 1) ||
+              (data[0] === 0 && data.length !== 512 * 1024 + 1)
+            )
+              throw Error();
+            length += data.length - 1;
+            if (length > 96 * 1024 * 1024) throw Error();
+            parts.push(data.subarray(1));
+            clearTimeout(timeout);
+            if (!data[0]) {
+              timeout = setTimeout(() => ws.close(1011), 35000).unref();
+              return;
+            }
+            const body = Buffer.concat(parts, length);
+            length = 0;
+            parts = [];
+            frame = mindConnectorFrameSchema.parse(JSON.parse(body.toString()));
+            if (
+              frame.type !== "tool" ||
+              frame.source.kind !== "koto" ||
+              !["html_render", "html_preview"].includes(frame.name)
+            )
+              throw Error();
+          } else frame = mindConnectorFrameSchema.parse(JSON.parse(data.toString()));
         } catch {
           return ws.close(this.active === ws ? 1011 : 4401);
         }

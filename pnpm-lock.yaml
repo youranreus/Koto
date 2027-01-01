@@ -559,6 +559,9 @@ importers:
 
   packages/protocol:
     dependencies:
+      '@koto/design-tokens':
+        specifier: workspace:*
+        version: link:../design-tokens
       es-module-lexer:
         specifier: 2.3.2
         version: 2.3.2

@@ -90,8 +90,8 @@ export function serveContext(
     socket.on("data", (chunk) => {
       if (done) return;
       raw += chunk;
-      if (raw.length > 13 * 1024 * 1024) return socket.destroy();
-      if (!raw.includes("\n")) return;
+      if (raw.length > 96 * 1024 * 1024) return socket.destroy();
+      if (!chunk.includes("\n")) return;
       done = true;
       try {
         const { origin, name, arguments: args } = JSON.parse(raw);
@@ -124,6 +124,12 @@ export function serveContext(
           requestId,
           arguments: args,
         });
+        if (
+          Buffer.byteLength(raw) > 512 * 1024 &&
+          (identity?.kind !== "koto" || !["html_preview", "html_render"].includes(name))
+        )
+          return socket.destroy();
+        raw = "";
         send(frame);
       } catch {
         socket.destroy();
