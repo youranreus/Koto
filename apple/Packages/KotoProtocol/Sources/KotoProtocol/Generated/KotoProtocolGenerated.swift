@@ -6060,6 +6060,22 @@ public struct KotoHelloFrame: Codable, Sendable, Equatable {
     }
 }
 
+public struct KotoHtmlSnapshotReference: Codable, Sendable, Equatable {
+    public let snapshotId: String
+    public let title: String
+    public let height: Int?
+
+    public init(
+        snapshotId: String,
+        title: String,
+        height: Int? = nil
+    ) {
+        self.snapshotId = snapshotId
+        self.title = title
+        self.height = height
+    }
+}
+
 public struct KotoHubDeviceEnrolledPayload: Codable, Sendable, Equatable {
     public let device: KotoHubDeviceSummary
 
@@ -8438,6 +8454,7 @@ public struct KotoMindGrant: Codable, Sendable, Equatable {
 }
 
 public struct KotoMindMessage: Codable, Sendable, Equatable {
+    public let htmlSnapshot: KotoHtmlSnapshotReference?
     public let messageId: String
     public let sessionId: String
     public let role: KotoMindMessageRole
@@ -8452,6 +8469,7 @@ public struct KotoMindMessage: Codable, Sendable, Equatable {
     public let createdAt: String
 
     public init(
+        htmlSnapshot: KotoHtmlSnapshotReference? = nil,
         messageId: String,
         sessionId: String,
         role: KotoMindMessageRole,
@@ -8465,6 +8483,7 @@ public struct KotoMindMessage: Codable, Sendable, Equatable {
         turnId: String? = nil,
         createdAt: String
     ) {
+        self.htmlSnapshot = htmlSnapshot
         self.messageId = messageId
         self.sessionId = sessionId
         self.role = role

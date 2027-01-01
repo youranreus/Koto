@@ -120,14 +120,14 @@ export const mindUnknownTurnSchema = z.object({
 });
 export type MindUnknownTurn = z.infer<typeof mindUnknownTurnSchema>;
 
+export const htmlSnapshotReferenceSchema = z.object({
+  snapshotId: z.string().regex(/^[0-9a-f]{64}$/),
+  title: nonEmptyString,
+  height: z.int().positive().optional(),
+});
+
 export const mindMessageSchema = z.object({
-  htmlSnapshot: z
-    .object({
-      snapshotId: z.string().regex(/^[0-9a-f]{64}$/),
-      title: nonEmptyString,
-      height: z.int().positive().optional(),
-    })
-    .optional(),
+  htmlSnapshot: htmlSnapshotReferenceSchema.optional(),
   messageId: nonEmptyString,
   sessionId: nonEmptyString,
   role: mindMessageRoleSchema,
