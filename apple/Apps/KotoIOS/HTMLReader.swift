@@ -113,7 +113,17 @@ final class HTMLBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     private let resources: HTMLResources
     var finished: ((Bool) -> Void)?
     var resized: ((CGFloat) -> Void)?
-    private var observation: NSKeyValueObservation?
+    // scrollView.contentSize is at least the viewport height and cannot
+    // detect shrinkage. Measure in an isolated world inaccessible to page JS.
+    private final class HeightObserver: NSObject, WKScriptMessageHandler {
+        weak var browser: HTMLBrowser?
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let browser, message.webView === browser.view, message.frameInfo.isMainFrame,
+                  message.frameInfo.request.url?.host == browser.resources.entry.host,
+                  let height = message.body as? Double, height.isFinite, height > 0 else { return }
+            browser.resized?(height)
+        }
+    }
     private var started = false
 
     init(page: KotoHTMLPage, dark: Bool, inline: Bool) {
@@ -144,10 +154,30 @@ final class HTMLBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
         view.scrollView.isScrollEnabled = !inline
         view.scrollView.contentInsetAdjustmentBehavior = .never
         if inline {
-            observation = view.scrollView.observe(\.contentSize, options: [.new]) { [weak self] _, change in
-                guard let height = change.newValue?.height, height.isFinite, height > 0 else { return }
-                Task { @MainActor in self?.resized?(height) }
-            }
+            let observer = HeightObserver()
+            observer.browser = self
+            config.userContentController.add(observer, contentWorld: .defaultClient, name: "measure")
+            let script = """
+            (() => {
+              let previous = 0;
+              const report = () => {
+                if (!document.body) return;
+                const height = Math.ceil(document.body.getBoundingClientRect().bottom
+                  + (parseFloat(getComputedStyle(document.body).marginBottom) || 0));
+                if (height > 0 && height !== previous) {
+                  previous = height;
+                  window.webkit.messageHandlers.measure.postMessage(height);
+                }
+              };
+              const observer = new ResizeObserver(report);
+              if (document.body) observer.observe(document.body);
+              observer.observe(document.documentElement);
+              addEventListener("load",report);
+              report();
+            })()
+            """
+            config.userContentController.addUserScript(.init(source: script, injectionTime: .atDocumentEnd,
+                                                            forMainFrameOnly: true, in: .defaultClient))
         }
         view.load(URLRequest(url: resources.entry))
     }
@@ -160,7 +190,7 @@ final class HTMLBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func stop() {
-        observation = nil
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "measure", contentWorld: .defaultClient)
         finished = nil
         resized = nil
         view.navigationDelegate = nil
@@ -200,15 +230,12 @@ private struct HTMLExport: FileDocument {
 
 private struct HTMLSurface: UIViewRepresentable {
     let browser: HTMLBrowser
+    func makeCoordinator() -> HTMLBrowser { browser }
     func makeUIView(context: Context) -> WKWebView { browser.view }
     func updateUIView(_ view: WKWebView, context: Context) {
         browser.theme(context.environment.colorScheme == .dark)
     }
-    static func dismantleUIView(_ view: WKWebView, coordinator: ()) {
-        view.stopLoading()
-        view.navigationDelegate = nil
-        view.loadHTMLString("", baseURL: nil)
-    }
+    static func dismantleUIView(_ view: WKWebView, coordinator: HTMLBrowser) { coordinator.stop() }
 }
 
 enum HTMLSource {
@@ -255,6 +282,7 @@ struct HTMLPanel: View {
     @State private var expanded = false
     @State private var height: CGFloat = 320
     @State private var changes = 0
+    @State private var lastRevision: Int?
 
     var body: some View {
         Group {
@@ -297,7 +325,8 @@ struct HTMLPanel: View {
             if case .failure = result { issue = "保存失败，请重新选择位置。" }
         }
         .task(id: revision) {
-            guard !stopped else { return }
+            guard !stopped, lastRevision != revision || current == nil else { return }
+            lastRevision = revision
             if case .snapshot(_, let ref, _) = source, page == nil { measure(CGFloat(ref.height ?? 320)) }
             await load(force: true)
         }

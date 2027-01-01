@@ -324,3 +324,34 @@ extension HTMLReaderTests {
         XCTAssertEqual(row("html_render", .completed).snapshot(id)?.snapshotId, id)
     }
 }
+
+extension HTMLReaderTests {
+    func testPreviewTracksContentShrinkingAndBlocksUnpublishedResources() async throws {
+        let page = try KotoHTMLPage(html: """
+        <div id="body" style="height:500px"></div>
+        <script>
+        Promise.all(['./secret.js','http://127.0.0.1:1/','file:///etc/hosts'].map(u=>
+          fetch(u).then(()=>false,()=>true))).then(results=>{
+            document.title=results.every(Boolean)?'blocked':'leaked'
+          })
+        </script>
+        """)
+        let browser = HTMLBrowser(page: page, dark: false, inline: true)
+        defer { browser.stop() }
+        var measured: CGFloat = 0
+        browser.resized = { measured = $0 }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        host.view.addSubview(browser.view)
+        browser.view.frame = CGRect(x: 0, y: 0, width: 350, height: 320)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let ready = await waitUntilMain(timeout: .seconds(6)) { browser.view.title == "blocked" && measured >= 500 }
+        XCTAssertTrue(ready)
+        _ = try await browser.view.evaluateJavaScript("document.getElementById('body').style.height='100px'")
+        let shrank = await waitUntilMain { measured > 0 && measured < 200 }
+        XCTAssertTrue(shrank, "Measured height: \(measured)")
+    }
+}
