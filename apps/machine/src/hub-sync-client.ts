@@ -609,6 +609,18 @@ export class MachineHubSyncClient {
       this.lastHubEpochId = helloResult.hubEpochId;
       this.lastAckedMachineSeq = helloResult.ackedMachineSeq;
 
+      if (this.supportsHtml) {
+        for (const pending of this.store.pendingHtmlUploads(this.credentials.hubId)) {
+          if (!this.isGenerationActive(generation, connection, mux)) return;
+          await this.uploadHtml(mux, pending.sessionId, pending.snapshotId, pending.turnId);
+          this.store.finishHtmlUpload(
+            this.credentials.hubId,
+            pending.sessionId,
+            pending.snapshotId,
+          );
+        }
+      }
+
       let cursorMachineSeq = helloResult.needsFullBackfill ? 0 : helloResult.ackedMachineSeq;
       const cursorSessionSeqs: Record<string, number> = helloResult.needsFullBackfill
         ? {}
@@ -751,31 +763,37 @@ export class MachineHubSyncClient {
     return directory.concat(sessions);
   }
 
+  private async uploadHtml(mux: StreamMux, sessionId: string, snapshotId: string, turnId: string) {
+    for (let offset = 0; this.store.getSession(sessionId); offset += 256 * 1024) {
+      const chunk = this.store.htmlSnapshots.chunk({ sessionId, snapshotId, offset });
+      await mux.request("hub.machine.sync.html", { ...chunk, turnId });
+      if (offset + 256 * 1024 >= chunk.size) break;
+    }
+  }
+
   private async pushBatch(mux: StreamMux, batch: HubMachineSyncBatchParams, bytes: number) {
     // Send page bytes before acknowledging or forwarding the reference. The
     // durable event cursor also provides replay after interrupted uploads.
-    if (this.supportsHtml)
-      for (const frame of batch.events) {
-        const { sessionId, turnId, toolCall } = frame.payload;
-        if (
-          frame.event !== "session.tool_call" ||
-          typeof sessionId !== "string" ||
-          typeof turnId !== "string" ||
-          !toolCall ||
-          typeof toolCall !== "object" ||
-          Array.isArray(toolCall) ||
-          toolCall.kind !== "html_render" ||
-          typeof toolCall.toolCallId !== "string" ||
-          !/^html:[0-9a-f]{64}$/.test(toolCall.toolCallId)
-        )
-          continue;
-        const snapshotId = toolCall.toolCallId.slice(5);
-        for (let offset = 0; this.store.getSession(sessionId); offset += 256 * 1024) {
-          const chunk = this.store.htmlSnapshots.chunk({ sessionId, snapshotId, offset });
-          await mux.request("hub.machine.sync.html", { ...chunk, turnId });
-          if (offset + 256 * 1024 >= chunk.size) break;
-        }
-      }
+    // Legacy Hubs advance event cursors without receiving the bytes. Persist
+    // the outstanding references before pushing, including during live sync.
+    for (const frame of batch.events) {
+      const { sessionId, turnId, toolCall } = frame.payload;
+      if (
+        frame.event !== "session.tool_call" ||
+        typeof sessionId !== "string" ||
+        typeof turnId !== "string" ||
+        !toolCall ||
+        typeof toolCall !== "object" ||
+        Array.isArray(toolCall) ||
+        toolCall.kind !== "html_render" ||
+        typeof toolCall.toolCallId !== "string" ||
+        !/^html:[0-9a-f]{64}$/.test(toolCall.toolCallId)
+      )
+        continue;
+      const snapshotId = toolCall.toolCallId.slice(5);
+      if (this.supportsHtml) await this.uploadHtml(mux, sessionId, snapshotId, turnId);
+      else this.store.deferHtmlUpload(this.credentials.hubId, sessionId, snapshotId, turnId);
+    }
     if (
       (!this.supportsParts && !this.supportsContent) ||
       bytes <= MACHINE_BACKFILL_MAX_BATCH_BYTES ||

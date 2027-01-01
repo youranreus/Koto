@@ -303,6 +303,87 @@ describe("MachineHubSyncClient error recovery, live push reliability, and exact 
     expect([...receivedSessionSeqs].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   });
 
+  it("uploads snapshots after a legacy Hub acknowledged the event and the client restarted", async () => {
+    const dir = makeTempDir("koto-sync-live-retry-");
+    const store = new MachineStore({ dbPath: join(dir, "machine.db"), machineId: "m-live" });
+    cleanupFns.push(() => store.close());
+
+    const { project } = store.registerProject({ rootPath: dir, name: "LiveProj" });
+    const { session } = createTestSession(store, project.projectId, dir, "Live Session");
+
+    const { sessionId } = session;
+    const { ref } = store.publishHtml(sessionId, "turn", { title: "demo", html: "<p>hello</p>" });
+    let ack = 0;
+    let upgraded = false;
+    const uploads: unknown[] = [];
+    const server = new WssServerAdapter({ host: "127.0.0.1", port: 0, path: "/ws" });
+    server.onConnection((conn) => {
+      conn.createStreamMux().onRequest(async (req) => {
+        if (req.method === "hub.machine.sync.html") {
+          uploads.push(req.params);
+          return {};
+        }
+        const batch = req.params as unknown as HubMachineSyncBatchParams;
+        if (req.method === "hub.machine.sync.push")
+          ack = Math.max(ack, ...batch.events.map((e) => e.seq));
+        return {
+          ...(upgraded && { htmlSnapshotVersion: 1 }),
+          hubEpochId: "hub-epoch-1",
+          hubSeq: 1,
+          machineEpochId: store.getEpochId(),
+          ackedMachineSeq: store.getLatestSeq(),
+          ackedSessionSeqs: { [sessionId]: ack },
+          needsFullBackfill: false,
+          acceptedCount: batch.events?.length ?? 0,
+          duplicateCount: 0,
+        };
+      });
+    });
+    const listen = await server.listen();
+    cleanupFns.push(() => server.close());
+
+    async function sync() {
+      const client = new MachineHubSyncClient({
+        credentials: {
+          hubId: "hub-1",
+          hubUrl: `http://127.0.0.1:${listen.port}`,
+          wsUrl: listen.url,
+          deviceId: "m-live",
+          credential: "koto_m_0123456789abcdef_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          epochId: "hub-epoch-1",
+          enrolledAt: "2026-12-11T12:00:00.000Z",
+        },
+        store,
+        capabilities: ["stream-mux"],
+        getMachineState: () =>
+          makeMachineState({
+            machineId: "m-live",
+            epochId: store.getEpochId(),
+            machineSeq: store.getLatestSeq(),
+          }),
+        attachRemoteConnection: (conn) => conn.createStreamMux(),
+        backoff: { initialDelayMs: 20, maxDelayMs: 50, jitterRatio: 0 },
+        syncRetryDelayMs: 30,
+        backfillYieldMs: 0,
+      });
+
+      client.start();
+      await client.waitForSynced(5_000);
+
+      await client.close();
+    }
+    await sync();
+    expect(ack).toBe(1);
+    expect(uploads).toEqual([]);
+    upgraded = true;
+    await sync();
+    expect(uploads).toMatchObject([
+      { sessionId, snapshotId: ref.snapshotId, turnId: "turn", offset: 0 },
+    ]);
+    await sync();
+    expect(uploads).toHaveLength(1);
+  });
+
   it("recovers live events when hub.machine.sync.push fails transiently without dropping them", async () => {
     const dir = makeTempDir("koto-sync-live-retry-");
     const store = new MachineStore({ dbPath: join(dir, "machine.db"), machineId: "m-live" });

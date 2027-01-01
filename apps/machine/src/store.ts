@@ -547,6 +547,11 @@ export class MachineStore {
 
     this.migrateIfNeeded(options.appVersion ?? "0.1.0");
     this.htmlSnapshots = new HtmlSnapshots(this.db);
+    this.db.exec(`CREATE TABLE IF NOT EXISTS pending_html_uploads(
+      hub TEXT NOT NULL, session_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+      PRIMARY KEY(hub, session_id, snapshot_id),
+      FOREIGN KEY(session_id, snapshot_id) REFERENCES html_snapshots(session_id, id) ON DELETE CASCADE
+    )`);
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_session_plan
       ON session_events(session_id, epoch_id, seq) WHERE event = 'session.plan.updated'`);
     this.epochId = this.loadOrInitEpochId();
@@ -2993,6 +2998,26 @@ export class MachineStore {
     images?: ReadonlyMap<string, import("./reply-images.ts").ReplyImages>,
   ) {
     return this.withTransaction(() => this.promoteMessages(sessionId, turnId, Date.now(), images));
+  }
+
+  deferHtmlUpload(hub: string, sessionId: string, snapshotId: string, turnId: string) {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO pending_html_uploads
+      SELECT ?,session_id,id,? FROM html_snapshots WHERE session_id=? AND id=?`)
+      .run(hub, turnId, sessionId, snapshotId);
+  }
+
+  pendingHtmlUploads(hub: string) {
+    return this.db
+      .prepare(`SELECT session_id AS sessionId,snapshot_id AS snapshotId,turn_id AS turnId
+      FROM pending_html_uploads WHERE hub=?`)
+      .all(hub) as { sessionId: string; snapshotId: string; turnId: string }[];
+  }
+
+  finishHtmlUpload(hub: string, sessionId: string, snapshotId: string) {
+    this.db
+      .prepare("DELETE FROM pending_html_uploads WHERE hub=? AND session_id=? AND snapshot_id=?")
+      .run(hub, sessionId, snapshotId);
   }
 
   publishHtml(
