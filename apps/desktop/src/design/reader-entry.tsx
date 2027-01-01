@@ -6,9 +6,20 @@ import { refreshImageWindow, setImageWindow } from "./reply-image.tsx";
 import "./style.css";
 import "./reader-ios.css";
 
-type Placement = { top: number; hidden?: boolean } & ({ row: ReaderRow } | { id: string });
+type Placement = { top: number; hidden?: boolean; rise?: boolean; replyTo?: string } & (
+  | { row: ReaderRow }
+  | { id: string }
+);
 let visible = new Map<string, ReaderRow>();
-const Row = memo(function Row({ row, scale }: { row: ReaderRow; scale: number }) {
+const Row = memo(function Row({
+  row,
+  scale,
+  firstReply,
+}: {
+  row: ReaderRow;
+  scale: number;
+  firstReply: boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: CSS zoom changes the viewport size without changing the observed content box.
   useLayoutEffect(() => {
@@ -29,7 +40,7 @@ const Row = memo(function Row({ row, scale }: { row: ReaderRow; scale: number })
 
   return (
     <div ref={ref}>
-      <MobileRow row={row} />
+      <MobileRow row={row} firstReply={firstReply} />
     </div>
   );
 });
@@ -94,7 +105,11 @@ document.addEventListener(
 document.addEventListener("touchend", cancelPress);
 document.addEventListener("touchcancel", cancelPress);
 
-function AfterPlacement() {
+function AfterPlacement({ replyTo }: { replyTo: string | undefined }) {
+  // Release UIKit's reading anchor only once React commits the visible reply.
+  useLayoutEffect(() => {
+    if (replyTo) post("replyVisible", replyTo);
+  }, [replyTo]);
   useLayoutEffect(() => {
     refreshImageWindow();
     window.dispatchEvent(new Event("readerPlacement"));
@@ -122,7 +137,7 @@ Object.assign(window, {
           next.set(row.id, row);
           return (
             <div
-              className="readerRow"
+              className={placement.rise ? "readerRow readerRise" : "readerRow"}
               key={row.id}
               data-user-row={row.user ? row.id : undefined}
               style={{
@@ -130,11 +145,11 @@ Object.assign(window, {
                 visibility: placement.hidden ? "hidden" : undefined,
               }}
             >
-              <Row row={row} scale={scale} />
+              <Row row={row} scale={scale} firstReply={!!placement.replyTo} />
             </div>
           );
         })}
-        <AfterPlacement />
+        <AfterPlacement replyTo={placements.find((placement) => placement.replyTo)?.replyTo} />
       </>,
     );
     visible = next;
