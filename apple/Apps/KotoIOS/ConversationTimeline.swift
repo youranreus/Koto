@@ -737,7 +737,14 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
         load()
     }
 
+    private var imageTasks: [String: Task<Void, Never>] = [:]
+    private func cancelImages() {
+        for task in imageTasks.values { task.cancel() }
+        imageTasks.removeAll()
+    }
+
     func detach() {
+        cancelImages()
         view.configuration.userContentController.removeScriptMessageHandler(forName: "reader")
         view.configuration.userContentController.removeScriptMessageHandler(forName: "replyImage", contentWorld: .page)
         loadReplyImage = nil
@@ -746,6 +753,7 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
 
     private func load() {
         guard let dir = KotoReaderBundle.directoryURL else { return }
+        cancelImages()
         loaded = false
         displayed.removeAll()
         view.loadFileURL(dir.appendingPathComponent("reader.html"), allowingReadAccessTo: dir)
@@ -802,11 +810,20 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
-        guard message.frameInfo.isMainFrame, let request = message.body as? [String: String],
+        guard message.frameInfo.isMainFrame, let request = message.body as? [String: String] else { return replyHandler(nil, nil) }
+        if let key = request["cancel"] {
+            imageTasks.removeValue(forKey: key)?.cancel()
+            return replyHandler(nil, nil)
+        }
+        guard let key = request["request"], imageTasks[key] == nil,
               let row = request["row"], let id = request["id"],
               displayed[row]?.items.contains(where: { $0.images?.contains(where: { $0.id == id }) == true }) == true,
               let loadReplyImage else { return replyHandler(nil, nil) }
-        Task { replyHandler(await loadReplyImage(row, id), nil) }
+        imageTasks[key] = Task { [weak self] in
+            let result = await loadReplyImage(row, id)
+            if !Task.isCancelled { self?.imageTasks[key] = nil }
+            replyHandler(Task.isCancelled ? nil : result, nil)
+        }
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {

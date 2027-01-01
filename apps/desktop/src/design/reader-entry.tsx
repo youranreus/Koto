@@ -2,22 +2,30 @@ import { memo, useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { formatAbsoluteTime } from "./assistant-bubble.ts";
 import { MobileRow, post, type ReaderRow } from "./mobile-reading.tsx";
-import { setImageWindow } from "./reply-image.tsx";
+import { refreshImageWindow, setImageWindow } from "./reply-image.tsx";
 import "./style.css";
 import "./reader-ios.css";
 
 type Placement = { top: number; hidden?: boolean } & ({ row: ReaderRow } | { id: string });
 let visible = new Map<string, ReaderRow>();
-const Row = memo(function Row({ row }: { row: ReaderRow }) {
+const Row = memo(function Row({ row, scale }: { row: ReaderRow; scale: number }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    const observer = new ResizeObserver(() =>
-      post("height", { id: row.id, height: Math.ceil(node.getBoundingClientRect().height) }),
-    );
+    let last = -1;
+    const measure = () => {
+      const height = Math.ceil(node.getBoundingClientRect().height);
+      if (height === last) return;
+      last = height;
+      post("height", { id: row.id, height });
+    };
+    const observer = new ResizeObserver(measure);
     observer.observe(node);
+    measure();
     return () => observer.disconnect();
+  }, [row.id, scale]);
+  return () => observer.disconnect();
   }, [row.id]);
   return (
     <div ref={ref}>
@@ -86,6 +94,11 @@ document.addEventListener(
 document.addEventListener("touchend", cancelPress);
 document.addEventListener("touchcancel", cancelPress);
 
+function AfterPlacement() {
+  useLayoutEffect(() => refreshImageWindow());
+  return null;
+}
+
 const root = createRoot(document.querySelector("main") as HTMLElement);
 Object.assign(window, {
   setImageWindow,
@@ -99,7 +112,7 @@ Object.assign(window, {
     }
     const next = new Map<string, ReaderRow>();
     root.render(
-      placements.map((placement) => {
+      <>{placements.map((placement) => {
         const row = "row" in placement ? placement.row : visible.get(placement.id);
         if (!row) return null;
         next.set(row.id, row);
@@ -113,10 +126,10 @@ Object.assign(window, {
               visibility: placement.hidden ? "hidden" : undefined,
             }}
           >
-            <Row row={row} />
+            <Row row={row} scale={scale} />
           </div>
         );
-      }),
+      })}<AfterPlacement /></>,
     );
     visible = next;
   },

@@ -84,7 +84,7 @@ export function post(action: string, value: unknown) {
 }
 function MobileReplyImage({ row, file, alt }: { row: string; file: MobileImage; alt: string }) {
   const id = file.id;
-  const load = useCallback(() => loadImage(row, id), [row, id]);
+  const load = useCallback((signal: AbortSignal) => loadImage(row, { id }, signal), [row, id]);
   const key = JSON.stringify([row, id, file.version]);
   return (
     <ReplyImage
@@ -100,19 +100,38 @@ function MobileReplyImage({ row, file, alt }: { row: string; file: MobileImage; 
   );
 }
 
-async function loadImage(row: string, id: string) {
+let imageRequest = 0;
+async function loadImage(
+  row: string,
+  source: { id: string } | { src: string },
+  signal: AbortSignal,
+) {
   const bridge = (
     window as Window & {
       webkit?: {
         messageHandlers: {
           replyImage?: {
-            postMessage(request: { row: string; id: string }): Promise<string | null>;
+            postMessage(request: Record<string, string>): Promise<string | null>;
           };
         };
       };
     }
   ).webkit?.messageHandlers.replyImage;
-  return bridge ? bridge.postMessage({ row, id }) : null;
+  if (!bridge) return null;
+  for (const delay of [0, 500, 1500]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    signal.throwIfAborted();
+    const request = String(++imageRequest);
+    const cancel = () => void bridge.postMessage({ cancel: request }).catch(() => {});
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      const data = await bridge.postMessage({ row, ...source, request }).catch(() => null);
+      if (data) return data;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+  return null;
 }
 
 function activity(item: Item, running: boolean, rowId: string): TurnItem {
