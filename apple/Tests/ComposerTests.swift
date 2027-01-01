@@ -185,3 +185,34 @@ extension HTMLReaderTests {
         XCTAssertEqual(same as? Bool, true)
     }
 }
+
+extension HTMLReaderTests {
+    func testCodeRequiresManualPreviewAndCanReturnWithoutExecutingInReader() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        let reader = ReaderPage()
+        host.view.addSubview(reader.view)
+        reader.view.frame = CGRect(x: 0, y: 0, width: 350, height: 600)
+        window.makeKeyAndVisible()
+        defer { reader.detach(); window.isHidden = true }
+        let code = "<script>document.title='manual'</script>"
+        var row = ReaderRow(id: "pa", mode: .assistant, text: "```html\n" + code + "\n```")
+        row.running = true
+        reader.update([.init(row: row, top: 0)], dark: false, scale: 1)
+        let ready = await waitUntilMain(timeout: .seconds(6)) { !reader.view.isLoading && reader.view.url != nil }
+        XCTAssertTrue(ready)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertNil(host.presentedViewController)
+        XCTAssertNotEqual(reader.view.title, "manual")
+        row.running = false
+        reader.update([.init(row: row, top: 0)], dark: false, scale: 1)
+        try await Task.sleep(for: .milliseconds(300))
+        _ = try await reader.view.evaluateJavaScript("document.querySelector('.codePillPreviewBtn')?.click()")
+        let opened = await waitUntilMain { host.presentedViewController != nil }
+        XCTAssertTrue(opened)
+        host.dismiss(animated: false)
+        XCTAssertNotEqual(reader.view.title, "manual")
+    }
+}
