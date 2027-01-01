@@ -122,8 +122,17 @@ it("keeps large UTF-8 bytes off IPC and rejects partial transfer before displayi
   await expect(decodeSource(doc, truncated)).rejects.toThrow();
 });
 
-it("permits side leases only for attachment operations", () => {
+it("permits side leases to load only attachments and media, not arbitrary files", () => {
   const side = { ...target, scope: "side" };
+  for (const kind of ["media", "cancelRead"]) {
+    const input = {
+      ...side,
+      kind,
+      readId: "req",
+      ...(kind === "media" ? { path: "movie.mp4" } : {}),
+    };
+    expect(parseFileRequest([input])).toEqual(input);
+  }
   expect(
     parseFileRequest([{ ...side, kind: "attachmentImage", id: "shot", thumbnail: true }]),
   ).toMatchObject(side);

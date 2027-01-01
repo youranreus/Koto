@@ -1200,9 +1200,23 @@ export class DesktopWorkspace {
       }
       return { kind: "cancelled" };
     }
-    const active = this.active;
+    const side = input.scope === "side" ? this.sideView : undefined;
+    const active = side?.desktop ?? this.active;
     const current = () => {
-      if (this.closed || this.key !== input.targetKey || this.active !== active) return false;
+      if (this.closed) return false;
+      if (input.scope === "side") {
+        if (
+          !side ||
+          this.sideView !== side ||
+          input.targetKey !== side.key ||
+          input.kind !== "media" ||
+          this.active.view().sessionId !== side.parent
+        )
+          return false;
+        const view = active.view();
+        return view.sessionId === input.sessionId && view.connected;
+      }
+      if (this.key !== input.targetKey || this.active !== active) return false;
       if (input.scope === "assistant")
         return input.kind === "media" && this.assistant?.view().sessionId === input.sessionId;
       const view = this.currentView();

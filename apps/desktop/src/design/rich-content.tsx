@@ -389,9 +389,10 @@ export function CodeBlockView({
             onClick={() => {
               const titleMatch = /<title>([^<]+)<\/title>/i.exec(copySource)?.[1]?.trim();
               callbacks.onOpenHtml?.({
-                title: callbacks.onCopyRecord
-                  ? "潮汐预报"
-                  : fileHeader || titleMatch || "HTML 预览",
+                title:
+                  callbacks.onCopyRecord && !hasReaderBridge()
+                    ? "潮汐预报"
+                    : fileHeader || titleMatch || "HTML 预览",
                 html: copySource,
               });
             }}
@@ -759,13 +760,21 @@ export function RichMarkdown({
               const file = /^(?:`{3,}|~{3,})[\w+-]+\s+([^\s]+\.\w+)(?::(\d+))?$/.exec(
                 source.split("\n")[0] ?? "",
               );
+              const fence = /^\s*(`{3,}|~{3,})/.exec(source)?.[1];
+              const end = source.trimEnd().split("\n").at(-1)?.trim() ?? "";
+              const complete =
+                fence && end.startsWith(fence) && [...end].every((c) => c === fence[0]);
               return (
                 <CodeBlockView
                   code={code}
                   lang={lang}
                   highlighted={highlighted}
                   streaming={streaming}
-                  callbacks={callbacks}
+                  callbacks={
+                    lang === "html" && !complete
+                      ? { ...callbacks, onOpenHtml: undefined }
+                      : callbacks
+                  }
                   fileHeader={file?.[1]}
                   startLine={Number(file?.[2] ?? 1)}
                 />

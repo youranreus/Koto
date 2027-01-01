@@ -17,6 +17,7 @@ import {
   type ComposerPanelProps,
   type ModelPickerProps,
 } from "../design/composer-panel.tsx";
+import { documentMedia } from "../design/document-media.tsx";
 import { toolForHarnessId } from "../design/harness-meta.tsx";
 import { snapshotRenderer } from "../design/inline-snapshot.tsx";
 import { CodingTurnView } from "../design/message-views.tsx";
@@ -573,11 +574,18 @@ function SideBody({
     view.pending && (!sending || !view.connected || !!view.returnableId || !!view.manualReturnId);
   const failedId = view.failed?.id;
   const inherited = useContext(TranscriptActions);
+  const mediaTarget = sessionId ? { targetKey, sessionId, scope: "side" } : undefined;
   const actions = {
     ...inherited,
+    renderMedia: documentMedia(
+      bridge.files,
+      mediaTarget,
+      view.session?.cwd ?? path,
+      inherited.onZoom,
+    ),
     renderHTML: snapshotRenderer(
       bridge.files,
-      sessionId ? { targetKey, sessionId, scope: "side" } : undefined,
+      mediaTarget,
       inherited.htmlTheme ?? "light",
       !!view.connected,
     ),
