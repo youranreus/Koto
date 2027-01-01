@@ -276,6 +276,7 @@ export interface LocalView {
     toolCallId?: string;
     toolTitle?: string;
     toolKind?: string;
+    htmlSnapshot?: import("./snapshot-ref.ts").HtmlSnapshotRef;
     toolStatus?: string;
     rawStatus?: string;
     toolData?: LocalToolData;

@@ -8,6 +8,7 @@ export interface FailedUserDelivery {
 }
 
 export interface AssistantMessage {
+  htmlSnapshot?: import("../snapshot-ref.ts").HtmlSnapshotRef;
   id: string;
   role: "user" | "assistant";
   text: string;

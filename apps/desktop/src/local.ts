@@ -44,6 +44,7 @@ import {
 } from "./onboarding-types.ts";
 import { completedStepCount, planStatusLabels } from "./session-plan-summary.ts";
 import type { HarnessAuthSettingsRequest, SettingsResult } from "./settings-access.ts";
+import { snapshotRef } from "./snapshot-ref.ts";
 
 function isDirectoryPath(path: string): boolean {
   try {
@@ -433,6 +434,8 @@ export function transcript(
     const startedAtMs = prev?.startedAtMs ?? prev?.timestamp ?? validTs;
     const isTerminal = status === "completed" || status === "failed" || status === "cancelled";
     const completedAtMs = isTerminal ? (validTs ?? prev?.completedAtMs) : undefined;
+    const page =
+      kind === "html_render" && status === "completed" ? snapshotRef(rawOutput) : undefined;
     const toolData = extractToolData(rawInput, rawOutput, prev?.toolData);
     const rawDuration =
       toolData?.durationMs !== undefined
@@ -463,6 +466,7 @@ export function transcript(
           : {}),
       toolCallId,
       toolTitle: title,
+      ...(page && toolCallId === "html:" + page.snapshotId ? { htmlSnapshot: page } : {}),
       ...(typeof kind === "string" ? { toolKind: kind } : {}),
       ...(effectiveToolStatus ? { toolStatus: effectiveToolStatus } : {}),
       ...(toolData ? { toolData } : {}),
