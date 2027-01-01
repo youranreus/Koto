@@ -5600,3 +5600,38 @@ button.inlineMentionTag[data-mention-kind="quote"] {
     min-height: 44px;
   }
 }
+
+.scroll[data-hide-wait] :is(.waitingRow, [data-tail-status]) {
+  visibility: hidden;
+}
+.scrollToBottomBtn .threeDots {
+  gap: 3px;
+}
+.scrollToBottomBtn .dot {
+  width: 4px;
+  height: 4px;
+}
+.composerAnchor > .sendPreview {
+  position: absolute;
+  pointer-events: none;
+  right: 20px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(400px, 100% - 40px);
+  transform-origin: 85% 65%;
+  background: var(--koto-bg-elevated);
+  box-shadow: 0 5px 16px var(--koto-elevation-control-shadow);
+}
+.sendPreview > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.sendPreview > img {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--koto-radius-md);
+  object-fit: cover;
+}

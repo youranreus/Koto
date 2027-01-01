@@ -175,6 +175,7 @@ export interface ComposerPanelProps {
   onRemoveReference: (refStr: string) => void;
   onChangeModel: (model: string) => void;
   onChangeEffort: (effort: string) => void;
+  waitingOffscreen?: boolean;
   onSend: () => void;
   onSteer: () => void;
   onStop: () => void;
@@ -1316,7 +1317,15 @@ export function ComposerPanel(props: ComposerPanelProps) {
                 title="回到底部"
                 onClick={onScrollToBottom}
               >
-                <Icon name="arrow-down" size="sm" />
+                {props.waitingOffscreen ? (
+                  <span className="threeDots typing" aria-hidden="true">
+                    <span className="dot" />
+                    <span className="dot" />
+                    <span className="dot" />
+                  </span>
+                ) : (
+                  <Icon name="arrow-down" size="sm" />
+                )}
               </button>
             </div>
           </AnimatedTray>

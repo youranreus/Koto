@@ -42,6 +42,7 @@ import {
   getTailStatusKey,
   getToolVerbAndTarget,
   type InlineDiffLine,
+  type MarkdownTurnItem,
   parseThinkingHeader,
   parseUnifiedDiffLines,
   reconcileTailStatusHysteresis,
@@ -661,6 +662,7 @@ export function AssistantTranscriptView({
   renderDispatch,
   onApproval,
   messages,
+  messageKey,
   waitingVariant,
   assistantName = "助理",
   callbacks,
@@ -674,6 +676,7 @@ export function AssistantTranscriptView({
   renderDispatch?: ((id: string) => import("react").ReactNode) | undefined;
   onApproval?: ApprovalHandler | undefined;
   messages: readonly AssistantMessage[];
+  messageKey?: (id: string) => string;
   waitingVariant: AssistantWaitingVariant;
   assistantName?: string;
   callbacks: RichContentCallbacks;
@@ -708,7 +711,11 @@ export function AssistantTranscriptView({
           );
         if (msg.role === "user") {
           return (
-            <div key={msg.id} className="assistantRowGroup" data-rail-item={msg.id}>
+            <div
+              key={messageKey?.(msg.id) ?? msg.id}
+              className="assistantRowGroup"
+              data-rail-item={msg.id}
+            >
               {showSep && (
                 <div className="timeSeparator">
                   <span>{formatDayDivider(msg.timestampMs, nowMs)}</span>
@@ -1633,6 +1640,53 @@ function ActivityGroupView({
   );
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function nextPrefix(text: string, from: number) {
+  // Advance by whole graphemes. Large bursts drain in at most twelve frames.
+  const target = from + Math.ceil((text.length - from) / 12);
+  const part = graphemes.segment(text.slice(from)).containing(target - from - 1);
+  return part ? text.slice(0, from + part.index + part.segment.length) : text;
+}
+
+function StreamingMarkdown({
+  item,
+  callbacks,
+  entering,
+}: {
+  item: MarkdownTurnItem;
+  callbacks: RichContentCallbacks;
+  entering: boolean;
+}) {
+  const { text, streaming } = item;
+  const [prefix, setPrefix] = useState(() => (streaming && entering ? nextPrefix(text, 0) : text));
+  const reduced =
+    typeof document !== "undefined" &&
+    (document.documentElement.dataset.reducedMotion === "reduce" ||
+      (document.documentElement.dataset.reducedMotion !== "no-preference" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
+  // A correction, restored transcript or final snapshot is authoritative.
+  const shown = !streaming || reduced || !text.startsWith(prefix) ? text : prefix;
+  const target = useRef(text);
+  useLayoutEffect(() => {
+    target.current = text;
+    if (shown !== prefix) setPrefix(shown);
+  }, [text, shown, prefix]);
+  const pending = shown.length < text.length;
+  useEffect(() => {
+    if (!pending) return;
+    // Incoming snapshots can be faster than the display cadence. Keep one clock
+    // alive across appends so the first character never waits for a quiet period.
+    const timer = setInterval(() => {
+      setPrefix((before) => nextPrefix(target.current, before.length));
+    }, 38);
+    return () => clearInterval(timer);
+  }, [pending]);
+  return (
+    <RichMarkdown images={item.images} text={shown} streaming={streaming} callbacks={callbacks} />
+  );
+}
+
 export function renderGroupedRow(
   row: GroupedRow,
   sessionId: string,
@@ -1642,7 +1696,7 @@ export function renderGroupedRow(
   agentFontSize: number,
   callbacks: RichContentCallbacks,
   planningInGroup?: { groupKey: string; label: string } | undefined,
-  animateEnter = false,
+  entering = false,
 ) {
   if (row.type === "markdown") {
     if (!row.item.text.trim()) return null;
@@ -1650,17 +1704,12 @@ export function renderGroupedRow(
       <div
         key={row.id}
         data-quote-row={row.item.id}
-        className={`codingProseBlock richMarkdown message${animateEnter ? " messageEnter" : ""}`}
+        className="codingProseBlock richMarkdown message"
       >
         {row.item.htmlSnapshot && callbacks.renderHTML ? (
           callbacks.renderHTML(row.item.htmlSnapshot, callbacks.onOpenHtml)
         ) : (
-          <RichMarkdown
-            images={row.item.images}
-            text={row.item.text}
-            streaming={row.item.streaming}
-            callbacks={callbacks}
-          />
+          <StreamingMarkdown item={row.item} callbacks={callbacks} entering={entering} />
         )}
       </div>
     );
@@ -1712,6 +1761,7 @@ export function CodingTurnView({
   onDiscardFailed,
   onQuoteMessage,
   animateEnter = false,
+  firstReply = false,
 }: {
   sessionId: string;
   turn: CodingTurn;
@@ -1727,7 +1777,12 @@ export function CodingTurnView({
   onDiscardFailed?: ((id: string) => void) | undefined;
   onQuoteMessage?: ((seq: number) => void) | undefined;
   animateEnter?: boolean | undefined;
+  firstReply?: boolean | undefined;
 }) {
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+  }, []);
   const [showAllChanges, setShowAllChanges] = useState(false);
 
   const rows = buildTurnRows(turn.items, {
@@ -1842,7 +1897,7 @@ export function CodingTurnView({
                 agentFontSize,
                 callbacks,
                 planningInGroup,
-                animateEnter || turn.isGenerating,
+                firstReply || mounted.current,
               )}
               <ChildCards
                 turn={turn.id}
