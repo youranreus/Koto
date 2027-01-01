@@ -207,6 +207,18 @@ export function MobileRow({ row }: { row: ReaderRow }) {
   };
   const attachments = row.attachments?.map((file) => ({
     ...file,
+    ...(file.kind === "image"
+      ? {
+          renderPreview: (alt: string) => (
+            <MobileReplyImage
+              key={file.id}
+              row={row.id}
+              file={{ ...file, offsets: [] }}
+              alt={alt}
+            />
+          ),
+        }
+      : {}),
     open: () => post("attachment", { row: row.id, id: file.id }),
   }));
   const text = row.text ?? "";

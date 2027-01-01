@@ -72,3 +72,39 @@ it("retries transient native failures and cancels the pending bridge request", a
     vi.unstubAllGlobals();
   }
 });
+
+it("loads iOS user image attachments inline and routes enlargement to their native gallery", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const postMessage = vi.fn().mockResolvedValue("data:image/png;base64,AAAA");
+  vi.stubGlobal("webkit", {
+    messageHandlers: { replyImage: { postMessage }, reader: { postMessage } },
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    setImageWindow(-50, 50);
+    await act(async () =>
+      root.render(
+        createElement(MobileRow, {
+          row: {
+            id: "row",
+            mode: "assistant",
+            user: true,
+            text: "查看",
+            attachments: [{ kind: "image", name: "a.png", id: "img" }],
+          },
+        }),
+      ),
+    );
+    const image = host.querySelector<HTMLImageElement>('img[alt="a.png"]');
+    expect(image).toBeTruthy();
+    act(() => image?.click());
+    expect(postMessage).toHaveBeenCalledWith({
+      action: "attachment",
+      value: { row: "row", id: "img" },
+    });
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

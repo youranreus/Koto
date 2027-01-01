@@ -410,6 +410,7 @@ export function UserMessageBubble({
     function render(group: typeof segments) {
       return group.map(({ seg, key }) => {
         const att = inline.get(key);
+        if (att?.renderPreview) return att.renderPreview(att.name);
         if (att?.open) return openTag(att, key);
         if (att?.image) return <AttachmentImage gallery={gallery} key={key} attachment={att} />;
         if (att?.download && seg.kind === "attachment")
@@ -512,7 +513,9 @@ export function UserMessageBubble({
           {separateAttachments.map((att, idx) => (
             <Fragment key={att.id}>
               {idx > 0 || segments.length > 0 ? " " : null}
-              {att.download ? (
+              {att.renderPreview ? (
+                att.renderPreview(att.name)
+              ) : att.download ? (
                 <AttachmentFile attachment={att} />
               ) : att.open ? (
                 openTag(att, att.id)

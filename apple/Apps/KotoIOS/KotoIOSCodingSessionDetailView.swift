@@ -506,10 +506,17 @@ struct KotoIOSCodingSessionDetailView: View {
                         target: model.store.attachmentTarget(forSessionId: sessionID))
                 },
                 loadReplyImage: { segment, id in
-                    guard let sessionID, sessionID == model.activeCodingSessionId,
-                          case .assistantTurn(let turn) = segment,
-                          let file = turn.replyImages.values.joined().first(where: { $0.file.attachmentId == id })?.file,
-                          file.kind == .image, file.sizeBytes <= 64 * 1024 * 1024 else { return nil }
+                    guard let sessionID, sessionID == model.activeCodingSessionId else { return nil }
+                    let attachment: KotoAttachmentMetadata? = switch segment {
+                    case .assistantTurn(let turn):
+                        turn.replyImages.values.joined().first(where: { $0.file.attachmentId == id })?.file
+                    case .userMessage(let entry):
+                        if case .userMessage(_, let files, _, _, _) = entry.kind {
+                            files.first(where: { $0.attachmentId == id })
+                        } else { nil }
+                    default: nil
+                    }
+                    guard let file = attachment, file.kind == .image, file.sizeBytes <= 64 * 1024 * 1024 else { return nil }
                     let target = model.store.attachmentTarget(forSessionId: sessionID)
                     let result = try? await model.store.fetchAttachmentData(for: file, target: target)
                     if result?.isExpired == true { return "expired" }
@@ -518,7 +525,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     let height = Double((rotated ? file.pixelWidth : file.pixelHeight) ?? 1)
                     // Keep text in tall screenshots legible without decoding an unbounded bitmap.
                     let longEdge = Int(min(4096, 1280 * max(1, height / max(1, width))))
-                    guard case .available(let data, _) = result,
+                    guard !Task.isCancelled, case .available(let data, _) = result,
                           let image = await scaledImage(data, maxPixel: longEdge),
                           sessionID == model.activeCodingSessionId else { return nil }
                     return await Task.detached(priority: .utility) {
@@ -1358,7 +1365,7 @@ private struct CodingImagePreview: View {
         guard thumbnail || attachment.sizeBytes <= 64 * 1024 * 1024 else { return nil }
         let result = try? await store.fetchAttachmentData(for: attachment, target: target, thumbnail: thumbnail)
         if !thumbnail && result?.isExpired == true { expired = true }
-        guard case .available(let data, _) = result, !Task.isCancelled else { return nil }
+        guard !Task.isCancelled, case .available(let data, _) = result, !Task.isCancelled else { return nil }
         return await scaledImage(data, maxPixel: thumbnail ? 480 : 3072)
     }
 }

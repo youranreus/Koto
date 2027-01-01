@@ -773,7 +773,7 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
         let appearance = dark ? "dark" : "light"
         guard next != placements || appearance != theme || scale != self.scale else { return }
         hasReplyImages = next.contains { placement in
-            placement.row.items.contains { $0.images?.isEmpty == false }
+            placement.row.attachments.contains { $0.kind == "image" } || placement.row.items.contains { $0.images?.isEmpty == false }
         }
         placements = next
         theme = appearance
@@ -817,7 +817,7 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
         }
         guard let key = request["request"], imageTasks[key] == nil,
               let row = request["row"], let id = request["id"],
-              displayed[row]?.items.contains(where: { $0.images?.contains(where: { $0.id == id }) == true }) == true,
+              displayed[row]?.attachments.contains(where: { $0.kind == "image" && $0.id == id }) == true,
               let loadReplyImage else { return replyHandler(nil, nil) }
         imageTasks[key] = Task { [weak self] in
             let result = await loadReplyImage(row, id)
