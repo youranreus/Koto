@@ -1304,12 +1304,9 @@ export function ComposerPanel(props: ComposerPanelProps) {
         <motion.div className="composerAnchor" {...positionMotion}>
           {props.draftControls}
           {props.aboveComposer}
-          {/* 2. Header tray (scroll-to-bottom button) directly between approval card and composer — animated enter/exit */}
-          <AnimatedTray
-            visible={Boolean(showScrollToBottom && onScrollToBottom)}
-            className="dockHeaderTraySlot"
-          >
-            <div className="composerHeaderTray" data-composer-header-tray="true">
+          {/* One waiting indicator, with no overlap during the handoff to the inline row. */}
+          {showScrollToBottom && onScrollToBottom && (
+            <div className="dockHeaderTraySlot composerHeaderTray" data-composer-header-tray="true">
               <button
                 type="button"
                 className="scrollToBottomBtn"
@@ -1328,7 +1325,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
                 )}
               </button>
             </div>
-          </AnimatedTray>
+          )}
 
           {/* 3. Main Composer Capsule / Expanded Card */}
           <motion.div

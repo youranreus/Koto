@@ -570,6 +570,10 @@ export class MindClient {
       throw error;
     }
   }
+  async draftImage(id: string) {
+    const image = this.store.state.draft.attachments.find((file) => file.id === id);
+    if (image) return this.store.attachments.previewImage(image);
+  }
   async importFiles(paths: readonly string[], current: () => boolean) {
     const session = this.session?.sessionId;
     const valid = () =>

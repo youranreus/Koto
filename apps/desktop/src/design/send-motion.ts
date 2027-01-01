@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { captureReadingAnchor, readingTop, type ReadingAnchor } from "./reading-anchor.ts";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { captureReadingAnchor, type ReadingAnchor, readingTop } from "./reading-anchor.ts";
 import type { Workspace } from "./scenes.ts";
 import { isNearBottom, shouldFollowReply } from "./scroll-follow.ts";
 import { useDelayedVisible } from "./waiting.tsx";
@@ -13,6 +13,8 @@ type Send = {
   top: number;
   edge: number | undefined;
   entered: boolean;
+  covered?: HTMLElement;
+  thumbnail: string | undefined;
 };
 
 function distance(el: HTMLElement) {
@@ -28,11 +30,13 @@ export function useSendMotion(
   scroll: RefObject<HTMLDivElement | null>,
   caughtUp: RefObject<boolean>,
   reduced: boolean,
+  thumbnail: string | undefined,
 ) {
   const send = useRef<Send | null>(null);
   const serial = useRef(0);
   const identities = useRef(new Map<string, string>());
   useLayoutEffect(() => {
+    void key;
     const map = identities.current;
     return () => map.clear();
   }, [key]);
@@ -44,6 +48,7 @@ export function useSendMotion(
     : w.assistantWaiting !== "none";
   const begin = () => {
     const el = scroll.current;
+    if (send.current) uncover(send.current);
     const follow =
       !el ||
       (send.current?.follow ??
@@ -62,6 +67,7 @@ export function useSendMotion(
       top: el?.scrollTop ?? 0,
       anchor: el ? captureReadingAnchor(el) : undefined,
       edge: el?.closest(".chat")?.querySelector(".composer")?.getBoundingClientRect().top,
+      thumbnail,
       entered: false,
     };
     caughtUp.current = follow;
@@ -90,7 +96,7 @@ export function useSendMotion(
   useLayoutEffect(() => {
     const el = scroll.current;
     const lane = el?.querySelector<HTMLElement>(".lane");
-    const pending = send.current;
+    const pending = current;
     if (!pending) return;
     if (lane && matches && user !== pending.previous && !pending.entered) {
       pending.entered = true;
@@ -103,6 +109,7 @@ export function useSendMotion(
       if (reply) rise(reply, reduced);
     }
     if (!matches || received || (!running && !starting)) {
+      uncover(pending);
       if (lane) lane.style.minHeight = "";
       if (matches) caughtUp.current = Boolean(received && pending.follow);
       send.current = null;
@@ -120,7 +127,9 @@ export function useSendMotion(
           pending.top = el.scrollTop;
         }
       }
-      setAway(!isNearBottom(distance(el)));
+      const near = isNearBottom(distance(el));
+      if (near) uncover(pending);
+      setAway(!near);
     };
     sync();
     if (typeof ResizeObserver === "undefined") return;
@@ -134,6 +143,7 @@ export function useSendMotion(
     if (!pending) return;
     const near = isNearBottom(distance(el));
     setAway(!near);
+    if (near || manual) uncover(pending);
     if (manual) {
       pending.follow = near;
       pending.anchor = captureReadingAnchor(el);
@@ -142,9 +152,18 @@ export function useSendMotion(
     return pending.follow;
   }
   function follow(value: boolean) {
-    if (send.current) send.current.follow = value;
+    if (send.current) {
+      if (value) uncover(send.current);
+      send.current.follow = value;
+    }
   }
   return { messageKey, send, begin, onScroll, follow, waiting, received, away, visible };
+}
+
+function uncover(send: Send) {
+  if (!send.covered) return;
+  send.covered.style.opacity = "";
+  delete send.covered;
 }
 
 function rise(node: HTMLElement, reduced: boolean) {
@@ -177,9 +196,10 @@ function enterUser(lane: HTMLElement, pending: Send, reduced: boolean) {
   label.textContent =
     bubble.querySelector(".userBubbleBody")?.textContent?.trim().slice(0, 240) ?? "";
   const image = bubble.querySelector<HTMLImageElement>("img:not([alt=''])");
-  if (image?.src) {
+  const src = pending.thumbnail ?? image?.src;
+  if (src) {
     const thumb = document.createElement("img");
-    thumb.src = image.src;
+    thumb.src = src;
     thumb.alt = "";
     ghost.append(thumb);
   }
@@ -218,10 +238,12 @@ function enterUser(lane: HTMLElement, pending: Send, reduced: boolean) {
         ],
     { duration: reduced ? 180 : 360, easing: "linear", fill: "both" },
   );
-  const hidden = row.animate([{ opacity: 0 }, { opacity: 0 }], { duration: reduced ? 180 : 360 });
+  // If only a fragment fits, keep it out of view until the user scrolls or
+  // output resumes. This retains the real row and its full layout height.
+  row.style.opacity = "0";
+  pending.covered = row;
   const remove = () => {
     ghost.remove();
-    hidden.cancel();
   };
   flight.onfinish = remove;
   flight.oncancel = remove;

@@ -911,6 +911,7 @@ export interface ConnectedDesktop {
   };
   creationId?: string | undefined;
   readingScope: string;
+  draftThumbnail?: string | undefined;
   restoringLayout?: boolean;
   openingId?: string | undefined;
   targetKey?: string | undefined;
@@ -4885,6 +4886,8 @@ function ConnectedWindow({
           creationId:
             activeCreationId ??
             activeDirectoryRow?.replacesId?.slice(`creation:${location.machineId}:`.length),
+          draftThumbnail:
+            activeSurface === "assistant" ? view.assistant?.draftThumbnail : view.draftThumbnail,
           readingScope: JSON.stringify([location.machineId, projectId, sessionId]),
           restoringLayout: Boolean(view.layoutPreview),
           openingId,

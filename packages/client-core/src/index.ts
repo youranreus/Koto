@@ -2274,6 +2274,10 @@ export class LocalClient {
   }
   // Keep local path identity out of the persisted attachment format and the wire.
   private readonly pathChips = new Map<string, string>();
+  async draftImage(id: string) {
+    const image = this.snapshot().composer?.attachments?.find((file) => file.id === id);
+    if (image) return this.vault().previewImage(image);
+  }
   attachmentChip(id: string) {
     return this.pathChips.get(id);
   }

@@ -32,7 +32,6 @@ import {
 import { AssistantTranscriptView, type CodingTurn, CodingTurnView } from "./message-views.tsx";
 import { Navigation } from "./navigation.tsx";
 import { captureReadingAnchor, type ReadingAnchor, readingTop } from "./reading-anchor.ts";
-import { useReadingScope, useSendMotion } from "./send-motion.ts";
 import { ResizeSash } from "./resize-sash.tsx";
 import {
   AssistantHtmlOverlay,
@@ -67,6 +66,7 @@ import {
   shouldUseSmoothFollow,
   USER_INPUT_WINDOW_MS,
 } from "./scroll-follow.ts";
+import { useReadingScope, useSendMotion } from "./send-motion.ts";
 import { resolveSessionInfoMode, SessionInfoPanel } from "./session-info-popover.tsx";
 import { initial, motions, Settings, scrollbars, themes } from "./settings.tsx";
 import { Modal } from "./shared.tsx";
@@ -1111,6 +1111,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     scrollRef,
     caughtUpRef,
     reduceMotion,
+    connected?.draftThumbnail,
   );
   const sending = motion.send;
   function send() {
@@ -1548,7 +1549,8 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     if (!el) return;
     const now = Date.now();
     if (sending.current) return;
-    if (prevActiveForScrollRef.current !== active && !motion.received) {
+    if (motion.received) prevActiveForScrollRef.current = active;
+    if (prevActiveForScrollRef.current !== active) {
       prevActiveForScrollRef.current = active;
       prevPendingForScrollRef.current = isSessionGenerating;
       prevDiffCountForScrollRef.current = totalDiffFiles;
@@ -1968,14 +1970,15 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     setSendError("");
   };
 
-  const showScrollButton = motion.waiting
-    ? motion.away && motion.visible
-    : shouldShowScrollToBottomButton({
-        distanceFromBottom: scrollState.distanceFromBottom,
-        isPinnedToBottom: scrollState.caughtUp,
-        isObstructed: Boolean(modal || zoomPayload || htmlModal),
-        hasNewMessageBanner: false,
-      });
+  const showScrollButton =
+    motion.waiting && motion.visible
+      ? motion.away && !(modal || zoomPayload || htmlModal)
+      : shouldShowScrollToBottomButton({
+          distanceFromBottom: scrollState.distanceFromBottom,
+          isPinnedToBottom: scrollState.caughtUp,
+          isObstructed: Boolean(modal || zoomPayload || htmlModal),
+          hasNewMessageBanner: false,
+        });
 
   const railItems = useMemo(
     () =>
@@ -1988,12 +1991,15 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     !connected?.loading &&
     railItems.length >= 2 &&
     chatWidth >= 380;
-  const railInset = showMessageRail && chatWidth < (prefs.wide ? 1200 : 780) + 76;
+  // Reserve the rail before a second prompt can change the text width.
+  const railInset =
+    Boolean(current) && !starting && chatWidth >= 380 && chatWidth < (prefs.wide ? 1200 : 780) + 76;
   const handleJumpToRailItem = useCallback(
     (_id: string, element: HTMLElement, isLast: boolean) => {
       const el = scrollRef.current;
       if (!el) return;
       const behavior: ScrollBehavior = reduceMotion ? "auto" : "smooth";
+      if (sending.current) sending.current.follow = isLast;
       if (isLast) {
         programmaticFollowUntilRef.current = Date.now() + (reduceMotion ? 80 : 700);
         el.scrollTo({ top: el.scrollHeight, behavior });
@@ -2019,7 +2025,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
         Math.max(topClearance, (el.clientHeight - targetRect.height) / 3);
       el.scrollTo({ top: Math.max(0, centeredTop), behavior });
     },
-    [scrollKey, reduceMotion],
+    [scrollKey, reduceMotion, sending],
   );
 
   const content = (
@@ -2494,7 +2500,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               pendingApproval={current ? approvalState.current : null}
               queuedApprovalsBehind={current ? approvalState.queuedBehind : 0}
               showScrollToBottom={showScrollButton}
-              waitingOffscreen={motion.waiting && motion.away}
+              waitingOffscreen={motion.waiting && motion.visible && motion.away}
               onScrollToBottom={() => {
                 const el = scrollRef.current;
                 if (!el) return;

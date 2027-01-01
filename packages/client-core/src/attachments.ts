@@ -283,6 +283,33 @@ export class AttachmentVault {
     }
   }
 
+  // Only preview a verified, bounded private copy. Never reopen the source path.
+  async previewImage(file: AttachmentRef) {
+    const ref = attachmentRefSchema.parse(file);
+    if (!ref.mimeType.startsWith("image/") || ref.sizeBytes > 8 * 1024 * 1024) return;
+    const handle = await open(
+      join(this.directory(), ref.id),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const stat = await handle.stat();
+      if (
+        !stat.isFile() ||
+        stat.size !== ref.sizeBytes ||
+        stat.nlink !== 1 ||
+        stat.uid !== process.getuid?.() ||
+        (stat.mode & 0o077) !== 0
+      )
+        return;
+      const bytes = Buffer.alloc(ref.sizeBytes);
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+      if (bytesRead !== ref.sizeBytes || hash(bytes) !== ref.sha256) return;
+      return `data:${ref.mimeType};base64,${bytes.toString("base64")}`;
+    } finally {
+      await handle.close();
+    }
+  }
+
   async upload(
     connection: Pick<
       LocalConnection,

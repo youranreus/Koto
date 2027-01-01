@@ -1687,9 +1687,10 @@ function ActivityGroupView({
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-function nextPrefix(text: string, from: number) {
+function nextPrefix(text: string, from: number, stride: number) {
   // Advance by whole graphemes. Large bursts drain in at most twelve frames.
-  const target = from + Math.ceil((text.length - from) / 12);
+  const target = from + stride;
+  if (target >= text.length) return text;
   const part = graphemes.segment(text.slice(from)).containing(target - from - 1);
   return part ? text.slice(0, from + part.index + part.segment.length) : text;
 }
@@ -1704,26 +1705,37 @@ function StreamingMarkdown({
   entering: boolean;
 }) {
   const { text, streaming } = item;
-  const [prefix, setPrefix] = useState(() => (streaming && entering ? nextPrefix(text, 0) : text));
+  const [prefix, setPrefix] = useState(text);
+  const entered = useRef(false);
   const reduced =
     typeof document !== "undefined" &&
     (document.documentElement.dataset.reducedMotion === "reduce" ||
       (document.documentElement.dataset.reducedMotion !== "no-preference" &&
         window.matchMedia?.("(prefers-reduced-motion: reduce)").matches));
-  // A correction, restored transcript or final snapshot is authoritative.
-  const shown = !streaming || reduced || !text.startsWith(prefix) ? text : prefix;
-  const target = useRef(text);
+  // A hidden iOS row may already have been measured at full height. Only the
+  // first visible placement of this specific reply can start at its beginning.
+  const first = entering && !entered.current;
+  const shown =
+    !streaming || reduced || !text.startsWith(prefix)
+      ? text
+      : first
+        ? nextPrefix(text, 0, Math.max(1, Math.ceil(text.length / 12)))
+        : prefix;
+  const target = useRef({ text, stride: 1 });
   useLayoutEffect(() => {
-    target.current = text;
+    if (entering) entered.current = true;
+    if (first || text !== target.current.text) {
+      target.current = { text, stride: Math.max(1, Math.ceil((text.length - shown.length) / 12)) };
+    }
     if (shown !== prefix) setPrefix(shown);
-  }, [text, shown, prefix]);
+  }, [text, shown, prefix, first, entering]);
   const pending = shown.length < text.length;
   useEffect(() => {
     if (!pending) return;
-    // Incoming snapshots can be faster than the display cadence. Keep one clock
-    // alive across appends so the first character never waits for a quiet period.
+    // A stream of fresh snapshots must not keep restarting the display clock.
     const timer = setInterval(() => {
-      setPrefix((before) => nextPrefix(target.current, before.length));
+      const { text, stride } = target.current;
+      setPrefix((before) => nextPrefix(text, before.length, stride));
     }, 38);
     return () => clearInterval(timer);
   }, [pending]);
@@ -1824,10 +1836,7 @@ export function CodingTurnView({
   animateEnter?: boolean | undefined;
   firstReply?: boolean | undefined;
 }) {
-  const mounted = useRef(false);
-  useLayoutEffect(() => {
-    mounted.current = true;
-  }, []);
+  const [initialItems] = useState(() => new Set(turn.items.map((item) => item.id)));
   const [showAllChanges, setShowAllChanges] = useState(false);
 
   const rows = buildTurnRows(turn.items, {
@@ -1944,7 +1953,7 @@ export function CodingTurnView({
                 agentFontSize,
                 callbacks,
                 planningInGroup,
-                firstReply || mounted.current,
+                row.type === "markdown" && (firstReply || !initialItems.has(row.item.id)),
               )}
               <ChildCards
                 turn={turn.id}

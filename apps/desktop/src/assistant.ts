@@ -16,6 +16,7 @@ import {
   parseMindCommand,
 } from "@koto/protocol";
 import type { CollaborationIntent } from "./assistant-actions.ts";
+import { DraftThumbnail } from "./attachment-display.ts";
 import { attachmentError } from "./attachment-error.ts";
 import type { AttachmentServices } from "./attachment-input.ts";
 import { card, questionHistory } from "./local.ts";
@@ -262,7 +263,9 @@ export class AssistantDesktop {
     this.resumeMessage();
     this.changed();
   }
+  private readonly draftThumbnail = new DraftThumbnail();
   close() {
+    this.draftThumbnail.clear();
     this.clearRetry();
     this.offServices?.();
     this.offServices = undefined;
@@ -322,6 +325,10 @@ export class AssistantDesktop {
     this.skills = result.skills;
     return result.skills;
   }
+  private thumbnail(input: Snapshot["draft"]): { draftThumbnail?: string } {
+    const draftThumbnail = this.draftThumbnail.read(input.attachments, this.mind, this.changed);
+    return draftThumbnail ? { draftThumbnail } : {};
+  }
   view() {
     const {
       connected,
@@ -375,6 +382,7 @@ export class AssistantDesktop {
       ...(Object.keys(history).length && { questionHistory: history }),
       status: session?.status,
       ...(session && { sessionId: session.sessionId }),
+      ...this.thumbnail(input),
       draft: draft(input),
       pending: operation(pending),
       failed: operation(failed, true),
