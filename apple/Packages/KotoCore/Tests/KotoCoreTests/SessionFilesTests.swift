@@ -6,6 +6,20 @@ import Testing
 @Suite("Session files")
 @MainActor
 struct SessionFilesTests {
+    @Test func readerResolvesDocumentRelativeAndOutsideSingleFiles() throws {
+        func resolve(_ href:String) -> KotoSessionFileLocation? {
+            KotoSessionFileLocation(readerLink:href,cwd:"/work",document:"reports/day/test.md")
+        }
+        #expect(resolve("../src/foo.ts#L3-L7")?.path == "reports/src/foo.ts")
+        #expect(resolve("../src/foo.ts#L3-L7")?.lines == 3...7)
+        #expect(resolve("~/pics/a.png")?.path == "~/pics/a.png")
+        let outside = try #require(resolve("file:///tmp/a%20b.jpg"))
+        #expect(outside.path == "/tmp/a b.jpg")
+        #expect(KotoSessionFileLocation(readerLink: try #require(outside.previewURL).absoluteString,cwd:"/work") == outside)
+        #expect(resolve("//machine/path") == nil)
+        #expect(resolve("javascript:alert") == nil)
+    }
+
     @Test func locationAcceptsWorkspaceLinksAndLineRanges() throws {
         let root = "/worktrees/feature"
         let relativeURL = try #require(URL(string: "Sources/File.swift#L12-L14"))

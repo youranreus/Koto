@@ -12,6 +12,9 @@ public struct KotoSessionFileLocation: Equatable, Sendable {
         var components = URLComponents()
         components.scheme = Self.previewURLScheme
         components.path = "/" + path
+        if path.hasPrefix("/") {
+            components.percentEncodedPath = "/%2F" + components.percentEncodedPath.dropFirst(2)
+        }
         components.fragment = lines.map(ComposerQuoteFormatting.lineLabel)
         return components.url
     }
@@ -63,6 +66,61 @@ public struct KotoSessionFileLocation: Equatable, Sendable {
         }
         while path.hasPrefix("./") { path.removeFirst(2) }
         self.init(path: path, lines: lines)
+    }
+
+    /// Only explicit reader references may target a single file outside the project.
+    /// Project search, mentions and automatic preview requests use the stricter initializer.
+    public init?(readerLink raw: String, cwd: String, document: String? = nil) {
+        guard !raw.isEmpty, !raw.hasPrefix("//"), let url = URL(string: raw),
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.query == nil, parts.host == nil || (url.isFileURL && parts.host == "") else { return nil }
+        var file = parts.path
+        let internalLink = parts.scheme == Self.previewURLScheme
+        if internalLink {
+            guard file.hasPrefix("/") else { return nil }
+            file.removeFirst()
+        } else if let scheme = parts.scheme, !url.isFileURL {
+            guard Self.parseLines(file) != nil, !["http", "https", "koto", "javascript", "data", "tel", "mailto"].contains(scheme.lowercased()) else { return nil }
+            file = scheme + ":" + file
+        }
+        var range: ClosedRange<Int>?
+        if let fragment = parts.fragment {
+            guard let parsed = Self.parseLines(fragment) else { return nil }
+            range = parsed
+        } else if let colon = file.lastIndex(of: ":"), let parsed = Self.parseLines(String(file[file.index(after: colon)...])) {
+            range = parsed
+            file = String(file[..<colon])
+        }
+        guard !file.isEmpty, !file.hasPrefix("//"), !file.hasSuffix("/"), !file.contains("\\"),
+              !file.contains(":"), file.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        if !internalLink, !file.hasPrefix("/"), !file.hasPrefix("~/"), let document, let slash = document.lastIndex(of: "/") {
+            file = String(document[...slash]) + file
+        }
+        // Resolve on the execution machine. NSString path standardization would
+        // expand ~ against the client user's home and consult local symlinks.
+        let home = file.hasPrefix("~/")
+        let root = cwd.split(separator: "/")
+        var segments: [Substring] = home || file.hasPrefix("/") ? [] : root
+        for piece in (home ? file.dropFirst(2) : file[...]).split(separator: "/") {
+            if piece == "." { continue }
+            if piece == ".." {
+                guard !segments.isEmpty else { return nil }
+                segments.removeLast()
+            } else {
+                segments.append(piece)
+            }
+        }
+        guard !segments.isEmpty else { return nil }
+        if home {
+            path = "~/" + segments.joined(separator: "/")
+        } else if segments.starts(with: root) {
+            guard segments.count > root.count else { return nil }
+            path = segments.dropFirst(root.count).joined(separator: "/")
+        } else {
+            guard cwd.hasPrefix("/") else { return nil }
+            path = "/" + segments.joined(separator: "/")
+        }
+        lines = range
     }
 
     private static func parseLines(_ text: String) -> ClosedRange<Int>? {
