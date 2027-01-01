@@ -163,6 +163,12 @@ extension KotoStore {
     }
 
     public static func mindDeliveryError(from error: Error) -> KotoError {
+        if case KotoCoreError.decodingFailed = error {
+            return KotoError(code: .timeout, message: "尚未收到发送确认", retryable: true)
+        }
+        if error is CancellationError {
+            return KotoError(code: .machineDisconnected, message: "尚未收到发送确认", retryable: true)
+        }
         if case KotoCoreError.timeout = error {
             return KotoError(code: .timeout, message: "发送超时，结果暂未确认", retryable: true)
         }
@@ -184,6 +190,15 @@ extension KotoStore {
         entryId: String
     ) async throws -> KotoMindMessageReconcileOutcome {
         let hub = try requireConnectedHubRouter()
+        if let item = outbox.first(where: { $0.mind && $0.sessionId == sessionId && Self.actionEntryId($0.id) == entryId && $0.checking }) {
+            await resumeOutbox(checkingOnly: item.id)
+            if outbox.contains(item) { return .notConfirmed }
+            if let entry = mindSessionDetailsById[sessionId]?.transcript.first(where: { $0.id == entryId }),
+               case .userMessage(_, _, _, _, .failed(let error)) = entry.kind, !error.isUnknownSendOutcome {
+                return .rejected
+            }
+            return .confirmed(turnId: nil)
+        }
         guard let detail = mindSessionDetailsById[sessionId],
               let entry = detail.transcript.first(where: { $0.id == entryId }),
               case .userMessage(let text, let refs, let resolved, let clientActionId, .failed) = entry.kind,
@@ -852,7 +867,14 @@ extension KotoStore {
         }
 
         let messages = result.messages.map { preservingMindResolution($0) }
-        var transcript = messages.map(MindTranscriptEntry.init(from:))
+        // The send response binds an operation to its message. Preserve that identity across snapshots.
+        var localByMessage: [String: MindTranscriptEntry] = [:]
+        for entry in mindSessionDetailsById[sessionId]?.transcript ?? [] {
+            if let id = entry.messageId, case .userMessage(_, _, _, .some, .confirmed) = entry.kind {
+                localByMessage[id] = entry
+            }
+        }
+        var transcript = messages.map { MindTranscriptEntry(from: $0, local: localByMessage[$0.messageId]) }
         for pending in existingPendingOrFailed {
             if !transcript.contains(where: { $0.id == pending.id }) {
                 transcript.append(pending)
@@ -930,7 +952,7 @@ extension KotoStore {
             detail.messages.append(message)
         }
         if let i = detail.transcript.firstIndex(where: { $0.messageId == message.messageId }) {
-            detail.transcript[i] = entry
+            detail.transcript[i] = MindTranscriptEntry(from: message, local: detail.transcript[i])
         } else {
             detail.transcript.append(entry)
         }

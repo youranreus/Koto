@@ -70,7 +70,7 @@ struct KotoIOSMindTabView: View {
             ) {
                 if let entryId = confirmReturnUnknownEntryId {
                     confirmReturnUnknownEntryId = nil
-                    model.editFailedMindUserMessage(entryId: entryId)
+                    model.returnUnconfirmedMessage(entryId: entryId, mind: true)
                 }
             }
     }
@@ -80,7 +80,8 @@ struct KotoIOSMindTabView: View {
         let previous = model.recovery?.mindID == session ? model.recovery?.mind : nil
         let detail = previous ?? model.activeMindSessionDetail
         let conversation = KotoIOSMindConversation(
-            transcript: detail?.transcript ?? [],
+            transcript: session.map { model.store.mindTimelineEntries(sessionId: $0, transcript: detail?.transcript ?? []) }
+                ?? detail?.transcript ?? [],
             draft: detail?.activeDraft,
             pendingEntry: session == nil ? model.pendingNewMindEntry : nil
         )
@@ -156,12 +157,20 @@ struct KotoIOSMindTabView: View {
                 spacingBetween: { prev, next in
                     (prev.groupedWithNext && next.groupedWithPrevious) ? 2 : 14
                 },
+                receiptActions: { row in
+                    guard case .message(let entry) = row.kind,
+                          case .userMessage(_, _, _, _, .failed(let error)) = entry.kind,
+                          error.isUnknownSendOutcome else { return nil }
+                    return ReceiptActions(check: {
+                        model.reconcileUnknownMindUserMessage(entryId: entry.id)
+                    }, requestEdit: { confirmReturnUnknownEntryId = entry.id })
+                },
                 hasNativeFooter: { row in
                     guard case .message(let entry) = row.kind else { return false }
                     if entry.questionHistory != nil { return true }
                     if entry.inputStatus == .queued || entry.inputStatus == .steered || entry.inputStatus == .error { return true }
                     guard case .userMessage(_, let references, _, _, let delivery) = entry.kind else { return false }
-                    if case .failed = delivery { return true }
+                    if case .failed(let error) = delivery, !error.isUnknownSendOutcome { return true }
                     return !references.isEmpty
                 },
                 webRow: { row in
@@ -446,7 +455,7 @@ private struct MindMessageActions: View {
                 KotoIcon(icon, size: 11)
                 Text(title)
             }
-            .font(.system(size: 12, weight: .medium))
+            .font(.footnote.weight(.medium))
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
         }
@@ -511,7 +520,7 @@ private struct MindMessageActions: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 switch deliveryState {
-                case .failed(let err):
+                case .failed(let err) where !err.isUnknownSendOutcome:
                     let failure = KotoMindDeliveryFailurePresentation.build(
                         error: err,
                         isReconciling: model.reconcilingMindEntryIds.contains(entry.id),
@@ -519,35 +528,23 @@ private struct MindMessageActions: View {
                         isHubConnected: model.store.isHubConnected,
                         assistantDisplayName: model.assistantDisplayName
                     )
-                    let tint = failure.isUnknownOutcome
-                        ? KotoDesignTokens.Colors.statusAttention
-                        : KotoDesignTokens.Colors.statusDanger
+                    let tint = KotoDesignTokens.Colors.statusDanger
                     VStack(alignment: .trailing, spacing: 6) {
                         HStack(spacing: 4) {
                             KotoIcon(
-                                failure.isUnknownOutcome ? .triangleAlert : .circleAlert,
+                                .circleAlert,
                                 size: KotoDesignTokens.Icon.Size.xs,
                                 variant: .fill,
                                 color: tint
                             )
                             Text(failure.message)
-                                .font(.system(size: 11.5))
+                                .font(.caption)
                                 .foregroundStyle(tint)
                                 .multilineTextAlignment(.trailing)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
 
                         HStack(spacing: 8) {
-                            if failure.showsReconcileAction {
-                                deliveryActionCapsuleButton(
-                                    title: failure.reconcileButtonTitle,
-                                    icon: .sync,
-                                    isEnabled: failure.canReconcile
-                                ) {
-                                    model.reconcileUnknownMindUserMessage(entryId: entry.id)
-                                }
-                            }
-
                             if failure.showsRetryAction {
                                 deliveryActionCapsuleButton(
                                     title: failure.retryButtonTitle,
@@ -565,13 +562,13 @@ private struct MindMessageActions: View {
                                     isSecondary: true,
                                     isEnabled: failure.canEditBack
                                 ) {
-                                    onRequestEditBack(entry.id, failure.isUnknownOutcome)
+                                    onRequestEditBack(entry.id, false)
                                 }
                             }
                         }
                     }
                     .padding(.top, 4)
-                case .pending, .confirmed:
+                case .pending, .confirmed, .failed:
                     EmptyView()
                 }
             }

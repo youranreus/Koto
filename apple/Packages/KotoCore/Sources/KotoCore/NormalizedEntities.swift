@@ -5,6 +5,14 @@ public enum TranscriptDeliveryState: Codable, Sendable, Equatable {
     case pending
     case confirmed(seq: Int)
     case failed(KotoError)
+
+    public var awaitingReceipt: Bool {
+        switch self {
+        case .pending: true
+        case .confirmed: false
+        case .failed(let error): error.isUnknownSendOutcome
+        }
+    }
 }
 
 extension KotoError {
@@ -421,7 +429,12 @@ public struct MindTranscriptEntry: Codable, Sendable, Equatable, Identifiable {
     }
 
     public init(from message: KotoMindMessage) {
-        self.id = "msg:\(message.messageId)"
+        self.init(from: message, local: nil)
+    }
+
+    init(from message: KotoMindMessage, local: MindTranscriptEntry?) {
+        let origin = message.role == .user && local?.messageId == message.messageId ? local : nil
+        self.id = origin?.id ?? "msg:\(message.messageId)"
         self.messageId = message.messageId
         self.turnId = message.turnId
         self.timestamp = message.createdAt
@@ -440,6 +453,11 @@ public struct MindTranscriptEntry: Codable, Sendable, Equatable, Identifiable {
         }
         switch message.role {
         case .user:
+            if case .userMessage(_, let refs, let resolved, let action, let state) = origin?.kind {
+                self.kind = .userMessage(text: message.text, references: refs, resolvedReferences: resolved,
+                                         clientActionId: action, deliveryState: state)
+                return
+            }
             let inlineUris = KotoURIParser.extractInlineContextReferenceURIs(from: message.text)
             let refs = inlineUris.map { KotoMindContextReferenceInput(uri: $0) }
             self.kind = .userMessage(

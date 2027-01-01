@@ -72,7 +72,10 @@ public struct KotoIOSMindConversation: Sendable {
     private let activelyStreamingProse: Bool
 
     public func showsTypingIndicator(isRunning: Bool) -> Bool {
-        isRunning && !activelyStreamingProse && streamingReply == nil
+        guard !activelyStreamingProse, streamingReply == nil else { return false }
+        if isRunning { return true }
+        guard case .userMessage(_, _, _, _, .failed(let error)) = messages.last?.kind else { return false }
+        return error.isUnknownSendOutcome
     }
 
     public func timelineRows(isRunning: Bool) -> [KotoIOSMindTimelineRow] {

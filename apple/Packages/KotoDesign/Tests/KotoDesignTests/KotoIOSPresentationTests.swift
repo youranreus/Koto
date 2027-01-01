@@ -177,7 +177,7 @@ struct KotoIOSPresentationTests {
         #expect(errRows[1].groupedWithNext == false)
         #expect(errRows[2].groupedWithPrevious == false)
 
-        // 5. Explicit failure or unknown outcome drops waiting row while retaining failed user bubble
+        // The same user message and waiting row survive receipt delays.
         let failed = MindTranscriptEntry(
             id: "action:new-1",
             timestamp: "2026-12-23T10:00:00Z",
@@ -191,7 +191,8 @@ struct KotoIOSPresentationTests {
         )
         let failedConversation = KotoIOSMindConversation(transcript: [], draft: nil, pendingEntry: failed)
         #expect(failedConversation.timelineRows(isRunning: false) == [
-            KotoIOSMindTimelineRow(id: "action:new-1", kind: .message(failed))
+            KotoIOSMindTimelineRow(id: "action:new-1", kind: .message(failed)),
+            KotoIOSMindTimelineRow(id: KotoIOSMindConversation.waitingIndicatorEntryId, kind: .waiting)
         ])
     }
 

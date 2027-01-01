@@ -938,11 +938,24 @@ extension MobileConnectionLifecycleTests {
         let (next, second, _, _) = makeMobileHarness(server: server, credential: makeCredential(), cache: cache)
         #expect(next.outbox.first?.checking == true)
         #expect(next.outbox.first?.id == "same")
+        let row = try #require(next.timelineDetail(for: "s")?.transcript.first { $0.id == KotoStore.actionEntryId("same") })
+        if case .userMessage(let text, _, _, let delivery, _) = row.kind {
+            #expect(text == "已发")
+            #expect(delivery.awaitingReceipt)
+        } else {
+            Issue.record("Lost the unconfirmed message during restart")
+        }
         server.historyAction = evidence
         second.start()
         let connected = await waitUntilMain { next.isHubConnected && !second.isRecovering }
         #expect(connected)
-        await next.resumeOutbox()
+        await next.resumeOutbox(checkingOnly: "same")
+        if evidence == "receipt" {
+            let displayed = try #require(next.timelineDetail(for: "s")?.transcript.first { $0.id == KotoStore.actionEntryId("same") })
+            if case .userMessage(let text, _, _, .confirmed, _) = displayed.kind {
+                #expect(text == "已发")
+            } else { Issue.record("The accepted message should stay visible until its event arrives") }
+        }
         if evidence == "other" {
             #expect(next.outbox.first?.checking == true)
             try next.returnToDraft("same", key: "s", confirmUnknown: true)
@@ -1079,6 +1092,11 @@ extension MobileConnectionLifecycleTests {
         let item = try #require(next.outbox.first)
         #expect(item.checking)
         #expect(item.attachments == [file])
+        let restored = next.mindTimelineEntries(sessionId: "s", transcript: [])
+        #expect(restored.map(\.id) == ["action:lost"])
+        if case .userMessage(_, _, _, _, let state) = first.mindSessionDetailsById["s"]?.transcript.first?.kind {
+            #expect(state.awaitingReceipt)
+        }
         try next.returnToDraft(item.id, key: "mind:s", confirmUnknown: true)
         #expect(next.composerDraft(for: "mind:s") == "查看")
         #expect(server.deliveries == 1)

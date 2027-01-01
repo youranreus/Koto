@@ -1374,19 +1374,12 @@ final class KotoIOSModel {
                         for file in saved.pendingAttachments { draftIDs[file.attachmentId] = nil }
                     }
                     reconciledMindEntryIds.remove(entryId)
-                    showFeedback("已确认消息已送达")
                 case .rejected:
                     reconciledMindEntryIds.remove(entryId)
                 case .notConfirmed:
                     reconciledMindEntryIds.insert(entryId)
-                    showFeedback("未确认到发送记录，请检查会话后再决定是否重发")
                 }
-            } catch {
-                mindInlineErrorMessage = KotoMindDeliveryFailurePresentation.localizedMessage(
-                    for: error,
-                    assistantDisplayName: assistantDisplayName
-                )
-            }
+            } catch { /* A failed lookup leaves the original message intact. */ }
         }
     }
 

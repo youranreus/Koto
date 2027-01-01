@@ -554,7 +554,21 @@ public final class KotoStore {
     internal var resumingDetails: [String: SessionDetailState] = [:]
 
     public func timelineDetail(for id: String) -> SessionDetailState? {
-        resumingDetails[id] ?? sessionDetailsById[id]
+        var detail = resumingDetails[id] ?? sessionDetailsById[id]
+        for item in outbox where item.checking && !item.mind && item.sessionId == id {
+            let entryID = Self.actionEntryId(item.id)
+            if detail?.transcript.contains(where: { entry in
+                if case .userMessage(_, _, let action, _, _) = entry.kind { return action == item.id || entry.id == entryID }
+                return false
+            }) == true { continue }
+            if detail == nil { detail = SessionDetailState(sessionId: id) }
+            detail?.transcript.append(TranscriptEntry(
+                id: entryID, seq: nil, turnId: nil, timestamp: item.created.ISO8601Format(),
+                kind: .userMessage(text: item.text, attachments: (item.attachments ?? []) + (item.files ?? []).compactMap(\.receipt),
+                                   clientActionId: item.id, deliveryState: item.awaitingDelivery, steered: item.turnId != nil)
+            ))
+        }
+        return detail
     }
 
     @ObservationIgnored internal var remoteResumeTasks: [String: (id: String, task: Task<Void, Never>)] = [:]
@@ -1532,6 +1546,9 @@ public final class KotoStore {
     /// Maps Coding Session send/cancel/retry errors to concise Chinese copy matching Mac,
     /// distinguishing unknown outcomes (timeout/disconnect) from explicit rejections.
     public static func localizedCodingSendError(from error: Error) -> KotoError {
+        if error is CancellationError {
+            return KotoError(code: .machineDisconnected, message: "尚未收到发送确认", retryable: true)
+        }
         if case KotoCoreError.decodingFailed = error {
             return KotoError(code: .timeout, message: "未收到完整回执，发送结果尚未确认", retryable: true)
         }
@@ -1651,8 +1668,8 @@ public final class KotoStore {
         sessionId: String,
         entryId: String
     ) async throws -> Bool {
-        if outbox.contains(where: { Self.actionEntryId($0.id) == entryId && $0.checking }) {
-            await resumeOutbox()
+        if let item = outbox.first(where: { !$0.mind && $0.sessionId == sessionId && Self.actionEntryId($0.id) == entryId && $0.checking }) {
+            await resumeOutbox(checkingOnly: item.id)
             return !outbox.contains(where: { Self.actionEntryId($0.id) == entryId })
         }
         try await openSession(sessionId)
@@ -2368,7 +2385,7 @@ public final class KotoStore {
         let existingTranscript = sessionDetailsById[sessionId]?.transcript ?? []
         let existingPendingOrFailed: [TranscriptEntry] = existingTranscript.filter { entry in
             if case .userMessage(_, _, _, let state, _) = entry.kind {
-                if case .confirmed = state { return false }
+                if case .confirmed = state { return entry.seq == nil && entry.id.hasPrefix("action:") }
                 return true
             }
             return false

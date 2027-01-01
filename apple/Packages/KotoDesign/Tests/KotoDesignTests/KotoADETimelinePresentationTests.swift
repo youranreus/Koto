@@ -165,7 +165,7 @@ struct KotoADETimelinePresentationTests {
         #expect(KotoHarnessDescriptor.formatStartingLabel(for: nil, catalogDisplayName: "  ") == "正在启动智能体")
     }
 
-    @Test func pendingUserMessageProjectsSingleRunningTurnAndStopsImmediatelyOnFailure() throws {
+    @Test func pendingUserMessageProjectsSingleRunningTurnAndContinuesOnTimeout() throws {
         let coldSession = KotoCodingSession(
             sessionId: "s-cold",
             projectId: "p-1",
@@ -269,7 +269,7 @@ struct KotoADETimelinePresentationTests {
         #expect(warmCtx.isStopping == true)
         #expect(warmCtx.isReconnecting == true)
 
-        // 3. Explicit failure or timeout drops the running turn immediately
+        // A transport timeout keeps the same running turn.
         let failedDetail = SessionDetailState(
             sessionId: "s-cold",
             transcript: [
@@ -292,7 +292,7 @@ struct KotoADETimelinePresentationTests {
             if case .assistantTurn(let turn) = $0 { return turn.isRunning }
             return false
         }.count
-        #expect(failedRunningCount == 0)
+        #expect(failedRunningCount == 1)
     }
 
     @Test func midTurnSteerOrQueueNeverDuplicatesRunningTurnAndPropagatesBlockingTitles() throws {

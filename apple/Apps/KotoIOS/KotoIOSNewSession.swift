@@ -98,16 +98,12 @@ extension KotoIOSModel {
         guard !creating, !isReconcilingNewCreation, newDraft.pendingID != nil else { return }
         guard store.isHubConnected, let machine = newDraft.target?.machine,
               store.machinesById[machine]?.status == .online else {
-            showFeedback("当前设备未连接，请恢复连接后再核对")
             return
         }
         isReconcilingNewCreation = true
         Task {
             defer { isReconcilingNewCreation = false }
             let result = await newDraft.confirm(using: store)
-            if result == .pending {
-                showFeedback(newDraft.rejection ?? "尚未收到确认结果，请稍后再核对")
-            }
             handleCreation(result)
         }
     }
@@ -117,12 +113,13 @@ extension KotoIOSModel {
         while !Task.isCancelled && newDraft.pendingID == action {
             if !creating, lifecycleController.scenePhase == .active, !waitingForHub, let machine = newDraft.target?.machine,
                store.machinesById[machine]?.status == .online {
-                let previous = newDraft.rejection
-                let result = await newDraft.confirm(using: store)
-                if result == .pending, let message = newDraft.rejection, previous != message,
-                   codingPath != [Self.newRoute] {
-                    showFeedback(message)
+                guard !isReconcilingNewCreation else {
+                    try? await Task.sleep(for: .seconds(2))
+                    continue
                 }
+                isReconcilingNewCreation = true
+                let result = await newDraft.confirm(using: store)
+                isReconcilingNewCreation = false
                 handleCreation(result)
                 if result != .pending { return }
             }
@@ -507,7 +504,7 @@ enum NewCodingTimelineProjection {
         let userEntryId = KotoStore.actionEntryId(actionId)
         let attachments = draft.files.compactMap(\.metadata)
 
-        if model.creating || draft.waitingForConnection {
+        if model.creating || isUnknownOutcome {
             let userEntry = TranscriptEntry(
                 id: userEntryId,
                 seq: nil,
@@ -545,17 +542,11 @@ enum NewCodingTimelineProjection {
             return (segments, workingByTurn, ctx)
         }
 
-        let failureError: KotoError
-        if isUnknownOutcome {
-            let message = draft.rejection ?? "连接中断或回执延迟，发送结果尚未确认。为避免重复发送，请先核对发送结果。"
-            failureError = KotoError(code: .timeout, message: message, retryable: true)
-        } else {
-            failureError = KotoError(
-                code: .internalError,
-                message: model.newCreationFailureMessage ?? "未能新建会话，请检查项目和智能体后重试",
-                retryable: true
-            )
-        }
+        let failureError = KotoError(
+            code: .internalError,
+            message: model.newCreationFailureMessage ?? "未能新建会话，请检查项目和智能体后重试",
+            retryable: true
+        )
         let failedEntry = TranscriptEntry(
             id: userEntryId,
             seq: nil,

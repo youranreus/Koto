@@ -711,6 +711,23 @@ extension KotoIOSModel {
         } else { activeCodingPendingAttachments = [] }
     }
 
+    func returnUnconfirmedMessage(entryId: String, mind: Bool) {
+        let session = mind ? activeMindSessionId : activeCodingSessionId
+        if let item = store.outbox.first(where: {
+            $0.checking && $0.mind == mind && $0.sessionId == session && KotoStore.actionEntryId($0.id) == entryId
+        }) {
+            do {
+                try editWaiting(item, confirmUnknown: true)
+                failedCodingPayloadsByEntryId[entryId] = nil
+                mindFailedSubmissionsByEntryId[entryId] = nil
+            } catch { showFeedback("未能退回编辑，请重试") }
+        } else if mind {
+            editFailedMindUserMessage(entryId: entryId)
+        } else {
+            editFailedCodingUserMessage(entryId: entryId)
+        }
+    }
+
     func editWaiting(_ item: WaitingText, confirmUnknown: Bool = false) throws {
         let key = item.mind ? activeMindDraftKey : item.sessionId
         var restored: [PendingUpload] = []
@@ -951,11 +968,8 @@ extension KotoIOSModel {
                 let confirmed = try await store.reconcileUnknownUserMessage(sessionId: sessionId, entryId: entryId)
                 if confirmed {
                     failedCodingPayloadsByEntryId.removeValue(forKey: entryId)
-                    showFeedback("已确认消息已送达")
                 }
-            } catch {
-                showFeedback("暂时无法核对发送结果，请稍后再试")
-            }
+            } catch { /* The next receipt read may succeed. */ }
         }
     }
 

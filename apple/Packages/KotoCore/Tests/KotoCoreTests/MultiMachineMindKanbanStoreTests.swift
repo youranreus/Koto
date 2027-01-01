@@ -1984,7 +1984,7 @@ extension MultiMachineMindKanbanStoreTests {
                         }
                         switch box.nextSendMode() {
                         case .succeed:
-                            let res = KotoMindSessionSendResult(sessionId: "mind-new", turnId: "t-1", admissionId: "a-1", status: .streaming)
+                            let res = KotoMindSessionSendResult(messageId: req.clientActionId == "act-seed-1" ? "saved" : nil, sessionId: "mind-new", turnId: "t-1", admissionId: "a-1", status: .streaming)
                             c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: true, result: try! KotoJSONCodec.encodeToValue(res))))
                         case .timeout:
                             c.pushServerFrame(.res(KotoResFrame(id: req.id, ok: false, error: KotoError(code: .timeout, message: "Request timed out", retryable: true))))
@@ -2056,6 +2056,12 @@ extension MultiMachineMindKanbanStoreTests {
         if case .userMessage(_, _, _, _, .confirmed) = store.mindSessionDetailsById[sid]?.transcript.first?.kind {} else {
             Issue.record("Expected seeded entry promoted in-place to confirmed")
         }
+
+        box.setPersistedMessages([
+            KotoMindMessage(messageId: "saved", sessionId: sid, role: .user, text: "你好助理", status: .complete, turnId: "t-1", createdAt: "2026-12-11T10:01:00Z")
+        ])
+        _ = try await store.openMindSession(sid)
+        #expect(store.mindSessionDetailsById[sid]?.transcript.map(\.id) == ["action:act-seed-1"])
 
         // 2. Timeout -> unknown outcome -> reconcile notConfirmed (and legacy notFound), then confirmed
         box.setSendMode(.timeout)
