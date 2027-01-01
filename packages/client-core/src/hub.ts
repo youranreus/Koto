@@ -451,7 +451,7 @@ function createRemoteConnection(
     listeners.clear();
   }
   async function request(method: string, params: Record<string, unknown>, clientActionId?: string) {
-    if (!connected())
+    if (!connected() && method !== "html.snapshot.chunk")
       throw new KotoTransportError(
         createKotoError("machine_disconnected", "Remote machine is disconnected", true, {
           preWire: true,

@@ -3284,6 +3284,15 @@ export class HubDaemon {
       case "hub.machine.proxy": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(hubMachineProxyParamsSchema, req.params, req.method);
+        if (params.method === "html.snapshot.chunk") {
+          const sessionId = params.params?.sessionId;
+          if (
+            typeof sessionId !== "string" ||
+            this.store.getSession(sessionId)?.machineId !== params.machineId
+          )
+            throw new KotoTransportError(createKotoError("forbidden", "无法读取页面", false));
+          return this.store.htmlSnapshots.chunk(params.params);
+        }
         if (
           isForbiddenRemoteRpcMethod(params.method) ||
           !isProxiableMachineRpcMethod(params.method)
@@ -3445,6 +3454,9 @@ export class HubDaemon {
         });
       }
 
+      case "html.snapshot.chunk":
+        assertDeviceRole(device, "client", req.method);
+        return this.store.htmlSnapshots.chunk(req.params);
       case "mind.session.get": {
         assertDeviceRole(device, "client", req.method);
         const params = parseRpcParams(mindSessionGetParamsSchema, req.params, req.method);
