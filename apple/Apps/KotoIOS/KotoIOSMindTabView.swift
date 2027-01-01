@@ -113,7 +113,13 @@ struct KotoIOSMindTabView: View {
             ConversationTimeline(
                 insets: geometry.safeAreaInsets,
                 horizontalInset: 19, spacing: 14, entries: entries, bottomToken: scrollToBottomToken,
-                controls: scrollControls,
+                controls: scrollControls, localSendID: model.lastMindSendID, flights: model.mindFlights,
+                isRejected: { row in
+                    guard case .message(let entry) = row.kind,
+                          case .userMessage(_, _, _, _, let state) = entry.kind,
+                          case .failed(let error) = state else { return false }
+                    return !error.isUnknownSendOutcome
+                },
                 header: AnyView(VStack(alignment: .leading, spacing: 14) {
                     if start > 0 {
                         Button("加载更早的消息") {
@@ -249,7 +255,7 @@ struct KotoIOSMindTabView: View {
                 }
                 history.update(ids)
             }
-            .ignoresSafeArea(.container, edges: .vertical)
+            .ignoresSafeArea(.all, edges: .vertical)
         }
         .overlay {
             if isEmpty {
@@ -263,9 +269,6 @@ struct KotoIOSMindTabView: View {
         }
         .onChange(of: model.notificationScrollToken) { _, _ in
             scrollToBottomToken += 1
-        }
-        .onChange(of: model.isMindSubmitting) { _, sending in
-            if sending { scrollToBottomToken += 1 }
         }
         .overlay(alignment: .bottomTrailing) {
             ConversationBottomButton(controls: scrollControls) { scrollToBottomToken += 1 }
@@ -693,6 +696,7 @@ struct KotoIOSMindFloatingComposer: View {
         }
         .padding(3)
         .kotoFloatingComposerGlass(cornerRadius: 23)
+        .background { ConversationFlightLayer(flights: model.mindFlights) }
         .overlay(alignment: .top) {
             if !gate.isReadOnly, model.store.isMindOnline,
                let trigger = selection.trigger, trigger.kind == .slash,

@@ -660,6 +660,9 @@ extension KotoIOSModel {
                 guard item.mind || target == store.attachmentTarget(forSessionId: item.sessionId) else {
                     throw CancellationError()
                 }
+                if metadata.kind == .image, let image = await LocalImagePreview.thumbnail(item.file) {
+                    (item.mind ? mindFlights : codingFlights).cacheThumbnail(image, for: metadata.attachmentId)
+                }
                 try? FileManager.default.removeItem(at: item.file)
                 guard let index = pendingUploads.firstIndex(where: { $0.id == id }) else { return }
                 pendingUploads[index].task = nil
@@ -778,6 +781,7 @@ extension KotoIOSModel {
         let sendingRetry = newDraft.retryText(for: sessionId) != nil
         let actionId = UUID().uuidString
         let entryId = KotoStore.actionEntryId(actionId)
+        lastCodingSendID = entryId
         failedCodingPayloadsByEntryId[entryId] = FailedCodingPayload(rawText: rawText, attachments: attachments)
         isCodingSubmitting = true
         codingInlineErrorMessage = nil
@@ -867,6 +871,7 @@ extension KotoIOSModel {
         }
         let nextActionId = previousRetryActionId ?? UUID().uuidString
         let nextEntryId = KotoStore.actionEntryId(nextActionId)
+        lastCodingSendID = nextEntryId
         if let savedPayload {
             failedCodingPayloadsByEntryId[nextEntryId] = savedPayload
         }
