@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { collectHtmlResources, type HtmlPreview, validateHtmlPreview } from "./html-preview.ts";
+import {
+  collectHtmlResources,
+  type HtmlPreview,
+  htmlBodyLimit,
+  validateHtmlPath,
+  validateHtmlPreview,
+} from "./html-preview.ts";
 
 const address = z.object({
   sessionId: z.string().min(1),
@@ -81,13 +87,43 @@ const common = {
   height: z.int().positive().max(100000).optional(),
 };
 const render = z.strictObject(common);
-export const htmlTools = () =>
+const file = z.strictObject({
+  title: common.title,
+  height: common.height,
+  path: z.string().regex(/\.html?$/i),
+});
+type Reader = (path: string, limit: number) => Promise<Uint8Array>;
+async function prepare(input: unknown, read?: Reader) {
+  const result = (read ? z.union([render, file]) : render).safeParse(input);
+  if (!result.success) throw Error("请提供页面标题和完整的 HTML 内容。");
+  const source = result.data;
+  const { title, height } = source;
+  const entry = "path" in source ? source.path : "index.html";
+  validateHtmlPath(entry);
+  const load =
+    read ??
+    (async () => {
+      throw Error("页面引用了无法读取的本地资源。");
+    });
+  const html =
+    "html" in source
+      ? source.html
+      : new TextDecoder("utf8", { fatal: true }).decode(await load(entry, htmlBodyLimit + 1));
+  if (!html.trim()) throw Error("页面内容为空。");
+  const resources = await collectHtmlResources(html, entry, load);
+  return { title, html, entry, resources, ...(height ? { height } : {}) };
+}
+export const htmlTools = (allowFile = false) =>
   htmlEnabled()
     ? [
         {
           name: "html_render",
           description: "Save and display a complete HTML page in this conversation.",
-          inputSchema: z.toJSONSchema(render),
+          inputSchema: z.toJSONSchema(
+            allowFile
+              ? render.partial({ html: true }).extend({ path: file.shape.path.optional() })
+              : render,
+          ),
         },
       ]
     : [];
@@ -95,15 +131,10 @@ export const htmlTools = () =>
 export async function renderHtml(
   input: unknown,
   publish: (page: HtmlPreview) => { snapshotId: string; title: string; height?: number },
+  read?: Reader,
 ) {
   try {
-    const result = render.safeParse(input);
-    if (!result.success) throw Error("请提供页面标题和完整的 HTML 内容。");
-    const { title, html, height } = result.data;
-    await collectHtmlResources(html, "index.html", async () => {
-      throw Error("页面引用了无法读取的本地资源。");
-    });
-    const ref = publish({ title, html, ...(height ? { height } : {}) });
+    const ref = publish(await prepare(input, read));
     return { content: [{ type: "text", text: JSON.stringify(ref) }], structuredContent: ref };
   } catch (error) {
     const text =
