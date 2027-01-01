@@ -389,9 +389,10 @@ export function CodeBlockView({
             onClick={() => {
               const titleMatch = /<title>([^<]+)<\/title>/i.exec(copySource)?.[1]?.trim();
               callbacks.onOpenHtml?.({
-                title: callbacks.onCopyRecord
-                  ? "潮汐预报"
-                  : fileHeader || titleMatch || "HTML 预览",
+                title:
+                  callbacks.onCopyRecord && !hasReaderBridge()
+                    ? "潮汐预报"
+                    : fileHeader || titleMatch || "HTML 预览",
                 html: copySource,
               });
             }}

@@ -1,3 +1,4 @@
+import WebKit
 import KotoProtocol
 import SwiftUI
 import XCTest
@@ -123,5 +124,64 @@ final class ComposerTests: XCTestCase {
         try await waitUntil { model.isSessionSettingsSheetPresented }
         XCTAssertEqual(model.activeCodingSession?.fastMode, session.fastMode)
         XCTAssertEqual(input.selectedRange.location, 2)
+    }
+}
+
+@MainActor
+final class HTMLReaderTests: XCTestCase {
+    func testPageRunsScriptsAndLocalResourcesWithoutReaderBridge() async throws {
+        let page = try KotoHTMLPage(html: """
+            <link rel="stylesheet" href="../themes/base.css">
+            <button onclick="document.title='clicked'">点击</button>
+            <script src="app.js"></script>
+            """, entry: "demo/index.html", resources: [
+                "themes/base.css": Data("body{padding:13px}".utf8),
+                "demo/app.js": Data("document.title='ready'".utf8)
+            ])
+        let reader = HTMLBrowser(page: page, dark: true, inline: true)
+        defer { reader.stop() }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        host.view.addSubview(reader.view)
+        reader.view.frame = CGRect(x: 0, y: 0, width: 350, height: 280)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let ready = await waitUntilMain { reader.view.title == "ready" }
+        XCTAssertTrue(ready)
+        let result = try await reader.view.evaluateJavaScript("""
+            (()=>{document.querySelector('button').click();
+            return [document.title, getComputedStyle(document.body).padding,
+            document.documentElement.dataset.theme,
+            typeof window.webkit?.messageHandlers?.reader,typeof RTCPeerConnection]})()
+            """) as? [String]
+        XCTAssertEqual(result, ["clicked", "13px", "dark", "undefined", "undefined"])
+    }
+}
+
+extension HTMLReaderTests {
+    func testCompletedSnapshotAlwaysVisibleAndStableAcrossStreamingAndReplay() async throws {
+        let reader = ReaderPage()
+        defer { reader.detach() }
+        reader.view.frame = CGRect(x: 0, y: 0, width: 340, height: 900)
+        let ref = KotoHtmlSnapshotReference(snapshotId: String(repeating: "b", count: 64), title: "页面", height: 200)
+        let tool = KotoToolCallSummary(toolCallId: "html:" + ref.snapshotId, title: ref.title,
+                                      kind: "html_render", status: .completed,
+                                      rawOutput: .object(["snapshotId": .string(ref.snapshotId), "title": .string(ref.title)]))
+        var row = ReaderRow(id: "r", mode: .coding, items: [.init(id: "one", kind: .tool, tool: tool),
+            .init(id: "two", kind: .tool, tool: tool), .init(id: "last", kind: .markdown, text: "后续文字")])
+        reader.update([.init(row: row, top: 0)], dark: false, scale: 1)
+        let ready = await waitUntilMain(timeout: .seconds(6)) { !reader.view.isLoading && reader.view.url != nil }
+        XCTAssertTrue(ready)
+        try await Task.sleep(for: .milliseconds(300))
+        let count = try await reader.view.evaluateJavaScript("window.slot=document.querySelector('[data-html-slot]'); document.querySelectorAll('[data-html-slot]').length")
+        XCTAssertEqual(count as? Int, 1)
+        row.running = true
+        row.items[2].text = "后续文字更新"
+        reader.update([.init(row: row, top: 10)], dark: true, scale: 1.5)
+        try await Task.sleep(for: .milliseconds(300))
+        let same = try await reader.view.evaluateJavaScript("!!window.slot?.isConnected && document.body.innerText.includes('更新')")
+        XCTAssertEqual(same as? Bool, true)
     }
 }

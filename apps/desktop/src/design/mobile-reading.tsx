@@ -1,7 +1,8 @@
 import type { ToolCallStatus } from "@koto/protocol";
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { resolveActivityStatus, toolActivity } from "../desktop/tool-activity.ts";
 import { extractToolData } from "../desktop/tool-data.ts";
+import { type HtmlSnapshotRef, snapshotRef } from "../snapshot-ref.ts";
 import type { TurnItem } from "./conversation-engine.ts";
 import { AssistantTranscriptView, CodingTurnView, UserMessageBubble } from "./message-views.tsx";
 import { ReplyImage } from "./reply-image.tsx";
@@ -56,6 +57,7 @@ export type ReaderRow = {
   id: string;
   mode: "coding" | "assistant" | "preview";
   items?: Item[];
+  htmlSnapshot?: HtmlSnapshotRef;
   text?: string;
   user?: boolean;
   steered?: boolean;
@@ -150,6 +152,58 @@ async function loadImage(
   return null;
 }
 
+// The trusted reader reserves space. Only the independent native browser executes the page.
+const slots = new Map<string, (height: number) => void>();
+Object.assign(window, { resizeHTML: (id: string, height: number) => slots.get(id)?.(height) });
+function HTMLSlot({ row, snapshot }: { row: string; snapshot: HtmlSnapshotRef }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const id = snapshot.snapshotId;
+  useLayoutEffect(() => {
+    const node = ref.current;
+    const owner = node?.closest<HTMLElement>(".readerRow");
+    if (!node || !owner) return;
+    let previous = "";
+    let height = Math.min(820, Math.max(120, snapshot.height ?? 320)) + 52;
+    const measure = () => {
+      const desired = height / (Number(document.body.style.zoom) || 1) + "px";
+      if (node.style.height !== desired) node.style.height = desired;
+      const { left: x, top: y, width, height: h } = node.getBoundingClientRect();
+      const hidden = getComputedStyle(node).visibility === "hidden";
+      const key = [x, y, width, h, hidden].join(",");
+      if (key === previous) return;
+      previous = key;
+      post("htmlSlot", { row, id, x, y, width, height: h, hidden });
+    };
+    const layout = new ResizeObserver(measure);
+    layout.observe(owner);
+    layout.observe(node);
+    const changes = new MutationObserver(measure);
+    changes.observe(owner, { attributes: true, childList: true, subtree: true });
+    changes.observe(document.body, { attributes: true });
+    slots.set(id, (n) => {
+      height = n;
+      measure();
+    });
+    measure();
+    return () => {
+      changes.disconnect();
+      layout.disconnect();
+      slots.delete(id);
+      post("releaseHTML", { row, id });
+    };
+  }, [row, id, snapshot.height]);
+  return (
+    <div data-html-slot={id} ref={ref} style={{ width: "100%", minWidth: "min(75vw,360px)" }} />
+  );
+}
+
+function published(item: Item) {
+  if (item.kind !== "tool" || item.tool.kind !== "html_render" || item.tool.status !== "completed")
+    return;
+  const snapshot = snapshotRef(item.tool.rawOutput);
+  return snapshot && item.tool.toolCallId === "html:" + snapshot.snapshotId ? snapshot : undefined;
+}
+
 function activity(item: Item, running: boolean, rowId: string): TurnItem {
   const base = { id: item.id, startMs: 0 };
   if (item.kind === "markdown")
@@ -216,6 +270,8 @@ export function MobileRow({ row }: { row: ReaderRow }) {
   const [folds, setFolds] = useState<Record<string, boolean>>(() => disclosures.get(row.id) ?? {});
   const callbacks: RichContentCallbacks = {
     sessionKind: row.mode === "assistant" ? "assistant" : "coding",
+    onOpenHtml: ({ title, html }) => post("htmlCode", { row: row.id, title, html }),
+    renderHTML: (snapshot) => <HTMLSlot row={row.id} snapshot={snapshot} />,
     renderMedia: (src, alt) => <MobileMedia row={row.id} src={src} alt={alt} />,
     onZoom: (payload) => {
       if (payload.kind === "image") post("zoom", { title: payload.title, src: payload.src });
@@ -265,6 +321,7 @@ export function MobileRow({ row }: { row: ReaderRow }) {
                   timestampMs,
                   attachments,
                   streaming: row.running,
+                  ...(!row.user && row.htmlSnapshot ? { htmlSnapshot: row.htmlSnapshot } : {}),
                   ...(row.contPrev ? { contPrev: true } : {}),
                   ...(row.contNext ? { contNext: true } : {}),
                   ...(row.stopped ? { stopped: true } : {}),
@@ -293,6 +350,23 @@ export function MobileRow({ row }: { row: ReaderRow }) {
       />
     );
   const items = row.items ?? [];
+  const seen = new Set<string>();
+  const content: TurnItem[] = [];
+  items.forEach((item, index) => {
+    const snapshot = published(item);
+    if (!snapshot)
+      content.push(activity(item, !!row.running && index === items.length - 1, row.id));
+    else if (!seen.has(snapshot.snapshotId)) {
+      seen.add(snapshot.snapshotId);
+      content.push({
+        kind: "markdown",
+        id: "html:" + snapshot.snapshotId,
+        startMs: 0,
+        text: snapshot.title,
+        htmlSnapshot: snapshot,
+      });
+    }
+  });
   return (
     <CodingTurnView
       sessionId="local"
@@ -300,9 +374,7 @@ export function MobileRow({ row }: { row: ReaderRow }) {
         id: row.id,
         userText: "",
         userTimestampMs: timestampMs,
-        items: items.map((item, index) =>
-          activity(item, !!row.running && index === items.length - 1, row.id),
-        ),
+        items: content,
         isGenerating: !!row.running,
         isStopping: !!row.stopping,
         isReconnecting: !!row.reconnecting,
