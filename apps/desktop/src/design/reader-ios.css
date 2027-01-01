@@ -10,20 +10,16 @@ body {
   --koto-msg-font-size: 15px;
   --koto-coding-line-height: 1.55;
 }
-.readerRow .timeSeparator {
+.readerRow .timeSeparator,
+.readerRow .assistantTranscript .assistantHoverMeta {
   display: none;
-}
-.readerRow .assistantHoverMeta {
-  display: none;
-}
-.readerRow .assistantMediaOnly,
-.readerRow .assistantBubble {
-  max-width: 94%;
 }
 .readerRow .turnFooter,
 .readerRow .userHoverMeta {
   opacity: 1;
 }
+.readerRow .assistantTranscript .assistantMediaOnly,
+.readerRow .assistantBubble,
 .readerRow .userBubble {
   max-width: 94%;
 }
@@ -68,4 +64,28 @@ body {
   opacity: 1;
   transform: none;
   user-select: none;
+}
+
+.readerRow .assistantTranscript .userBubble {
+  background: var(--koto-bubble-mind-user-ios);
+  color: var(--koto-bubble-on-mind-user-ios);
+  --koto-accent-text: var(--koto-bubble-on-mind-user-ios);
+}
+.readerRow .assistantTranscript .userBubble :is(.inlineMentionTag, button[data-md-start]) {
+  --koto-icon-stroke: 2.5;
+  color: var(--koto-bubble-on-mind-user-ios);
+  background: transparent;
+  font-weight: 700;
+}
+/* FileIcon uses theme-specific PNGs. Keep attachment previews in full color. */
+.readerRow
+  .assistantTranscript
+  .userBubble
+  :is(.inlineMentionTag, button[data-md-start])
+  > [aria-hidden]
+  > img {
+  filter: brightness(0) invert(1);
+}
+.readerRow .assistantTranscript .userBubble :is(.showMoreBtn, .msgCopyBtn) {
+  color: inherit;
 }

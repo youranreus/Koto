@@ -469,3 +469,55 @@ test("离线助理回复与 HTML 不显示常驻操作和时间，也不预留�
     ).toBeGreaterThan(0.9);
   }
 });
+
+test("离线助理用户气泡蓝底白字，引用加粗且附件仍能打开", async ({ page }) => {
+  await page.goto(
+    pathToFileURL(resolve("../../apple/Packages/KotoDiffWeb/Reader/reader.html")).href,
+  );
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((theme) => {
+      const events: unknown[] = [];
+      Object.assign(window, {
+        events,
+        webkit: {
+          messageHandlers: { reader: { postMessage: (event: unknown) => events.push(event) } },
+        },
+      });
+      const row = {
+        id: "user",
+        mode: "assistant",
+        user: true,
+        text: "请用 [skill:检查] 看看 [录音.mp3](koto-attachment://file/media) 和 [设备](koto://machine/device) [app.ts](src/app.ts)",
+        attachments: [
+          { id: "media", name: "录音.mp3", kind: "file" },
+          { id: "second", name: "视频.mp4", kind: "file" },
+        ],
+      };
+      Reflect.get(window, "renderRows")(
+        [
+          { top: 0, row },
+          { top: 240, row: { ...row, id: "coding", mode: "coding" } },
+        ],
+        theme,
+        1,
+      );
+    }, theme);
+    const bubble = page.locator('[data-user-row="user"] .userBubble');
+    await expect(bubble).toHaveCSS("background-color", "rgb(11, 100, 193)");
+    await expect(page.locator('[data-user-row="coding"] .userBubble')).not.toHaveCSS(
+      "background-color",
+      "rgb(11, 100, 193)",
+    );
+    await expect(bubble).toHaveCSS("color", "rgb(255, 255, 255)");
+    for (const name of ["检查", "录音.mp3", "设备", "app.ts", "视频.mp4"]) {
+      const label = bubble.getByText(name, { exact: true });
+      await expect(label).toHaveCSS("color", "rgb(255, 255, 255)");
+      await expect(label).toHaveCSS("font-weight", "700");
+    }
+    await bubble.getByText("录音.mp3").click();
+    expect(await page.evaluate(() => Reflect.get(window, "events"))).toContainEqual({
+      action: "attachment",
+      value: { row: "user", id: "media" },
+    });
+  }
+});
