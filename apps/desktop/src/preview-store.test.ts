@@ -16,7 +16,7 @@ it("serves only validated, current bytes in bounded chunks and closes a revoked 
   const handle = await store.read(reader, "a.md", {}, () => allowed);
   if (handle.kind !== "utf8") throw Error("expected preview");
   const response = store.serve(new Request(handle.url));
-  expect(store.serve(new Request(handle.url)).status).toBe(403);
+  expect(store.serve(new Request(handle.url)).status).toBe(200);
   if (!response.body) throw Error("missing response body");
   const body = response.body.getReader();
   expect((await body.read()).value?.length).toBeLessThanOrEqual(block.length);
@@ -25,7 +25,7 @@ it("serves only validated, current bytes in bounded chunks and closes a revoked 
   store.clear();
 });
 
-it("discards interrupted transfers and retains only complete binary resources until eviction", async () => {
+it("discards interrupted transfers and retains only complete binary resources across concurrent opens", async () => {
   const store = new PreviewStore();
   const block = Buffer.alloc(256 * 1024, 65);
   const total = block.length + 1;
@@ -48,6 +48,6 @@ it("discards interrupted transfers and retains only complete binary resources un
     expect(content[total - 1]).toBe(33);
   }
   for (let i = 0; i < 4; i++) await store.read(reader, "more.pdf", {}, current);
-  expect(read().status).toBe(403);
+  expect(read().status).toBe(200);
   store.clear();
 });

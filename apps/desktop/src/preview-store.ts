@@ -14,7 +14,6 @@ type Preview = {
   size: number;
   mime: string;
   current: () => boolean;
-  claimed: boolean;
   timer: NodeJS.Timeout;
 };
 
@@ -108,20 +107,18 @@ export class PreviewStore {
       mime,
       current,
       size: size ?? (Buffer.isBuffer(bytes) ? bytes.length : 0),
-      claimed: false,
       timer,
     });
-    while (this.documents.size > 4) this.release(this.documents.keys().next().value ?? "");
+    
     return url;
   }
   serve({ url, method }: Request): Response {
     const entry = this.documents.get(url);
-    if (!entry || method !== "GET" || entry.claimed) return new Response(null, { status: 403 });
+    if (!entry || method !== "GET") return new Response(null, { status: 403 });
     if (!entry.current()) {
       this.release(url);
       return new Response(null, { status: 403 });
     }
-    entry.claimed = entry.mime.startsWith("text/");
     const { bytes, size } = entry;
     const valid = () => this.documents.get(url) === entry && entry.current();
     const release = () => this.release(url);
@@ -150,15 +147,11 @@ export class PreviewStore {
             }
             if (offset === size) {
               controller.close();
-              if (entry.claimed) release();
             }
           } catch (error) {
             release();
             controller.error(error);
           }
-        },
-        cancel() {
-          if (entry.claimed) release();
         },
       },
       { highWaterMark: 0 },
