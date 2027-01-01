@@ -166,3 +166,19 @@ test("seeks large media using a pinned revision, skipping intervening bytes", as
   await expect(changed.read(bytes.length - 4)).rejects.toThrow("wrong_file_version");
   await expect(files(bytes).openMedia("bad.mp4", {})).rejects.toThrow("invalid_preview");
 });
+
+test("HTML dependencies use project-only reads even for binary fonts", async () => {
+  const reader = workspaceFiles(
+    {
+      async request(method, { path }) {
+        expect(method).toBe("project.file.asset");
+        return { ...scope, path, offset: 0, size: 2, data: "AP8=", revision: "v1" };
+      },
+    },
+    { ...scope, cwd: "/repo" },
+    () => {},
+  );
+  expect(await reader.readResource("font.woff2", 2)).toEqual(Buffer.from([0, 255]));
+  await expect(reader.readResource("../secret.woff2", 2)).rejects.toThrow();
+  await expect(reader.readResource("font.woff2", 1)).rejects.toThrow();
+});

@@ -1,4 +1,5 @@
 import { Button, ContextMenu, DropdownMenu, FileIcon, Icon } from "@koto/design";
+import type { HtmlPreview } from "@koto/protocol/html-preview";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DesktopBridge, View } from "../access.ts";
 import { copyPathWithNotice } from "../clipboard.ts";
@@ -51,7 +52,7 @@ export interface LiveWorkbenchPanelProps {
   sideChat: ReactNode;
   sideAttention: string;
   onOpenDiff: () => void;
-  onOpenHtmlPreview: (payload: { title: string; html: string }) => void;
+  onOpenHtmlPreview: (payload: HtmlPreview) => void;
   onOpenTerminal: () => void;
   onSelectTab: (tabId: string) => void;
   onPinTab: (tabId: string) => void;
@@ -614,6 +615,7 @@ export function LiveWorkbenchPanel({
           sideChat
         ) : activeTab.kind === "files" || activeTab.kind === "file" ? (
           <LiveWorkbenchFiles
+            theme={theme}
             workspaceTick={workspaceTick}
             key={`${target.scope}:${activeTab.id}`}
             bridge={bridge}
@@ -697,12 +699,8 @@ export function LiveWorkbenchPanel({
         ) : activeTab.htmlTab ? (
           <SandboxedHtmlPreview
             key={activeTab.htmlTab.id}
-            title={activeTab.htmlTab.title}
-            html={activeTab.htmlTab.html}
+            {...activeTab.htmlTab}
             theme={theme}
-            showSource={activeTab.htmlTab.showSource}
-            stopped={activeTab.htmlTab.stopped}
-            runId={activeTab.htmlTab.runId}
             surface="workbench-tab"
             metaLabel={basename(directory) || directory}
             onRefresh={() =>

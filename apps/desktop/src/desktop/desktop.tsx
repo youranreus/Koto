@@ -1,4 +1,5 @@
 import { isPasteUpload, pasteUploadId } from "@koto/client-core/paste-upload-id";
+import type { HtmlPreview } from "@koto/protocol/html-preview";
 import { AssistantHistory } from "../assistant-history.tsx";
 import { assistantReferences } from "../assistant-references.ts";
 import { copyFailure } from "../clipboard.ts";
@@ -8,7 +9,6 @@ import { ConversationSkeleton, DelayedStatus } from "../design/waiting.tsx";
 import { initialTheme } from "../theme-preference.ts";
 import { CopyNotice } from "../use-copy-feedback.ts";
 import { AvatarProvider } from "./avatar-state.tsx";
-import { ChildProvider } from "./children.tsx";
 import { QuoteProvider } from "./quote-navigation.tsx";
 import { formatInlineQuoteToken, SelectionTools } from "./selection.tsx";
 import { activeSides, SidePanel, SidePicker, sideHistory, useSideChat } from "./side-chat.tsx";
@@ -893,23 +893,8 @@ export default function Desktop({
   );
 }
 
-function ConversationDesktop({
-  view,
-  bridge,
-  connected,
-}: {
-  view: View;
-  bridge: DesktopBridge;
-  connected: ConnectedDesktop;
-}) {
-  return (
-    <ChildProvider view={view} bridge={bridge} visible={connected.activeSurface === "coding"}>
-      <DesignDesktop connected={connected} />
-    </ChildProvider>
-  );
-}
-
 export interface ConnectedDesktop {
+  childSource?: { view: View; bridge: DesktopBridge };
   readingScope: string;
   restoringLayout?: boolean;
   openingId?: string | undefined;
@@ -977,7 +962,7 @@ export interface ConnectedDesktop {
     revealFile?: ((location: { path: string }) => void) | undefined;
     openDiff: () => void;
     openTerminal: (source?: "menu" | "keyboard" | "button") => void;
-    openHtml: (payload: { title: string; html: string }) => void;
+    openHtml: (payload: HtmlPreview) => void;
     render: (ctx: {
       shortcut: ComposerPanelProps["sendShortcut"];
       panelWidth: number;
@@ -3379,7 +3364,7 @@ function ConnectedWindow({
   }, [workbenchTarget, effectiveLayout, currentTransient, applyTransition]);
 
   const openLiveHtml = useCallback(
-    (payload: { title: string; html: string }) => {
+    (payload: HtmlPreview) => {
       if (!workbenchTarget) return;
       applyTransition(openHtmlPreviewTab(effectiveLayout, currentTransient, payload));
     },
@@ -4406,10 +4391,9 @@ function ConnectedWindow({
           ]}
         />
       )}
-      <ConversationDesktop
-        view={view}
-        bridge={bridge}
+      <DesignDesktop
         connected={{
+          childSource: { view, bridge },
           targetKey: view.targetKey,
           activeSurface,
           side: sessionId

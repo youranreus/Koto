@@ -1,6 +1,14 @@
 import { Button, Icon } from "@koto/design";
 import { quoteToken } from "@koto/protocol/message-quote";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { DesktopBridge, Intent, View } from "../access.ts";
 import { composerUsage } from "../design/composer-logic.ts";
 import {
@@ -14,7 +22,7 @@ import { CodingTurnView } from "../design/message-views.tsx";
 import { DelayedStatus } from "../design/waiting.tsx";
 import { thinkingLevelName } from "../session-options.tsx";
 import { HoistedRequests } from "./approval-card.tsx";
-import { ChildCards, ChildProvider } from "./children.tsx";
+import { ChildCards, ChildProvider, TranscriptActions } from "./children.tsx";
 import { useQuestionDrafts } from "./question-card.tsx";
 import { formatInlineQuoteToken, SelectionTools } from "./selection.tsx";
 import { sessionUsageSource } from "./usage-source.ts";
@@ -555,6 +563,7 @@ function SideBody({
   const unknown =
     view.pending && (!sending || !view.connected || !!view.returnableId || !!view.manualReturnId);
   const failedId = view.failed?.id;
+  const actions = useContext(TranscriptActions);
   const entries = turns(
     preview ? { ...view, rows: [...view.rows, preview] } : view,
     catalog.labels,
@@ -659,6 +668,7 @@ function SideBody({
                 foldOverrides={folds}
                 onToggleFold={(key, next) => fold((old) => ({ ...old, [key]: next }))}
                 callbacks={{
+                  ...actions,
                   sessionKind: "coding",
                   onQuoteReference: (label, snippet) =>
                     append(quoteToken(source, snippet ?? label)),

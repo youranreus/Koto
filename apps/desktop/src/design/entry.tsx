@@ -1,4 +1,4 @@
-import { ChildCards } from "../desktop/children.tsx";
+import { ChildCards, ChildProvider } from "../desktop/children.tsx";
 import { DESKTOP_PREFS_KEY, DESKTOP_THEME_KEY, initialTheme } from "../theme-preference.ts";
 import "./style.css";
 import {
@@ -2755,7 +2755,17 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
           setSessionInfoOpen(true);
         }}
       >
-        {content}
+        {connected.childSource ? (
+          <ChildProvider
+            {...connected.childSource}
+            visible={connected.activeSurface === "coding"}
+            callbacks={richCallbacks}
+          >
+            {content}
+          </ChildProvider>
+        ) : (
+          content
+        )}
       </OpenSessionUsage.Provider>
     );
   const byId = new Map(

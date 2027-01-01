@@ -133,3 +133,17 @@ it("admits scoped media requests without granting assistant sessions device file
     parseFileRequest([{ ...web, path: "https://user:token@example.org/test.png" }]),
   ).toThrow();
 });
+
+it("HTML project previews accept only a project document and derive dependencies on the trusted side", () => {
+  const request = {
+    targetKey: "t",
+    sessionId: "s",
+    scope: "a".repeat(64),
+    kind: "html",
+    path: "demo/page.html",
+  };
+  expect(parseFileRequest([request])).toEqual(request);
+  for (const path of ["/outside/page.html", "../outside.html", "secret.txt", "~/demo.html"])
+    expect(() => parseFileRequest([{ ...request, path }])).toThrow();
+  expect(() => parseFileRequest([{ ...request, html: "<img src=secret.png>" }])).toThrow();
+});

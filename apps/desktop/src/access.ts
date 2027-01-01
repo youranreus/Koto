@@ -128,6 +128,7 @@ export type ProjectSettingsRequest =
   | import("@koto/client-core").ProjectRequest
   | { targetKey: string; kind: "copyLink" | "unpair" | "enrollLocal" };
 export interface DesktopBridge extends Partial<SystemBridge> {
+  html?: import("./html-access.ts").HtmlBridge;
   side?(query: SideQuery): Promise<View | undefined>;
   listenSide?(listener: (view: View) => void): () => void;
   subagents?(

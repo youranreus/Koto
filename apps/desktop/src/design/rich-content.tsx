@@ -1,4 +1,5 @@
 import { Button, ContextMenu, FileIcon, Icon, Markdown, Popover, Switch } from "@koto/design";
+import type { HtmlPreview } from "@koto/protocol/html-preview";
 import { Fragment, useContext, useEffect, useId, useRef, useState } from "react";
 import { copyFailure, copyText } from "../clipboard.ts";
 import { CopyNotice, useCopyFeedback } from "../use-copy-feedback.ts";
@@ -29,10 +30,7 @@ export interface FileOpenPayload {
   label: string;
 }
 
-export interface HtmlPreviewPayload {
-  title: string;
-  html: string;
-}
+export type HtmlPreviewPayload = HtmlPreview;
 
 export type ZoomPayload =
   | { kind: "table"; title: string; table: TableData }
