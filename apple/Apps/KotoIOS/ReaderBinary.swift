@@ -183,8 +183,27 @@ private struct PageView: UIViewRepresentable {
 }
 
 @MainActor
-final class ReaderPlayers {
-    private var hosts: [String: UIHostingController<ReaderBinary>] = [:]
+class ReaderHosts<Content: View> {
+    private var hosts: [String: UIHostingController<Content>] = [:]
+
+    func update(_ key: String, frame: CGRect, hidden: Bool = false) -> Bool {
+        guard let host = hosts[key] else { return false }
+        host.view.frame = frame
+        host.view.isHidden = hidden
+        return true
+    }
+
+    func mount(_ key: String, content: Content, frame: CGRect, parent: UIViewController,
+               in view: WKWebView, configure: (UIHostingController<Content>) -> Void = { _ in }) {
+        guard hosts[key] == nil else { return }
+        let host = UIHostingController(rootView: content)
+        hosts[key] = host
+        parent.addChild(host)
+        configure(host)
+        host.view.frame = frame
+        view.scrollView.addSubview(host.view)
+        host.didMove(toParent: parent)
+    }
 
     func remove(_ key: String) {
         guard let host = hosts.removeValue(forKey: key) else { return }
@@ -196,7 +215,10 @@ final class ReaderPlayers {
     func clear() {
         for key in Array(hosts.keys) { remove(key) }
     }
+}
 
+@MainActor
+final class ReaderPlayers: ReaderHosts<ReaderBinary> {
     private func parent(of view: UIView) -> UIViewController? {
         var responder: UIResponder? = view
         while let item = responder {
@@ -217,19 +239,11 @@ final class ReaderPlayers {
                   $0.contains(source) || $0.contains(source.removingPercentEncoding ?? source)
               }) else { return }
         let frame = CGRect(x: x, y: y, width: width, height: height)
-        if let host = hosts[key] {
-            host.view.frame = frame
-            return
-        }
+        if update(key, frame: frame) { return }
         guard let parent = parent(of: view) else { return }
         let item = ReaderBinary(source: source, kind: kind, owner: owner,
                                 title: request["alt"] as? String ?? "", playOnOpen: true)
-        let host = UIHostingController(rootView: item)
-        hosts[key] = host
-        parent.addChild(host)
-        host.view.frame = frame
-        view.scrollView.addSubview(host.view)
-        host.didMove(toParent: parent)
+        mount(key, content: item, frame: frame, parent: parent, in: view)
     }
 
     func present(_ source: String, kind: KotoMediaKind, in view: WKWebView, owner: ReaderMedia?) {

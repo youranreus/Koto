@@ -150,7 +150,7 @@ final class HTMLReaderTests: XCTestCase {
         reader.view.frame = CGRect(x: 0, y: 0, width: 350, height: 280)
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
-        let ready = await waitUntilMain { reader.view.title == "ready" }
+        let ready = await waitUntilMain(timeout: .seconds(10)) { reader.view.title == "ready" }
         XCTAssertTrue(ready)
         let result = try await reader.view.evaluateJavaScript("""
             (()=>{document.querySelector('button').click();
@@ -210,8 +210,19 @@ extension HTMLReaderTests {
         XCTAssertNotEqual(reader.view.title, "manual")
         row.running = false
         reader.update([.init(row: row, top: 0)], dark: false, scale: 1)
-        try await Task.sleep(for: .milliseconds(300))
-        _ = try await reader.view.evaluateJavaScript("document.querySelector('.codePillPreviewBtn')?.click()")
+        let deadline = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < deadline {
+            let clicked = try await reader.view.evaluateJavaScript("""
+                (() => {
+                    const button = document.querySelector('.codePillPreviewBtn');
+                    if (!button || button.disabled) return false;
+                    button.click();
+                    return true;
+                })()
+                """)
+            if clicked as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
         let opened = await waitUntilMain { host.presentedViewController != nil }
         XCTAssertTrue(opened)
         host.dismiss(animated: false)
@@ -330,7 +341,11 @@ extension HTMLReaderTests {
         let page = try KotoHTMLPage(html: """
         <div id="body" style="height:500px"></div>
         <script>
-        Promise.all(['./secret.js','http://127.0.0.1:1/','file:///etc/hosts'].map(u=>
+        const controller = new AbortController();
+        controller.abort();
+        Promise.all(['./secret.js','http://127.0.0.1:1/','file:///etc/hosts',
+          new Request(location.href,{method:'POST',body:'unsupported'}),
+          new Request(location.href,{signal:controller.signal})].map(u=>
           fetch(u).then(()=>false,()=>true))).then(results=>{
             document.title=results.every(Boolean)?'blocked':'leaked'
           })

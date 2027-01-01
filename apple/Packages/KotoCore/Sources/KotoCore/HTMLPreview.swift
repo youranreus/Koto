@@ -165,11 +165,37 @@ extension KotoHTMLPage {
         if type == "text/css" { return css(text) }
         if type == "text/javascript" { return modules(text) }
         var result: [String] = []
-        for match in text.matches(of: /(?i)<!--[\s\S]*?-->|<([a-z][a-z0-9-]*)\b([^>]*)>/) {
-            guard let name = match.1?.lowercased(), let attributes = match.2 else { continue }
+        // Consume quoted attributes and raw text before looking for another
+        // start tag. Markup examples in JS, comments or text aren't elements.
+        var input = text[...]
+        let rawText = ["script", "style", "textarea", "title", "iframe", "xmp", "noembed", "noframes", "noscript"]
+        while let start = input.firstIndex(of: "<") {
+            input = input[start...]
+            if input.hasPrefix("<!--") {
+                guard let end = input.range(of: "-->") else { break }
+                input = input[end.upperBound...]
+                continue
+            }
+            guard let tag = input.prefixMatch(of: /(?i)<([a-z][a-z0-9:-]*)(?=[\s\/>])((?:[^"'>]|"[^"]*"|'[^']*')*)>/) else {
+                input = input.dropFirst()
+                continue
+            }
+            input = input[tag.range.upperBound...]
+            let name = tag.1.lowercased()
+            let attributes = tag.2
+            var content = ""
+            if rawText.contains(name) {
+                let end = input.range(of: "</" + name + #"(?=[\s/>])[^>]*>"#, options: [.regularExpression, .caseInsensitive])
+                content = String(input[..<(end?.lowerBound ?? input.endIndex)])
+                input = input[(end?.upperBound ?? input.endIndex)...]
+            }
             var attrs = [String: String]()
             for pair in attributes.matches(of: /(?i)\s+([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/) {
                 attrs[pair.1.lowercased()] = String(pair.2 ?? pair.3 ?? pair.4 ?? "")
+            }
+            if name == "style" { result += css(content) }
+            if name == "script", attrs["src"] == nil, ["", "module", "text/javascript", "application/javascript"].contains(attrs["type"]?.lowercased() ?? "") {
+                result += modules(content)
             }
             if let style = attrs["style"] { result += css(style) }
             if ["script", "img", "audio", "video", "source", "track"].contains(name), let src = attrs["src"] {
@@ -184,8 +210,6 @@ extension KotoHTMLPage {
                 result.append(href)
             }
         }
-        for style in text.matches(of: /(?i)<style\b[^>]*>([\s\S]*?)<\/style>/) { result += css(String(style.1)) }
-        for script in text.matches(of: /(?i)<script\b[^>]*>([\s\S]*?)<\/script>/) { result += modules(String(script.1)) }
         return result
     }
 }

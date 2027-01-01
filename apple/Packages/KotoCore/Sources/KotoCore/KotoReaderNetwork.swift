@@ -66,6 +66,11 @@ extension KotoReaderNetwork {
         try await fetch(initialURL, offset: nil).body
     }
 
+    public static func preview(_ url: URL, accept: String?) async throws -> (data: Data, mimeType: String) {
+        let result = try await fetch(url, offset: nil, accept: accept)
+        return (result.body, result.mimeType)
+    }
+
     public static func media(_ url: URL) async throws -> KotoMediaReader {
         try await KotoMediaReader.open { offset, _ in
             let result = try await fetch(url, offset: offset)
@@ -75,12 +80,13 @@ extension KotoReaderNetwork {
 
     struct Response {
         var body: Data
+        var mimeType = "application/octet-stream"
         var redirect: URL?
         var size = 0
         var revision = ""
     }
 
-    private static func fetch(_ initialURL: URL, offset: Int?) async throws -> Response {
+    private static func fetch(_ initialURL: URL, offset: Int?, accept: String? = nil) async throws -> Response {
         var url = initialURL
         for _ in 0...5 {
             try Task.checkCancellation()
@@ -104,7 +110,11 @@ extension KotoReaderNetwork {
                 + (parts.percentEncodedQuery.map { "?" + $0 } ?? "")
             let authority = name + (parts.port.map { ":\($0)" } ?? "")
             let range = offset.map { "Range: bytes=\($0)-\($0 + KotoMediaReader.stride - 1)\r\n" } ?? ""
-            let get = "GET \(target) HTTP/1.1\r\nHost: \(authority)\r\n\(range)Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
+            var preferences = ""
+            if let accept, accept.utf8.count <= 1024, accept.utf8.allSatisfy({ (32...126).contains($0) }) {
+                preferences = "Accept: \(accept)\r\n"
+            }
+            let get = "GET \(target) HTTP/1.1\r\nHost: \(authority)\r\n\(range)\(preferences)Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
             let bytes = try await exchange(connection, request: Data(get.utf8), limit: offset == nil ? 16 * 1024 * 1024 : 2 * KotoMediaReader.stride)
             let result = try response(bytes, base: url, offset: offset)
             guard let redirect = result.redirect else { return result }
@@ -155,7 +165,11 @@ extension KotoReaderNetwork {
            let url = URL(string: next, relativeTo: base)?.absoluteURL { return Response(body: Data(), redirect: url) }
         guard status == 200 || (offset != nil && status == 206) else { throw invalid }
         func checked(_ body: Data) throws -> Response {
-            guard let offset else { return Response(body: body) }
+            guard let offset else {
+                let type = field("content-type")?.prefix { $0 != ";" }.trimmingCharacters(in: .whitespaces).lowercased()
+                guard let type, type.wholeMatch(of: /[a-z0-9.+_-]+\/[a-z0-9.+_-]+/) != nil else { return Response(body: body) }
+                return Response(body: body, mimeType: type)
+            }
             let size: Int
             if status == 206 {
                 guard let header = field("content-range"), let total = header.split(separator: "/").last.flatMap({ Int($0) }),

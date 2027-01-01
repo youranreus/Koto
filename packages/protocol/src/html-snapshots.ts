@@ -91,7 +91,9 @@ export function htmlInstructions(allowFile = false) {
       : "Call koto with the listed tool name and arguments containing complete html. Supply local assets in resources, never a machine path.",
     'Check with html_preview (e.g. width 390, theme "dark"). Review the screenshot, height, errors and missing resources. If checked is false, report the skipped check. You can still display the page.',
     "Call html_render with the same page, title and optional measured height to save and display it. If unavailable, use fenced code and file links.",
-    "Reference accessible media as ![image](plot.png), ![audio](voice.mp3), ![video](demo.mp4) or [report](report.pdf).",
+    allowFile
+      ? "Reference accessible media as ![image](plot.png), ![audio](voice.mp3), ![video](demo.mp4) or [report](report.pdf)."
+      : "Use public HTTPS links for media, e.g. ![image](https://example.org/plot.png), ![audio](https://example.org/voice.mp3), ![video](https://example.org/demo.mp4) or [report](https://example.org/report.pdf). Replace examples with real URLs. Relative file paths have no workspace here.",
   ].join(" ");
 }
 

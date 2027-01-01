@@ -47,7 +47,7 @@ function transport(send: Send, id: string) {
   });
 }
 
-export async function openDevProxy(target: URL, send: Send) {
+export async function openDevProxy(target: URL, send: Send, onExpire?: () => void) {
   if (!serviceURL(target.href)) throw Error();
   const server = createServer();
   const sockets = new Set<Socket>();
@@ -184,19 +184,28 @@ export async function openDevProxy(target: URL, send: Send) {
     }
     void forward(req, socket, undefined, head).catch(() => socket.destroy());
   });
+  let closed = false;
+  function close() {
+    if (closed) return;
+    closed = true;
+    clearTimeout(expiry);
+    server.close();
+    tickets.clear();
+    for (const socket of sockets) socket.destroy();
+  }
+  const expiry = setTimeout(() => {
+    close();
+    onExpire?.();
+  }, 3600_000).unref();
   return {
     origin,
     launch(path: string) {
-      if (!path.startsWith("/") || tickets.size >= 32) throw Error();
+      if (closed || !path.startsWith("/") || tickets.size >= 32) throw Error();
       const ticket = "/" + randomUUID();
       tickets.set(ticket, path);
       setTimeout(() => tickets.delete(ticket), 30000).unref();
       return origin + ticket;
     },
-    close() {
-      server.close();
-      tickets.clear();
-      for (const socket of sockets) socket.destroy();
-    },
+    close,
   };
 }

@@ -126,6 +126,7 @@ private final class DevelopmentBrowser: NSObject, WKNavigationDelegate, WKUIDele
 
     func start(_ page: DevelopmentPage) async {
         guard let owner = page.owner, let machine = page.machine else { return }
+        if failed { stop() }
         failed = false
         loading = true
         do {

@@ -75,11 +75,18 @@ private final class HTMLResources: NSObject, WKURLSchemeHandler {
                         mime = KotoHTMLPage.mimeType(path) ?? "application/octet-stream"
                     } else if ["koto-http", "koto-https"].contains(url.scheme),
                               let remote = URL(string: String(url.absoluteString.dropFirst(5))) {
-                        original = try await KotoReaderNetwork.download(remote)
-                        mime = KotoHTMLPage.mimeType(path) ?? "text/javascript"
+                        let response = try await KotoReaderNetwork.preview(
+                            remote, accept: task.request.value(forHTTPHeaderField: "Accept")
+                        )
+                        original = response.data
+                        mime = response.mimeType
                     } else { throw URLError(.fileDoesNotExist) }
-                    bytes = mime == "text/css" || mime == "text/javascript"
-                        ? Data(routeLinks(String(decoding: original, as: UTF8.self)).utf8) : original
+                    if ["text/css", "text/javascript", "application/javascript"].contains(mime),
+                       let text = String(data: original, encoding: .utf8) {
+                        bytes = Data(routeLinks(text).utf8)
+                    } else {
+                        bytes = original
+                    }
                 }
                 guard active[key] != nil else { return }
                 let headers = ["Content-Type": mime + (mime.hasPrefix("text/") ? "; charset=utf-8" : ""),
@@ -140,7 +147,17 @@ final class HTMLBrowser: NSObject, WKNavigationDelegate, WKUIDelegate {
           Object.defineProperty(navigator,'geolocation',{value:undefined,configurable:false});
           const map = value => String(value).replace(/^https?:\/\//i, s=>'koto-'+s);
           const fetch = window.fetch;
-          window.fetch = (value, options) => fetch(value instanceof Request ? map(value.url) : map(value),options);
+          window.fetch = async (value, options) => {
+            const request = new Request(value, options);
+            if (request.method !== 'GET') throw new TypeError('仅支持读取公开资源。');
+            const {signal, cache, integrity, mode, redirect, keepalive} = request;
+            const accept = request.headers.get('accept');
+            return fetch(map(request.url), {
+              signal, cache, integrity, mode, redirect, keepalive,
+              headers: accept === null ? {} : {accept},
+              credentials: 'omit', referrerPolicy: 'no-referrer'
+            });
+          };
           const open = XMLHttpRequest.prototype.open;
           XMLHttpRequest.prototype.open = function(method,url,...rest){return open.call(this,method,map(url),...rest)};
         })()
@@ -278,6 +295,7 @@ struct HTMLPanel: View {
     @State private var revision = 0
     @State private var stopped = false
     @State private var exporting = false
+    @State private var exportFailed = false
     @State private var sourceVisible = false
     @State private var expanded = false
     @State private var height: CGFloat = 320
@@ -322,7 +340,7 @@ struct HTMLPanel: View {
         }
         .fileExporter(isPresented: $exporting, document: page.map { HTMLExport(html: $0.html) },
                       contentType: .html, defaultFilename: (source.title as NSString).lastPathComponent) { result in
-            if case .failure = result { issue = "保存失败，请重新选择位置。" }
+            if case .failure = result { exportFailed = true }
         }
         .task(id: revision) {
             guard !stopped, lastRevision != revision || current == nil else { return }
@@ -345,7 +363,7 @@ struct HTMLPanel: View {
 
     private var menu: some View {
         Menu {
-            Button(sourceVisible ? "显示预览" : "查看源码") { sourceVisible.toggle() }.disabled(page == nil)
+            Button(sourceVisible ? "返回预览" : "查看源码") { sourceVisible.toggle() }.disabled(page == nil)
             Button("刷新") { refresh() }.keyboardShortcut("r")
             Button("停止") {
                 stopped = true
@@ -357,7 +375,7 @@ struct HTMLPanel: View {
                 loading = false
                 issue = nil
             }.disabled(stopped)
-            Button("保存 HTML") { exporting = true }.disabled(page == nil)
+            Button("保存 HTML", action: save).disabled(page == nil)
         } label: {
             Text("更多").frame(minWidth: 44, minHeight: 44)
         }
@@ -383,13 +401,23 @@ struct HTMLPanel: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom) {
-            if let issue {
+            if exportFailed {
+                HStack {
+                    Text("保存失败，请重新选择位置。").font(.callout)
+                    Button("重试", action: save).frame(minWidth: 44, minHeight: 44)
+                }.padding(.horizontal).background(.background)
+            } else if let issue {
                 HStack {
                     Text(issue).font(.callout)
                     Button("重试") { refresh() }.frame(minWidth: 44, minHeight: 44)
                 }.padding(.horizontal).background(.background)
             }
         }
+    }
+
+    private func save() {
+        exportFailed = false
+        exporting = true
     }
 
     private func refresh() {
@@ -495,18 +523,7 @@ extension ReaderRow {
 }
 
 @MainActor
-final class HTMLSlots {
-    private var hosts: [String: UIHostingController<HTMLPanel>] = [:]
-
-    func remove(_ id: String) {
-        guard let host = hosts.removeValue(forKey: id) else { return }
-        host.willMove(toParent: nil)
-        host.view.removeFromSuperview()
-        host.removeFromParent()
-    }
-
-    func clear() { for id in Array(hosts.keys) { remove(id) } }
-
+final class HTMLSlots: ReaderHosts<HTMLPanel> {
     func place(_ fields: [String: Any], row: ReaderRow, page: ReaderPage) {
         guard let id = fields["id"] as? String, let reference = row.snapshot(id),
               let owner = row.mode == .assistant ? page.assistantHTML : page.media,
@@ -516,24 +533,16 @@ final class HTMLSlots {
               let parent = page.htmlPresenter else { return }
         let frame = CGRect(x: x, y: y, width: w, height: h)
         let hidden = fields["hidden"] as? Bool ?? true
-        if let host = hosts[id] {
-            host.view.frame = frame
-            host.view.isHidden = hidden
-            return
-        }
+        if update(id, frame: frame, hidden: hidden) { return }
         guard !hidden else { return }
         let source = HTMLSource.snapshot(owner, reference, assistant: row.mode == .assistant)
         let panel = HTMLPanel(source: source, inline: true) { [weak page] height in
             page?.view.callAsyncJavaScript("window.resizeHTML(id, height)", arguments: ["id": id, "height": height],
                                           in: nil, in: .page, completionHandler: nil)
         }
-        let host = UIHostingController(rootView: panel)
-        host.safeAreaRegions = []
-        hosts[id] = host
-        parent.addChild(host)
-        host.view.backgroundColor = .clear
-        host.view.frame = frame
-        page.view.scrollView.addSubview(host.view)
-        host.didMove(toParent: parent)
+        mount(id, content: panel, frame: frame, parent: parent, in: page.view) { host in
+            host.safeAreaRegions = []
+            host.view.backgroundColor = .clear
+        }
     }
 }

@@ -481,6 +481,9 @@ it("limits HTML discovery, guidance and publication to the current private turn"
   expect(await call("situation")).toMatchObject({
     previewInstructions: expect.stringContaining("html_preview"),
   });
+  expect(await call("situation")).toMatchObject({
+    previewInstructions: expect.stringContaining("https://example.org/voice.mp3"),
+  });
   expect(await call("html_render", source, { title: "Chart", path: "index.html" })).toMatchObject({
     isError: true,
   });
