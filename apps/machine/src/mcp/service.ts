@@ -1,7 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import type { CodingSession } from "@koto/protocol";
-import { htmlEnabled, htmlTools, previewHtml, renderHtml } from "@koto/protocol/html-snapshots";
+import {
+  htmlEnabled,
+  htmlInstructions,
+  htmlTools,
+  previewHtml,
+  renderHtml,
+} from "@koto/protocol/html-snapshots";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -16,7 +22,7 @@ interface Binding {
   sessionId: string;
   mode: Mode;
   sockets: Set<Socket>;
-  ready: Set<Socket>;
+  ready: Map<Socket, boolean>;
   config: KotoMcp;
 }
 
@@ -154,7 +160,7 @@ export class LocalMcpService {
     const existing = this.bindings.get(sessionId);
     if (existing) return existing.config;
     const token = randomBytes(32).toString("hex");
-    const ready = new Set<Socket>();
+    const ready = new Map<Socket, boolean>();
     const config: KotoMcp = {
       enableDynamicDiscovery: () => {
         if (binding.mode === "proxy" && !binding.sockets.size) binding.mode = "dynamic";
@@ -164,7 +170,10 @@ export class LocalMcpService {
       env: { KOTO_MCP_PORT: String(port), KOTO_MCP_TOKEN: token },
       instructions: () =>
         ready.size
-          ? `For permitted local projects and coding sessions, ${binding.mode === "native" ? "use native tool search for koto tools" : binding.mode === "dynamic" ? "use koto_tool_search to reveal tools" : "use koto_tool_search then koto_tool_call"}. Ask PA about other machines. Ordinary coding needs no Koto tools.`
+          ? `For permitted local projects and coding sessions, ${binding.mode === "native" ? "use native tool search for koto tools" : binding.mode === "dynamic" ? "use koto_tool_search to reveal tools" : "use koto_tool_search then koto_tool_call"}. Ask PA about other machines. Ordinary coding needs no Koto tools.` +
+            (htmlEnabled() && [...ready.values()].includes(true)
+              ? "\n" + htmlInstructions(true)
+              : "")
           : undefined,
     };
     const binding: Binding = { sessionId, mode, ready, sockets: new Set<Socket>(), config };
@@ -246,12 +255,13 @@ export class LocalMcpService {
     server.setRequestHandler(ListToolsRequestSchema, () => {
       authenticatedCaller();
       const tools = catalog(binding.mode, visible);
-      binding.ready.add(socket);
+      const pages = this.publish ? htmlTools(true) : [];
+      binding.ready.set(socket, pages.length > 0);
       return {
         tools: [
           ...tools.map((t) => ({ ...t, annotations: { readOnlyHint: true } })),
           ...(this.ask ? [askUser] : []),
-          ...(this.publish ? htmlTools(true) : []),
+          ...pages,
         ],
       };
     });

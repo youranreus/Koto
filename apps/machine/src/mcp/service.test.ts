@@ -176,3 +176,49 @@ it("recovers a dropped local link without restarting stdio or replaying tool cal
     structuredContent: { scope: "machine" },
   });
 });
+
+it.each(["native", "dynamic", "proxy"] as const)(
+  "announces HTML only after discovery in %s mode while the acceptance gate is open",
+  async (mode) => {
+    const { vi } = await import("vitest");
+    vi.stubEnv("KOTO_HTML_TOOLS", undefined);
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const { store, session, close } = setup();
+    onTestFinished(close);
+    const host = new LocalMcpService(store, undefined, undefined, undefined, () => {
+      throw Error();
+    });
+    onTestFinished(() => host.dispose());
+    const options = await host.open(session, mode);
+    if (!options) throw Error();
+    const client = new Client({ name: "test", version: "1" });
+    onTestFinished(() => client.close());
+    await client.connect(new StdioClientTransport(options));
+    expect(options.instructions()).toBeUndefined();
+    const list = async () => (await client.listTools()).tools.map((t) => t.name);
+    expect(await list()).not.toContain("html_render");
+    expect(options.instructions()).not.toContain("html_preview");
+    vi.stubEnv("KOTO_HTML_TOOLS", "1");
+    expect(options.instructions()).not.toContain("html_render");
+    expect(await list()).toEqual(expect.arrayContaining(["html_render", "html_preview"]));
+    for (const example of [
+      "html_preview",
+      "html_render",
+      "--koto-preview-fg",
+      "voice.mp3",
+      "demo.mp4",
+      "report.pdf",
+      "width",
+      "path",
+      "checked",
+    ])
+      expect(options.instructions()).toContain(example);
+    vi.stubEnv("KOTO_HTML_TOOLS", "0");
+    expect(options.instructions()).not.toContain("html_preview");
+    expect(
+      await client.callTool({ name: "html_render", arguments: { title: "test", html: "x" } }),
+    ).toMatchObject({ isError: true });
+  },
+);

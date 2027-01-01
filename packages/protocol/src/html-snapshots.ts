@@ -82,6 +82,19 @@ export class HtmlSnapshots {
 }
 
 export const htmlEnabled = () => process.env.KOTO_HTML_TOOLS === "1";
+export function htmlInstructions(allowFile = false) {
+  return [
+    "Use Markdown for ordinary answers. For trends, complex explanations or UI proposals, consider an interactive page.",
+    "Use responsive CSS such as main{max-width:100%;color:var(--koto-preview-fg)} and inherit the light/dark theme.",
+    allowFile
+      ? "Call the listed HTML tools directly with complete html or a permitted workspace-relative path (e.g. demo/index.html)."
+      : "Call koto with the listed tool name and arguments containing complete html. Supply local assets in resources, never a machine path.",
+    'Check with html_preview (e.g. width 390, theme "dark"). Review the screenshot, height, errors and missing resources. If checked is false, report the skipped check. You can still display the page.',
+    "Call html_render with the same page, title and optional measured height to save and display it. If unavailable, use fenced code and file links.",
+    "Reference accessible media as ![image](plot.png), ![audio](voice.mp3), ![video](demo.mp4) or [report](report.pdf).",
+  ].join(" ");
+}
+
 const common = {
   title: z.string().trim().min(1).max(256),
   html: z.string().min(1),

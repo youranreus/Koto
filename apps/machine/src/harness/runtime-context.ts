@@ -128,6 +128,7 @@ export async function buildRuntimeContext(
     identity,
     "For complex multi-step tasks, use the native plan or task tool when available and keep it current. Skip plans for simple requests.",
     "Prefer project-relative Markdown file links, e.g. [file](src/file.ts#L42) or [range](src/file.ts#L42-L60).",
+    "Use only tools available this turn. If unavailable, use fenced code and file links.",
     "</koto_context>",
   ].join("\n");
   const fields = {
