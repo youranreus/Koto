@@ -76,3 +76,54 @@ test("a saved page remains interactive through streamed text and expands offline
     await server.close();
   }
 });
+
+test("opens a public PDF on click and ordinary links externally", async ({ page }) => {
+  test.setTimeout(45000);
+  const server = await startDevServer({ port: 0, strictPort: false });
+  try {
+    const reads: string[] = [];
+    const external: string[] = [];
+    await page.exposeFunction("recordRead", (path: string) => reads.push(path));
+    await page.exposeFunction("recordExternal", (url: string) => external.push(url));
+    await page.addInitScript(
+      (initial: View) => {
+        Object.assign(window, {
+          kotoDevRuntime: { getInfo: async () => ({ harnessMode: "real" }) },
+          koto: {
+            files: async (req: { kind: string; path: string }) => {
+              if (req.kind === "media") await Reflect.get(window, "recordRead")(req.path);
+              return { kind: "error", message: "无法打开文件" };
+            },
+            local: async () => initial,
+            listen: () => () => {},
+            system: async (req: { url: string }) => {
+              if (req.url) await Reflect.get(window, "recordExternal")(req.url);
+              return {};
+            },
+          },
+        });
+      },
+      {
+        ...view,
+        rows: [
+          ...view.rows,
+          {
+            id: "more",
+            kind: "assistant" as const,
+            text: "[报告](https://example.org/report.pdf?rev=3) 和 [网站](https://example.org/index)",
+          },
+        ],
+      },
+    );
+    await page.goto(server.url + "/app?desktop=koto");
+    await page.getByText("网站", { exact: true }).click();
+    await expect.poll(() => external).toEqual(["https://example.org/index"]);
+    expect(reads).toEqual([]);
+    await page.getByText("报告", { exact: true }).click();
+    await expect.poll(() => reads).toEqual(["https://example.org/report.pdf?rev=3"]);
+    await page.getByRole("button", { name: "重试", exact: true }).click();
+    await expect.poll(() => reads.length).toBe(2);
+  } finally {
+    await server.close();
+  }
+});
