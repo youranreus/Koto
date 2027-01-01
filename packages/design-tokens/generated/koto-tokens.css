@@ -125,6 +125,8 @@
   --koto-fill-inline-code: #1C1C1C14;
   --koto-bubble-agent: #1C1C1C0F;
   --koto-bubble-user-mono: #1C1C1C;
+  --koto-bubble-mind-user-ios: #0B64C1;
+  --koto-bubble-on-mind-user-ios: #FFFFFF;
   --koto-bubble-user-accent: #126FD4;
   --koto-text-primary: #1C1C1C;
   --koto-text-secondary: #1C1C1CAD;
@@ -281,6 +283,8 @@
   --koto-fill-inline-code: #F5F5F514;
   --koto-bubble-agent: #F5F5F50A;
   --koto-bubble-user-mono: #F5F5F52E;
+  --koto-bubble-mind-user-ios: #0B64C1;
+  --koto-bubble-on-mind-user-ios: #FFFFFF;
   --koto-bubble-user-accent: #116DD2;
   --koto-text-primary: #F5F5F5;
   --koto-text-secondary: #F5F5F5A8;

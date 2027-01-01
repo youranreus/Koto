@@ -249,6 +249,14 @@ public enum KotoGeneratedTokens: Sendable {
             light: KotoTokenRGBA(rgb: 0x1C1C1C, alpha: 1.0),
             dark: KotoTokenRGBA(rgb: 0xF5F5F5, alpha: 0.1804)
         )
+        public static let mindUserIOS = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0x0B64C1, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0x0B64C1, alpha: 1.0)
+        )
+        public static let onMindUserIOS = KotoTokenAdaptiveColor(
+            light: KotoTokenRGBA(rgb: 0xFFFFFF, alpha: 1.0),
+            dark: KotoTokenRGBA(rgb: 0xFFFFFF, alpha: 1.0)
+        )
         public static let userAccent = KotoTokenAdaptiveColor(
             light: KotoTokenRGBA(rgb: 0x126FD4, alpha: 1.0),
             dark: KotoTokenRGBA(rgb: 0x116DD2, alpha: 1.0)
