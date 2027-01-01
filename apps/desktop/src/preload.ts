@@ -19,6 +19,7 @@ import {
   type View,
 } from "./access.ts";
 import { copyChannel } from "./clipboard.ts";
+import { devChannel } from "./dev-access.ts";
 import { diffChannel, gitGesture, parseDiffRequest } from "./diff-access.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
 import { htmlChannel } from "./html-access.ts";
@@ -311,6 +312,14 @@ contextBridge.exposeInMainWorld("koto", {
         throw Error("拒绝访问");
     }
     return ipcRenderer.invoke(diffChannel, request);
+  },
+  devService: async (input) => {
+    if (input.kind === "open" || input.kind === "external") {
+      const event = activation?.event;
+      activation = undefined;
+      if (!event || !["click", "keydown"].includes(event.type)) throw Error("拒绝访问");
+    }
+    return ipcRenderer.invoke(devChannel, input);
   },
   html: (input) => ipcRenderer.invoke(htmlChannel, input),
   files: async (...args: unknown[]) => ipcRenderer.invoke(fileChannel, parseFileRequest(args)),

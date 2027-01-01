@@ -1234,6 +1234,9 @@ export class LocalDesktop {
   attachmentImage(sessionId: string, id: string, thumbnail: boolean, save = false) {
     return this.client.attachmentImage(sessionId, id, thumbnail, save);
   }
+  devService(sessionId: string, url: string) {
+    return this.client.devService(sessionId, url);
+  }
   workspaceFiles(sessionId: string) {
     return this.client.workspaceFiles(sessionId);
   }

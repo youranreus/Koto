@@ -35,6 +35,7 @@ import {
   type HarnessId,
   type RuntimeMode,
 } from "@koto/protocol";
+import { serviceURL } from "@koto/protocol/dev-service";
 import {
   type ReactNode,
   useCallback,
@@ -150,6 +151,7 @@ import {
   openDiffReview,
   openFileLocation,
   openHtmlPreviewTab,
+  openServiceTab,
   openSideChat,
   pinLiveTab,
   reorderLiveTabs,
@@ -3371,6 +3373,15 @@ function ConnectedWindow({
     [workbenchTarget, effectiveLayout, currentTransient, applyTransition],
   );
 
+  function openLiveLink(href: string, options?: { assistant?: boolean }) {
+    const service = serviceURL(href);
+    if (!service) return openLink(href, options);
+    if (options?.assistant || !workbenchTarget || !sessionId || !bridge.devService)
+      return Promise.resolve("无法确定开发服务所在的设备。");
+    applyTransition(openServiceTab(effectiveLayout, currentTransient, service.href));
+    return Promise.resolve("");
+  }
+
   const openLiveTerminal = useCallback(
     (source: "menu" | "keyboard" | "button" = "button") => {
       if (!workbenchTarget || !bridge.terminal || !view.terminals || !view.connected) return;
@@ -4689,7 +4700,7 @@ function ConnectedWindow({
                 }
                 openLiveFile(parsed, { pin: false });
               } else {
-                void openLink(targetHref).then((msg) => pushToast({ message: msg }));
+                void openLiveLink(targetHref).then((msg) => pushToast({ message: msg }));
               }
             },
             revealFile:
@@ -4733,7 +4744,7 @@ function ConnectedWindow({
                     workbenchTarget ? openLiveBlankFiles : () => prepareTool("files")
                   }
                   onOpenLink={(href) => {
-                    if (/^https?:\/\//i.test(href)) void openLink(href).then(onNotify);
+                    if (/^https?:\/\//i.test(href)) void openLiveLink(href).then(onNotify);
                   }}
                   onOpenFile={(loc, opts) => openLiveFile(loc, opts)}
                   onUpdateFileTab={(tab: FileTab, throttle) =>
@@ -4821,7 +4832,7 @@ function ConnectedWindow({
           sessions,
           current,
           workspace,
-          openLink,
+          openLink: openLiveLink,
           onToast: pushToast,
           revision: view.revision,
           readingScope: JSON.stringify([location.machineId, projectId, sessionId]),

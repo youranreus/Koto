@@ -706,6 +706,13 @@ it("routes desktop pairing, first sends and follow-ups, retaining offline histor
       return current.detail === "ready" && !current.turnActive;
     })
     .toBe(true);
+  const scope = (await read()).workbench?.scope;
+  if (!scope) throw Error("missing workspace");
+  const service = app.devService({ targetKey, sessionId, scope }, "http://localhost:3000/");
+  expect(() =>
+    app.devService({ targetKey, sessionId, scope: "other" }, "http://localhost:3000/"),
+  ).toThrow();
+  expect(service.current).not.toThrow();
   const prompted = await app.run({ kind: "prompt", targetKey, sessionId, prompt: "next" });
   expect(prompted.error).toBeUndefined();
   await expect

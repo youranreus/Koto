@@ -45,6 +45,8 @@ import { allowsAsset, serveAsset } from "./assets.ts";
 import { pastedAttachment, validDroppedPaths } from "./attachment-input.ts";
 import { copyChannel } from "./clipboard.ts";
 import { writeCopy } from "./clipboard-main.ts";
+import { devChannel, type ServiceAction } from "./dev-access.ts";
+import { ServiceBrowser } from "./dev-browser.ts";
 import { diffChannel, parseDiffRequest } from "./diff-access.ts";
 import { localMachineEnrolled } from "./discovery.ts";
 import { fileChannel, parseFileRequest } from "./file-access.ts";
@@ -117,6 +119,7 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+const serviceBrowser = new ServiceBrowser();
 let main: BrowserWindow | undefined;
 const terminalOutput = new TerminalOutput();
 
@@ -271,6 +274,7 @@ function present() {
   window.once("closed", () => {
     windowIpc.off(terminalConsumed, receiveTerminalReceipt);
     terminalOutput.reset();
+    serviceBrowser.clear();
     workspace?.dropSide();
     main = undefined;
     routes.reset();
@@ -290,6 +294,7 @@ function present() {
   });
   window.webContents.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) {
+      serviceBrowser.clear();
       htmlStore.clear();
       terminalOutput.reset();
     }
@@ -490,6 +495,21 @@ function start() {
       fetchPreviewResource(request).catch(() => Response.error()),
     );
   }
+  ipcMain.handle(devChannel, async (event, action: ServiceAction) => {
+    const owner = main;
+    if (
+      sandboxCheck ||
+      !owner ||
+      !trusted(owner.webContents, event) ||
+      (["open", "external"].includes(action.kind) && (!owner.isFocused() || panels))
+    )
+      throw new StatusDenied("拒绝访问");
+    try {
+      return await serviceBrowser.act(owner, activeWorkspace(), action);
+    } catch {
+      throw new StatusDenied("无法连接开发服务，请检查连接后重试。");
+    }
+  });
   ipcMain.handle(htmlChannel, async (event, action: HtmlAction) => {
     const owner = main;
     if (sandboxCheck || !owner || !trusted(owner.webContents, event))

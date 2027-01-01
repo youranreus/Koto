@@ -17,6 +17,7 @@ export interface LiveHtmlTab extends HtmlPreview {
   id: `html:${string}`;
   title: string;
   html: string;
+  service?: string | undefined;
   showSource: boolean;
   stopped: boolean;
   runId: number;
@@ -570,9 +571,25 @@ export function openHtmlPreviewTab(
   transient: LiveWorkbenchTransient,
   payload: HtmlPreview,
 ): WorkbenchTransition {
+  return openWebTab(layout, transient, payload);
+}
+export function openServiceTab(
+  layout: WorkspaceLayout,
+  transient: LiveWorkbenchTransient,
+  service: string,
+) {
+  return openWebTab(layout, transient, { title: new URL(service).host, html: "" }, service);
+}
+function openWebTab(
+  layout: WorkspaceLayout,
+  transient: LiveWorkbenchTransient,
+  payload: HtmlPreview,
+  service?: string,
+): WorkbenchTransition {
   const opened = ensureRightOpen(layout);
   const existing = transient.htmlTabs.find(
     (tab) =>
+      tab.service === service &&
       tab.title === payload.title &&
       tab.html === payload.html &&
       tab.entry === payload.entry &&
@@ -592,8 +609,9 @@ export function openHtmlPreviewTab(
   }
   const id: `html:${string}` = `html:${transient.nextHtmlSeq}`;
   const nextTab: LiveHtmlTab = {
-    id,
     ...payload,
+    id,
+    service,
     showSource: false,
     stopped: false,
     runId: 1,

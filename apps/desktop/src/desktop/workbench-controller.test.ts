@@ -9,6 +9,7 @@ import {
   openDiffReview,
   openFileLocation,
   openHtmlPreviewTab,
+  openServiceTab,
   openSideChat,
   pinLiveTab,
   reorderLiveTabs,
@@ -336,4 +337,13 @@ it("does not substitute an older snapshot with identical source but different as
   const second = openHtmlPreviewTab(first.layout, first.transient, updated);
   expect(second.transient.htmlTabs.at(-1)).toMatchObject(updated);
   expect(second.transient.htmlTabs).toHaveLength(2);
+});
+
+it("only an explicit service action opens a browser, never a forged HTML payload", () => {
+  const page = { title: "localhost:3000", html: "", service: "http://localhost:3000/" };
+  const preview = openHtmlPreviewTab(defaultLayout(), createEmptyTransient(), page);
+  expect(preview.transient.htmlTabs[0]?.service).toBeUndefined();
+  const opened = openServiceTab(preview.layout, preview.transient, page.service);
+  expect(opened.transient.htmlTabs).toHaveLength(2);
+  expect(opened.transient.htmlTabs[1]?.service).toBe(page.service);
 });
