@@ -112,7 +112,7 @@ for (const mobile of [false, true]) {
     await display(
       [
         "[说明](README:8) README:8-12 `README:8`",
-        "[危险](javascript:8) [数据](data:8) [外部](tel:8) [越界](../README:8) [远程](file://host/path)",
+        "[危险](javascript:8) [数据](data:8) [外部](tel:8) [上级目录文件](../README:8) [远程](file://host/path)",
         "~~~text",
         "README:8",
         "~~~",
@@ -124,7 +124,7 @@ for (const mobile of [false, true]) {
       "border-radius",
       "4px",
     );
-    for (const name of ["说明", "README:8-12"]) {
+    for (const name of ["说明", "README:8-12", "上级目录文件"]) {
       const button = page.getByRole("button", { name, exact: true });
       await expect(button).toBeVisible();
       await button.click();
@@ -135,8 +135,10 @@ for (const mobile of [false, true]) {
           (event: { action: string }) => event.action === "file",
         ),
       ),
-    ).toEqual(["README:8", "README:8-12"].map((value) => ({ action: "file", value })));
-    await expect(page.getByRole("button", { name: /危险|数据|外部|越界|远程/ })).toHaveCount(0);
+    ).toEqual(
+      ["README:8", "README:8-12", "../README:8"].map((value) => ({ action: "file", value })),
+    );
+    await expect(page.getByRole("button", { name: /危险|数据|外部|远程/ })).toHaveCount(0);
     await expect(page.locator("pre")).toHaveText("README:8");
     await expect(page.locator("pre button")).toHaveCount(0);
     const longLine = `const text = '${"0123456789".repeat(16)}END';`;
@@ -394,55 +396,67 @@ test.describe("iOS 用户消息时间", () => {
   });
 });
 
-test("iOS 阅读页按正文位置加载归档图片，支持重试与原图预览", async ({ page }) => {
-  await page.addInitScript(() => {
-    let attempts = 0;
-    Object.assign(window, {
-      webkit: {
-        messageHandlers: {
-          reader: {
-            postMessage: (event: { action: string; value: unknown }) => {
-              if (event.action === "attachment") Reflect.set(window, "opened", event.value);
+for (const failures of [1, 3]) {
+  const retry = failures === 1 ? "自动重试" : "自动重试耗尽后手动重试";
+  test(`iOS 阅读页按正文位置加载归档图片，${retry}后可预览原图`, async ({ page }) => {
+    await page.addInitScript((failures) => {
+      let attempts = 0;
+      Object.assign(window, {
+        webkit: {
+          messageHandlers: {
+            reader: {
+              postMessage: (event: { action: string; value: unknown }) => {
+                if (event.action === "attachment") Reflect.set(window, "opened", event.value);
+              },
             },
-          },
-          replyImage: {
-            postMessage: async ({ row, id }: { row: string; id: string }) => {
-              if (row !== "turn" || id !== "tenant" || ++attempts === 1) return null;
-              return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aP9sAAAAASUVORK5CYII=";
+            replyImage: {
+              postMessage: async ({ row, id }: { row: string; id: string }) => {
+                if (row !== "turn" || id !== "tenant") return null;
+                Reflect.set(window, "attempts", ++attempts);
+                if (attempts <= failures) return null;
+                return "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aP9sAAAAASUVORK5CYII=";
+              },
             },
           },
         },
-      },
+      });
+    }, failures);
+    await page.goto(
+      pathToFileURL(resolve("../../apple/Packages/KotoDiffWeb/Reader/reader.html")).href,
+    );
+    await page.evaluate(() => {
+      Reflect.get(window, "setImageWindow")(0, window.innerHeight);
+      const prefix = "🔍 新版效果预览：\n\n";
+      const row = {
+        id: "turn",
+        mode: "coding",
+        items: [
+          {
+            id: "reply",
+            kind: "markdown",
+            text: prefix + "![租户功能新版](hosting-maps/tenant.png)",
+            images: [{ id: "tenant", name: "tenant.png", offsets: [prefix.length] }],
+          },
+        ],
+      };
+      Reflect.get(window, "renderRows")([{ top: 0, row }], "light", 1);
+    });
+    if (failures === 3) {
+      const retryButton = page.getByRole("button", { name: "重试加载图片" });
+      await expect(retryButton).toBeVisible();
+      expect(await page.evaluate(() => Reflect.get(window, "attempts"))).toBe(3);
+      await retryButton.click();
+    }
+    const image = page.locator('img[alt="租户功能新版"]');
+    await expect(image).toHaveJSProperty("naturalWidth", 1);
+    expect(await page.evaluate(() => Reflect.get(window, "attempts"))).toBe(failures + 1);
+    await image.click();
+    expect(await page.evaluate(() => Reflect.get(window, "opened"))).toEqual({
+      row: "turn",
+      id: "tenant",
     });
   });
-  await page.goto(
-    pathToFileURL(resolve("../../apple/Packages/KotoDiffWeb/Reader/reader.html")).href,
-  );
-  await page.evaluate(() => {
-    const prefix = "🔍 新版效果预览：\n\n";
-    const row = {
-      id: "turn",
-      mode: "coding",
-      items: [
-        {
-          id: "reply",
-          kind: "markdown",
-          text: prefix + "![租户功能新版](hosting-maps/tenant.png)",
-          images: [{ id: "tenant", name: "tenant.png", offsets: [prefix.length] }],
-        },
-      ],
-    };
-    Reflect.get(window, "renderRows")([{ top: 0, row }], "light", 1);
-  });
-  await page.getByRole("button", { name: /重试/ }).click({ timeout: 3000 });
-  const image = page.locator('img[alt="租户功能新版"]');
-  await expect(image).toHaveJSProperty("naturalWidth", 1);
-  await image.click();
-  expect(await page.evaluate(() => Reflect.get(window, "opened"))).toEqual({
-    row: "turn",
-    id: "tenant",
-  });
-});
+}
 
 test("离线助理回复与 HTML 不显示常驻操作和时间，也不预留位置", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
