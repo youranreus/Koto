@@ -20,3 +20,25 @@ struct HTMLPreviewTests {
         #expect(try message("user", "html:" + id).htmlSnapshot == nil)
     }
 }
+
+extension HTMLPreviewTests {
+    @Test func snapshotChunksAreScopedToTheirSessionAndAssembledBeforeDecoding() async throws {
+        let bytes = Data("""
+        {"title":"页面","html":"\(String(repeating: "图", count: 100000))",
+        "entry":"demo/main.html","resources":[{"path":"demo/app.js","mimeType":"text/javascript","base64":"NDI="}]}
+        """.utf8)
+        let address = HTMLSnapshotAddress(sessionId: "s", snapshotId: id)
+        let page = try await address.load { offset in
+            HTMLSnapshotChunk(sessionId: "s", snapshotId: id, offset: offset, size: bytes.count,
+                              data: bytes.dropFirst(offset).prefix(262144).base64EncodedString())
+        }
+        #expect(page.html.count == 100000)
+        #expect(page.resources["demo/app.js"] == Data("42".utf8))
+        await #expect(throws: KotoSessionFileFailure.damaged) {
+            try await address.load { offset in
+                HTMLSnapshotChunk(sessionId: "wrong", snapshotId: id, offset: offset, size: bytes.count,
+                                  data: bytes.dropFirst(offset).prefix(262144).base64EncodedString())
+            }
+        }
+    }
+}
