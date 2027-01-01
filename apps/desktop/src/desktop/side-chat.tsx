@@ -18,6 +18,7 @@ import {
   type ModelPickerProps,
 } from "../design/composer-panel.tsx";
 import { toolForHarnessId } from "../design/harness-meta.tsx";
+import { snapshotRenderer } from "../design/inline-snapshot.tsx";
 import { CodingTurnView } from "../design/message-views.tsx";
 import { captureReadingAnchor, type ReadingAnchor, readingTop } from "../design/reading-anchor.ts";
 import { DelayedStatus } from "../design/waiting.tsx";
@@ -574,6 +575,12 @@ function SideBody({
   const inherited = useContext(TranscriptActions);
   const actions = {
     ...inherited,
+    renderHTML: snapshotRenderer(
+      bridge.files,
+      sessionId ? { targetKey, sessionId, scope: "side" } : undefined,
+      inherited.htmlTheme ?? "light",
+      !!view.connected,
+    ),
     onOpenLink: (url: string, title: string) => inherited.onOpenLink?.(url, title, sessionId),
   };
   const entries = turns(

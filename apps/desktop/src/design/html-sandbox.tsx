@@ -56,6 +56,9 @@ function HtmlFrames({
         ...(resources ? { resources } : {}),
       };
       if (new Blob([html]).size > 2 * 1024 * 1024) throw Error("HTML 内容超过 2 MiB。");
+      // Initial effect cleanup must finish before registering even a synchronous blob URL.
+      await Promise.resolve();
+      if (expired) return;
       const theme = currentTheme();
       const url = window.koto?.html
         ? await window.koto.html({ kind: "open", payload, theme })

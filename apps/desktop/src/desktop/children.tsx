@@ -12,12 +12,12 @@ import {
   useState,
 } from "react";
 import type { DesktopBridge, View } from "../access.ts";
-
 import { buildTurnRows, formatWorkDuration, type TurnItem } from "../design/conversation-engine.ts";
 import { renderGroupedRow, UserMessageBubble } from "../design/message-views.tsx";
 import type { RichContentCallbacks } from "../design/rich-content.tsx";
 import type { Tool } from "../design/scenes.ts";
 import { DelayedStatus } from "../design/waiting.tsx";
+import { snapshotRef } from "../snapshot-ref.ts";
 
 // Keep display snapshots separate from connection-bound replay cursors.
 const snapshots = new Map<string, Detail>();
@@ -501,7 +501,11 @@ function ChildDialog({
       continue;
     }
     const live = generating && index === items.length - 1;
-    if (item.kind === "text") {
+    const page =
+      item.kind === "tool" && "htmlSnapshot" in item ? snapshotRef(item.htmlSnapshot) : undefined;
+    if (page) {
+      batch.push({ id: item.id, kind: "markdown", text: page.title, startMs, htmlSnapshot: page });
+    } else if (item.kind === "text") {
       batch.push({ id: item.id, kind: "markdown", text: item.text, streaming: live, startMs });
     } else {
       const diff = item.kind === "diff" && /^@@ /m.test(item.text);

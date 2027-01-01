@@ -148,3 +148,76 @@ it("expands a PA page with the original assets in the workbench", async () => {
   act(() => root.unmount());
   vi.unstubAllGlobals();
 });
+
+import { snapshotRenderer } from "./inline-snapshot.tsx";
+import { renderGroupedRow } from "./message-views.tsx";
+
+it("renders a published page despite collapsed tools, retries after reconnect, keeps the frame and expands the same resources", async () => {
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const html = vi.fn().mockResolvedValue("koto-html://demo/index.html");
+  vi.stubGlobal("koto", { html });
+  const payload = {
+    title: "图",
+    html: "<p>图</p>",
+    resources: [{ path: "a.css", mimeType: "text/css", base64: "" }],
+  };
+  const snapshot = { snapshotId: "c".repeat(64), title: payload.title, height: 451 };
+  const files = vi.fn().mockRejectedValueOnce(Error()).mockResolvedValue({ kind: "html", payload });
+  const open = vi.fn();
+  const target = { targetKey: "key", scope: "side", sessionId: "side1" };
+  const render = (online: boolean, theme: "light" | "dark" = "light") =>
+    act(async () => {
+      const callbacks = {
+        sessionKind: "coding" as const,
+        collapseToolCalls: true,
+        onOpenHtml: open,
+        renderHTML: snapshotRenderer(files, target, theme, online),
+      };
+      const row = renderGroupedRow(
+        {
+          type: "markdown",
+          id: "md:p",
+          count: 1,
+          item: { id: "p", kind: "markdown", text: "图", startMs: 1, htmlSnapshot: snapshot },
+        },
+        "s",
+        "t",
+        {},
+        vi.fn(),
+        15,
+        callbacks,
+      );
+      root.render(jsx(DesignProvider, { children: row }));
+    });
+  await render(false);
+  expect(container.textContent).toContain("重试");
+  await render(true);
+  expect(files).toHaveBeenCalledWith({
+    ...target,
+    kind: "snapshot",
+    snapshotId: snapshot.snapshotId,
+  });
+  const frame = container.querySelector("iframe");
+  expect(frame?.parentElement?.style.height).toBe("451px");
+  await render(true, "dark");
+  expect(container.querySelector("iframe")).toBe(frame);
+  expect(html).toHaveBeenCalledOnce();
+  const click = (text: string) =>
+    act(async () => {
+      Array.from(container.querySelectorAll("button"))
+        .find((b) => b.textContent?.includes(text))
+        ?.click();
+    });
+  await click("展开");
+  expect(open).toHaveBeenCalledWith(payload);
+  await click("停止");
+  expect(container.querySelector("iframe")).toBeNull();
+  await click("刷新");
+  expect(container.querySelector("iframe")).toBeTruthy();
+  await click("查看源码");
+  expect(container.querySelector("code")?.textContent).toBe(payload.html);
+  expect(files).toHaveBeenCalledTimes(2);
+  act(() => root.unmount());
+  vi.unstubAllGlobals();
+});

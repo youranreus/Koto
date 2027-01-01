@@ -38,8 +38,12 @@ export type ZoomPayload =
 
 export type { HtmlSnapshotRef } from "../snapshot-ref.ts";
 export interface RichContentCallbacks {
+  htmlTheme?: "light" | "dark";
   renderHTML?:
-    | ((snapshot: import("../snapshot-ref.ts").HtmlSnapshotRef) => React.ReactNode)
+    | ((
+        snapshot: import("../snapshot-ref.ts").HtmlSnapshotRef,
+        expand?: RichContentCallbacks["onOpenHtml"],
+      ) => React.ReactNode)
     | undefined;
   sessionKind: "assistant" | "coding";
   collapseLongCode?: boolean | undefined;
