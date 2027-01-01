@@ -95,7 +95,10 @@ document.addEventListener("touchend", cancelPress);
 document.addEventListener("touchcancel", cancelPress);
 
 function AfterPlacement() {
-  useLayoutEffect(() => refreshImageWindow());
+  useLayoutEffect(() => {
+    refreshImageWindow();
+    window.dispatchEvent(new Event("readerPlacement"));
+  });
   return null;
 }
 

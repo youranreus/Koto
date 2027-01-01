@@ -740,8 +740,10 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
         load()
     }
 
+    private let players = ReaderPlayers()
     private var imageTasks: [String: Task<Void, Never>] = [:]
     private func cancelImages() {
+        players.clear()
         for task in imageTasks.values { task.cancel() }
         imageTasks.removeAll()
     }
@@ -844,6 +846,24 @@ final class ReaderPage: NSObject, WKNavigationDelegate, WKScriptMessageHandler, 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let data = message.body as? [String: Any],
               let action = data["action"] as? String, let value = data["value"] else { return }
+        if action == "player", let fields = value as? [String: Any],
+           let key = fields["row"] as? String, let row = displayed[key] {
+            players.place(fields, row: row, in: view, owner: media)
+            return
+        }
+        if action == "releasePlayer", let key = value as? String {
+            players.remove(key)
+            return
+        }
+        if action == "link", let source = value as? String, let url = URL(string: source),
+           ["https", "http"].contains(url.scheme?.lowercased() ?? ""), let kind = KotoMediaKind(source: source) {
+            players.present(source, kind: kind, in: view, owner: media)
+            return
+        }
+        if action == "file", media == nil, let source = value as? String, let kind = KotoMediaKind(source: source) {
+            players.present(source, kind: kind, in: view, owner: nil)
+            return
+        }
         if action == "zoom", let fields = value as? [String: String], let src = fields["src"],
            let comma = src.firstIndex(of: ","), src.hasPrefix("data:image/"), src.utf8.count < 32 * 1024 * 1024,
            let data = Data(base64Encoded: String(src[src.index(after: comma)...])) {
