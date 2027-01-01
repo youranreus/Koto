@@ -50,3 +50,9 @@ it("requests just the needed PDF bytes and refuses an unbounded server response"
     readPdfRange(url, 123, 126, 1000, signal, async () => new Response("abc")),
   ).rejects.toThrow();
 });
+
+it("opens SVG in static preview while honoring source line navigation", async () => {
+  const { resolveInitialMode } = await import("./file-reader.tsx");
+  expect(resolveInitialMode("icon.svg", 1, undefined, undefined, undefined)).toBe("preview");
+  expect(resolveInitialMode("icon.svg", 2, undefined, undefined, undefined)).toBe("source");
+});

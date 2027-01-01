@@ -10,11 +10,18 @@ export async function previewImage(bytes: Buffer<ArrayBuffer>) {
   if (/^\s*</.test(bytes.toString("utf8", 0, 256))) {
     if (bytes.length > 2 * 1024 * 1024) throw Error("invalid_preview");
     const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    if (
-      !/^\s*(?:<\?xml\s[^?]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|\/?>)/.test(source) ||
-      /<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(source)
-    )
+    const root = source
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .trimStart()
+      .replace(/^<\?xml\s[^?]*\?>\s*/, "");
+    if (!/^<svg(?:\s|\/?>)/.test(root) || /<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(source))
       throw Error("invalid_preview");
+    const tag = root.slice(0, root.indexOf(">") + 1);
+    if (!tag || tag.length > 8192) throw Error("invalid_preview");
+    if (/\s(?:width|height|viewBox)\s*=/.test(tag)) {
+      const { width, height } = imageSize(Buffer.from(tag));
+      if (!(width > 0 && height > 0 && width * height <= 32000000)) throw Error("invalid_preview");
+    }
     return { mime: "image/svg+xml", bytes };
   }
   const { type, width, height } = imageSize(bytes);
@@ -28,7 +35,7 @@ export async function previewImage(bytes: Buffer<ArrayBuffer>) {
   if (["heic", "heif", "tiff"].includes(type)) {
     const uri = await displayAttachment(
       "data:" + mime + ";base64," + bytes.toString("base64"),
-      4096,
+      Math.max(width, height) > 4096 ? 4096 : undefined,
     );
     return { mime: "image/png", bytes: Buffer.from(uri.slice(uri.indexOf(",") + 1), "base64") };
   }

@@ -33,7 +33,7 @@ export function resolveInitialMode(
   if (!isPreviewablePath(path)) return "source";
   if (mode) return mode;
   if (previewTop !== undefined) return "preview";
-  if (isMarkdownPath(path) && line === 1 && lineByteOffset === undefined) return "preview";
+  if (line === 1 && lineByteOffset === undefined) return "preview";
   return "source";
 }
 
