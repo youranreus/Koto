@@ -93,7 +93,40 @@ type DocumentInfo = { path: string; revision: string; byteLength: number } & (
 );
 type ChunkSink = (bytes: Buffer<ArrayBuffer>, total: number) => Promise<void>;
 
+const mediaSignatures = new Map<string, PreviewCheck>([
+  [".pdf", ["application/pdf", /^%PDF-\d\.\d/]],
+  [
+    ".mp3",
+    [
+      "audio/mpeg",
+      (head) =>
+        (head.startsWith("ID3") && [2, 3, 4].includes(head.charCodeAt(3))) ||
+        /^\xff[\xfb\xfa\xf3\xf2\xe3\xe2]/.test(head),
+    ],
+  ],
+  [".wav", ["audio/wav", /^RIFF.{4}WAVE/s]],
+  [".flac", ["audio/flac", /^fLaC/]],
+  [".aac", ["audio/aac", /^\xff[\xf0\xf1\xf8\xf9]/]],
+  [".ogg", ["audio/ogg", /^OggS\0.*(?:vorbis|OpusHead)/s]],
+  [".opus", ["audio/ogg", /^OggS\0.*OpusHead/s]],
+  [".m4a", ["audio/mp4", /^.{4}ftyp(?:M4A |isom|mp4[12])/s]],
+  [".mp4", ["video/mp4", /^.{4}ftyp(?:iso\w|mp4[12]|M4V |avc1|dash|MSNV)/s]],
+  [".m4v", ["video/mp4", /^.{4}ftyp(?:M4V |isom|mp4[12])/s]],
+  [".mov", ["video/quicktime", /^.{4}(?:ftypqt {2}|moov|mdat)/s]],
+  [".webm", ["video/webm", (head) => head.startsWith("\x1a\x45\xdf\xa3") && head.includes("webm")]],
+]);
+
+export type WorkspaceMedia = {
+  path: string;
+  kind: "audio" | "video" | "pdf";
+  mime: string;
+  revision: string;
+  byteLength: number;
+  read(offset: number): Promise<Buffer<ArrayBuffer>>;
+};
+
 export interface WorkspaceFiles {
+  openMedia(path: string, options: ReadOptions): Promise<WorkspaceMedia>;
   readInto(path: string, options: ReadOptions, write: ChunkSink): Promise<DocumentInfo>;
   watch(): Promise<void>;
   revision(path: string): Promise<string>;
@@ -192,6 +225,44 @@ export function workspaceFiles(
       : { ...info, kind: "text" };
   }
   return {
+    async openMedia(path, options) {
+      const media = mediaSignatures.get(extname(path).toLowerCase());
+      if (!validReadablePath(path) || !media) throw Error("invalid_preview");
+      options.signal?.throwIfAborted();
+      const first = await chunk(path, 0, options.revision);
+      const { size, revision } = first;
+      function decode(result: typeof first) {
+        options.signal?.throwIfAborted();
+        const bytes = Buffer.from(result.data, "base64");
+        if (
+          result.size !== size ||
+          bytes.length !== Math.min(PROJECT_FILE_CHUNK_BYTES, size - result.offset) ||
+          bytes.toString("base64") !== result.data
+        )
+          throw Error("invalid_range");
+        return bytes;
+      }
+      const head = decode(first);
+      const [mime, signature] = media;
+      if (!matchesPreview(signature, head.toString("latin1", 0, 256)))
+        throw Error("invalid_preview");
+      return {
+        path,
+        revision,
+        byteLength: size,
+        mime,
+        kind: mime.startsWith("audio/") ? "audio" : mime.startsWith("video/") ? "video" : "pdf",
+        async read(offset) {
+          options.signal?.throwIfAborted();
+          assertCurrent();
+          if (!Number.isSafeInteger(offset) || offset < 0 || offset >= size)
+            throw Error("invalid_range");
+          return offset < head.length
+            ? head.subarray(offset)
+            : decode(await chunk(path, offset, revision));
+        },
+      };
+    },
     async watch() {
       assertCurrent();
       await connection.request("project.directory.watch", { ...scope, path: "." });

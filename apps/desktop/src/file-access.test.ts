@@ -131,3 +131,15 @@ it("permits side leases only for attachment operations", () => {
     parseFileRequest([{ ...side, kind: "read", path: "a.png", readId: "req" }]),
   ).toThrow();
 });
+
+it("admits scoped media requests without granting assistant sessions device file access", () => {
+  const inline = { ...target, kind: "media", readId: "media-1", path: "~/Music/voice.mp3" };
+  expect(parseFileRequest([inline])).toEqual(inline);
+  expect(() => parseFileRequest([{ ...inline, path: "secret.txt" }])).toThrow();
+  expect(() => parseFileRequest([{ ...inline, scope: "assistant" }])).toThrow();
+  const web = { ...inline, scope: "assistant", path: "https://example.org/test.png" };
+  expect(parseFileRequest([web])).toEqual(web);
+  expect(() =>
+    parseFileRequest([{ ...web, path: "https://user:token@example.org/test.png" }]),
+  ).toThrow();
+});

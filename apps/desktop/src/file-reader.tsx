@@ -33,14 +33,14 @@ export function resolveInitialMode(
   if (!isPreviewablePath(path)) return "source";
   if (mode) return mode;
   if (previewTop !== undefined) return "preview";
-  if (isMarkdownPath(path) && line === 1 && lineByteOffset === undefined) return "preview";
+  if (line === 1 && lineByteOffset === undefined) return "preview";
   return "source";
 }
 
 export type FileReaderProps = {
   document: { path: string; revision: string; byteLength: number } & (
     | { kind: "text"; text: string }
-    | { kind: "image" | "pdf"; mime: string; url: string }
+    | { kind: "image" | "pdf" | "audio" | "video"; mime: string; url: string }
   );
   line: number;
   mode?: FileViewMode | undefined;

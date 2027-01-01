@@ -17,6 +17,7 @@ const csp = [
   "form-action 'none'",
   "frame-ancestors 'none'",
   "connect-src koto-preview://document",
+  "media-src koto-preview://document",
   "img-src data: koto-preview://document",
 ].join("; ");
 

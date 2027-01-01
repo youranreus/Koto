@@ -1008,16 +1008,25 @@ export class DesktopWorkspace {
   }
   readonly previews = new PreviewStore();
   private searchController?: AbortController;
-  private reading:
-    | { request: Extract<FileRequest, { kind: "read" }>; controller: AbortController }
-    | undefined;
+  private readonly reads = new Map<
+    string,
+    {
+      request: Extract<FileRequest, { kind: "read" | "media" }>;
+      controller: AbortController;
+      url?: string;
+    }
+  >();
+  private latestRead: string | undefined;
   private stopReading() {
-    this.reading?.controller.abort();
-    this.reading = undefined;
+    for (const job of this.reads.values()) job.controller.abort();
+    this.reads.clear();
+    this.latestRead = undefined;
     this.displayedFile = undefined;
     this.previews.clear();
   }
-  private displayedFile: { scope: string; path: string; revision: string } | undefined;
+  private displayedFile:
+    | { scope: string; path: string; revision: string; readId: string }
+    | undefined;
   async authorizeFile(input: FileIntent) {
     const displayed = this.displayedFile;
     if (
@@ -1108,20 +1117,25 @@ export class DesktopWorkspace {
     if (input.kind === "attachmentImage" || input.kind === "saveAttachment")
       return this.attachment(input);
     if (input.kind === "cancelRead") {
-      const active = this.reading?.request;
+      const job = this.reads.get(input.readId);
       if (
-        active &&
-        active.readId === input.readId &&
-        active.scope === input.scope &&
-        active.targetKey === input.targetKey &&
-        active.sessionId === input.sessionId
-      )
-        this.stopReading();
+        job &&
+        job.request.scope === input.scope &&
+        job.request.targetKey === input.targetKey &&
+        job.request.sessionId === input.sessionId
+      ) {
+        this.reads.delete(input.readId);
+        job.controller.abort();
+        if (job.url) this.previews.release(job.url);
+        if (this.displayedFile?.readId === input.readId) this.displayedFile = undefined;
+      }
       return { kind: "cancelled" };
     }
     const active = this.active;
     const current = () => {
       if (this.closed || this.key !== input.targetKey || this.active !== active) return false;
+      if (input.scope === "assistant")
+        return input.kind === "media" && this.assistant?.view().sessionId === input.sessionId;
       const view = this.currentView();
       return (
         (view.sessionId ?? view.draftWorkspace?.sessionId) === input.sessionId &&
@@ -1130,8 +1144,48 @@ export class DesktopWorkspace {
       );
     };
     if (!current()) throw new StatusDenied();
-    if (input.kind === "read") this.stopReading();
+    if ((input.kind === "media" || input.kind === "read") && this.reads.has(input.readId))
+      throw new StatusDenied();
+    if (input.kind === "read") {
+      this.latestRead = input.readId;
+      this.displayedFile = undefined;
+    }
     try {
+      if (input.kind === "media" || input.kind === "read") {
+        const web = input.kind === "media" && /^https?:\/\//i.test(input.path);
+        if (input.scope === "assistant" && !web) throw new StatusDenied();
+        const client = web ? undefined : active.workspaceFiles(input.sessionId);
+        const controller = new AbortController();
+        this.reads.set(input.readId, { request: input, controller });
+        const valid = () => current() && !controller.signal.aborted;
+        try {
+          const doc = await this.previews.open(
+            client,
+            input.path,
+            {
+              signal: controller.signal,
+              ...(input.kind === "read" && input.revision ? { revision: input.revision } : {}),
+            },
+            valid,
+            input.kind === "media",
+          );
+          if (!valid()) throw new StatusDenied();
+          if ("url" in doc)
+            this.reads.set(input.readId, { request: input, controller, url: doc.url });
+          if (input.kind === "read" && !this.remote && this.latestRead === input.readId)
+            this.displayedFile = {
+              scope: input.scope,
+              path: doc.path,
+              revision: doc.revision,
+              readId: input.readId,
+            };
+          return { kind: "read", document: doc };
+        } catch (error) {
+          if (this.reads.get(input.readId)?.controller === controller)
+            this.reads.delete(input.readId);
+          throw error;
+        }
+      }
       const client = active.workspaceFiles(input.sessionId);
       if (input.kind === "watch") {
         await client.watch();
@@ -1156,22 +1210,7 @@ export class DesktopWorkspace {
         if (!current() || job.signal.aborted || result.cancelled) throw new StatusDenied();
         return { kind: "search", matches: result.matches, truncated: result.truncated };
       }
-      const job = new AbortController();
-      this.reading = { request: input, controller: job };
-      const doc = await this.previews.read(
-        client,
-        input.path,
-        {
-          signal: job.signal,
-          ...(input.revision ? { revision: input.revision } : {}),
-        },
-        () => current() && !job.signal.aborted,
-      );
-      if (!current() || job.signal.aborted) throw new StatusDenied();
-      const result: FileResult = { kind: "read", document: doc };
-      if (!this.remote)
-        this.displayedFile = { scope: input.scope, path: doc.path, revision: doc.revision };
-      return result;
+      throw new StatusDenied();
     } catch (error) {
       if (!current() || error instanceof StatusDenied) throw new StatusDenied();
       if (
