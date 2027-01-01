@@ -304,8 +304,9 @@ describe("MachineHubSyncClient error recovery, live push reliability, and exact 
   });
 
   it("uploads snapshots after a legacy Hub acknowledged the event and the client restarted", async () => {
-    const dir = makeTempDir("koto-sync-live-retry-");
-    const store = new MachineStore({ dbPath: join(dir, "machine.db"), machineId: "m-live" });
+    const dir = makeTempDir("koto-sync-upgrade-");
+    const options = { dbPath: join(dir, "machine.db"), machineId: "m-live" };
+    let store = new MachineStore(options);
     cleanupFns.push(() => store.close());
 
     const { project } = store.registerProject({ rootPath: dir, name: "LiveProj" });
@@ -368,13 +369,17 @@ describe("MachineHubSyncClient error recovery, live push reliability, and exact 
       });
 
       client.start();
-      await client.waitForSynced(5_000);
-
-      await client.close();
+      try {
+        await client.waitForSynced(5_000);
+      } finally {
+        await client.close();
+      }
     }
     await sync();
     expect(ack).toBe(1);
     expect(uploads).toEqual([]);
+    store.close();
+    store = new MachineStore(options);
     upgraded = true;
     await sync();
     expect(uploads).toMatchObject([
