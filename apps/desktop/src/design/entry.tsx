@@ -35,6 +35,7 @@ import { ResizeSash } from "./resize-sash.tsx";
 import {
   AssistantHtmlOverlay,
   AssistantHtmlPanel,
+  BrowserActions,
   type CopyRecord,
   type FileOpenPayload,
   type HtmlPreviewPayload,
@@ -2793,29 +2794,55 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
       )}
     </DesignProvider>
   );
-  if (connected)
+  if (connected) {
+    const system = connected.childSource?.bridge.system;
+    const targetKey = connected.targetKey;
     return (
-      <OpenSessionUsage.Provider
-        value={(source) => {
-          setUsageTarget(
-            source.scope === parentScope ? undefined : { owner: active, source, parentScope },
-          );
-          setSessionInfoOpen(true);
-        }}
+      <BrowserActions.Provider
+        value={
+          system && targetKey
+            ? {
+                list: async () => (await system({ kind: "browsers" })).browsers ?? [],
+                open: (url, browserId) =>
+                  void system({
+                    kind: "web",
+                    url,
+                    browserId,
+                    targetKey,
+                    ...(!current ? { assistant: true } : {}),
+                  }).then(
+                    (result) => {
+                      if (result.message) notify(result.message);
+                    },
+                    () => notify("无法打开链接，请重试"),
+                  ),
+              }
+            : undefined
+        }
       >
-        {connected.childSource ? (
-          <ChildProvider
-            {...connected.childSource}
-            visible={connected.activeSurface === "coding"}
-            callbacks={richCallbacks}
-          >
-            {content}
-          </ChildProvider>
-        ) : (
-          content
-        )}
-      </OpenSessionUsage.Provider>
+        <OpenSessionUsage.Provider
+          value={(source) => {
+            setUsageTarget(
+              source.scope === parentScope ? undefined : { owner: active, source, parentScope },
+            );
+            setSessionInfoOpen(true);
+          }}
+        >
+          {connected.childSource ? (
+            <ChildProvider
+              {...connected.childSource}
+              visible={connected.activeSurface === "coding"}
+              callbacks={richCallbacks}
+            >
+              {content}
+            </ChildProvider>
+          ) : (
+            content
+          )}
+        </OpenSessionUsage.Provider>
+      </BrowserActions.Provider>
     );
+  }
   const byId = new Map(
     previewProjects.map((project) => [project.device, machineIcon(project.formFactor)] as const),
   );

@@ -39,6 +39,7 @@ export type ReadingActions = {
   renderDiff?: (patch: string) => import("react").ReactNode;
   renderCommandAction?: (command: string) => import("react").ReactNode;
   skillNames?: readonly string[] | undefined;
+  renderWebLink?: (href: string, element: React.ReactElement) => React.ReactNode;
   renderFileLink?:
     | ((link: { href: string; path: string; element: React.ReactElement }) => React.ReactNode)
     | undefined;
@@ -385,7 +386,7 @@ const components: Components = {
     );
   },
   a: function RoutedLink({ href, children, node, ...props }) {
-    const { onLink, renderFileLink } = useContext(Actions);
+    const { onLink, renderFileLink, renderWebLink } = useContext(Actions);
     const source = useContext(Source);
     const start = node?.position?.start.offset;
     // GFM also recognizes a bare URL inside an unfinished link destination.
@@ -413,6 +414,7 @@ const components: Components = {
           {children}
         </button>
       );
+      if (renderWebLink && /^https?:\/\//i.test(href)) return renderWebLink(href, button);
       return path && renderFileLink ? renderFileLink({ href, path, element: button }) : button;
     }
     return (

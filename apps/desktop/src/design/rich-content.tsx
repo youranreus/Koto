@@ -1,6 +1,6 @@
 import { Button, ContextMenu, FileIcon, Icon, Markdown, Popover, Switch } from "@koto/design";
 import type { HtmlPreview } from "@koto/protocol/html-preview";
-import { Fragment, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, Fragment, useContext, useEffect, useId, useRef, useState } from "react";
 import { copyFailure, copyText } from "../clipboard.ts";
 import { CopyNotice, useCopyFeedback } from "../use-copy-feedback.ts";
 import { AttachmentImage, type BubbleAttachment } from "./attachment-image.tsx";
@@ -78,6 +78,54 @@ export function decodeFileLinkHref(href: string): FileOpenPayload | undefined {
     line: line ? Number(line[1]) : undefined,
     label: href,
   };
+}
+
+export const BrowserActions = createContext<
+  { list: () => Promise<string[]>; open: (url: string, browserId: string) => void } | undefined
+>(undefined);
+
+function BrowserMenu({ href, children }: { href: string; children: React.ReactElement }) {
+  const actions = useContext(BrowserActions);
+  const [installed, setInstalled] = useState<string[]>([]);
+  const notify = useContext(CopyNotice);
+  const url = URL.parse(href);
+  if (
+    !actions ||
+    !url ||
+    url.username ||
+    url.password ||
+    /(?:^|\.)localhost\.*$|^(?:127\.|0\.0\.0\.0$|\[::(?:1|ffff:.*)?\]$)/i.test(url.hostname)
+  )
+    return children;
+  return (
+    <ContextMenu.Root
+      onOpenChange={(open) => {
+        if (open) void actions.list().then(setInstalled, () => setInstalled([]));
+      }}
+    >
+      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
+      <ContextMenu.Content aria-label="链接菜单">
+        <ContextMenu.Item onSelect={() => actions.open(href, "")}>
+          用系统默认浏览器打开
+        </ContextMenu.Item>
+        {installed.map((id) => (
+          <ContextMenu.Item key={id} onSelect={() => actions.open(href, id)}>
+            用 {id.split(".").at(-1)} 打开
+          </ContextMenu.Item>
+        ))}
+        <ContextMenu.Item
+          onSelect={() =>
+            void copyText(href).then(
+              () => notify("链接已复制"),
+              () => notify(copyFailure),
+            )
+          }
+        >
+          复制链接
+        </ContextMenu.Item>
+      </ContextMenu.Content>
+    </ContextMenu.Root>
+  );
 }
 
 export function FileLinkContextMenu({
@@ -724,6 +772,7 @@ export function RichMarkdown({
       onCopy={async (value) => {
         await writeClipboardText(value, "code", callbacks.onCopyRecord);
       }}
+      renderWebLink={(href, element) => <BrowserMenu href={href}>{element}</BrowserMenu>}
       renderFileLink={({ href, element }) => {
         const payload = decodeFileLinkHref(href);
         if (!payload) return element;

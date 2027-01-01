@@ -40,7 +40,7 @@ export type SystemIntent =
   | { kind: "browsers" }
   | { kind: "metrics" }
   | { kind: "browser"; browserId: string }
-  | { kind: "web"; targetKey: string; url: string; assistant?: true }
+  | { kind: "web"; targetKey: string; url: string; assistant?: true; browserId?: string }
   | { kind: "privacy"; pane: "disk" }
   | { kind: "terminal"; action: "check" | "login"; harness: "antigravity" }
   | { kind: "terminal"; action: "start"; harness: "acp" }

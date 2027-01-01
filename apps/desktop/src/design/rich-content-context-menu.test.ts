@@ -153,3 +153,45 @@ it("keeps earlier syntax colors and nodes while another code line streams in", a
   expect(host.querySelector("pre code")?.textContent).toBe(code + "\nconst y = 2;");
   act(() => root.unmount());
 });
+
+import { BrowserActions } from "./rich-content.tsx";
+
+it("offers installed browsers on ordinary web links, keeping loopback services out", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const open = vi.fn();
+  const list = vi.fn(async () => ["com.apple.Safari"]);
+  await act(async () =>
+    root.render(
+      createElement(
+        DesignProvider,
+        null,
+        createElement(
+          BrowserActions.Provider,
+          { value: { open, list } },
+          createElement(RichMarkdown, {
+            text: "[官网](https://example.org) [服务](http://127.0.0.1:8080)",
+            callbacks: { sessionKind: "coding" },
+          }),
+        ),
+      ),
+    ),
+  );
+  const buttons = host.querySelectorAll("button");
+  const menu = async (i: number) =>
+    act(async () => {
+      buttons[i]?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+  await menu(1);
+  expect(list).not.toHaveBeenCalled();
+  await menu(0);
+  const safari = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+    item.textContent?.includes("Safari"),
+  );
+  expect(safari).toBeTruthy();
+  act(() => safari?.click());
+  expect(open).toHaveBeenCalledWith("https://example.org", "com.apple.Safari");
+  act(() => root.unmount());
+  host.remove();
+});
