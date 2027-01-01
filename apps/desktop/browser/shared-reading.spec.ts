@@ -528,6 +528,11 @@ test("离线助理用户气泡蓝底白字，引用加粗且附件仍能打开",
       await expect(label).toHaveCSS("color", "rgb(255, 255, 255)");
       await expect(label).toHaveCSS("font-weight", "700");
     }
+    for (const kind of ["skill", "machine"]) {
+      const icon = bubble.locator(`[data-mention-kind="${kind}"] svg path`).first();
+      await expect(icon).toHaveCSS("stroke", "rgb(255, 255, 255)");
+      await expect(icon).toHaveCSS("stroke-width", "2px");
+    }
     await bubble.getByText("录音.mp3").click();
     expect(await page.evaluate(() => Reflect.get(window, "events"))).toContainEqual({
       action: "attachment",

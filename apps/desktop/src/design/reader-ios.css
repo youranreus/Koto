@@ -72,7 +72,6 @@ body {
   --koto-accent-text: var(--koto-bubble-on-mind-user-ios);
 }
 .readerRow .assistantTranscript .userBubble :is(.inlineMentionTag, button[data-md-start]) {
-  --koto-icon-stroke: 2.5;
   color: var(--koto-bubble-on-mind-user-ios);
   background: transparent;
   font-weight: 700;
