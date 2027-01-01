@@ -69,6 +69,7 @@ extension KotoIOSModel {
     func sendFirstMessage() {
         guard !creating, newDraft.canSend(using: store) else { return }
         let actionId = UUID().uuidString
+        lastCodingSendID = KotoStore.actionEntryId(actionId)
         activeNewCreationActionId = actionId
         creating = true
         draftError = nil
@@ -667,6 +668,11 @@ struct NewCodingComposerInset: View {
             do {
                 while !Task.isCancelled {
                     try await draft.upload(using: store)
+                    for file in draft.files {
+                        guard let url = draft.previewURL(file), let metadata = file.metadata,
+                              let image = await LocalImagePreview.thumbnail(url) else { continue }
+                        model.codingFlights.cacheThumbnail(image, for: metadata.attachmentId)
+                    }
                     guard !draft.files.isEmpty, draft.pendingID == nil else { return }
                     guard let expiry = draft.nextExpiration, expiry > Date() else {
                         uploadFailed = true
@@ -691,6 +697,7 @@ struct NewCodingComposerInset: View {
         }
         .padding(3)
         .kotoFloatingComposerGlass(cornerRadius: 23)
+        .background { ConversationFlightLayer(flights: model.codingFlights) }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

@@ -101,6 +101,10 @@ final class KotoIOSModel {
         var sessionId: String?
     }
 
+    let mindFlights = ConversationFlights()
+    let codingFlights = ConversationFlights()
+    var lastMindSendID: String?
+    var lastCodingSendID: String?
     var selectedMindSessionId: String?
     var pendingNewMindEntry: MindTranscriptEntry?
     var seamlessNewMindSessionId: String?
@@ -1467,6 +1471,7 @@ final class KotoIOSModel {
         mindFailedSubmissionsByEntryId[initialPayload.entryId] = initialPayload
         reconciledMindEntryIds.remove(initialPayload.entryId)
         reconcilingMindEntryIds.remove(initialPayload.entryId)
+        lastMindSendID = initialPayload.entryId
         isMindSubmitting = true
 
         if let existingSessionId = initialPayload.sessionId {

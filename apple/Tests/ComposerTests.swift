@@ -9,6 +9,115 @@ import XCTest
 
 @MainActor
 final class ComposerTests: XCTestCase {
+
+    func testSendingKeepsHistoryUntilVisibleReply() async throws {
+        struct Message: Identifiable, Equatable {
+            let id: String
+            let row: ReaderRow
+            init(_ row: ReaderRow) { self.id = row.id; self.row = row }
+        }
+        let controls = ConversationScrollControls()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let scroll = ConversationScrollView<Message>(frame: CGRect(x: 0, y: 90, width: 360, height: 500))
+        host.view.addSubview(scroll)
+        defer { scroll.detach(); window.isHidden = true }
+        var messages = (0..<12).map { Message(ReaderRow(id: "history-\($0)", mode: .assistant, text: "第 \($0) 条历史消息")) }
+        func display(bottom: CGFloat) {
+            let timeline = ConversationTimeline(
+                insets: EdgeInsets(top: 0, leading: 0, bottom: bottom, trailing: 0),
+                horizontalInset: 19, spacing: 14, entries: messages, bottomToken: 0, controls: controls,
+                localSendID: messages.count > 12 ? "sent" : nil,
+                header: AnyView(EmptyView()), footer: AnyView(EmptyView()), pagedHistory: true,
+                webRow: { $0.row }, row: { _, _ in AnyView(EmptyView()) }
+            )
+            scroll.update(timeline, size: .large)
+            scroll.layoutIfNeeded()
+        }
+        display(bottom: 130)
+        let page = try XCTUnwrap(scroll.subviews.compactMap { $0 as? WKWebView }.first)
+        try await waitUntil { !page.isLoading && page.alpha == 1 && scroll.contentOffset.y > 0 }
+        let y = scroll.contentOffset.y
+        messages.append(Message(.init(id: "sent", mode: .assistant, text: "新的消息", user: true)))
+        messages.append(Message(.init(id: "wait", mode: .assistant, waiting: .working)))
+        display(bottom: 60)
+        try await waitUntil { controls.showsWaitingDots }
+        let hiddenPreviewSource = try await page.evaluateJavaScript("""
+            getComputedStyle(document.querySelector('.userBubble')).visibility === 'hidden'
+            """)
+        XCTAssertEqual(hiddenPreviewSource as? Bool, true, "Do not show both the full row and its flying preview")
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(scroll.contentOffset.y, y, accuracy: 0.5)
+        let covered = try await page.evaluateJavaScript("""
+            getComputedStyle(document.querySelector('.userBubble')).visibility === 'hidden'
+            """)
+        XCTAssertEqual(covered as? Bool, true, "A partially visible row must not reappear under the button")
+        XCTAssertTrue(controls.showsBottomButton)
+        XCTAssertTrue(controls.showsWaitingDots)
+        let hidden = try await page.evaluateJavaScript("""
+            getComputedStyle(document.querySelector('.assistantWaitingBubble')).visibility === 'hidden'
+            """)
+        XCTAssertEqual(hidden as? Bool, true, "The waiting dots belong only in the offscreen button")
+        messages[messages.count - 1] = Message(.init(id: "answer", mode: .assistant, text: "这是本轮的第一段回复。"))
+        display(bottom: 60)
+        try await waitUntil { scroll.contentOffset.y > y && !controls.showsBottomButton }
+    }
+
+    func testLocalSendAndReplyEnterOnceDespiteReplacements() async throws {
+        struct Message: Identifiable, Equatable {
+            let id: String
+            let row: ReaderRow
+            init(_ row: ReaderRow) { self.id = row.id; self.row = row }
+        }
+        let controls = ConversationScrollControls()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        func timeline(_ messages: [Message]) -> ConversationTimeline<Message> {
+            ConversationTimeline(
+                insets: EdgeInsets(), horizontalInset: 19, spacing: 14, entries: messages, bottomToken: 0,
+                controls: controls, localSendID: messages.first?.id, header: AnyView(EmptyView()),
+                footer: AnyView(EmptyView()), pagedHistory: true,
+                webRow: { $0.row }, row: { _, _ in AnyView(EmptyView()) }
+            )
+        }
+        let host = UIHostingController(rootView: timeline([]))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func page(in view: UIView) -> WKWebView? {
+            if let web = view as? WKWebView { return web }
+            for child in view.subviews {
+                if let web = page(in: child) { return web }
+            }
+            return nil
+        }
+        try await waitUntil { page(in: host.view)?.isLoading == false }
+        let web = try XCTUnwrap(page(in: host.view))
+        _ = try await web.evaluateJavaScript("""
+            window.arrivals = [];
+            document.addEventListener("animationstart", event => {
+                if (event.target.matches(".userBubble")) arrivals.push("user");
+                if (event.target.matches(".assistantBubble")) arrivals.push("reply");
+            });
+            """)
+        var user = ReaderRow(id: "local", mode: .assistant, text: "周末去哪儿？", user: true)
+        host.rootView = timeline([Message(user), Message(.init(id: "working", mode: .assistant, waiting: .working))])
+        try await Task.sleep(for: .milliseconds(450))
+        user.timestamp = 1
+        var reply = ReaderRow(id: "response", mode: .assistant, text: "去海边", running: true)
+        host.rootView = timeline([Message(user), Message(reply)])
+        try await Task.sleep(for: .milliseconds(350))
+        reply.running = false
+        reply.text = "去海边吧。"
+        host.rootView = timeline([Message(user), Message(reply)])
+        try await Task.sleep(for: .milliseconds(250))
+        let arrivals = try await web.evaluateJavaScript("arrivals")
+        XCTAssertEqual(arrivals as? [String], ["user", "reply"])
+    }
+
     private func makeModel() throws -> KotoIOSModel {
         let store = KotoStore(cache: try KotoCacheDatabase(inMemory: true))
         let model = KotoIOSModel(
