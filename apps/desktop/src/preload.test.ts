@@ -467,3 +467,19 @@ it("commits only the user's edited project instructions on trusted blur", async 
   await expect(bridge.projects?.(action)).resolves.toBeUndefined();
   await expect(bridge.projects?.(action)).rejects.toThrow("拒绝访问");
 });
+
+it("requires an actual user click for a service browser and external launch", async () => {
+  vi.resetModules();
+  await import("./preload.ts");
+  const bridge: DesktopBridge = electron.contextBridge.exposeInMainWorld.mock.calls.at(-1)?.[1];
+  const id = "test";
+  await expect(
+    bridge.devService?.({
+      kind: "open",
+      id,
+      url: "http://localhost:7777",
+      target: { targetKey: "k", sessionId: "s", scope: "w" },
+    }),
+  ).rejects.toThrow("拒绝访问");
+  await expect(bridge.devService?.({ kind: "external", id })).rejects.toThrow("拒绝访问");
+});

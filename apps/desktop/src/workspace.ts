@@ -1114,6 +1114,28 @@ export class DesktopWorkspace {
       return { kind: "error", message: save ? "无法保存附件，请重试" : "图片暂不可用" };
     }
   }
+  devService(target: import("./file-access.ts").FileTarget, url: string) {
+    const { targetKey, sessionId, scope } = target;
+    const active = this.desktopFor(targetKey);
+    const parentId = active.view().sessionId;
+    if (!parentId) throw new StatusDenied();
+    const current = () => {
+      const view = this.currentView();
+      if (
+        !sessionId ||
+        active !== this.active ||
+        this.key !== targetKey ||
+        this.closed ||
+        !view.connected ||
+        parentId !== view.sessionId ||
+        scope !== view.workbench?.scope
+      )
+        throw new StatusDenied();
+    };
+    current();
+    const send = active.devService(parentId, sessionId, url);
+    return { current, send };
+  }
   async files(input: FileRequest): Promise<FileResult> {
     if (input.kind === "attachmentImage" || input.kind === "saveAttachment")
       return this.attachment(input);

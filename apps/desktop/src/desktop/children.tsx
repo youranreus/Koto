@@ -1,5 +1,6 @@
 import { Button, Dialog, Icon, Tooltip } from "@koto/design";
 import type { SubagentDetail as Detail, SubagentSummary as Summary } from "@koto/protocol";
+import { serviceURL } from "@koto/protocol/dev-service";
 import { motion, useReducedMotion } from "motion/react";
 import {
   createContext,
@@ -454,6 +455,10 @@ function ChildDialog({
     sessionKind: "coding",
     offline: !connected,
     onQuoteReference: undefined,
+    onOpenLink: (url, title) => {
+      if (serviceURL(url)) close();
+      actions.onOpenLink?.(url, title);
+    },
     onOpenFile: (file) => {
       close();
       actions.onOpenFile?.(file);

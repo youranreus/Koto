@@ -44,7 +44,7 @@ export interface RichContentCallbacks {
   onOpenFile?: ((payload: FileOpenPayload) => void) | undefined;
   onRevealFile?: ((payload: FileOpenPayload) => void) | undefined;
   onOpenHtml?: ((payload: HtmlPreviewPayload) => void) | undefined;
-  onOpenLink?: ((url: string, title: string) => void) | undefined;
+  onOpenLink?: ((url: string, title: string, sourceSessionId?: string) => void) | undefined;
   onQuoteReference?: ((refStr: string, snippet?: string) => void) | undefined;
   renderMedia?: ((src: string, alt: string) => React.ReactNode) | undefined;
   onZoom?: ((payload: ZoomPayload) => void) | undefined;
