@@ -12,10 +12,11 @@ test.use({ reducedMotion: "no-preference" });
 async function conversation(
   page: Page,
   lines = 40,
-  mode: "coding" | "assistant" | "creation" | "attachment" = "coding",
+  mode: "coding" | "assistant" | "creation" | "attachment" | "receipt" = "coding",
 ) {
   await page.addInitScript(
     ({ lines, mode }) => {
+      let checks = 0;
       let publish: (view: View) => void;
       let view: View = {
         revision: 1,
@@ -104,6 +105,35 @@ async function conversation(
             return () => {};
           },
           async local(intent: Intent) {
+            if (mode === "receipt" && intent.kind === "prompt") {
+              view = {
+                ...view,
+                revision: view.revision + 1,
+                pending: true,
+                pendingId: "sent-once",
+                rows: [...view.rows, { id: "pending", kind: "user", text: intent.prompt }],
+              };
+              return view;
+            }
+            if (
+              mode === "receipt" &&
+              intent.kind === "refresh" &&
+              intent.pendingId === "sent-once" &&
+              ++checks === 2
+            ) {
+              view = {
+                ...view,
+                revision: view.revision + 1,
+                pending: false,
+                pendingId: undefined,
+                turnActive: true,
+                rows: [
+                  ...view.rows.slice(0, 2),
+                  { id: "3", kind: "user", text: "周六上午出发", seq: 3 },
+                ],
+              };
+              return view;
+            }
             if (intent.kind === "assistant" && view.assistant && intent.action.kind === "draft") {
               view = {
                 ...view,
@@ -122,6 +152,10 @@ async function conversation(
               return new Promise(() => {});
             return view;
           },
+        },
+        online(connected: boolean) {
+          view = { ...view, revision: view.revision + 1, connected };
+          publish(view);
         },
         reply(text: string) {
           if (mode === "assistant" && view.assistant) {
@@ -296,4 +330,103 @@ test("只发文件的预览使用文件名，正文只保留一份", async ({ pa
   ).toBeVisible({ timeout: 800 });
   await page.waitForTimeout(450);
   await expect(scroll.getByText("路线.pdf", { exact: true })).toHaveCount(1);
+});
+
+test("快速回复不闪等待提示，飞行中的预览和正式消息从不重叠", async ({ page }) => {
+  const scroll = await conversation(page, 12);
+  await page.evaluate(() => {
+    const visible = (node: Element) =>
+      node.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    const frames: { duplicates: boolean; waiting: boolean }[] = [];
+    function sample() {
+      const bubbles = Array.from(document.querySelectorAll(".chat .userBubble")).filter(
+        (el) => el.textContent?.includes("周六上午出发") && visible(el),
+      );
+      frames.push({
+        duplicates: bubbles.length > 1,
+        waiting: Array.from(
+          document.querySelectorAll(".chat [data-tail-status],.chat .threeDots"),
+        ).some(visible),
+      });
+      if (frames.length < 80) requestAnimationFrame(sample);
+    }
+    Object.assign(window, { framesSeen: frames });
+    sample();
+  });
+  await page.keyboard.press("Enter");
+  await page.evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    (window as unknown as { reply: (text: string) => void }).reply("好。");
+  });
+  await expect(scroll.getByText("好。")).toBeVisible();
+  await page.waitForTimeout(380);
+  const frames = await page.evaluate(
+    () =>
+      (window as unknown as { framesSeen: { duplicates: boolean; waiting: boolean }[] }).framesSeen,
+  );
+  expect(frames.filter((frame) => frame.duplicates || frame.waiting)).toEqual([]);
+});
+
+test("五分钟断线及重复核对不打断进度，收到回执后原消息菜单和输入框恢复", async ({ page }) => {
+  await page.clock.install();
+  const scroll = await conversation(page, 1, "receipt");
+  await page.keyboard.press("Enter");
+  const bubble = scroll.getByText("周六上午出发", { exact: true });
+  const progress = scroll.getByRole("status").last();
+  await expect(progress).toBeVisible();
+  const label = await progress.textContent();
+  const setOnline = (value: boolean) =>
+    page.evaluate(
+      (value) => (window as unknown as { online: (value: boolean) => void }).online(value),
+      value,
+    );
+  await setOnline(false);
+  await page.clock.fastForward(300_000);
+  await expect(bubble).toHaveCount(1);
+  await expect(progress).toHaveText(label ?? "");
+  await setOnline(true);
+  const menu = page.getByRole("menuitem", { name: "核对发送结果" });
+  for (let i = 0; i < 2; i++) {
+    await bubble.click({ button: "right" });
+    await menu.click();
+    await expect(progress).toBeVisible();
+  }
+  await bubble.click({ button: "right" });
+  await expect(menu).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() =>
+    (window as unknown as { reply: (text: string) => void }).reply("已收到。"),
+  );
+  await expect(scroll.getByText("已收到。")).toBeVisible();
+  await expect(bubble).toHaveCount(1);
+  await expect(page.locator("[data-lexical-editor]").first()).toHaveAttribute(
+    "contenteditable",
+    "true",
+  );
+});
+
+test("减少动态效果只淡入淡出，离底收到正文后三点恢复成箭头", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const scroll = await conversation(page);
+  await scroll.hover();
+  await page.mouse.wheel(0, -430);
+  const jump = page.getByRole("button", { name: "回到底部" });
+  await expect(jump).toBeVisible();
+  const top = await scroll.evaluate((el) => el.scrollTop);
+  await page.keyboard.press("Enter");
+  const preview = page
+    .locator('.chat [aria-hidden="true"]')
+    .filter({ hasText: "周六上午出发" })
+    .first();
+  await expect(preview).toHaveCSS("transform", "none", { timeout: 600 });
+  await expect(jump.locator(".dot")).toHaveCount(3);
+  const original = await jump.elementHandle();
+  await page.evaluate(() =>
+    (window as unknown as { reply: (text: string) => void }).reply("带上防晒霜。"),
+  );
+  await expect(scroll.getByText("带上防晒霜。")).toBeVisible();
+  await expect(jump.locator(".dot")).toHaveCount(0);
+  await expect(jump.locator("svg")).toBeVisible();
+  expect(await original?.evaluate((el) => el.isConnected)).toBe(true);
+  expect(await scroll.evaluate((el) => el.scrollTop)).toBe(top);
 });

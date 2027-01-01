@@ -4467,3 +4467,54 @@ test("a timed-out creation keeps checking the original operation through unavail
     vi.useRealTimers();
   }
 });
+
+test("manual receipt checks after five minutes offline preserve the original prompt and never resend it", async () => {
+  vi.useFakeTimers();
+  const storage = memory();
+  storage.save({ version: 1, project, epochId: "epoch", session, sessions: [session] });
+  const client = new LocalClient({ storage, newId: () => "sent-once" });
+  const writes: string[] = [];
+  const lookups: string[] = [];
+  let received = false;
+  const open = () =>
+    connection({
+      request: async (method, params, id) => {
+        if (method === "project.list") return directory;
+        if (method === "session.snapshot") return snapshot;
+        if (method === "session.prompt.get") {
+          lookups.push(String(params.clientActionId));
+          return { status: received ? "accepted" : "pending" };
+        }
+        if (method === "session.prompt") writes.push(id ?? "");
+        throw Error("lost receipt");
+      },
+      subscribe: async (_, __, receive) => {
+        receive(snapshot);
+        return () => {};
+      },
+    });
+  try {
+    await client.connect(open());
+    await expect(client.promptSession({ sessionId: "s", prompt: "继续" })).rejects.toThrow(
+      "lost receipt",
+    );
+    client.disconnect();
+    await vi.advanceTimersByTimeAsync(300_000);
+    await client.checkReceipt("sent-once");
+    expect(client.snapshot().pending?.input.prompt).toBe("继续");
+    await client.connect(open());
+    await client.checkReceipt("sent-once");
+    expect(client.snapshot().pending?.clientActionId).toBe("sent-once");
+    received = true;
+    await client.checkReceipt("sent-once");
+    expect(client.snapshot().pending).toBeUndefined();
+    expect(client.snapshot().confirmedPrompts).toMatchObject([
+      { clientActionId: "sent-once", input: { prompt: "继续" } },
+    ]);
+    expect(new Set(lookups)).toEqual(new Set(["sent-once"]));
+    expect(writes).toEqual(["sent-once"]);
+  } finally {
+    client.disconnect();
+    vi.useRealTimers();
+  }
+});
