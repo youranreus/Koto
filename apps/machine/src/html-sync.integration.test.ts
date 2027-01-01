@@ -1,5 +1,6 @@
 import { rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { hubSessionTranscriptResultSchema } from "@koto/protocol";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, it, vi } from "vitest";
@@ -21,7 +22,7 @@ it("syncs a multi-chunk HTML page before its timeline event and serves it offlin
   );
   const rejected = Promise.withResolvers<unknown>();
   const published = Promise.withResolvers<string>();
-  const { b, remote, streamId } = await fixture(undefined, undefined, {
+  const { b, remote, streamId, auth } = await fixture(undefined, undefined, {
     harnessId: "codex",
     getDefaultCapabilities: createDefaultCodexCapabilities,
     async createSession() {
@@ -81,7 +82,24 @@ it("syncs a multi-chunk HTML page before its timeline event and serves it offlin
   await expect
     .poll(() => remote.request("html.snapshot.chunk", params), { timeout: 20000 })
     .toEqual(local);
+  const readRefs = async () =>
+    hubSessionTranscriptResultSchema
+      .parse(
+        await auth.services?.request("hub.session.transcript", {
+          sessionId: streamId,
+          afterSeq: 0,
+          limit: 30,
+        }),
+      )
+      .entries.filter((e) => e.event === "session.tool_call")
+      .map((e) => e.payload.toolCall);
+  await expect
+    .poll(readRefs)
+    .toMatchObject([{ kind: "html_render", rawOutput: { snapshotId, title: "Demo" } }]);
   await b.machine.shutdown({ drainTimeoutMs: 1000 });
+  expect(await readRefs()).toMatchObject([
+    { kind: "html_render", rawOutput: { snapshotId, title: "Demo" } },
+  ]);
   const buffers: Buffer[] = [];
   for (let offset = 0; ; ) {
     const chunk = (await remote.request("html.snapshot.chunk", { ...params, offset })) as {
