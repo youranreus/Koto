@@ -1114,9 +1114,15 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
     connected?.draftThumbnail,
   );
   const sending = motion.send;
+  function beginSend() {
+    // A wheel event before submission must not classify the new smooth scroll as manual.
+    lastUserScrollInputRef.current = 0;
+    programmaticFollowUntilRef.current = 0;
+    motion.begin();
+  }
   function send() {
     if (connected) {
-      motion.begin();
+      beginSend();
       connected.send();
       return;
     }
@@ -1127,7 +1133,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
       return;
     }
     setSendError("");
-    motion.begin();
+    beginSend();
     if (fresh && fresh.id === active) {
       const row = { ...fresh, title: w.draft.trim().slice(0, 40) || fresh.title };
       setSessions((prev) => [row, ...prev]);
@@ -1139,7 +1145,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
   function steerWith() {
     const text = w.draft.trim();
     if (!text || !w.pending) return;
-    motion.begin();
+    beginSend();
     const now = Date.now();
     store((prev) => {
       const target = prev[active];
@@ -2505,6 +2511,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
                 const el = scrollRef.current;
                 if (!el) return;
                 const distance = Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+                lastUserScrollInputRef.current = 0;
                 motion.follow(true);
                 const useSmooth = !reduceMotion && distance <= el.clientHeight * 2;
                 programmaticFollowUntilRef.current = Date.now() + (useSmooth ? 700 : 80);
@@ -2552,7 +2559,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               onSend={
                 !current && connected?.onAssistantSend
                   ? () => {
-                      motion.begin();
+                      beginSend();
                       connected.onAssistantSend?.();
                     }
                   : send
@@ -2560,7 +2567,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
               onSteer={
                 connected
                   ? () => {
-                      motion.begin();
+                      beginSend();
 
                       connected.send();
                     }

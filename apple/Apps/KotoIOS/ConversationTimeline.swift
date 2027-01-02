@@ -317,10 +317,10 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     private var awaitingReplyTo: String?
     private var firstReply: Row?
     private var hasLocalRow = false
-    private var incoming: [Row: CGFloat] = [:]
+    private enum Entrance { case rise, preview }
+    private var incoming: [Row: Entrance] = [:]
     private var rising = Set<Row>()
     private var flying = Set<Row>()
-    private var resumingFollow = false
     private var disclosureRow: Row?
     private var previousEnd: CGFloat = 0
     private var bottomButton: Bool?
@@ -403,14 +403,15 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             awaitingReplyTo = id
             hasLocalRow = false
             firstReply = nil
-            incoming[.message(id)] = following ? bounds.maxY - adjustedContentInset.bottom : -.infinity
-            resumingFollow = false
+            let distance = contentSize.height + adjustedContentInset.bottom - bounds.maxY
+            following = following || distance <= KotoStreamScrollFollowState().pinThreshold
+            incoming[.message(id)] = following ? .rise : .preview
             if isScrollAnimating { stopScrollingAndZooming() }
         }
         let insets = UIEdgeInsets(top: next.insets.top, left: 0, bottom: next.insets.bottom, right: 0)
         // UIKit clamps synchronously when a multiline editor or the keyboard
         // collapses. Keep only the missing extent until real rows have measured.
-        if awaitingReplyTo != nil {
+        if awaitingReplyTo != nil && !following {
             let minimum = contentOffset.y + bounds.height - insets.bottom
             if contentSize.height < minimum { contentSize.height = minimum }
         }
@@ -475,7 +476,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                     } else if let reply = next.entries.suffix(from: sent + 1).lazy
                         .compactMap({ next.webRow($0) }).first(where: { $0.hasReplyBody }),
                         firstReply != .message(reply.id) {
-                        if reply.mode == .assistant && firstReply == nil { incoming[.message(reply.id)] = .infinity }
+                        if reply.mode == .assistant && firstReply == nil { incoming[.message(reply.id)] = .rise }
                         firstReply = .message(reply.id)
                     }
                 }
@@ -640,7 +641,6 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             awaitingReplyTo = nil
             firstReply = nil
             revealFlyingRows()
-            resumingFollow = following
             needsRebuild = true
             setNeedsLayout()
         case "height":
@@ -759,26 +759,24 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                 let height = ceil(timeline.height)
                 DispatchQueue.main.async { report(height) }
             }
-            let minimum = awaitingReplyTo == nil ? 0 : oldOffset + bounds.height - inset.bottom
+            let minimum = following || awaitingReplyTo == nil ? 0 : oldOffset + bounds.height - inset.bottom
             contentSize = CGSize(width: bounds.width, height: max(timeline.height, minimum))
             correction += oldOffset - contentOffset.y
         }
         if contentSize.height > timeline.height {
-            let minimum = awaitingReplyTo == nil ? 0 : contentOffset.y + bounds.height - inset.bottom
+            let minimum = following || awaitingReplyTo == nil ? 0 : contentOffset.y + bounds.height - inset.bottom
             let required = max(timeline.height, minimum)
             if required != contentSize.height { contentSize.height = required }
         }
         let end = max(-inset.top, contentSize.height - bounds.height + inset.bottom)
-        let requestedJump = jumpToEnd
         if jumpToEnd {
             following = true
             jumpToEnd = false
         }
-        if following && (awaitingReplyTo == nil || requestedJump)
-            && !selecting && !isDragging && !isDecelerating && !isScrollAnimating {
+        if following && !selecting && !isDragging && !isDecelerating && !isScrollAnimating {
             if abs(contentOffset.y - end) > 0.1 {
-                setContentOffset(CGPoint(x: 0, y: end), animated: resumingFollow && !UIAccessibility.isReduceMotionEnabled)
-                resumingFollow = false
+                let animate = awaitingReplyTo != nil && !UIAccessibility.isReduceMotionEnabled
+                setContentOffset(CGPoint(x: 0, y: end), animated: animate)
             }
         } else if let restore {
             bounds.origin.y = min(end, max(-inset.top, restore - inset.top))
@@ -797,7 +795,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             needsRebuild = true
         }
         let pendingButton = waitingDelay != nil && !waitingReady && bottomButton != true
-        let show = (!following || awaitingReplyTo != nil) && offscreen && !pendingButton
+        let show = !following && offscreen && !pendingButton
         let dots = show && waitingReady
         reader.hideWaiting(waitingDelay != nil && (show || !waitingReady))
         if bottomButton != show || source.controls.showsWaitingDots != dots {
@@ -862,10 +860,9 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             let key = rows[i]
             if mounted[key] == nil && webRows[key] == nil { configure(key, at: i) }
             if let row = webRows[key] {
-                if let edge = incoming[key], let height = heights[key] {
+                if let entrance = incoming[key], heights[key] != nil {
                     incoming[key] = nil
-                    let required = timeline.tops[i] + height + 68 * UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize / 17
-                    if required <= edge {
+                    if entrance == .rise {
                         rising.insert(key)
                         Task { [weak self] in
                             try? await Task.sleep(for: .milliseconds(230))

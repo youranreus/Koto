@@ -1,7 +1,7 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { captureReadingAnchor, type ReadingAnchor, readingTop } from "./reading-anchor.ts";
 import type { Workspace } from "./scenes.ts";
-import { isNearBottom, shouldFollowReply } from "./scroll-follow.ts";
+import { DRIFT_TOLERANCE_PX, isNearBottom, shouldPinOnSend } from "./scroll-follow.ts";
 import { useDelayedVisible } from "./waiting.tsx";
 
 type Send = {
@@ -11,7 +11,6 @@ type Send = {
   follow: boolean;
   anchor: ReadingAnchor | undefined;
   top: number;
-  edge: number | undefined;
   entered: boolean;
   covered?: HTMLElement;
   preview?: HTMLElement;
@@ -23,7 +22,7 @@ function distance(el: HTMLElement) {
   return Math.max(0, Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
 }
 
-// Keep the physical reading position separate from intent to follow a future reply.
+// Decide before the composer collapses or the optimistic row changes the scroll extent.
 export function useSendMotion(
   key: string,
   coding: boolean,
@@ -53,13 +52,17 @@ export function useSendMotion(
     if (send.current) uncover(send.current);
     const follow =
       !el ||
-      (send.current?.follow ??
-        shouldFollowReply({ caughtUp: caughtUp.current, distanceFromBottom: distance(el) }));
+      shouldPinOnSend({
+        caughtUp: send.current?.follow ?? caughtUp.current,
+        distanceFromBottom: distance(el),
+      });
     if (el) {
       // Interrupt any smooth follow still running from the previous answer.
       el.scrollTo?.({ top: el.scrollTop, behavior: "instant" });
       const lane = el.querySelector<HTMLElement>(".lane");
-      if (lane) lane.style.minHeight = `${el.scrollTop + el.clientHeight - lane.offsetTop}px`;
+      if (lane) {
+        lane.style.minHeight = follow ? "" : `${el.scrollTop + el.clientHeight - lane.offsetTop}px`;
+      }
     }
     send.current = {
       key,
@@ -67,8 +70,7 @@ export function useSendMotion(
       previous: user,
       follow,
       top: el?.scrollTop ?? 0,
-      anchor: el ? captureReadingAnchor(el) : undefined,
-      edge: el?.closest(".chat")?.querySelector(".composer")?.getBoundingClientRect().top,
+      anchor: el && !follow ? captureReadingAnchor(el) : undefined,
       thumbnail,
       entered: false,
     };
@@ -123,6 +125,14 @@ export function useSendMotion(
     pending.key = key;
     const sync = () => {
       if (send.current !== pending) return;
+      if (pending.follow) {
+        lane.style.minHeight = "";
+        if (distance(el) > DRIFT_TOLERANCE_PX) {
+          el.scrollTo?.({ top: el.scrollHeight, behavior: reduced ? "instant" : "smooth" });
+        }
+        setAway(false);
+        return;
+      }
       if (pending.anchor && Math.abs(el.scrollTop - pending.top) < 1) {
         const adjusted = readingTop(el, pending.anchor);
         if (adjusted !== undefined && Math.abs(adjusted - el.scrollTop) >= 1) {
@@ -138,7 +148,8 @@ export function useSendMotion(
     sync();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(sync);
-    observer.observe(lane);
+    // The composer changes the lane’s bottom padding even when its content is unchanged.
+    observer.observe(lane, { box: "border-box" });
     observer.observe(el);
     return () => observer.disconnect();
   }, [key, current, matches, received, running, starting, scroll, caughtUp, coding, user, reduced]);
@@ -146,18 +157,23 @@ export function useSendMotion(
     const pending = send.current;
     if (!pending) return;
     const near = isNearBottom(distance(el));
-    setAway(!near);
     if (near || manual) uncover(pending);
     if (manual) {
       pending.follow = near;
       pending.anchor = captureReadingAnchor(el);
       pending.top = el.scrollTop;
     }
+    setAway(!pending.follow && !near);
     return pending.follow;
   }
   function follow(value: boolean) {
     if (send.current) {
+      const el = scroll.current;
       if (value) uncover(send.current);
+      else if (el && send.current.follow) {
+        el.scrollTo?.({ top: el.scrollTop, behavior: "instant" });
+      }
+      caughtUp.current = value;
       send.current.follow = value;
     }
   }
@@ -188,13 +204,13 @@ function rise(node: HTMLElement, reduced: boolean) {
 function enterUser(lane: HTMLElement, pending: Send, reduced: boolean) {
   const row = Array.from(lane.querySelectorAll<HTMLElement>("[data-user-message]")).at(-1);
   const bubble = row?.querySelector<HTMLElement>(".userBubble");
-  const box = lane.closest(".chat")?.querySelector<HTMLElement>(".composerAnchor > .composer");
-  if (!row || !bubble || !box || !bubble.animate) return;
-  const edge = pending.edge ?? box.getBoundingClientRect().top;
-  if (pending.follow && bubble.getBoundingClientRect().bottom + 68 <= edge) {
+  if (!row || !bubble?.animate) return;
+  if (pending.follow) {
     rise(bubble, reduced);
     return;
   }
+  const box = lane.closest(".chat")?.querySelector<HTMLElement>(".composerAnchor > .composer");
+  if (!box) return;
   const ghost = document.createElement("div");
   ghost.className = "userBubble sendPreview";
   ghost.setAttribute("aria-hidden", "true");

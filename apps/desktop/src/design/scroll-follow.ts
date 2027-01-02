@@ -12,11 +12,11 @@ export function isWithinAutoPinThreshold(distanceFromBottomPx: number): boolean 
   return distanceFromBottomPx <= AUTO_PIN_THRESHOLD_PX;
 }
 
-export function shouldFollowReply(params: {
+export function shouldPinOnSend(params: {
   distanceFromBottom: number;
   caughtUp: boolean;
 }): boolean {
-  return params.caughtUp && isNearBottom(params.distanceFromBottom);
+  return params.caughtUp || isWithinAutoPinThreshold(params.distanceFromBottom);
 }
 
 export function nextCaughtUpAfterScroll(params: {
