@@ -1,8 +1,8 @@
 import type {
   AttachmentKind,
-  GenerationSpeed,
   ContextCompactionStatus,
   ContextCompactionTrigger,
+  GenerationSpeed,
   HarnessAccountInfo,
   HarnessAuthSource,
   HarnessCapabilities,

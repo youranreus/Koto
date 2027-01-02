@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, test, type TestContext, vi } from "vitest";
+import { expect, type TestContext, test, vi } from "vitest";
 import { ComposerPanel, type ComposerPanelProps } from "./composer-panel.tsx";
 
 const speed = {
