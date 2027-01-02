@@ -201,7 +201,9 @@ it("follows parent permissions on the next side turn and ignores independent mod
   const replies = () =>
     client.snapshot().events.filter((e) => e.event === "session.assistant_message");
   await expect.poll(() => client.snapshot().session?.status, { timeout: 4000 }).toBe("idle");
-  expect(replies().at(-1)?.payload.text).toContain('"type":"workspaceWrite"');
+  await expect
+    .poll(() => replies().at(-1)?.payload.text, { timeout: 4000 })
+    .toContain('"type":"readOnly"');
   await expect(client.updateStrategy({ sessionId, ...override })).rejects.toThrow("wrong_session");
   await expect(
     f.remote.request("session.strategy.update", { sessionId, ...override }, crypto.randomUUID()),
