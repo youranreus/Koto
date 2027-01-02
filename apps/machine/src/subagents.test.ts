@@ -46,6 +46,7 @@ describe("subagents title extraction, preview and auto-title eligibility", () =>
     });
     let list = readSubagents(db, "ep1", { sessionId: "s1", after: 0 });
     expect(list && "summaries" in list && list.summaries[0]?.title).toBe("Fermat");
+    expect(list && "summaries" in list && list.summaries[0]?.origin).toBe("native");
 
     // Later arrives the real delegation prompt (short single line -> no LLM needed).
     const candidates = projectChild(db, anchor, "th1", "root", {

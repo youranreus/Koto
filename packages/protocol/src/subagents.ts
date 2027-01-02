@@ -13,6 +13,8 @@ export const subagentSummarySchema = z.object({
   sessionId: id,
   threadId: id,
   parentThreadId: id.optional(),
+  // Legacy summaries omit origin and retain native, read-only behavior.
+  origin: z.enum(["native", "koto"]).optional(),
   turnId: id,
   afterSeq: index,
   firstChunk: index,
