@@ -805,7 +805,9 @@ function sessionCommands(
 }
 
 function GenerationSpeedPopover({ speed }: { speed: import("@koto/protocol").GenerationSpeed }) {
-  const rate = `${Math.round(speed.tps)} TPS`;
+  const rounded = Math.round(speed.tps);
+  if (!rounded) return null;
+  const rate = `${rounded} TPS`;
   const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} 秒`;
   const row = (label: string, value: string) => (
     <span className="usageRow">

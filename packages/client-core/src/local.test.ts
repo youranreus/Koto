@@ -2821,6 +2821,21 @@ test("reconnect refreshes speed without a text delta and a null final result hid
     payload: { ...draftSnapshot, generationSpeed: speed, updatedAt },
   });
   expect(client.snapshot().generationSpeed).toEqual(speed);
+  // A buffered burst can invalidate the sample in the same millisecond.
+  emit({
+    type: "ephemeral",
+    channel: "session:s",
+    event: "turn_draft_snapshot",
+    payload: { ...draftSnapshot, updatedAt },
+  });
+  expect(client.snapshot().generationSpeed).toBeUndefined();
+  emit({
+    type: "ephemeral",
+    channel: "session:s",
+    event: "turn.generation_speed",
+    payload: { sessionId: "s", turnId: "t", generationSpeed: speed, updatedAt },
+  });
+  expect(client.snapshot().generationSpeed).toEqual(speed);
   emit({
     ...accepted,
     seq: 3,

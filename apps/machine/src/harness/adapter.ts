@@ -269,12 +269,17 @@ export interface HarnessDiffUpdate {
   readonly totalDeletions: number;
 }
 
-export interface HarnessTelemetryUpdate {
-  readonly generationSpeed?: Omit<GenerationSpeed, "turnId"> | null;
-  readonly generationSpeedFinal?: boolean;
+export type HarnessTelemetryUpdate = {
   readonly tokenUsage?: SessionTokenUsage;
   readonly quota?: SessionQuotaTelemetry;
-}
+} & (
+  | { readonly generationSpeed?: never; readonly generationSpeedFinal?: never }
+  | {
+      // A null reading explicitly clears the live draft or the final result.
+      readonly generationSpeed: Omit<GenerationSpeed, "turnId"> | null;
+      readonly generationSpeedFinal?: true;
+    }
+);
 
 export interface MessageTarget {
   itemId: string;

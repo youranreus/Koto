@@ -1,7 +1,5 @@
-import {
-  createIncrementalCounter,
-  type IncrementalTokenCounter,
-} from "gpt-tokenizer/encoding/o200k_base";
+import { createRequire } from "node:module";
+import type { IncrementalTokenCounter } from "gpt-tokenizer/encoding/o200k_base";
 import type { HarnessTelemetryUpdate } from "./adapter.ts";
 
 interface Point {
@@ -15,8 +13,9 @@ function credible(ms: number, count: number) {
 
 interface Request {
   started: number | undefined;
-  burstStart?: Point;
+  burst: Point[];
   invalid?: boolean;
+  published?: boolean;
   window: Point[];
   counter?: IncrementalTokenCounter;
   estimated?: boolean;
@@ -35,6 +34,8 @@ export class GenerationSampler {
       if (update.generationSpeed || Number.isFinite(sampler.lastPublished)) publish(update);
     });
     sampler.model = model;
+    // Resolve the vocabulary before sending the prompt so cold loading cannot skew arrival times.
+    if (model) sampler.startRequest(undefined, model);
     return sampler;
   }
 
@@ -57,11 +58,20 @@ export class GenerationSampler {
 
   startRequest(started?: number, model?: string, ttftMs?: number) {
     this.endRequest();
-    this.request = { started, window: [] };
+    this.request = { started, window: [], burst: [] };
     if (this.firstRequest && ttftMs !== undefined && Number.isFinite(ttftMs) && ttftMs >= 0)
       this.ttftMs = ttftMs;
     if (model && /^(?:gpt-(?:4o|4\.1|5)|o[134]|codex-mini)(?:[-.]|$)/i.test(model)) {
-      this.request.counter = createIncrementalCounter({ disallowedSpecial: new Set() });
+      try {
+        // Keep the literal require for esbuild's CJS bundle and resolve from this file in Node ESM.
+        const tokenizer: typeof import("gpt-tokenizer/encoding/o200k_base") =
+          typeof require === "function"
+            ? require("gpt-tokenizer/encoding/o200k_base")
+            : createRequire(import.meta.url)("gpt-tokenizer/encoding/o200k_base");
+        this.request.counter = tokenizer.createIncrementalCounter({ disallowedSpecial: new Set() });
+      } catch {
+        // Native counts remain usable when the optional estimate is unavailable.
+      }
     }
   }
 
@@ -71,7 +81,14 @@ export class GenerationSampler {
     const r = this.request;
     if (!r || r.invalid) return;
     const msNow = this.now();
-    const tokens = nativeCount ?? r.counter?.append(text);
+    let tokens = nativeCount;
+    if (tokens === undefined && r.counter) {
+      try {
+        tokens = r.counter.append(text);
+      } catch {
+        return this.invalidate(r);
+      }
+    }
     if (tokens === undefined) return;
     this.observe(tokens, nativeCount === undefined, msNow);
   }
@@ -81,21 +98,24 @@ export class GenerationSampler {
     const r = this.request;
     if (!r || r.invalid) return;
     r.estimated ??= estimated;
+    if (!estimated && !r.estimated && tokens === r.last?.tokens) return;
+    // Keep the count *before* each batch to include the oldest increment.
+    while (r.burst[0] && msNow - r.burst[0].ms > 10) r.burst.shift();
+    const oldest = r.burst[0];
     if (
       r.estimated !== estimated ||
-      (r.burstStart && msNow - r.burstStart.ms <= 10 && tokens - r.burstStart.tokens > 128) ||
+      (oldest && tokens - oldest.tokens > 128) ||
       !Number.isSafeInteger(tokens) ||
       tokens <= 0 ||
       (r.last &&
         ((!r.estimated && tokens < r.last.tokens) ||
           tokens - r.last.tokens > Math.max(128, (msNow - r.last.ms) * 10)))
     ) {
-      r.invalid = true;
+      this.invalidate(r);
       return;
     }
-    if (!r.estimated && tokens === r.last?.tokens) return;
+    if (r.last) r.burst.push({ ms: msNow, tokens: r.last.tokens });
     r.last = { ms: msNow, tokens };
-    if (!r.burstStart || msNow - r.burstStart.ms > 10) r.burstStart = r.last;
     r.window.push(r.last);
     while (r.window[0] && r.window[0].ms < r.last.ms - 3000) r.window.shift();
     if (!r.first) {
@@ -109,6 +129,7 @@ export class GenerationSampler {
     if (!from || !credible(r.last.ms - from.ms, tokens - from.tokens) || !credible(ms, count))
       return;
     if (msNow - this.lastPublished < 250) return;
+    r.published = true;
     this.lastPublished = msNow;
     const tps = ((tokens - from.tokens) * 1000) / (r.last.ms - from.ms);
     this.publish({
@@ -129,19 +150,40 @@ export class GenerationSampler {
         ? tokens
         : r.last.tokens;
     const count = total - r.first.tokens;
-    if (!credible(ms, count)) return;
+    if (!credible(ms, count)) return this.invalidate(r);
     this.estimated ||= !!r.estimated;
     this.generationMs += ms;
     this.outputTokens += count;
   }
 
-  private snapshot(generationMs: number, outputTokens: number, tps: number) {
+  private invalidate(r: Request) {
+    r.invalid = true;
+    if (r.published) this.publish({ generationSpeed: this.summary() });
+  }
+
+  private summary() {
+    return this.generationMs
+      ? this.snapshot(
+          this.generationMs,
+          this.outputTokens,
+          (this.outputTokens * 1000) / this.generationMs,
+          this.estimated,
+        )
+      : null;
+  }
+
+  private snapshot(
+    generationMs: number,
+    outputTokens: number,
+    tps: number,
+    estimated = this.estimated || !!this.request?.estimated,
+  ) {
     return {
       tps,
       generationMs,
       outputTokens,
       ...(this.ttftMs !== undefined ? { ttftMs: this.ttftMs } : {}),
-      estimated: this.estimated || !!this.request?.estimated,
+      estimated,
     };
   }
 
@@ -149,13 +191,7 @@ export class GenerationSampler {
     this.endRequest();
     this.publish({
       generationSpeedFinal: true,
-      generationSpeed: !this.generationMs
-        ? null
-        : this.snapshot(
-            this.generationMs,
-            this.outputTokens,
-            (this.outputTokens * 1000) / this.generationMs,
-          ),
+      generationSpeed: this.summary(),
     });
   }
 }

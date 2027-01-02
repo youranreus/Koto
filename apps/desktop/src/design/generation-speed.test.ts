@@ -130,3 +130,12 @@ test("新一轮无数据时关闭统计并保留圆环，助理会话不显示�
   render({ ...usage, generationSpeed: speed }, "assistant");
   expect(host.textContent).not.toContain("TPS");
 });
+
+test("速率取整为零时隐藏入口并关闭浮窗", (context) => {
+  const { render, click, host } = composer(context);
+  render({ generationSpeed: { ...speed, tps: 0.5 } });
+  click("1 TPS");
+  render({ generationSpeed: { ...speed, tps: 0.49 } });
+  expect(host.textContent).not.toContain("TPS");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});

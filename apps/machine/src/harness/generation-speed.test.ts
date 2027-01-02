@@ -174,3 +174,36 @@ test("大量小分块集中在同一时刻到达时丢弃缓冲样本", () => {
   sampler.finish();
   expect(updates.at(-1)?.generationSpeed).toBeNull();
 });
+
+test("累计计数回退时立即撤回实时读数，保留先前有效段", () => {
+  const { sampler, updates, at } = sampleTurn();
+  sampler.output("a", 1);
+  at(1000);
+  sampler.output("b", 11);
+  sampler.output("c", 9);
+  expect(updates.at(-1)).toEqual({ generationSpeed: null });
+
+  sampler.startRequest();
+  sampler.output("a", 1);
+  at(2000);
+  sampler.output("b", 21);
+  const valid = updates.at(-1);
+  sampler.startRequest();
+  sampler.observe(1, true);
+  at(3000);
+  sampler.observe(31, true);
+  expect(updates.at(-1)?.generationSpeed?.tps).toBe(30);
+  sampler.observe(32, false);
+  expect(updates.at(-1)).toEqual(valid);
+});
+
+test("10 毫秒滑窗包含窗内第一批增量，突发时立即撤回并丢弃该段", () => {
+  const { sampler, updates } = sampleTurn();
+  sampler.observe(1, false, 0);
+  sampler.observe(101, false, 1000);
+  expect(updates.at(-1)?.generationSpeed?.tps).toBe(100);
+  sampler.observe(201, false, 1001);
+  expect(updates.at(-1)).toEqual({ generationSpeed: null });
+  sampler.finish();
+  expect(updates.at(-1)?.generationSpeed).toBeNull();
+});

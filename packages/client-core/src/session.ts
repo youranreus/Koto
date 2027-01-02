@@ -403,7 +403,9 @@ export class SessionFeed {
     const last = this.draft?.chunkIndex ?? -1;
     if (next.chunkIndex < last) return false;
     if (next.chunkIndex === last && !this.hasChunkGap && this.draft) {
-      if (next.updatedAt <= this.draft.updatedAt) return false;
+      if (next.updatedAt < this.draft.updatedAt) return false;
+      // At equal timestamps prefer a withdrawal over a stale buffered reading.
+      if (next.updatedAt === this.draft.updatedAt && !this.draft.generationSpeed) return false;
       this.draft.generationSpeed = next.generationSpeed;
       this.draft.updatedAt = next.updatedAt;
       return true;
