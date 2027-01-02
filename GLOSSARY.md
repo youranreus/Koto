@@ -79,6 +79,15 @@ _Avoid_: Thread, Chat, Conversation
 **Subagent Session**（子会话）:
 一个 **Subagent** 执行委派任务时产生的独立对话与执行记录，归属于发起委派的 **Coding Session** 或上一级 **Subagent Session**。其标题为只读且按委派任务自动确定，优先表达任务内容而非执行器内部代号。
 
+**Delegated Task**（委派任务）:
+父 Agent 交给 **Subagent** 的一次工作，有独立的目标、状态和结果。同一 **Subagent Session** 可先后承载多个委派任务并保留对话上下文。
+
+**Native Delegation**（原生委派）:
+由 **Harness** 创建并管理 **Subagent** 的委派方式。
+
+**Koto Delegation**（Koto 委派）:
+父 Agent 通过 Koto 发起、由 Koto 管理 **Subagent Session** 执行过程的委派方式。父 Agent 可在用户允许的范围内选择 **Harness** 和模型。
+
 **Side Chat**（侧聊）:
 用户从一条 **Coding Session** 主动分叉出的对话。它归属于原会话，继承分叉时的上下文，此后独立积累对话历史。
 
