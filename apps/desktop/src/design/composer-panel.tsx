@@ -804,6 +804,41 @@ function sessionCommands(
   return commands;
 }
 
+function GenerationSpeedPopover({ speed }: { speed: import("@koto/protocol").GenerationSpeed }) {
+  const rate = `${Math.round(speed.tps)} TPS`;
+  const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} 秒`;
+  const row = (label: string, value: string) => (
+    <span className="usageRow">
+      <span>{label}</span>
+      <span>{value}</span>
+    </span>
+  );
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button type="button" className="generationSpeedTrigger" title="生成统计">
+          {rate}
+        </button>
+      </Popover.Trigger>
+      <Popover.Content
+        align="end"
+        side="top"
+        aria-label="生成统计"
+        onOpenAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+      >
+        <div className="usagePopover generationStats">
+          {row("生成速度", rate)}
+          {speed.ttftMs !== undefined && row("首次输出", seconds(speed.ttftMs))}
+          {row("生成耗时", seconds(speed.generationMs))}
+          {row("输出 Token", speed.outputTokens.toLocaleString("zh-CN"))}
+          {speed.estimated && <span className="usageSummaryLine">根据流式输出估算</span>}
+        </div>
+      </Popover.Content>
+    </Popover.Root>
+  );
+}
+
 export function ComposerPanel(props: ComposerPanelProps) {
   const {
     sessionId,
@@ -1526,7 +1561,7 @@ export function ComposerPanel(props: ComposerPanelProps) {
             </div>
           </motion.div>
         </motion.div>
-        {/* Footer status bar below composer: branch, device, minimal ring-only usage */}
+        {/* Footer status bar below composer: branch, device, generation speed and usage */}
         <div className="composerFooter" data-composer-footer="true">
           <div className="composerEnvMeta">
             {connected?.footerLeft !== undefined ? (
@@ -1552,6 +1587,9 @@ export function ComposerPanel(props: ComposerPanelProps) {
 
           {!connected?.hideUsage && (
             <div className="composerUsageArea">
+              {sessionKind === "coding" && usage.generationSpeed && (
+                <GenerationSpeedPopover speed={usage.generationSpeed} />
+              )}
               {usageSummary.showRing || details ? (
                 <Popover.Root
                   open={contextOpen}

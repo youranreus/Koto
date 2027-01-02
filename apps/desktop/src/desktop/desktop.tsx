@@ -2966,7 +2966,10 @@ function ConnectedWindow({
         : message;
     }),
     assistantWaiting: assistantTranscript.waitingVariant,
-    usage: composerUsage(view.tokenUsage, view.strategy?.harnessId),
+    usage: {
+      ...composerUsage(view.tokenUsage, view.strategy?.harnessId),
+      generationSpeed: view.generationSpeed,
+    },
     workbench: blankWorkbench(current.id, path),
   };
 
