@@ -1,10 +1,17 @@
 import Foundation
 import KotoProtocol
 
+public enum KotoSubagentOrigin: String, Decodable, Sendable {
+    case native, koto
+}
+
 public struct KotoSubagentSummary: Decodable, Sendable, Hashable, Identifiable {
     public var id: String { threadId }
     public let sessionId, threadId, turnId, title, status, startedAt: String
-    public let parentThreadId, endedAt: String?
+    public let parentThreadId, endedAt, preview: String?
+    public let stepCount, childCount: Int?
+    /// Legacy summaries omit the origin and remain read-only.
+    public let origin: KotoSubagentOrigin?
     public let afterSeq, firstChunk: Int
 }
 

@@ -341,7 +341,7 @@ export function projectChild(
   }
   const existing = stateFor(db, sessionId, threadId);
   const state: State = existing ?? {
-    summary: { ...anchor, threadId, title: "子会话", status: "unknown" },
+    summary: { ...anchor, threadId, origin: "native", title: "子会话", status: "unknown" },
     partial: false,
     cursor: 0,
     titleSource: "fallback",
