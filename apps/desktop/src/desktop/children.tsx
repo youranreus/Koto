@@ -783,10 +783,13 @@ function ChildDetail({
                 </div>
               </div>
             )}
-            {detail && !!child.stepCount && (
-              <div className="childStepCount">{child.stepCount} 步</div>
-            )}
-            {detail?.partial ? (
+            {detail?.gap ? (
+              <div className="childNote" role="alert">
+                部分执行记录缺失
+              </div>
+            ) : detail?.partial && child.status === "completed" && items.length > 0 ? (
+              <div className="childNote historyHint">部分历史记录不可用</div>
+            ) : detail?.partial && !generating ? (
               <div className="childNote">执行记录不完整</div>
             ) : detail && !items.length && connected && !error ? (
               generating ? (

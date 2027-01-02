@@ -68,6 +68,8 @@ import { getLongMessageMetrics, parseInlineMentions } from "./rich-content-utils
 import { isSimpleLsCommand, ShellCommandLine } from "./shell-highlight.tsx";
 
 export interface CodingTurn {
+  /** Native cards can split one turn across reader rows. Empty suppresses an intermediate footer. */
+  footerMarkdown?: string | undefined;
   id: string;
   userSeq?: number | undefined;
   assistantSeq?: number | undefined;
@@ -1879,18 +1881,11 @@ export function CodingTurnView({
       ? { groupKey: tailStatus.targetGroupKey, label: tailStatus.label }
       : undefined;
 
-  // Collect trailing contiguous assistant markdown for the turn copy button (Appendix B §五)
-  const finalProseChunks: string[] = [];
-  for (let i = turn.items.length - 1; i >= 0; i--) {
-    const item = turn.items[i];
-    if (!item) continue;
-    if (item.kind === "markdown") {
-      finalProseChunks.unshift(item.text);
-    } else if (finalProseChunks.length > 0) {
-      break;
-    }
-  }
-  const finalCopyText = finalProseChunks.join("\n\n");
+  const finalCopyText =
+    turn.footerMarkdown ??
+    turn.items
+      .flatMap((item) => (item.kind === "markdown" && !item.htmlSnapshot ? [item.text] : []))
+      .join("\n\n");
   const workDurationMs = computeWorkDurationMs(turn.items);
   const workDurationLabel = formatWorkDuration(workDurationMs);
   const aggregatedChanges = !turn.isGenerating ? aggregateFileChanges(turn.items) : [];

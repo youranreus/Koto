@@ -31,6 +31,7 @@ public struct KotoSubagentDetail: Sendable, Equatable {
     public fileprivate(set) var summary: KotoSubagentSummary
     public fileprivate(set) var description: String?
     public fileprivate(set) var partial = false
+    public fileprivate(set) var gap = false
     fileprivate var records: [KotoSubagentItem] = []
     public var items: [KotoSubagentItem] {
         guard let index = positions["codex:result"],
@@ -57,6 +58,7 @@ private struct ChildPage: Decodable {
     let epochId: String
     let after, cursor: Int
     let partial, more: Bool
+    let gap: Bool?
     let changes: [KotoSubagentItem]
 }
 
@@ -88,6 +90,7 @@ extension KotoStore {
             detail.summary = page.summary
             detail.description = page.description
             detail.partial = page.partial
+            detail.gap = page.gap == true
             detail.epochId = page.epochId
             detail.cursor = page.cursor
             for change in page.changes {

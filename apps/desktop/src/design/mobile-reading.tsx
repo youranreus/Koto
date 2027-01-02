@@ -76,6 +76,7 @@ export type ReaderRow = {
   stopped?: boolean;
   errorMessage?: string;
   timestamp?: number;
+  footerMarkdown?: string;
   skills?: string[];
   attachments?: { id: string; name: string; kind: "image" | "file" }[];
 };
@@ -474,6 +475,7 @@ export function MobileRow({ row, firstReply = false }: { row: ReaderRow; firstRe
         id: row.id,
         userText: "",
         userTimestampMs: timestampMs,
+        footerMarkdown: row.footerMarkdown,
         items: content,
         isGenerating: !!row.running,
         isStopping: !!row.stopping,

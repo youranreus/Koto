@@ -27,6 +27,8 @@ struct KotoIOSCodingSessionDetailView: View {
     }
 
     @State private var children: [KotoSubagentSummary] = []
+    @State private var availableHeight: CGFloat = 0
+    @Namespace private var childTransition
     @State private var selectedChild: KotoSubagentSummary?
     @State private var childCache = ChildSessionCache()
     @State private var childOwner: ChildTarget?
@@ -75,6 +77,7 @@ struct KotoIOSCodingSessionDetailView: View {
     @State private var newCreationSentISO = ISO8601DateFormatter().string(from: Date())
 
     private struct CodingRowContext: Hashable {
+        let footers: [String: ReplyFooter]
         let skills: Set<String>
         let workingContext: KotoCodingWorkingStateContext
         let isWritable: Bool
@@ -168,11 +171,13 @@ struct KotoIOSCodingSessionDetailView: View {
             )
         }
         .task(id: scenePhase == .active ? childTarget : nil) { await refreshChildren() }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { availableHeight = $0 }
         .sheet(item: $selectedChild) { child in
             if let session = model.activeCodingSession, childOwner == childTarget, session.sessionId == child.sessionId {
-                ChildSheet(store: model.store, session: session, root: child, summaries: $children, cache: childCache, covered: childFile != nil) { location in
+                ChildSheet(availableHeight: availableHeight, store: model.store, session: session, root: child, summaries: $children, cache: childCache, covered: childFile != nil) { location in
                     childFile = FileReference(sessionID: session.sessionId, location: location)
                 }
+                .navigationTransition(.zoom(sourceID: child.id, in: childTransition))
                 .fullScreenCover(item: fileSelection($childFile, html: true)) { htmlFile($0) }
                 .sheet(item: fileSelection($childFile, html: false)) { filePreview($0, selection: $childFile) }
             }
@@ -456,7 +461,9 @@ struct KotoIOSCodingSessionDetailView: View {
                 activeWorkingContext = ctx
             }
         }
+        let footers = ReplyFooter.project(all, activeID: isNewSessionMode ? nil : model.activeCodingSessionDetail?.activeTurn?.turnId ?? session?.activeTurnId)
         let rowContext = CodingRowContext(
+            footers: footers,
             skills: skillNames,
             workingContext: activeWorkingContext,
             isWritable: model.isActiveCodingSessionWritable,
@@ -592,6 +599,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     switch segment {
                     case .assistantTurn(let turn):
                         var row = ReaderRow.coding(turn)
+                        row.footerMarkdown = footers[turn.id]?.markdown
                         if let ctx = workingContextByTurnId[turn.id] {
                             row.startingLabel = ctx.startingLabel
                             row.stopping = ctx.isStopping ? true : nil
@@ -614,7 +622,7 @@ struct KotoIOSCodingSessionDetailView: View {
                 row: { index, cache in
                     let segment = segments[index]
                     return AnyView(adeSegmentRow(
-                        segment, markdownCache: cache,
+                        segment, markdownCache: cache, footer: footers[segment.id],
                         annotateAsMindDispatched: isMindOrigin && segment.id == firstUserEntryId,
                         sourceMindSessionId: session?.sourceMindSessionId
                     ))
@@ -656,12 +664,18 @@ struct KotoIOSCodingSessionDetailView: View {
     private func adeSegmentRow(
         _ segment: KotoADETimelineSegment,
         markdownCache: KotoBubbleMarkdownCache,
+        footer: ReplyFooter?,
         annotateAsMindDispatched: Bool,
         sourceMindSessionId: String?
     ) -> some View {
         switch segment {
         case .subagent(let child):
-            ChildCard(summary: child, summaries: $children) { selectedChild = $0 }
+            VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
+                ChildCard(summary: child, summaries: $children, transition: childTransition) { selectedChild = $0 }
+                if let footer, !footer.markdown.isEmpty {
+                    footer.view
+                }
+            }
         case .userMessage(let entry):
             if case .userMessage(_, _, _, let deliveryState, _) = entry.kind {
                 userMessageBubble(
@@ -1460,9 +1474,57 @@ struct ChildBranch {
     }
 }
 
+// The reader renders each side of a native card separately. Only the final
+// segment owns the footer, even when earlier segments are outside the viewport.
+struct ReplyFooter: Hashable {
+    let markdown: String
+    var date: Date?
+
+    @MainActor var view: some View {
+        KotoADEFooterView(copyableMarkdown: markdown, completedAt: date, workDurationMs: nil,
+                          isLatestCompletedTurn: false, isTurnHovered: false)
+    }
+
+    static func project(_ segments: [KotoADETimelineSegment], activeID: String?) -> [String: Self] {
+        var groups: [String: [KotoADETimelineSegment]] = [:]
+        var fallback = ""
+        for segment in segments {
+            switch segment {
+            case .userMessage: fallback = segment.id
+            case .assistantTurn(let turn):
+                groups[turn.turnId ?? fallback, default: []].append(segment)
+            case .subagent(let child):
+                groups[child.turnId, default: []].append(segment)
+            default: break
+            }
+        }
+        var result: [String: Self] = [:]
+        for (id, parts) in groups where parts.count > 1 || id == activeID {
+            var prose: [String] = []
+            var date: Date?
+            var running = id == activeID
+            for part in parts {
+                guard case .assistantTurn(let turn) = part else { continue }
+                result[part.id] = Self(markdown: "")
+                running = running || turn.isRunning
+                date = turn.completedAt ?? date
+                for item in turn.workGroup?.items ?? turn.unwrappedWorkItems {
+                    if case .intermediateMarkdown(_, let text) = item { prose.append(text) }
+                }
+                prose += turn.markdownSegments
+            }
+            if !running, let last = parts.last, !prose.isEmpty {
+                result[last.id] = Self(markdown: prose.joined(separator: "\n\n"), date: date)
+            }
+        }
+        return result
+    }
+}
+
 private struct ChildCard: View {
     let summary: KotoSubagentSummary
     @Binding var summaries: [KotoSubagentSummary]
+    let transition: Namespace.ID
     let open: (KotoSubagentSummary) -> Void
     @State private var expanded = false
 
@@ -1532,9 +1594,6 @@ private struct ChildCard: View {
                     if let preview = child.preview, !preview.isEmpty {
                         Text(preview).font(.footnote).foregroundStyle(.secondary)
                     }
-                    if let steps = child.stepCount, steps > 0 {
-                        Text("\(steps) 步").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }
                 }
                 Spacer(minLength: 0)
                 KotoIcon(.chevronRight, size: 13).accessibilityHidden(true)
@@ -1544,6 +1603,7 @@ private struct ChildCard: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
+        .modifier(ConversationZoomSource(id: child.id, namespace: transition))
         .accessibilityHint("查看子会话详情")
     }
 }
@@ -1574,7 +1634,7 @@ private struct ChildStatus: View {
 
 enum ChildEntry: Identifiable, Equatable {
     case message(ReaderRow)
-    case child(KotoSubagentSummary)
+    case child(KotoSubagentSummary, footer: String = "")
 
     var webRow: ReaderRow? {
         if case .message(let row) = self { return row }
@@ -1584,7 +1644,7 @@ enum ChildEntry: Identifiable, Equatable {
     var id: String {
         switch self {
         case .message(let row): row.id
-        case .child(let child): "child:" + child.id
+        case .child(let child, _): "child:" + child.id
         }
     }
 
@@ -1595,9 +1655,11 @@ enum ChildEntry: Identifiable, Equatable {
         var result = [Self]()
         var work = [ReaderRow.Item]()
         var seen = Set<String>()
+        let prose = items.filter { $0.kind == "text" }.map(\.text).joined(separator: "\n\n")
         func flush(live: Bool) {
             guard let first = work.first else { return }
-            result.append(.message(ReaderRow(id: "body:" + first.id, mode: .coding, items: work, running: live)))
+            result.append(.message(ReaderRow(id: "body:" + first.id, mode: .coding, items: work, running: live,
+                                               footerMarkdown: "")))
             work = []
         }
         if let description, !description.isEmpty {
@@ -1631,6 +1693,15 @@ enum ChildEntry: Identifiable, Equatable {
         flush(live: running)
         // A partial recording may lack the launch event.
         for child in children where seen.insert(child.id).inserted { result.append(.child(child)) }
+        if !running, !prose.isEmpty, let last = result.popLast() {
+            switch last {
+            case .message(var row):
+                row.footerMarkdown = prose
+                result.append(.message(row))
+            case .child(let child, _):
+                result.append(.child(child, footer: prose))
+            }
+        }
         return result
     }
 }
@@ -1681,7 +1752,12 @@ final class ChildSessionCache {
     }
 }
 
+private struct ChildPreviewDetent: CustomPresentationDetent {
+    static func height(in context: Context) -> CGFloat? { context.maxDetentValue / 2 }
+}
+
 private struct ChildSheet: View {
+    let availableHeight: CGFloat
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     let store: KotoStore
@@ -1691,6 +1767,9 @@ private struct ChildSheet: View {
     let cache: ChildSessionCache
     let covered: Bool
     let navigate: (KotoSessionFileLocation) -> Void
+    @Namespace private var nestedTransition
+    @State private var contentHeight: CGFloat = 0
+    @State private var expanded = false
     @State private var path: [KotoSubagentSummary] = []
     @State private var failed = false
     @State private var syncing = true
@@ -1702,11 +1781,21 @@ private struct ChildSheet: View {
     }
 
     var body: some View {
+        let compact = PresentationDetent.custom(ChildPreviewDetent.self)
+        let preview = contentHeight > 0 ? PresentationDetent.height(contentHeight + 72) : compact
+        let small = contentHeight > 0 && contentHeight + 72 < availableHeight / 2 ? preview : compact
         NavigationStack(path: $path) {
             page(root)
-                .navigationDestination(for: KotoSubagentSummary.self) { child in page(child) }
+                .navigationDestination(for: KotoSubagentSummary.self) { child in
+                    page(child).navigationTransition(.zoom(sourceID: child.id, in: nestedTransition))
+                }
         }
-        .presentationDetents([.large])
+        .presentationDetents([small, .large], selection: Binding(
+            get: { expanded ? .large : small },
+            set: { expanded = $0 == .large }
+        ))
+        .presentationDragIndicator(.visible)
+        .presentationContentInteraction(.resizes)
         .task(id: [selected.id, String(retry), String(scenePhase == .active), String(online), String(covered)]) {
             let target = selected
             let generation = cache.select(target, ancestors: Array(([root] + path).dropLast()))
@@ -1748,12 +1837,19 @@ private struct ChildSheet: View {
             } else if syncing {
                 ChildSyncStatus().id(child.id)
             }
-            if detail?.partial == true {
+            if detail?.gap == true {
+                Text("部分执行记录缺失")
+            } else if detail?.partial == true, summary.status == "completed", detail?.items.isEmpty == false {
+                Text("部分历史记录不可用").font(.caption).foregroundStyle(.tertiary)
+            } else if detail?.partial == true, summary.status != "running" {
                 Text("执行记录不完整").foregroundStyle(.secondary)
             } else if online, !failed, detail?.items.isEmpty == true {
                 Text(summary.status == "running" ? "正在处理…" : "暂无执行记录").foregroundStyle(.secondary)
             }
-        })) { nested in
+        }), onHeight: { height in
+            guard selected.id == child.id, height > 0, height != contentHeight else { return }
+            contentHeight = height
+        }, transition: nestedTransition) { nested in
             guard selected.id == child.id, root.id != nested.id,
                   !path.contains(where: { $0.id == nested.id }) else { return }
             path.append(nested)
@@ -1768,7 +1864,10 @@ private struct ChildSheet: View {
         .navigationTitle(summary.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { dismiss() } label: { KotoIcon(.x, size: 18, label: "关闭") }
+                    .buttonBorderShape(.circle)
+            }
         }
     }
 }
@@ -1780,6 +1879,8 @@ private struct ChildTranscript: View {
     @Binding var summaries: [KotoSubagentSummary]
     let reading: ConversationReadingState
     let header: AnyView
+    let onHeight: (CGFloat) -> Void
+    let transition: Namespace.ID
     let open: (KotoSubagentSummary) -> Void
     @State private var controls = ConversationScrollControls()
     @State private var bottomToken = 0
@@ -1789,12 +1890,15 @@ private struct ChildTranscript: View {
             ConversationTimeline(
                 insets: box.safeAreaInsets, horizontalInset: 16, spacing: KotoDesignTokens.ADE.rowGap,
                 entries: entries, bottomToken: bottomToken, controls: controls,
-                header: header, footer: AnyView(EmptyView()), reading: reading, cwd: session.cwd,
+                header: header, footer: AnyView(EmptyView()), reading: reading, onContentHeight: onHeight, cwd: session.cwd,
                 media: .init(store: store, sessionID: session.sessionId),
                 webRow: { $0.webRow },
                 row: { index, _ in
-                    guard case .child(let nested) = entries[index] else { return AnyView(EmptyView()) }
-                    return AnyView(ChildCard(summary: nested, summaries: $summaries, open: open))
+                    guard case .child(let nested, let markdown) = entries[index] else { return AnyView(EmptyView()) }
+                    return AnyView(VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
+                        ChildCard(summary: nested, summaries: $summaries, transition: transition, open: open)
+                        if !markdown.isEmpty { ReplyFooter(markdown: markdown).view }
+                    })
                 }
             )
             .ignoresSafeArea()

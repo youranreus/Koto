@@ -547,6 +547,16 @@ function normalize(
   else if (status === "completed") summary.status = "completed";
   else if (!summary.endedAt) summary.status = "running";
   if (summary.status !== "running") summary.endedAt ??= at;
+  // Thread metadata carries no transcript item. Unknown content still sets partial below.
+  switch (e.method) {
+    case "thread/started":
+    case "thread/status/changed":
+    case "thread/name/updated":
+    case "thread/tokenUsage/updated":
+    case "thread/closed":
+    case "item/reasoning/summaryPartAdded":
+      return;
+  }
   if (e.method === "turn/completed") {
     const error = str(object(turn.error).message);
     if (error) emit({ id: `error:${itemId}`, kind: "error", text: error });
@@ -856,26 +866,33 @@ export function readSubagents(
   if (!state) return;
   const after = epochId === params.epochId && params.after <= state.cursor ? params.after : 0;
   const changes: unknown[] = [];
+  let gap = false;
   let bytes = 0;
   for (const row of db
     .prepare(
       "SELECT seq,change FROM subagent_changes WHERE session=? AND thread=? AND seq>? ORDER BY seq LIMIT 256",
     )
     .iterate(sessionId, threadId, after)) {
-    if (Number(row.seq) !== after + changes.length + 1) throw Error("subagent_gap");
+    // Return only the contiguous prefix. Poll again at the gap, never skip it.
+    if (Number(row.seq) !== after + changes.length + 1) {
+      gap = true;
+      break;
+    }
     changes.push(JSON.parse(String(row.change)));
     bytes += Buffer.byteLength(String(row.change));
     if (bytes >= 128 * 1024) break;
   }
   const cursor = after + changes.length;
+  if (cursor < state.cursor && !changes.length) gap = true;
   return {
     summary: state.summary,
     ...(state.description ? { description: state.description } : {}),
-    partial: state.partial || !cursor,
+    partial: gap || state.partial || !cursor,
+    ...(gap ? { gap: true } : {}),
     epochId,
     after,
     cursor,
     changes,
-    more: cursor < state.cursor,
+    more: !gap && cursor < state.cursor,
   };
 }

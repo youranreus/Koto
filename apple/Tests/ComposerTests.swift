@@ -1,6 +1,7 @@
 import WebKit
 import AVKit
 import PDFKit
+import KotoDesign
 import KotoProtocol
 import SwiftUI
 import XCTest
@@ -578,6 +579,27 @@ extension ChildSessionTests {
         """.utf8))
     }
 
+    func testCardDoesNotEndAnAssistantReply() throws {
+        let child = try JSONDecoder().decode(KotoSubagentSummary.self, from: Data("""
+        {"sessionId":"s","threadId":"a","turnId":"t","afterSeq":1,"firstChunk":2,
+         "startedAt":"","title":"A","status":"completed"}
+        """.utf8))
+        let entries = [1, 2].map { i in
+            TranscriptEntry(id: String(i), seq: i, turnId: "t", timestamp: "", kind: .assistantMessage(text: String(i)))
+        }
+        let parts = KotoADETimelineBuilder.build(entries: entries, subagents: [child])
+        let live = ReplyFooter.project(parts, activeID: "t")
+        XCTAssertEqual(live["ade-turn-t"]?.markdown, "")
+        XCTAssertEqual(live["ade-entry-2"]?.markdown, "")
+        let finished = ReplyFooter.project(parts, activeID: nil)
+        XCTAssertEqual(finished["ade-turn-t"]?.markdown, "")
+        XCTAssertEqual(finished["ade-entry-2"]?.markdown, "1\n\n2")
+        let rows = ChildEntry.timeline(description: nil, items: try records(), running: false,
+                                       children: [try summary("next", parent: "a")])
+        XCTAssertEqual(rows.first?.webRow?.footerMarkdown, "")
+        XCTAssertEqual(rows.last?.webRow?.footerMarkdown, "**正文**\n\n更新")
+    }
+
     func testWebKitRendersChildWorkAndPreservesLaunchOrder() async throws {
         let rows = ChildEntry.timeline(description: nil, items: try records(), running: true,
                                        children: [try summary("next", parent: "a")])
@@ -593,6 +615,7 @@ extension ChildSessionTests {
         XCTAssertTrue(ready)
         try await Task.sleep(for: .milliseconds(400))
         let result = try await reader.view.evaluateJavaScript("""
+            !document.querySelector('.turnFooter') &&
             !!document.querySelector('[data-activity-group] > button') &&
             document.querySelector('strong')?.textContent === '正文'
             """)

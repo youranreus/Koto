@@ -107,6 +107,36 @@ describe("subagents title extraction, preview and auto-title eligibility", () =>
     );
   });
 
+  it("does not treat Codex thread metadata as lost transcript content", () => {
+    const db = createTestDb();
+    for (const method of ["thread/started", "thread/status/changed", "thread/tokenUsage/updated"])
+      projectChild(db, anchor, "child", "root", { method, params: { threadId: "child" } });
+    projectChild(db, anchor, "child", "root", {
+      method: "item/completed",
+      params: { item: { type: "agentMessage", id: "reply", text: "完成" } },
+    });
+    const read = () => readSubagents(db, "ep1", { sessionId: "s1", threadId: "child", after: 0 });
+    expect(read()).toMatchObject({ partial: false });
+    projectChild(db, anchor, "child", "root", { method: "unknown/content" });
+    expect(read()).toMatchObject({ partial: true });
+  });
+
+  it("halts at missing records and resumes from the same cursor after recovery", () => {
+    const db = createTestDb();
+    for (const id of ["a", "b", "c"])
+      projectChild(db, anchor, "child", "root", {
+        method: "item/completed",
+        params: { item: { id, type: "agentMessage", text: id } },
+      });
+    const read = (after: number) =>
+      readSubagents(db, "ep1", { sessionId: "s1", threadId: "child", epochId: "ep1", after });
+    db.exec("SAVEPOINT missing; DELETE FROM subagent_changes WHERE seq = 2");
+    expect(read(0)).toMatchObject({ gap: true, partial: true, cursor: 1, more: false });
+    expect(read(1)).toMatchObject({ gap: true, cursor: 1, changes: [] });
+    db.exec("ROLLBACK TO missing");
+    expect(read(1)).toMatchObject({ partial: false, cursor: 3, more: false });
+  });
+
   it("tracks stepCount, childCount and live/final preview without duplicating title", () => {
     const db = createTestDb();
     projectChild(db, anchor, "parent", "root", {

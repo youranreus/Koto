@@ -41,6 +41,7 @@ export const subagentPageSchema = z.object({
   summary: subagentSummarySchema,
   description: z.string().optional(),
   partial: z.boolean(),
+  gap: z.boolean().optional(),
   epochId: id,
   after: index,
   cursor: index,
@@ -51,5 +52,5 @@ export type SubagentSummary = z.infer<typeof subagentSummarySchema>;
 export type SubagentItem = z.infer<typeof subagentItemSchema>;
 export type SubagentDetail = Pick<
   z.infer<typeof subagentPageSchema>,
-  "summary" | "description" | "partial"
+  "summary" | "description" | "partial" | "gap"
 > & { items: SubagentItem[] };

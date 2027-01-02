@@ -3975,12 +3975,6 @@
   color: var(--koto-status-danger-text);
   opacity: 0.88;
 }
-.childStepCount {
-  color: var(--koto-text-tertiary);
-  font-size: var(--koto-font-size-xs);
-  font-variant-numeric: tabular-nums;
-  margin-top: var(--koto-spacing-sm);
-}
 @media (prefers-reduced-motion: reduce) {
   .childCard,
   .childCardChevron {
@@ -4019,12 +4013,16 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 8px 24px 24px;
+  padding: 24px;
   user-select: text;
   overflow-wrap: anywhere;
 }
 .childBody .codingTurn p {
   color: inherit;
+}
+.childNote.historyHint {
+  color: var(--koto-text-tertiary);
+  font-size: var(--koto-font-size-xs);
 }
 .childNote {
   margin-top: 12px;

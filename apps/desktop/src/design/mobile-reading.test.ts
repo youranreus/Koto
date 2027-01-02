@@ -709,3 +709,40 @@ test("新到的开发正文在可见时逐步显示，重新打开时直接显�
     vi.unstubAllGlobals();
   }
 });
+
+test("子会话前隐藏页脚，结束后复制整轮助手正文", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { flushSync } = await import("react-dom");
+  const postMessage = vi.fn();
+  vi.stubGlobal("webkit", { messageHandlers: { reader: { postMessage } } });
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  try {
+    const render = (footerMarkdown: string, running = false) =>
+      flushSync(() =>
+        root.render(
+          createElement(MobileRow, {
+            row: {
+              id: "turn",
+              mode: "coding",
+              items: [{ id: "m", kind: "markdown", text: "结论" }],
+              running,
+              footerMarkdown,
+            },
+          }),
+        ),
+      );
+    render("");
+    expect(el.querySelector(".turnFooter")).toBeNull();
+    const text = "准备工作\n\n结论";
+    render(text, true);
+    expect(el.querySelector(".turnFooter")).toBeNull();
+    render(text);
+    expect(el.querySelectorAll(".turnFooter")).toHaveLength(1);
+    el.querySelector<HTMLButtonElement>(".turnFooterCopy")?.click();
+    expect(postMessage).toHaveBeenCalledWith({ action: "copy", value: text });
+  } finally {
+    root.unmount();
+    vi.unstubAllGlobals();
+  }
+});

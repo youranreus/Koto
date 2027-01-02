@@ -63,6 +63,7 @@ export function subagents(
           summary,
           description,
           partial,
+          ...(page.gap ? { gap: true } : {}),
           items: mirrored ? all.filter((i) => i !== result) : all,
         };
       }

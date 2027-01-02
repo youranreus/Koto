@@ -127,6 +127,7 @@ describe("ChildProvider & ChildPane", () => {
     await render(true);
     const dialog = host.querySelector<HTMLElement>(".childPane");
     expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).not.toContain("3 步");
     expect(dialog?.querySelector("header")).toBeNull();
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(dialog?.querySelector(".childCard")).not.toBeNull();

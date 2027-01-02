@@ -184,6 +184,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     let header: AnyView
     let footer: AnyView
     var reading: ConversationReadingState? = nil
+    var onContentHeight: ((CGFloat) -> Void)?
     var showsEdgeEffects = true
     var rowContext: AnyHashable? = nil
     var readTarget: VisibleReadTarget? = nil
@@ -226,9 +227,73 @@ struct ReceiptActions {
     let requestEdit: () -> Void
 }
 
+// A hosted row can remain mounted well beyond the visible page. Only expose
+// a zoom source while the actual tapped button intersects the reading area.
+@MainActor
+private protocol ConversationAnchorHost: AnyObject {
+    var anchors: NSHashTable<ConversationAnchorView> { get }
+}
+
+private final class ConversationAnchorView: UIView {
+    var onVisibility: ((Bool) -> Void)?
+    private weak var host: (any ConversationAnchorHost)?
+    private var visible = true
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        host?.anchors.remove(self)
+        guard window != nil else { return }
+        var ancestor = superview
+        while let view = ancestor {
+            if let timeline = view as? any ConversationAnchorHost {
+                host = timeline
+                timeline.anchors.add(self)
+                view.setNeedsLayout()
+                break
+            }
+            ancestor = view.superview
+        }
+    }
+
+    func update(in scroll: UIScrollView) {
+        let viewport = scroll.bounds.inset(by: scroll.adjustedContentInset)
+        let next = viewport.intersects(convert(bounds, to: scroll))
+        guard next != visible else { return }
+        visible = next
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.visible == next else { return }
+            self.onVisibility?(next)
+        }
+    }
+}
+
+private struct ConversationAnchor: UIViewRepresentable {
+    @Binding var visible: Bool
+    func makeUIView(context: Context) -> ConversationAnchorView {
+        let view = ConversationAnchorView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+    func updateUIView(_ view: ConversationAnchorView, context: Context) {
+        view.onVisibility = { visible = $0 }
+    }
+}
+
+struct ConversationZoomSource: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID
+    @State private var visible = true
+
+    func body(content: Content) -> some View {
+        content
+            .background(ConversationAnchor(visible: $visible))
+            .matchedTransitionSource(id: visible ? id : "offscreen:" + id, in: namespace)
+    }
+}
+
 /// Index rows in content coordinates. Height corrections above the reading line
 /// move the scroll offset by exactly the same amount, including during deceleration.
-final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView, UIContextMenuInteractionDelegate where Item.ID == String {
+final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView, UIContextMenuInteractionDelegate, ConversationAnchorHost where Item.ID == String {
     private typealias Row = KotoIOSMessageLayout.Row
     private var timeline = KotoIOSMessageLayout()
     private var rows: [Row] { timeline.rows }
@@ -243,6 +308,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
     private var heights: [Row: CGFloat] = [:]
     private var fallbackHeights: [Row: CGFloat] = [:]
     private var mounted: [Row: UIView] = [:]
+    fileprivate let anchors = NSHashTable<ConversationAnchorView>.weakObjects()
     private var pending: [Row: CGFloat] = [:]
     private var textSize: DynamicTypeSize?
     private var columnWidth: CGFloat = 0
@@ -689,6 +755,10 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                 fallbackHeights: fallbackHeights
             )
             needsRebuild = false
+            if let report = source.onContentHeight {
+                let height = ceil(timeline.height)
+                DispatchQueue.main.async { report(height) }
+            }
             let minimum = awaitingReplyTo == nil ? 0 : oldOffset + bounds.height - inset.bottom
             contentSize = CGSize(width: bounds.width, height: max(timeline.height, minimum))
             correction += oldOffset - contentOffset.y
@@ -748,6 +818,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             lastReaderStyle = traitCollection.userInterfaceStyle
             updateVisibleRows(top: contentOffset.y + inset.top, viewport: viewport)
         }
+        for anchor in anchors.allObjects { anchor.update(in: self) }
         // A loaded page is not necessarily visible. Report only after layout
         // has reached the bottom and use the exact completion from that page.
         let measured = webRows.keys.allSatisfy { heights[$0] != nil }
@@ -912,6 +983,7 @@ struct ReaderRow: Encodable, Equatable {
     var stopped: Bool? = nil
     var errorMessage: String? = nil
     var timestamp: Double?
+    var footerMarkdown: String?
     var skills: [String] = []
     struct Attachment: Encodable, Equatable {
         let id: String
