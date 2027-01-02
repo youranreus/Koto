@@ -98,6 +98,7 @@ export function classifyComposerKey(input: ComposerKeyInput): ComposerKeyIntent 
 }
 
 export interface SessionUsageTelemetry {
+  generationSpeed?: import("@koto/protocol").GenerationSpeed | undefined;
   reportedTotal?: number | undefined;
   capacity?: number | undefined;
   cumulativeTokens?: number | undefined;

@@ -4452,6 +4452,24 @@ body {
   gap: 5px;
   white-space: nowrap;
 }
+.composerUsageArea {
+  flex: none;
+  gap: var(--koto-spacing-xs);
+}
+.generationSpeedTrigger {
+  min-height: var(--koto-icon-size-xl);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--koto-text-secondary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.generationSpeedTrigger:is(:hover, [aria-expanded="true"]) {
+  color: var(--koto-text-primary);
+}
 .usageRingTrigger {
   display: inline-flex;
   align-items: center;
@@ -4502,6 +4520,10 @@ body {
   font-size: 12px;
   text-align: left;
   cursor: pointer;
+}
+.usagePopover.generationStats {
+  font-variant-numeric: tabular-nums;
+  cursor: default;
 }
 .usageSummaryLine {
   margin: 0;
