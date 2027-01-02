@@ -85,6 +85,12 @@ _Avoid_: Thread, Chat, Conversation
 **Session Timeline**（会话时间线）:
 **Session** 内的有序记录，涵盖消息、思考过程、工具调用、**Session Plan** 更新、**Context Compaction** 和待处理交互，同一条消息可分多次生成、一次工具调用可经历多个状态。**Coding Session** 向用户展示完整记录并折叠工具调用，而 **Mind Session** 仅展示用户与 **Mind** 的对话消息（含单轮内的中间回复）、**Structured Question** 及必要的异常/中断状态，不展示思考过程、工具调用、**Context Compaction** 和系统消息。
 
+**Time to First Token**（TTFT，首次输出等待时间）:
+一次模型请求从发出到首次收到有效输出的时长。一个 **Coding Session** 轮次可以包含多次模型请求，每次请求都有各自的首次输出等待时间。
+
+**Generation TPS**（生成速率）:
+模型在 **Coding Session** 中生成输出时每秒产生的 Token 数。计时仅覆盖实际生成输出的时段，排除首个 Token 前的等待、工具执行和等待用户回应的时间。
+
 **Context Window Selection**（上下文长度选择）:
 一条 **Coding Session** 为当前模型选用的上下文窗口档位，可跟随执行设备上该模型的默认值，也可指定该 **Harness** 支持的长度。它与当前已用的上下文量、触发 **Context Compaction** 的阈值相互独立。
 
