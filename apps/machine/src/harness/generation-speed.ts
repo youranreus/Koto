@@ -2,6 +2,19 @@ import { createRequire } from "node:module";
 import type { IncrementalTokenCounter } from "gpt-tokenizer/encoding/o200k_base";
 import type { HarnessTelemetryUpdate } from "./adapter.ts";
 
+type Tokenizer = typeof import("gpt-tokenizer/encoding/o200k_base");
+
+function loadTokenizer(): Tokenizer | null {
+  try {
+    // Keep the literal require for esbuild's CJS bundle and resolve from this file in Node ESM.
+    return typeof require === "function"
+      ? require("gpt-tokenizer/encoding/o200k_base")
+      : createRequire(import.meta.url)("gpt-tokenizer/encoding/o200k_base");
+  } catch {
+    return null;
+  }
+}
+
 interface Point {
   ms: number;
   tokens: number;
@@ -24,22 +37,18 @@ interface Request {
 }
 
 export class GenerationSampler {
-  static forStream(
-    publish: ((update: HarnessTelemetryUpdate) => void) | undefined,
-    model?: string,
-  ) {
+  static forStream(publish: ((update: HarnessTelemetryUpdate) => void) | undefined) {
     if (!publish) return;
     const sampler = new GenerationSampler((update) => {
       // A turn starts empty. Only clear a reading if we previously showed one.
       if (update.generationSpeed || Number.isFinite(sampler.lastPublished)) publish(update);
     });
-    sampler.model = model;
-    // Resolve the vocabulary before sending the prompt so cold loading cannot skew arrival times.
-    if (model) sampler.startRequest(undefined, model);
+
     return sampler;
   }
 
-  private model: string | undefined;
+  // Resolve before the prompt so cold loading cannot skew the first interval.
+  private readonly tokenizer = loadTokenizer();
   private request: Request | undefined;
   private firstRequest = true;
   private ttftMs: number | undefined;
@@ -56,47 +65,45 @@ export class GenerationSampler {
     this.publish = publish;
   }
 
-  startRequest(started?: number, model?: string, ttftMs?: number) {
+  startRequest(started?: number, ttftMs?: number) {
     this.endRequest();
     this.request = { started, window: [], burst: [] };
     if (this.firstRequest && ttftMs !== undefined && Number.isFinite(ttftMs) && ttftMs >= 0)
       this.ttftMs = ttftMs;
-    if (model && /^(?:gpt-(?:4o|4\.1|5)|o[134]|codex-mini)(?:[-.]|$)/i.test(model)) {
-      try {
-        // Keep the literal require for esbuild's CJS bundle and resolve from this file in Node ESM.
-        const tokenizer: typeof import("gpt-tokenizer/encoding/o200k_base") =
-          typeof require === "function"
-            ? require("gpt-tokenizer/encoding/o200k_base")
-            : createRequire(import.meta.url)("gpt-tokenizer/encoding/o200k_base");
-        this.request.counter = tokenizer.createIncrementalCounter({ disallowedSpecial: new Set() });
-      } catch {
-        // Native counts remain usable when the optional estimate is unavailable.
-      }
-    }
   }
 
   output(text: string, nativeCount?: number) {
     if (!text) return;
-    if (!this.request) this.startRequest(undefined, this.model);
+    if (!this.request) this.startRequest();
     const r = this.request;
     if (!r || r.invalid) return;
     const msNow = this.now();
     let tokens = nativeCount;
-    if (tokens === undefined && r.counter) {
+    if (tokens === undefined) {
+      // Model identifiers are provider-specific. Use the same approximate unit for any text stream.
+      if (!this.tokenizer || (r.first && !r.counter)) return;
       try {
+        r.counter ??= this.tokenizer.createIncrementalCounter({ disallowedSpecial: new Set() });
         tokens = r.counter.append(text);
       } catch {
         return this.invalidate(r);
       }
     }
-    if (tokens === undefined) return;
-    this.observe(tokens, nativeCount === undefined, msNow);
+    this.record(r, tokens, nativeCount === undefined, msNow);
   }
 
   observe(tokens: number, estimated: boolean, msNow = this.now()) {
+    // SDK counts may describe the same block as previously streamed text.
+    // Discard that provisional segment before taking the SDK baseline.
+    if (this.request?.counter) {
+      this.invalidate(this.request);
+      this.request = undefined;
+    }
     if (!this.request) this.startRequest();
-    const r = this.request;
-    if (!r || r.invalid) return;
+    if (this.request && !this.request.invalid) this.record(this.request, tokens, estimated, msNow);
+  }
+
+  private record(r: Request, tokens: number, estimated: boolean, msNow: number) {
     r.estimated ??= estimated;
     if (!estimated && !r.estimated && tokens === r.last?.tokens) return;
     // Keep the count *before* each batch to include the oldest increment.

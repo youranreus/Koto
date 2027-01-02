@@ -2339,7 +2339,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       }
 
       if (ev.type === "message_start") {
-        turn.generation?.startRequest(undefined, undefined, msg.ttft_ms);
+        turn.generation?.startRequest(undefined, msg.ttft_ms);
         const id = asRecord(ev.message)?.id;
         turn.messageId = typeof id === "string" ? id : randomUUID();
         turn.streamText = turn.streamThinking = "";
@@ -2387,6 +2387,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           typeof delta.text === "string" &&
           delta.text.length > 0
         ) {
+          turn.generation?.output(delta.text);
           turn.streamText += delta.text;
           turn.emittedAnyText = true;
           turn.callbacks.onTextDelta(delta.text, { itemId: turn.messageId });
@@ -2397,6 +2398,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           typeof delta.thinking === "string" &&
           delta.thinking.length > 0
         ) {
+          turn.generation?.output(delta.thinking);
           turn.streamThinking += delta.thinking;
           turn.callbacks.onThinkingDelta(delta.thinking, { itemId: turn.messageId });
           return;
@@ -2405,6 +2407,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
           const index = typeof ev.index === "number" ? ev.index : -1;
           const blockState = turn.activeToolBlocks.get(index);
           if (blockState !== undefined) {
+            turn.generation?.output(delta.partial_json);
             blockState.inputJson += delta.partial_json;
           }
         }

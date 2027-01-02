@@ -94,58 +94,74 @@ describe("ClaudeHarnessAdapter rich tool chain, elicitation, telemetry & strict 
     }
   });
 
-  it("uses only the Claude thinking block counts and the first SDK latency", async () => {
-    const queryFn = createScriptedClaudeQuery(async (emit, _msg, _tools, sessionId) => {
-      const frame = { session_id: sessionId, uuid: randomUUID() };
-      emit({
-        ...frame,
-        type: "stream_event",
-        ttft_ms: 1234,
-        event: { type: "message_start" },
-      } as unknown as SDKMessage);
-      emit({
-        ...frame,
-        type: "system",
-        subtype: "thinking_tokens",
-        estimated_tokens: 20,
-        estimated_tokens_delta: 20,
+  it.each(["thinking", "text"])(
+    "samples Claude %s blocks and the first SDK latency",
+    async (kind) => {
+      const queryFn = createScriptedClaudeQuery(async (emit, _msg, _tools, sessionId) => {
+        const frame = { session_id: sessionId, uuid: randomUUID() };
+        emit({
+          ...frame,
+          type: "stream_event",
+          ttft_ms: 1234,
+          event: { type: "message_start" },
+        } as unknown as SDKMessage);
+        const send = (count: number, text: string) => {
+          if (kind === "thinking") {
+            emit({
+              ...frame,
+              type: "system",
+              subtype: "thinking_tokens",
+              estimated_tokens: count,
+              estimated_tokens_delta: 20,
+            });
+          } else {
+            emit({
+              ...frame,
+              type: "stream_event",
+              event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+            } as unknown as SDKMessage);
+          }
+        };
+        send(20, "hello");
+        await new Promise((resolve) => setTimeout(resolve, 160));
+        send(40, " world!");
+        emit({
+          ...frame,
+          type: "result",
+          subtype: "success",
+          result: "OK",
+          usage: { input_tokens: 50, output_tokens: 500 },
+        } as unknown as SDKMessage);
       });
-      await new Promise((resolve) => setTimeout(resolve, 160));
-      emit({
-        ...frame,
-        type: "system",
-        subtype: "thinking_tokens",
-        estimated_tokens: 40,
-        estimated_tokens_delta: 20,
+      const adapter = new ClaudeHarnessAdapter({ queryFn });
+      disposers.push(() => adapter.dispose());
+      const input = {
+        sessionId: "speed",
+        runtimeMode: "auto",
+        interactionMode: "default",
+      } as const;
+      const handle = await adapter.createSession({ ...input, cwd: process.cwd() });
+      const updates: HarnessTelemetryUpdate[] = [];
+      await adapter.prompt(
+        { ...input, harnessSessionId: handle.harnessSessionId, prompt: "hello" },
+        {
+          onTextDelta() {},
+          onThinkingDelta() {},
+          onToolCall() {},
+          onToolCallUpdate() {},
+          onTelemetryUpdate: (update) => updates.push(update),
+        },
+      );
+      expect(updates.at(-1)).toMatchObject({
+        generationSpeedFinal: true,
+        generationSpeed: {
+          estimated: true,
+          outputTokens: kind === "thinking" ? 20 : 2,
+          ttftMs: 1234,
+        },
       });
-      emit({
-        ...frame,
-        type: "result",
-        subtype: "success",
-        result: "OK",
-        usage: { input_tokens: 50, output_tokens: 500 },
-      } as unknown as SDKMessage);
-    });
-    const adapter = new ClaudeHarnessAdapter({ queryFn });
-    disposers.push(() => adapter.dispose());
-    const input = { sessionId: "speed", runtimeMode: "auto", interactionMode: "default" } as const;
-    const handle = await adapter.createSession({ ...input, cwd: process.cwd() });
-    const updates: HarnessTelemetryUpdate[] = [];
-    await adapter.prompt(
-      { ...input, harnessSessionId: handle.harnessSessionId, prompt: "hello" },
-      {
-        onTextDelta() {},
-        onThinkingDelta() {},
-        onToolCall() {},
-        onToolCallUpdate() {},
-        onTelemetryUpdate: (update) => updates.push(update),
-      },
-    );
-    expect(updates.at(-1)).toMatchObject({
-      generationSpeedFinal: true,
-      generationSpeed: { estimated: true, outputTokens: 20, ttftMs: 1234 },
-    });
-  });
+    },
+  );
 
   it("normalizes Claude tool kinds, Edit diffs, Bash stdout/stderr, MCP tools, AskUserQuestion elicitation, progress & contextTokens", async () => {
     let askUpdatedInput: Record<string, unknown> | undefined;

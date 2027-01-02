@@ -81,10 +81,10 @@ describe("CursorHarnessAdapter core execution, streaming, permissions & recovery
     return { adapter, fake, dir };
   }
 
-  it("keeps GPT stream statistics after Grok Build cancels a run", async () => {
+  it("keeps automatic model stream statistics after Grok Build cancels a run", async () => {
     const { adapter, dir } = createAdapterWithFake();
     const input = { sessionId: "speed", runtimeMode: "auto", interactionMode: "default" } as const;
-    const handle = await adapter.createSession({ ...input, cwd: dir, model: "gpt-5.4" });
+    const handle = await adapter.createSession({ ...input, cwd: dir, model: "auto" });
     const updates: HarnessTelemetryUpdate[] = [];
     await adapter.prompt(
       { ...input, harnessSessionId: handle.harnessSessionId, prompt: "SPEED_SAMPLE" },

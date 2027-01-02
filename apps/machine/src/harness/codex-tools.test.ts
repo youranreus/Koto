@@ -21,7 +21,7 @@ describe("CodexHarnessAdapter M2 tool chain & streaming deltas", () => {
     }
   });
 
-  it("uses the loaded model for deltas and excludes hidden reasoning and session totals", async () => {
+  it("samples Codex output on GPT-6.3 and excludes hidden reasoning and session totals", async () => {
     const adapter = new CodexHarnessAdapter({
       command: process.execPath,
       args: [FAKE_CODEX_SERVER],
@@ -31,7 +31,7 @@ describe("CodexHarnessAdapter M2 tool chain & streaming deltas", () => {
     const handle = await adapter.createSession({
       ...input,
       cwd: process.cwd(),
-      model: "gpt-5.3-codex",
+      model: "gpt-6.3-astra",
     });
     const updates: HarnessTelemetryUpdate[] = [];
     await adapter.prompt(

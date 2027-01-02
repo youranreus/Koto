@@ -1297,7 +1297,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     }
     await this.prepareTurn(proc.client, input, proc.capabilities);
     resetPromptTelemetry(proc);
-    const generation = GenerationSampler.forStream(callbacks.onTelemetryUpdate, proc.currentModel);
+    const generation = GenerationSampler.forStream(callbacks.onTelemetryUpdate);
     proc.generation = generation;
     proc.activeInput = input;
     const timeline = summarizeQueries(callbacks, proc.kotoMcp ? "koto" : undefined);

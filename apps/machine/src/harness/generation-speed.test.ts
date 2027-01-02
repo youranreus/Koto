@@ -110,27 +110,21 @@ test("单批、短窗口、异常速度、缓冲突发和累计计数回退都�
   }
 });
 
-test("Codex 按模型分词，扣除首批并跨分块处理未完成的单词，未知模型隐藏", () => {
-  for (const model of ["gpt-5.4", "unknown"]) {
-    const { sampler, updates, at } = sampleTurn();
-    sampler.startRequest(undefined, model);
-    sampler.output("hello");
-    at(500);
-    sampler.output(" wor");
-    at(1000);
-    sampler.output("ld!");
-    sampler.finish();
-    expect(updates.at(-1)?.generationSpeed).toEqual(
-      model === "unknown"
-        ? null
-        : {
-            tps: 2,
-            outputTokens: 2,
-            generationMs: 1000,
-            estimated: true,
-          },
-    );
-  }
+test("未指定模型时也能增量分词，扣除首批并跨分块处理未完成的单词", () => {
+  const { sampler, updates, at } = sampleTurn();
+  sampler.output("hello");
+  at(500);
+  sampler.output(" wor");
+  at(1000);
+  sampler.output("ld!");
+  expect(updates[0]?.generationSpeed?.estimated).toBe(true);
+  sampler.finish();
+  expect(updates.at(-1)?.generationSpeed).toEqual({
+    tps: 2,
+    outputTokens: 2,
+    generationMs: 1000,
+    estimated: true,
+  });
 });
 
 test("实时读数最多每 250 毫秒一次，结束仍立即发出最终统计", () => {
@@ -147,7 +141,7 @@ test("实时读数最多每 250 毫秒一次，结束仍立即发出最终统计
 
 test("不同来源的计数不能直接相减，原生首批和末批可用于同范围校正", () => {
   const { sampler, updates, at } = sampleTurn();
-  sampler.startRequest(undefined, "gpt-5.4");
+  sampler.startRequest();
   sampler.output("hello");
   at(1000);
   sampler.output(" world", 100);
@@ -206,4 +200,24 @@ test("10 毫秒滑窗包含窗内第一批增量，突发时立即撤回并丢�
   expect(updates.at(-1)).toEqual({ generationSpeed: null });
   sampler.finish();
   expect(updates.at(-1)?.generationSpeed).toBeNull();
+});
+
+test("SDK 的思考计数与同块文本重复时只采用 SDK 计数", () => {
+  const { sampler, updates, at } = sampleTurn();
+  sampler.observe(20, true);
+  sampler.output("hello");
+  at(1000);
+  sampler.observe(40, true);
+  sampler.output(" world!");
+  sampler.endRequest();
+  sampler.output("hello");
+  at(2000);
+  sampler.output(" world!");
+  sampler.finish();
+  expect(updates.at(-1)?.generationSpeed).toEqual({
+    tps: 11,
+    outputTokens: 22,
+    generationMs: 2000,
+    estimated: true,
+  });
 });

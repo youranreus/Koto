@@ -1458,7 +1458,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
     }
 
     const state = this.createTurnState();
-    state.generation = GenerationSampler.forStream(callbacks.onTelemetryUpdate, turnModel);
+    state.generation = GenerationSampler.forStream(callbacks.onTelemetryUpdate);
     session.activeTurn = state;
 
     try {

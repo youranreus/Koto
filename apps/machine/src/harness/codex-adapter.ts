@@ -1327,10 +1327,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         delete proc.sentContext;
         return { stopReason: "end_turn" };
       }
-      pendingTurn.generation = GenerationSampler.forStream(
-        callbacks.onTelemetryUpdate,
-        input.model || proc.model,
-      );
+      pendingTurn.generation = GenerationSampler.forStream(callbacks.onTelemetryUpdate);
       const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, proc.cwd);
       const turnInput = codexTurnInput(input, proc.capabilities.imageInput);
       if (input.model !== undefined && input.model.length > 0) {

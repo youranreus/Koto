@@ -243,7 +243,7 @@ describe("AcpHarnessAdapter & AntigravityHarnessAdapter rich tool chain, plan, u
     }
   });
 
-  it("samples ACP output for an explicitly selected GPT model", async () => {
+  it("samples ACP output on Gemini", async () => {
     const adapter = new AcpHarnessAdapter({
       harnessId: "acp",
       command: process.execPath,
@@ -252,7 +252,11 @@ describe("AcpHarnessAdapter & AntigravityHarnessAdapter rich tool chain, plan, u
     });
     disposers.push(() => adapter.dispose());
     const input = { sessionId: "speed", runtimeMode: "auto", interactionMode: "default" } as const;
-    const handle = await adapter.createSession({ ...input, cwd: process.cwd(), model: "gpt-5.4" });
+    const handle = await adapter.createSession({
+      ...input,
+      cwd: process.cwd(),
+      model: "gemini-4-neon",
+    });
     const updates: HarnessTelemetryUpdate[] = [];
     await adapter.prompt(
       { ...input, harnessSessionId: handle.harnessSessionId, prompt: "hello" },
