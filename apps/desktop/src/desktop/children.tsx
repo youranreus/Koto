@@ -28,11 +28,15 @@ type Child = Summary & { turn?: string; after?: string };
 export type OpenChild = (target: ChildTarget, title: string) => void;
 export type RefreshChildTitles = (machineId: string, list: Summary[]) => void;
 const Children = createContext<{
+  discovery: "loading" | "ready" | "failed";
+  retryDiscovery: () => void;
   list: Child[];
   open: (id: string) => void;
   onOpen: OpenChild;
   onTitles: RefreshChildTitles;
 }>({
+  discovery: "loading",
+  retryDiscovery: () => {},
   onTitles: () => {},
   onOpen: () => {},
   list: [],
@@ -112,11 +116,8 @@ function SummaryCard({ child }: { child: Summary }) {
   const { open } = useContext(Children);
   const running = child.status === "running";
   const ended = !isChildActive(child.status);
-  const metaParts: string[] = [];
-  if (child.stepCount && child.stepCount > 0) metaParts.push(`${child.stepCount} 步`);
-  if (child.childCount && child.childCount > 0) metaParts.push(`含 ${child.childCount} 个子会话`);
   const preview = child.preview?.trim();
-  const hasBottom = Boolean(preview || metaParts.length > 0);
+  const showStatus = !running && child.status !== "completed";
   const hasDuration = Boolean(child.endedAt || running);
 
   return (
@@ -125,7 +126,7 @@ function SummaryCard({ child }: { child: Summary }) {
       className="childCard"
       data-status={child.status}
       data-ended={ended}
-      data-compact={!hasBottom}
+      aria-label={[child.title, labels[child.status], preview].filter(Boolean).join("，")}
       onClick={() => open(child.threadId)}
     >
       <span className="childCardLead">
@@ -135,35 +136,25 @@ function SummaryCard({ child }: { child: Summary }) {
         <span className="childCardTop">
           <TruncatedText text={child.title} className="childCardTitle" />
           <span className="childCardRight">
-            <span className={`childCardStatus${running ? " childShimmer" : ""}`}>
-              {labels[child.status]}
-            </span>
+            {showStatus && <span className="childCardStatus">{labels[child.status]}</span>}
             {hasDuration && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="childCardDuration">
-                  <LiveDuration
-                    startedAt={child.startedAt}
-                    endedAt={child.endedAt}
-                    running={running}
-                    fallback=""
-                  />
-                </span>
-              </>
+              <span className="childCardDuration">
+                <LiveDuration
+                  startedAt={child.startedAt}
+                  endedAt={child.endedAt}
+                  running={running}
+                  fallback=""
+                />
+              </span>
             )}
             <span className="childCardChevron" aria-hidden="true">
               <Icon name="chevron-right" size="xs" />
             </span>
           </span>
         </span>
-        {hasBottom && (
+        {preview && (
           <span className="childCardBottom">
-            {preview ? (
-              <TruncatedText text={preview} className="childCardPreview" />
-            ) : (
-              <span className="childCardPreview" />
-            )}
-            {metaParts.length > 0 && <span className="childCardMeta">{metaParts.join(" · ")}</span>}
+            <TruncatedText text={preview} className="childCardPreview" />
           </span>
         )}
       </span>
@@ -200,18 +191,21 @@ function observeChildScroll(el: HTMLDivElement | null, follow?: { current: boole
   return () => observer.disconnect();
 }
 
-export function ChildTree({ tool: _tool }: { tool?: Tool }) {
-  const { list, open } = useContext(Children);
+function ChildRows({ list, open }: { list: Summary[]; open: (child: Summary) => void }) {
   const active = list.filter((c) => isChildActive(c.status));
   const ended = list.filter((c) => !isChildActive(c.status));
   if (!list.length) return null;
 
-  function rows(group: Child[]) {
-    const ids = new Set(group.map((c) => c.threadId));
+  function rows(group: Summary[]) {
+    const key = (c: Summary, thread = c.threadId) => JSON.stringify([c.sessionId, thread]);
+    const ids = new Set(group.map((c) => key(c)));
     const branches = new Map<string | undefined, Child[]>();
     const sorted = [...group].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
     for (const c of sorted) {
-      const parent = c.parentThreadId && ids.has(c.parentThreadId) ? c.parentThreadId : undefined;
+      const parent =
+        c.parentThreadId && ids.has(key(c, c.parentThreadId))
+          ? key(c, c.parentThreadId)
+          : undefined;
       const siblings = branches.get(parent) ?? [];
       siblings.push(c);
       branches.set(parent, siblings);
@@ -220,13 +214,14 @@ export function ChildTree({ tool: _tool }: { tool?: Tool }) {
       return branches.get(parent)?.map((c) => {
         const running = c.status === "running";
         return (
-          <div key={c.threadId} className="childNestedWrap">
+          <div key={key(c)} className="childNestedWrap">
             <button
               type="button"
               className="sessionInfoActionRow childRow"
               data-status={c.status}
               style={{ paddingLeft: 8 + Math.min(depth, 4) * 14 }}
-              onClick={() => open(c.threadId)}
+              aria-label={c.title + "，" + labels[c.status]}
+              onClick={() => open(c)}
             >
               <span className="childRowMark">
                 <ChildStatusMark status={c.status} />
@@ -239,13 +234,27 @@ export function ChildTree({ tool: _tool }: { tool?: Tool }) {
                 <LiveDuration startedAt={c.startedAt} endedAt={c.endedAt} running={running} />
               </span>
             </button>
-            {branch(c.threadId, depth + 1)}
+            {branch(key(c), depth + 1)}
           </div>
         );
       });
     }
     return branch();
   }
+  return (
+    <div className="childGroupStack">
+      {rows(active)}
+      {active.length > 0 && ended.length > 0 && <hr className="childEndedDivider" />}
+      {rows(ended)}
+    </div>
+  );
+}
+
+export function ChildTree({ tool: _tool }: { tool?: Tool }) {
+  const { list, open } = useContext(Children);
+  const active = list.filter((c) => isChildActive(c.status));
+  if (!list.length) return null;
+
   return (
     <>
       <section
@@ -263,11 +272,7 @@ export function ChildTree({ tool: _tool }: { tool?: Tool }) {
           ref={observeChildScroll}
           onScroll={(e) => fadeEdges(e.currentTarget)}
         >
-          <div className="childGroupStack">
-            {rows(active)}
-            {active.length > 0 && ended.length > 0 && <hr className="childEndedDivider" />}
-            {rows(ended)}
-          </div>
+          <ChildRows list={list} open={(child) => open(child.threadId)} />
         </div>
       </section>
       <hr className="sessionInfoDivider" />
@@ -299,6 +304,14 @@ function position(list: Summary[], rows: View["rows"]): Child[] {
 }
 
 export const TranscriptActions = createContext<RichContentCallbacks>({ sessionKind: "coding" });
+function titledChildren(result: Summary[], sessionId: string) {
+  return result
+    .filter((c) => c.sessionId === sessionId)
+    .map((c, index) =>
+      c.title.trim() && c.title.trim() !== "子会话" ? c : { ...c, title: "子会话 " + (index + 1) },
+    );
+}
+
 export function ChildProvider({
   callbacks,
   view,
@@ -325,13 +338,15 @@ export function ChildProvider({
   const publish = useEffectEvent((source: string, summaries: Summary[]) => {
     if (source === scope && view.machineId) updateTitles(view.machineId, summaries);
   });
-  const [state, set] = useState<{ scope: string; list: Summary[] }>();
+  const [retry, refresh] = useState(0);
+  const [state, set] = useState<{ scope: string; list: Summary[]; failed?: boolean }>();
   const list = state?.scope === scope ? state.list : [];
   function open(threadId: string) {
     const child = list.find((c) => c.threadId === threadId);
     if (child && sessionId && view.machineId)
       navigate({ machineId: view.machineId, sessionId, threadId }, child.title);
   }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: manual retry restarts discovery.
   useEffect(() => {
     if (
       view.detail !== "ready" ||
@@ -357,19 +372,19 @@ export function ChildProvider({
         );
         set({
           scope,
-          list: result
-            .filter((c) => c.sessionId === sessionId)
-            .map((c, index) =>
-              c.title.trim() && c.title.trim() !== "子会话"
-                ? c
-                : { ...c, title: "子会话 " + (index + 1) },
-            ),
+          list: titledChildren(result, sessionId),
         });
         if (view.turnActive || result.some((c) => c.status === "running"))
           timer = setTimeout(() => void poll(sessionId, targetKey), 1000);
       } catch {
         // Background discovery must never overlay unrelated workbench tabs.
-        if (!live || retryDelay > 8000) return;
+        if (!live) return;
+        set((previous) => ({
+          scope,
+          list: previous?.scope === scope ? previous.list : [],
+          failed: true,
+        }));
+        if (retryDelay > 8000) return;
         timer = setTimeout(() => void poll(sessionId, targetKey), retryDelay);
         retryDelay *= 2;
       }
@@ -379,15 +394,156 @@ export function ChildProvider({
       live = false;
       clearTimeout(timer);
     };
-  }, [scope, visible, sessionId, targetKey, bridge, connected, view.turnActive, view.detail]);
+  }, [
+    scope,
+    retry,
+    visible,
+    sessionId,
+    targetKey,
+    bridge,
+    connected,
+    view.turnActive,
+    view.detail,
+  ]);
   return (
     <TranscriptActions.Provider value={callbacks ?? inherited}>
       <Children.Provider
-        value={{ list: position(list, view.rows), open, onOpen: navigate, onTitles: updateTitles }}
+        value={{
+          discovery: state?.scope !== scope ? "loading" : state.failed ? "failed" : "ready",
+          retryDiscovery: () => refresh((n) => n + 1),
+          list: position(list, view.rows),
+          open,
+          onOpen: navigate,
+          onTitles: updateTitles,
+        }}
       >
         {children}
       </Children.Provider>
     </TranscriptActions.Provider>
+  );
+}
+
+export function ChildPicker({
+  view,
+  bridge,
+  sides,
+}: {
+  view: View;
+  bridge: DesktopBridge;
+  sides: NonNullable<NonNullable<View["directory"]>["sides"]>;
+}) {
+  const { onOpen, list: main, discovery, retryDiscovery } = useContext(Children);
+  const { machineId, sessionId, targetKey, connected } = view;
+  const read = bridge.subagents;
+  const [retry, refresh] = useState(0);
+  const scope = JSON.stringify([machineId, sessionId, targetKey, retry]);
+  const owners = JSON.stringify(
+    sides.map((s) => [
+      s.sessionId,
+      s.status === "running" || s.status === "awaiting_approval" || !!s.pending,
+    ]),
+  );
+  const [state, set] = useState<{
+    scope: string;
+    owners: string;
+    list: Summary[];
+    failed: boolean;
+  }>();
+  useEffect(() => {
+    if (!connected || !targetKey || !sessionId || !read || view.detail !== "ready") return;
+    const history: [string, boolean][] = JSON.parse(owners);
+    const load = (sessionId: string) => read({ targetKey, sessionId });
+    const summaries = new Map<string, Summary[]>();
+    const failed = new Set<string>();
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function update(queue: [string, boolean][]) {
+      // Historical side chats need one read. Limit simultaneous requests to the device.
+      async function worker() {
+        while (live && queue.length) {
+          const entry = queue.shift();
+          if (!entry) return;
+          const [id] = entry;
+          try {
+            const result = await load(id);
+            if (!Array.isArray(result)) throw new Error("wrong_subagent_list");
+            summaries.set(id, titledChildren(result, id));
+            failed.delete(id);
+          } catch {
+            failed.add(id);
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
+      if (!live) return;
+      set({
+        scope,
+        owners,
+        list: history.flatMap(([id]) => summaries.get(id) ?? []),
+        failed: failed.size > 0,
+      });
+      const active = history.filter(
+        ([id, busy]) => busy || summaries.get(id)?.some((c) => c.status === "running"),
+      );
+      if (active.length) timer = setTimeout(() => void update(active), 1000);
+    }
+    void update([...history]);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [scope, owners, connected, sessionId, targetKey, read, view.detail]);
+
+  if (!machineId || !sessionId || !targetKey || !read)
+    return <div className="childNote">暂时无法读取子会话</div>;
+  const current = state?.scope === scope && state.owners === owners ? state : undefined;
+  const list = [...main, ...(current?.list ?? [])];
+  const notice = !connected ? (
+    "设备已离线"
+  ) : discovery === "failed" || current?.failed ? (
+    <>
+      <span>{list.length ? "部分子会话未能加载" : "未能加载子会话"}</span>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => {
+          retryDiscovery();
+          refresh((n) => n + 1);
+        }}
+      >
+        重试
+      </Button>
+    </>
+  ) : !current || discovery === "loading" ? (
+    <DelayedStatus>正在同步…</DelayedStatus>
+  ) : null;
+  return (
+    <section className="sideHistory childPicker" aria-label="子会话列表">
+      {list.length ? (
+        <>
+          <div className="sideHistoryHeader">
+            <h3>子会话</h3>
+            <span className="sessionChildrenCount">{list.length}</span>
+          </div>
+          <ChildRows
+            list={list}
+            open={(c) =>
+              onOpen({ machineId, sessionId: c.sessionId, threadId: c.threadId }, c.title)
+            }
+          />
+          {notice && <div className="childNote">{notice}</div>}
+        </>
+      ) : (
+        <div className="sideHistoryEmpty">
+          {notice ?? (
+            <>
+              <Icon name="git-fork" size="lg" />
+              <span>暂无子会话</span>
+            </>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -445,7 +601,7 @@ function ChildDetail({
   read: NonNullable<DesktopBridge["subagents"]>;
   connected: boolean;
 }) {
-  const { list, open } = useContext(Children);
+  const { list } = useContext(Children);
   const { threadId, sessionId } = target;
   const cacheKey = childTabId(target);
   const [detail, set] = useState(() => snapshots.get(cacheKey));
@@ -538,16 +694,6 @@ function ChildDetail({
     <DelayedStatus>正在同步…</DelayedStatus>
   ) : null;
   if (!child) return <div className="childNote">{syncStatus}</div>;
-  const ancestors: Summary[] = [];
-  const seen = new Set([threadId]);
-  let parent = child.parentThreadId;
-  while (parent && !seen.has(parent)) {
-    seen.add(parent);
-    const ancestor = list.find((c) => c.threadId === parent);
-    if (!ancestor) break;
-    ancestors.unshift(ancestor);
-    parent = ancestor.parentThreadId;
-  }
   const items = detail?.items ?? [];
   const nested = list.filter((c) => c.parentThreadId === threadId);
   const generating = connected && !error && child.status === "running";
@@ -602,36 +748,6 @@ function ChildDetail({
   return (
     <Tooltip.Provider delayDuration={400} skipDelayDuration={350}>
       <section className="childPane" aria-label="子会话详情">
-        <header className="childHeader">
-          <nav aria-label="子会话层级" className="childHeaderTitle">
-            {ancestors.map((c) => (
-              <span key={c.threadId} className="childCrumb">
-                <button type="button" onClick={() => open(c.threadId)} title={c.title}>
-                  {c.title}
-                </button>
-                <Icon name="chevron-right" size="xs" />
-              </span>
-            ))}
-            <TruncatedText text={summary?.title ?? child.title} className="childHeaderTitleText" />
-          </nav>
-          <span className="childHeaderStatus" data-status={child.status}>
-            <ChildStatusMark status={child.status} />
-            <span>{labels[child.status]}</span>
-            {(child.endedAt || child.status === "running") && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="childHeaderDuration">
-                  <LiveDuration
-                    startedAt={child.startedAt}
-                    endedAt={child.endedAt}
-                    running={child.status === "running"}
-                    fallback=""
-                  />
-                </span>
-              </>
-            )}
-          </span>
-        </header>
         <div
           className="childBody"
           ref={observeBody}
@@ -667,6 +783,9 @@ function ChildDetail({
                   ))}
                 </div>
               </div>
+            )}
+            {detail && !!child.stepCount && (
+              <div className="childStepCount">{child.stepCount} 步</div>
             )}
             {detail?.partial ? (
               <div className="childNote">执行记录不完整</div>

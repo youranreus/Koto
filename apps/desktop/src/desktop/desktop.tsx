@@ -156,6 +156,7 @@ import {
   createEmptyTransient,
   type LiveWorkbenchTransient,
   openBlankFiles,
+  openChildPicker,
   openChildTab,
   openDiffReview,
   openFileLocation,
@@ -4844,6 +4845,10 @@ function ConnectedWindow({
                       updateFileTabLocation(effectiveLayout, currentTransient, tab),
                       throttle,
                     )
+                  }
+                  sides={sides}
+                  onOpenChildren={() =>
+                    applyTransition(openChildPicker(effectiveLayout, currentTransient))
                   }
                   onOpenSideChat={() =>
                     applyTransition(openSideChat(effectiveLayout, currentTransient))

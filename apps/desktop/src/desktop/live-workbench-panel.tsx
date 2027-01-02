@@ -15,7 +15,7 @@ import {
   TerminalUnavailable,
   useTerminalRuntime,
 } from "../terminal-dock.tsx";
-import { ChildPane } from "./children.tsx";
+import { ChildPane, ChildPicker } from "./children.tsx";
 import { LiveWorkbenchDiff } from "./live-workbench-diff.tsx";
 import { LiveWorkbenchFiles } from "./live-workbench-files.tsx";
 import { LiveWorkbenchTerminal } from "./live-workbench-terminal.tsx";
@@ -51,6 +51,8 @@ export interface LiveWorkbenchPanelProps {
   onOpenLink: (href: string) => void;
   onOpenFile: (location: FileLocation, opts: { pin: boolean }) => void;
   onUpdateFileTab: (tab: FileTab, throttle?: boolean) => void;
+  sides: NonNullable<NonNullable<View["directory"]>["sides"]>;
+  onOpenChildren: () => void;
   onOpenSideChat: () => void;
   sideChat: ReactNode;
   sideAttention: string;
@@ -72,7 +74,7 @@ export interface LiveWorkbenchPanelProps {
 function LiveTabIcon({ tab }: { tab: ResolvedLiveTab }) {
   if (tab.kind === "file" && tab.path) return <FileIcon path={tab.path} />;
   if (tab.kind === "files" || tab.kind === "file") return <Icon name="file-text" size="sm" />;
-  if (tab.kind === "child") return <Icon name="git-fork" size="sm" />;
+  if (tab.kind === "child" || tab.kind === "children") return <Icon name="git-fork" size="sm" />;
   if (tab.kind === "side-chat") return <Icon name="messages-square" size="sm" />;
   if (tab.kind === "diff") return <Icon name="diff" size="sm" />;
   if (tab.kind === "terminal") return <Icon name="terminal" size="sm" />;
@@ -99,6 +101,8 @@ export function LiveWorkbenchPanel({
   onOpenLink,
   onOpenFile,
   onUpdateFileTab,
+  sides,
+  onOpenChildren,
   onOpenSideChat,
   sideChat,
   sideAttention,
@@ -533,6 +537,12 @@ export function LiveWorkbenchPanel({
                   {sideAttention && <span className="wbMenuShortcut">{sideAttention}</span>}
                 </DropdownMenu.Item>
               )}
+              {view.sessionId && (
+                <DropdownMenu.Item onSelect={onOpenChildren}>
+                  <Icon name="git-fork" size="sm" />
+                  <span>子会话</span>
+                </DropdownMenu.Item>
+              )}
             </DropdownMenu.Content>
           </DropdownMenu.Root>
         </div>
@@ -614,8 +624,18 @@ export function LiveWorkbenchPanel({
                   {sideAttention && <span className="sideBadge">{sideAttention}</span>}
                 </button>
               )}
+              {view.sessionId && (
+                <button type="button" className="wbEmptyCard" onClick={onOpenChildren}>
+                  <span className="wbEmptyCardIcon">
+                    <Icon name="git-fork" size="base" />
+                  </span>
+                  <span className="wbEmptyCardLabel">子会话</span>
+                </button>
+              )}
             </section>
           </div>
+        ) : activeTab.kind === "children" ? (
+          visible && <ChildPicker sides={sides} view={view} bridge={bridge} />
         ) : activeTab.child ? (
           visible && <ChildPane target={activeTab.child} view={view} bridge={bridge} />
         ) : activeTab.kind === "side-chat" ? (

@@ -127,9 +127,7 @@ describe("ChildProvider & ChildPane", () => {
     await render(true);
     const dialog = host.querySelector<HTMLElement>(".childPane");
     expect(dialog).not.toBeNull();
-    expect(dialog?.querySelector(".childHeaderTitle")?.textContent).toBe(
-      "Frontend Flow Researcher",
-    );
+    expect(dialog?.querySelector("header")).toBeNull();
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(dialog?.querySelector(".childCard")).not.toBeNull();
     const buttons = [...dialog!.querySelectorAll("button")];

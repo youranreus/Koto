@@ -288,9 +288,10 @@ aside > .wbShell {
 
 /* --- Grok Build Empty State: Centered 5:4 Tool Card Grid --- */
 .wbEmptyState {
+  overflow: auto;
   flex: 1 1 auto;
   display: flex;
-  align-items: center;
+  align-items: safe center;
   justify-content: center;
   padding: 28px 20px;
 }
@@ -305,6 +306,12 @@ aside > .wbShell {
 
 .wbEmptyGrid:has(> :nth-child(4)) {
   grid-template-columns: repeat(2, minmax(0, 7.5rem));
+}
+
+.wbEmptyGrid:has(> :nth-child(5)) > :last-child {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: calc((100% - 12px) / 2);
 }
 
 .wbEmptyCard {

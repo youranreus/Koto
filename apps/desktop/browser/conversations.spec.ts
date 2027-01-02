@@ -103,6 +103,7 @@ test.beforeEach(async ({ page }) => {
                     session: undefined,
                   },
           subagents: async ({ sessionId, threadId }: { sessionId: string; threadId?: string }) => {
+            if (Reflect.get(window, "emptyChildren")) return [];
             if (sessionId === "sid" && Reflect.get(window, "sideChild")) {
               const child = { ...summary, sessionId, status: "completed" };
               return threadId
@@ -428,7 +429,7 @@ test("跨消息选区仍为一个标签并高亮整个范围", async ({ page }) 
 });
 
 test("子会话在工作台保留工具展开状态和阅读位置，支持回到底部", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 340 });
+  await page.setViewportSize({ width: 1280, height: 272 });
   await page.locator(".childCard").click();
   const body = page.locator(".childBody");
   await expect(body).toHaveCSS("--fade-top", "18px");
@@ -443,10 +444,8 @@ test("子会话在工作台保留工具展开状态和阅读位置，支持回�
   await expect(body.locator(".codingProseBlock code")).toHaveText("koto");
   await expect(body).toHaveCSS("--fade-top", "0px");
   await body.locator(".childCard").evaluate((el) => (el as HTMLElement).click());
-  await page
-    .getByRole("navigation", { name: "子会话层级" })
-    .getByRole("button", { name: "检查依赖" })
-    .click();
+  await expect(body).toContainText("已核对版本");
+  await page.getByRole("tab").filter({ hasText: "检查依赖" }).click();
   await expect(body.locator(".stepDetail")).toBeVisible();
   await expect(body).toHaveCSS("--fade-top", "0px");
   await page.locator(".childPane").getByRole("button", { name: "回到底部" }).click();
@@ -497,7 +496,14 @@ test("只显示直接子会话，逐级打开和返回且只读", async ({ page 
   await tabs.filter({ hasText: "检查依赖" }).hover();
   await page.getByRole("button", { name: "关闭页签 检查依赖" }).click();
   await expect(tabs).toHaveCount(1);
-  await dialog.getByRole("button", { name: "检查依赖" }).click();
+  await expect(dialog.locator("header")).toHaveCount(0);
+  await page.getByLabel("打开工具").click();
+  await page.getByRole("menuitem", { name: "子会话" }).click();
+  await page
+    .locator(".childPicker")
+    .getByRole("button", { name: /检查依赖/ })
+    .click();
+  await expect(page.locator(".childPicker")).toHaveCount(0);
   await expect(tabs).toHaveCount(2);
   await expect(dialog).toContainText("读取完成");
   await page.locator(".codingTranscript .childCard").click();
@@ -974,4 +980,35 @@ test("侧聊和只读子会话使用各自的会话读取快照，展开到宿�
   await side.hover();
   await side.getByRole("button", { name: "展开", exact: true }).click();
   await expect(page.locator("aside [data-html-workbench-tab]")).toBeVisible();
+});
+
+test("子会话列表按归属打开同编号任务，重复选择聚焦原标签", async ({ page }) => {
+  await page.evaluate(() => Reflect.set(window, "sideChild", true));
+  await page.getByRole("button", { name: "工作台", exact: true }).click();
+  await page.getByRole("button", { name: "子会话", exact: true }).click();
+  const picker = page.getByRole("region", { name: "子会话列表" });
+  const rows = picker.locator(".childRow");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.last()).toHaveAttribute("data-status", "completed");
+  await expect(picker.getByRole("button")).toHaveCount(3);
+  await expect(page.locator(".codingTranscript .childCard")).toHaveCSS("box-shadow", "none");
+  await rows.last().click();
+  await expect(page.locator(".childPane")).toContainText("侧聊专属记录");
+  await expect(page.getByRole("tab")).toHaveCount(1);
+  await page.locator(".codingTranscript .childCard").click();
+  await expect(page.locator(".childPane")).toContainText("读取完成");
+  await page.getByLabel("打开工具").click();
+  await page.getByRole("menuitem", { name: "子会话" }).click();
+  await picker.locator('[data-status="completed"]').click();
+  await expect(page.getByRole("tab")).toHaveCount(2);
+  await expect(page.locator(".childPane")).toContainText("侧聊专属记录");
+});
+
+test("没有子会话时只显示空状态", async ({ page }) => {
+  await page.evaluate(() => Reflect.set(window, "emptyChildren", true));
+  await page.getByRole("button", { name: "工作台", exact: true }).click();
+  await page.getByRole("button", { name: "子会话", exact: true }).click();
+  const picker = page.getByRole("region", { name: "子会话列表" });
+  await expect(picker).toHaveText("暂无子会话");
+  await expect(picker.getByRole("button")).toHaveCount(0);
 });

@@ -3850,62 +3850,22 @@
 .selectionTools button:hover {
   background: var(--koto-fill-hover);
 }
-.childHeader {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
 .childCard {
-  position: relative;
   width: 100%;
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  margin-block: 4px;
-  border-radius: var(--koto-radius-lg);
-  border: 1px solid var(--koto-border-secondary);
-  background: var(--koto-bg-elevated);
-  box-shadow:
-    0 1px 2px var(--koto-elevation-inline-key),
-    0 2px 6px -2px var(--koto-elevation-inline-ambient);
+  gap: var(--koto-spacing-sm);
+  padding: var(--koto-spacing-sm);
+  border-radius: var(--koto-radius-base);
+  border: 0;
+  background: transparent;
   color: var(--koto-text-primary);
-  font-size: var(--koto-font-size-sm);
   text-align: left;
   cursor: pointer;
-  font-variant-numeric: tabular-nums;
-  transition:
-    background var(--koto-motion-fast) ease,
-    border-color var(--koto-motion-fast) ease,
-    box-shadow var(--koto-motion-fast) ease,
-    transform 100ms ease;
-}
-@supports (corner-shape: superellipse(1.25)) {
-  .childCard,
-  .childCardLead {
-    corner-shape: superellipse(1.25);
-  }
-}
-.childCard[data-compact="true"] {
-  align-items: center;
-}
-.childCard[data-ended="true"] {
-  background: var(--koto-bg-pane);
-  border-color: var(--koto-border-tertiary);
-  box-shadow: 0 1px 1px var(--koto-elevation-ring);
+  transition: background-color var(--koto-motion-fast) ease;
 }
 .childCard:hover {
-  background: var(--koto-bg-elevated);
-  border-color: var(--koto-border-primary);
-  box-shadow:
-    0 2px 6px -1px var(--koto-elevation-inline-ambient),
-    0 1px 2px var(--koto-elevation-inline-key);
-}
-:root[data-theme="dark"] .childCard:hover {
-  background: var(--koto-bg-elevated-hover);
-}
-.childCard:active {
-  transform: scale(0.994);
+  background: var(--koto-fill-hover);
 }
 .childCard:focus-visible {
   outline: 2px solid var(--koto-border-focus);
@@ -3913,30 +3873,19 @@
 }
 .childCardLead {
   flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--koto-radius-md);
-  background: var(--koto-fill-quaternary);
-  border: 1px solid var(--koto-border-quaternary);
+  width: 16px;
+  height: 20px;
   display: grid;
   place-items: center;
-  color: var(--koto-icon-primary);
-  margin-top: 1px;
-}
-.childCard[data-compact="true"] .childCardLead {
-  margin-top: 0;
+  color: var(--koto-icon-secondary);
 }
 .childCard[data-status="completed"] .childCardLead {
   color: var(--koto-icon-tertiary);
 }
 .childCard[data-status="interrupted"] .childCardLead {
-  background: var(--koto-status-attention-tint);
-  border-color: transparent;
   color: var(--koto-status-attention);
 }
 .childCard[data-status="failed"] .childCardLead {
-  background: var(--koto-status-danger-tint);
-  border-color: transparent;
   color: var(--koto-status-danger);
 }
 .childCardBody {
@@ -3983,10 +3932,6 @@
   align-items: center;
   gap: 4px;
 }
-.childCard[data-status="running"] .childCardStatus {
-  color: var(--koto-text-secondary);
-  font-weight: 500;
-}
 .childCard[data-status="interrupted"] .childCardStatus {
   color: var(--koto-status-attention-text);
 }
@@ -4030,18 +3975,17 @@
   color: var(--koto-status-danger-text);
   opacity: 0.88;
 }
-.childCardMeta {
-  flex: none;
-  font-size: var(--koto-font-size-xxs);
-  color: var(--koto-text-quaternary);
-  white-space: nowrap;
+.childStepCount {
+  color: var(--koto-text-tertiary);
+  font-size: var(--koto-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  margin-top: var(--koto-spacing-sm);
 }
 @media (prefers-reduced-motion: reduce) {
   .childCard,
   .childCardChevron {
     transition: none;
   }
-  .childCard:active,
   .childCard:hover .childCardChevron {
     transform: none;
   }
@@ -4063,79 +4007,11 @@
   display: flex;
   align-items: center;
 }
-.childHeader {
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--koto-border-secondary);
+.childPicker .childRow {
+  width: 100%;
+  min-height: 36px;
 }
-.childHeaderTitle,
-.childCrumb {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 4px;
-}
-.childHeaderTitle {
-  flex-direction: row;
-  padding: 0;
-  background: transparent;
-  height: auto;
-  flex: 1;
-  font-weight: 500;
-  font-size: var(--koto-font-size-sm);
-}
-.childCrumb button,
-.childHeaderTitleText {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.childCrumb {
-  color: var(--koto-text-secondary);
-}
-.childCrumb button {
-  padding: 4px;
-  border-radius: var(--koto-radius-sm);
-  color: inherit;
-}
-.childCrumb button:hover {
-  background: var(--koto-fill-hover);
-}
-.childCrumb svg {
-  flex: none;
-}
-.childHeaderStatus {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: var(--koto-radius-full);
-  background: var(--koto-fill-quaternary);
-  color: var(--koto-text-secondary);
-  font-size: var(--koto-font-size-xs);
-  line-height: var(--koto-line-height-xs);
-  font-weight: 500;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.childHeaderDuration {
-  font-variant-numeric: tabular-nums;
-  color: var(--koto-text-tertiary);
-}
-.childHeaderStatus[data-status="completed"] {
-  color: var(--koto-text-tertiary);
-}
-.childHeaderStatus[data-status="interrupted"] {
-  background: var(--koto-status-attention-tint);
-  color: var(--koto-status-attention-text);
-}
-.childHeaderStatus[data-status="failed"] {
-  background: var(--koto-status-danger-tint);
-  color: var(--koto-status-danger-text);
-}
-.childNote {
-  color: var(--koto-text-secondary);
+.childPicker .childDuration {
   font-size: var(--koto-font-size-xs);
 }
 .childBody {

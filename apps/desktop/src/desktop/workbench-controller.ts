@@ -35,7 +35,7 @@ export interface LiveWorkbenchTransient {
 
 export interface ResolvedLiveTab {
   id: string;
-  kind: "files" | "file" | "diff" | "child" | "side-chat" | "terminal" | "html";
+  kind: "files" | "file" | "diff" | "child" | "children" | "side-chat" | "terminal" | "html";
   title: string;
   pinned: boolean;
   preview: boolean;
@@ -276,6 +276,9 @@ export function resolveLiveWorkbenchTabs(
     } else if (id === "diff") {
       seen.add(id);
       tabs.push({ id, kind: "diff", title: "更改", pinned: true, preview: false });
+    } else if (id === "children") {
+      seen.add(id);
+      tabs.push({ id, kind: "children", title: "子会话", pinned: true, preview: false });
     } else if (id.startsWith("child:")) {
       const child = parseChildTab(id);
       if (!child) continue;
@@ -454,7 +457,16 @@ export function openChildTab(
 ) {
   const id = childTabId(child);
   const childTitles = title ? { ...layout.childTitles, [id]: childTabTitle(title) } : undefined;
-  return openTool(childTitles ? { ...layout, childTitles } : layout, transient, id);
+  return replacePicker(
+    childTitles ? { ...layout, childTitles } : layout,
+    transient,
+    "children",
+    id,
+  );
+}
+
+export function openChildPicker(layout: WorkspaceLayout, transient: LiveWorkbenchTransient) {
+  return openTool(layout, transient, "children");
 }
 
 export function sideDraftId(id: string | null) {
@@ -468,11 +480,20 @@ export function openSideChat(
 ) {
   if (!draftId) return openTool(layout, transient, "side-chat");
   const id = `side-chat:${draftId}` as const;
-  if (layout.selected !== "side-chat" || transient.ephemeralSelectedId)
+  return replacePicker(layout, transient, "side-chat", id);
+}
+
+function replacePicker(
+  layout: WorkspaceLayout,
+  transient: LiveWorkbenchTransient,
+  picker: string,
+  id: string,
+) {
+  if (layout.selected !== picker || transient.ephemeralSelectedId)
     return openTool(layout, transient, id);
   const pinned = layout.pinned.includes(id)
-    ? layout.pinned.filter((key) => key !== "side-chat")
-    : layout.pinned.map((key) => (key === "side-chat" ? id : key));
+    ? layout.pinned.filter((key) => key !== picker)
+    : layout.pinned.map((key) => (key === picker ? id : key));
   return openTool({ ...layout, pinned }, transient, id);
 }
 
