@@ -5,10 +5,101 @@ import SwiftUI
 import UIKit
 import WebKit
 
+// Cover the first layout pass and let UIKit finish a pop before releasing the detail.
+@MainActor
+final class SessionPageTransition {
+    weak var listHost: UIViewController?
+    private weak var navigation: UINavigationController?
+    private weak var cover: UIView?
+    private var timeout: Task<Void, Never>?
+    private(set) var opening: UUID?
+
+    func begin() {
+        clear()
+        guard let nav = listHost?.navigationController, nav.transitionCoordinator == nil,
+              let container = nav.view.superview, nav.view.window != nil,
+              let snapshot = nav.view.snapshotView(afterScreenUpdates: false) else { return }
+        navigation = nav
+        let token = UUID()
+        opening = token
+        snapshot.isUserInteractionEnabled = false
+        snapshot.accessibilityElementsHidden = true
+        snapshot.frame = nav.view.frame
+        container.insertSubview(snapshot, aboveSubview: nav.view)
+        cover = snapshot
+        // A slow or unavailable remote session must not hold the list on screen.
+        timeout = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            self?.reveal(token)
+        }
+    }
+
+    func reveal(_ token: UUID) {
+        guard opening == token else { return }
+        opening = nil
+        timeout?.cancel()
+        timeout = nil
+        guard let cover else { return }
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.12,
+                       delay: 0, options: [.allowUserInteraction, .curveEaseOut]) {
+            cover.alpha = 0
+        } completion: { _ in cover.removeFromSuperview() }
+    }
+
+    func clear() {
+        timeout?.cancel()
+        timeout = nil
+        opening = nil
+        cover?.removeFromSuperview()
+        cover = nil
+    }
+
+    func returnToList(_ finish: @escaping @MainActor () -> Void) {
+        clear()
+        if let coordinator = (navigation ?? listHost?.navigationController)?.transitionCoordinator,
+           coordinator.animate(alongsideTransition: nil, completion: { context in
+               if !context.isCancelled { finish() }
+           }) { return }
+        finish()
+    }
+}
+
+private struct SessionListHost: UIViewControllerRepresentable {
+    // UIKit can shift the outgoing principal item when hiding the navigation
+    // bar. Keep its center fixed in bar coordinates as the gesture progresses.
+    private final class ListController: UIViewController {
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            guard animated, let coordinator = transitionCoordinator,
+                  let bar = navigationController?.navigationBar,
+                  let title = coordinator.viewController(forKey: .from)?.navigationItem.titleView,
+                  title.isDescendant(of: bar) else { return }
+            let original = title.layer.sublayerTransform
+            let center = title.convert(title.bounds, to: bar).midX
+            coordinator.animate(alongsideTransition: { _ in
+                bar.layoutIfNeeded()
+                let delta = center - title.convert(title.bounds, to: bar).midX
+                title.layer.sublayerTransform = CATransform3DTranslate(original, delta, 0, 0)
+            }, completion: { _ in
+                title.layer.sublayerTransform = original
+            })
+        }
+    }
+
+    let transition: SessionPageTransition
+    func makeUIViewController(context: Context) -> UIViewController {
+        let host = ListController()
+        host.view.isUserInteractionEnabled = false
+        host.view.backgroundColor = .clear
+        transition.listHost = host
+        return host
+    }
+    func updateUIViewController(_ controller: UIViewController, context: Context) {}
+}
+
 struct KotoIOSRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoIOSModel
-    @Namespace private var sessionTransition
     @State private var portrait = MindPortrait.cached()
     @State private var renderRequest: PortraitRequest?
     @State private var composing = false
@@ -28,21 +119,23 @@ struct KotoIOSRootView: View {
             } else {
                 NavigationStack(path: $model.codingPath) {
                     mainShell
-                        .toolbar(model.codingPath.isEmpty ? .hidden : .visible, for: .navigationBar)
+                        .toolbar(.hidden, for: .navigationBar)
+                        .background(SessionListHost(transition: model.sessionTransition))
                         .navigationDestination(for: String.self) { sessionId in
                             KotoIOSCodingSessionDetailView(model: model, routeId: sessionId)
                                 .id(sessionId)
-                                .navigationTransition(.zoom(sourceID: sessionId, in: sessionTransition))
                         }
                 }
-                // A cancelled interactive pop can start disappearance without leaving the session.
                 .onChange(of: model.codingPath) { previous, path in
                     guard path.isEmpty, let route = previous.first else { return }
-                    if route == KotoIOSModel.newRoute {
-                        if !model.newDraft.hasContent { model.newDraft.discard() }
-                        if let id = model.activeCodingSessionId { model.finishCodingNavigation(id) }
-                    } else {
-                        model.finishCodingNavigation(route)
+                    model.sessionTransition.returnToList {
+                        guard model.codingPath.isEmpty else { return }
+                        if route == KotoIOSModel.newRoute {
+                            if !model.newDraft.hasContent { model.newDraft.discard() }
+                            if let id = model.activeCodingSessionId { model.finishCodingNavigation(id) }
+                        } else {
+                            model.finishCodingNavigation(route)
+                        }
                     }
                 }
             }
@@ -128,7 +221,11 @@ struct KotoIOSRootView: View {
             do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
             if shouldPrepareReader { ReaderPage.prepare() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            model.sessionTransition.clear()
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            model.sessionTransition.clear()
             ReaderPage.discardPrepared()
         }
         .sensoryFeedback(.selection, trigger: model.selectedTab)
@@ -327,23 +424,18 @@ struct KotoIOSRootView: View {
             case .mind:
                 KotoIOSMindTabView(model: model)
             case .sessions:
-                KotoIOSSessionsTabView(model: model, transition: sessionTransition)
+                KotoIOSSessionsTabView(model: model)
             case .status:
                 statusPage
             }
         }
         .safeAreaBar(edge: .top, spacing: 0) {
-            Group {
-                if tab == .mind {
-                    pageHeader(tab)
-                        .padding(.bottom, 16)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { conversationHeaderHeight = $0 }
-                } else {
-                    pageHeader(tab)
-                        .frame(minHeight: conversationHeaderHeight, alignment: .top)
+            pageHeader(tab)
+                .padding(.bottom, 16)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    if tab == .mind { conversationHeaderHeight = height }
                 }
-            }
-            .background { ConversationEdgeBackdrop() }
+                .background { ConversationEdgeBackdrop() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
@@ -1000,6 +1092,9 @@ private struct ConversationEdgeBlur: UIViewRepresentable {
     let edge: VerticalEdge
     func makeUIView(context: Context) -> BlurView { BlurView(edge: edge) }
     func updateUIView(_ uiView: BlurView, context: Context) {}
+    static func dismantleUIView(_ uiView: BlurView, coordinator: ()) {
+        uiView.stopBlur()
+    }
 
     final class BlurView: UIView {
         private let blur = UIVisualEffectView()
@@ -1027,11 +1122,19 @@ private struct ConversationEdgeBlur: UIViewRepresentable {
             fade.frame = bounds
         }
 
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
+        isolated deinit {
+            animator?.stopAnimation(true)
+        }
+
+        func stopBlur() {
             animator?.stopAnimation(true)
             animator = nil
             blur.effect = nil
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            stopBlur()
             guard window != nil else { return }
             // Install after attachment so UIKit interpolates from an unblurred backdrop.
             DispatchQueue.main.async { [weak self] in

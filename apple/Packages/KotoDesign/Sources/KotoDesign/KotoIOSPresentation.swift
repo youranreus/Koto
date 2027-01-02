@@ -676,9 +676,9 @@ public struct KotoIOSSessionsListPresentation: Sendable, Equatable {
             searchQuery: searchQuery
         )
 
+        let membersByGroup = Dictionary(grouping: grouped.flatMap(\.sessions), by: KotoIOSSessionGroup.init(session:))
         let sections: [KotoIOSSessionsSectionPresentation] = KotoIOSSessionGroup.allCases.compactMap { group in
-            let members = grouped.flatMap(\.sessions).filter { KotoIOSSessionGroup(session: $0) == group }
-            guard !members.isEmpty else { return nil }
+            guard let members = membersByGroup[group] else { return nil }
             let rows = members.map { session -> KotoIOSSessionRowPresentation in
                 let machine = machinesById[session.machineId]
                 let online = isHubConnected && (machine?.status == .online)

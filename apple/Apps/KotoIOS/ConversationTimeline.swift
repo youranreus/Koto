@@ -195,6 +195,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     var media: ReaderMedia? = nil
     var assistantHTML: ReaderMedia? = nil
     var pagedHistory = false
+    var onInitialPaint: (() -> Void)?
     var spacingBetween: ((Item, Item) -> CGFloat?)? = nil
     var receiptActions: ((Item) -> ReceiptActions?)? = nil
     var hasNativeFooter: (Item) -> Bool = { _ in false }
@@ -485,7 +486,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                 if oldEntries.isEmpty {
                     // Only mask initial mount or bulk history hydration; live first sends
                     // on an already-open empty session measure smoothly without alpha-0 blink.
-                    if previous == nil || (awaitingReplyTo == nil && next.entries.count > 2) {
+                    if previous == nil || (awaitingReplyTo == nil && (next.onInitialPaint != nil || next.entries.count > 2)) {
                         beginPage(anchor: nil)
                     }
                 } else if let anchor = oldEntries.first?.id, next.entries.first?.id != anchor,
@@ -819,19 +820,30 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         for anchor in anchors.allObjects { anchor.update(in: self) }
         // A loaded page is not necessarily visible. Report only after layout
         // has reached the bottom and use the exact completion from that page.
-        let measured = webRows.keys.allSatisfy { heights[$0] != nil }
+        let measured = webRows.keys.allSatisfy { bodyHeights[$0] != nil && heights[$0] != nil }
         if revealTask != nil {
             pageCover?.frame = bounds
             if let pageCover { bringSubviewToFront(pageCover) }
             if measured && pending.isEmpty && !awaitingPaint {
                 awaitingPaint = true
                 let generation = paintGeneration
+                let geometry = bounds
+                let margins = adjustedContentInset
                 reader.view.callAsyncJavaScript(
-                    "await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+                    """
+                    await document.fonts.ready;
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    """,
                     arguments: [:], in: nil, in: .page
                 ) { [weak self] _ in
-                    guard let self, self.paintGeneration == generation, self.pending.isEmpty else { return }
+                    guard let self, self.paintGeneration == generation else { return }
+                    guard self.pending.isEmpty, self.bounds == geometry, self.adjustedContentInset == margins else {
+                        self.awaitingPaint = false
+                        self.setNeedsLayout()
+                        return
+                    }
                     self.finishPage()
+                    self.source?.onInitialPaint?()
                 }
             }
         }

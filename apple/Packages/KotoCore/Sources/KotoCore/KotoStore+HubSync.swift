@@ -1682,9 +1682,7 @@ extension KotoStore {
             isSubscribed: false
         )
 
-        for entry in sorted {
-            reduceSessionEvent(entry.eventFrame, into: &detail, emitNotices: false)
-        }
+        replaySessionEvents(sorted.lazy.map(\.eventFrame), into: &detail)
         if let last = sorted.last {
             detail.epochId = last.epochId
             detail.lastSessionSeq = max(detail.lastSessionSeq, last.sessionSeq)

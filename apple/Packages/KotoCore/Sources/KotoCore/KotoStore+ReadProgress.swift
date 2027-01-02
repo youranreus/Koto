@@ -69,7 +69,7 @@ extension KotoStore {
               !detail.isStale, detail.epochId == progress.epochId, detail.lastSessionSeq >= progress.completedSeq,
               let end = detail.events.last(where: { $0.seq == progress.completedSeq }),
               end.event == "session.turn.completed", case .string(let turn) = end.payload["turnId"],
-              detail.transcript.contains(where: {
+              detail.transcript.reversed().contains(where: {
                   guard $0.turnId == turn, let seq = $0.seq, seq <= end.seq,
                         case .assistantMessage(let text) = $0.kind else { return false }
                   return !text.isEmpty

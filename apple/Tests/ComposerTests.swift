@@ -266,6 +266,179 @@ final class ComposerTests: XCTestCase {
         XCTAssertNil(input.handlePickerKey)
     }
 
+    func testSessionFirstPaintAndListPosition() async throws {
+        let model = try makeModel()
+        let id = try XCTUnwrap(model.activeCodingSessionId)
+        for name in ["recent", "middle"] {
+            model.store.sessionsById[name] = TestFixtures.makeSession(
+                sessionId: name, title: name, lastActivityAt: "2027-01-02T10:00:00Z")
+        }
+        XCTAssertEqual(model.sessionsListPresentation.sections.flatMap(\.rows).last?.id, id)
+        model.activeCodingSessionId = nil
+        model.selectedTab = .sessions
+        var detail = SessionDetailState(sessionId: id)
+        for i in 0..<90 {
+            detail.transcript.append(.init(id: "r\(i)", seq: i, turnId: "t\(i)",
+                timestamp: "2027-01-01T12:00:00.000Z",
+                kind: .assistantMessage(text: String(repeating: "第 \(i) 条消息的正文。", count: 12))))
+        }
+        model.store.sessionDetailsById[id] = detail
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: KotoIOSRootView(model: model))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func find<T: UIView>(_ type: T.Type, in root: UIView) -> T? {
+            if let view = root as? T { return view }
+            for child in root.subviews {
+                if let view = find(type, in: child) { return view }
+            }
+            return nil
+        }
+        try await waitUntil { model.sessionTransition.listHost?.navigationController != nil }
+        let nav = try XCTUnwrap(model.sessionTransition.listHost?.navigationController)
+        let root = try XCTUnwrap(nav.viewControllers.first?.view)
+        try await Task.sleep(for: .milliseconds(600))
+        func top() -> CGFloat? {
+            guard let list = find(UICollectionView.self, in: root) else { return nil }
+            return list.visibleCells.map { $0.convert($0.bounds, to: window).minY }.min()
+        }
+        let initial = try XCTUnwrap(top())
+        var priorHeight: CGFloat?
+        for _ in 0..<3 {
+            model.openSessionFromList(id)
+            XCTAssertNotNil(model.sessionTransition.opening)
+            try await waitUntil { model.sessionTransition.opening == nil }
+            let page = try XCTUnwrap(nav.topViewController?.view)
+            let scroll = try XCTUnwrap(find(ConversationScrollView<KotoADETimelineSegment>.self, in: page))
+            let web = try XCTUnwrap(find(WKWebView.self, in: scroll))
+            let y = scroll.contentOffset.y
+            XCTAssertEqual(web.alpha, 1)
+            XCTAssertGreaterThan(y, 0)
+            if let priorHeight { XCTAssertEqual(priorHeight, scroll.contentSize.height, accuracy: 1) }
+            priorHeight = scroll.contentSize.height
+            for _ in 0..<12 {
+                try await Task.sleep(for: .milliseconds(16))
+                XCTAssertEqual(scroll.contentOffset.y, y, accuracy: 1)
+                XCTAssertEqual(scroll.contentSize.height, priorHeight ?? 0, accuracy: 1)
+            }
+            XCTAssertFalse(nav.isNavigationBarHidden)
+            XCTAssertNotNil(nav.navigationBar.backItem)
+            let item = try XCTUnwrap(nav.topViewController?.navigationItem)
+            XCTAssertFalse(item.hidesBackButton)
+            let title = try XCTUnwrap(item.titleView)
+            let content = try XCTUnwrap(title.layer.sublayers?.first)
+            func titleCenter() -> CGFloat {
+                content.convert(content.bounds, to: nav.navigationBar.layer).midX
+            }
+            let initialCenter = titleCenter()
+            XCTAssertEqual(initialCenter, nav.navigationBar.bounds.midX, accuracy: 1)
+            nav.popViewController(animated: true)
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(titleCenter(), initialCenter, accuracy: 1)
+            XCTAssertEqual(model.activeCodingSessionId, id)
+            XCTAssertEqual(try XCTUnwrap(top()), initial, accuracy: 1)
+            try await waitUntil { nav.transitionCoordinator == nil && model.activeCodingSessionId == nil }
+            XCTAssertEqual(try XCTUnwrap(top()), initial, accuracy: 1)
+        }
+    }
+
+    func testRapidSessionNavigation() async throws {
+        let model = try makeModel()
+        let id = try XCTUnwrap(model.activeCodingSessionId)
+        model.activeCodingSessionId = nil
+        model.selectedTab = .sessions
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: KotoIOSRootView(model: model))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func find(_ vc: UIViewController) -> UINavigationController? {
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children { if let nav = find(child) { return nav } }
+            return nil
+        }
+        try await waitUntil { find(host) != nil }
+        let nav = try XCTUnwrap(find(host))
+        try await Task.sleep(for: .milliseconds(600))
+        for delay in [100, 180, 280] {
+            model.openSessionFromList(id)
+            try await Task.sleep(for: .milliseconds(delay))
+            XCTAssertEqual(nav.viewControllers.count, 2)
+            XCTAssertNil(nav.transitionCoordinator)
+            XCTAssertFalse(nav.isNavigationBarHidden)
+            XCTAssertTrue(nav.interactivePopGestureRecognizer?.isEnabled == true)
+            XCTAssertTrue(nav.interactiveContentPopGestureRecognizer?.isEnabled == true)
+
+            // Reopen the same session while the system pop animation is still settling.
+            XCTAssertNotNil(nav.popViewController(animated: true))
+            try await Task.sleep(for: .milliseconds(delay))
+            model.openSessionFromList(id)
+            try await waitUntil { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
+            XCTAssertEqual(model.codingPath, [id])
+            XCTAssertEqual(model.activeCodingSessionId, id)
+            // SwiftUI applies toolbar preferences on the next layout pass.
+            let ready = await waitUntilMain(timeout: .milliseconds(150)) {
+                !nav.isNavigationBarHidden &&
+                nav.interactivePopGestureRecognizer?.isEnabled == true &&
+                nav.interactiveContentPopGestureRecognizer?.isEnabled == true
+            }
+            XCTAssertTrue(ready, "快速重进会话后，导航栏或返回手势未恢复")
+            model.codingPath = []
+            try await waitUntil {
+                nav.viewControllers.count == 1 && nav.transitionCoordinator == nil && model.activeCodingSessionId == nil
+            }
+        }
+    }
+
+    func testLongHistoryLoadsLastPageAndRetainsAnchor() async throws {
+        let model = try makeModel()
+        let id = try XCTUnwrap(model.activeCodingSessionId)
+        var detail = SessionDetailState(sessionId: id)
+        for i in 0..<200 {
+            let kind: TranscriptEntryKind = i.isMultiple(of: 2)
+                ? .userMessage(text: "检查消息 \(i)", clientActionId: nil, deliveryState: .confirmed(seq: i))
+                : .assistantMessage(text: "回复 \(i)")
+            detail.transcript.append(.init(id: "r\(i)", seq: i, turnId: "t\(i/2)",
+                                           timestamp: "2027-01-01T12:00:00.000Z", kind: kind))
+        }
+        model.store.sessionDetailsById[id] = detail
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: NavigationStack {
+            KotoIOSCodingSessionDetailView(model: model, routeId: id)
+        })
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await waitUntil { model.codingHistory[id]?.firstID == "r180" }
+        for i in 200..<210 {
+            detail.transcript.append(.init(id: "r\(i)", seq: i, turnId: "t\(i)",
+                timestamp: "2027-01-01T12:00:01.000Z", kind: .assistantMessage(text: "回复 \(i)")))
+            model.store.sessionDetailsById[id] = detail
+            await Task.yield()
+        }
+        func page(in view: UIView) -> WKWebView? {
+            if let web = view as? WKWebView { return web }
+            for child in view.subviews {
+                if let web = page(in: child) { return web }
+            }
+            return nil
+        }
+        let reader = try XCTUnwrap(page(in: host.view))
+        for _ in 0..<100 {
+            if try await reader.evaluateJavaScript("document.body?.innerText.includes('回复 209') ?? false") as? Bool == true {
+                XCTAssertEqual(model.codingHistory[id]?.firstID, "r180")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let last = try await reader.evaluateJavaScript("document.body?.innerText.slice(-90)") as? String
+        XCTFail("未显示最新回复，末尾内容为 \(last ?? "空")")
+    }
+
     func testComposerMarkedTextAndDeletingLastReference() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

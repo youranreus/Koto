@@ -4,11 +4,21 @@ import KotoProtocol
 import SwiftUI
 import UIKit
 
+extension KotoIOSModel {
+    /// Commit the push immediately so an immediate back swipe can start.
+    /// Interactive pop and transitions within a session remain system-driven.
+    func openSessionFromList(_ id: String) {
+        sessionTransition.begin()
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { openCodingSession(id) }
+    }
+}
+
 struct KotoIOSSessionsTabView: View {
     @Bindable var model: KotoIOSModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    let transition: Namespace.ID
     @AppStorage("pinnedCodingSessions") private var pins = Data()
     private var pinned: Set<String> { (try? JSONDecoder().decode(Set<String>.self, from: pins)) ?? [] }
     private func togglePin(_ id: String) {
@@ -59,8 +69,9 @@ struct KotoIOSSessionsTabView: View {
                     }
                     .padding(.top, 10)
                     if expanded {
-                        ForEach(section.rows.sorted { ids.contains($0.id) && !ids.contains($1.id) }) { row in
-                            sessionRow(row, group: section.group, pending: pendingIDs.contains(row.id))
+                        let rows = ids.isEmpty ? section.rows : section.rows.sorted { ids.contains($0.id) && !ids.contains($1.id) }
+                        ForEach(rows) { row in
+                            sessionRow(row, group: section.group, pending: pendingIDs.contains(row.id), isPinned: ids.contains(row.id))
                         }
                     }
                 }
@@ -96,20 +107,23 @@ struct KotoIOSSessionsTabView: View {
         .refreshable { await model.refreshSessionsTab() }
         .task(id: model.selectedTab == .sessions && model.store.isHubConnected && model.recovery == nil && model.codingPath.isEmpty) {
             guard model.selectedTab == .sessions, model.recovery == nil, model.codingPath.isEmpty else { return }
+            // Keep overview hydration out of the interactive return transition.
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            guard !Task.isCancelled, model.codingPath.isEmpty else { return }
             await model.hydrateVisibleSessionsOverview()
         }
     }
 
-    private func sessionRow(_ row: KotoIOSSessionRowPresentation, group: KotoIOSSessionGroup, pending: Bool) -> some View {
+    private func sessionRow(_ row: KotoIOSSessionRowPresentation, group: KotoIOSSessionGroup, pending: Bool, isPinned: Bool) -> some View {
         let session = row.session
         let menu = row.menu(pending: pending)
         return Button {
-            model.openCodingSession(session.sessionId)
+            model.openSessionFromList(session.sessionId)
         } label: {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        if pinned.contains(row.id) { KotoIcon(.pin, size: 14).accessibilityLabel("已置顶") }
+                        if isPinned { KotoIcon(.pin, size: 14).accessibilityLabel("已置顶") }
                         Text(session.title.isEmpty ? "会话" : session.title).font(.body.weight(.medium))
                     }
                     HStack(spacing: 6) {
@@ -132,6 +146,8 @@ struct KotoIOSSessionsTabView: View {
                         .task(id: session.activeTurnId) {
                             guard model.recovery == nil, model.selectedTab == .sessions, row.isTargetMachineOnline,
                                   model.store.sessionDetailsById[session.sessionId]?.activeTurn?.startedAt == nil else { return }
+                            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                            guard !Task.isCancelled, model.codingPath.isEmpty else { return }
                             await model.store.hydrateActiveSessionOverviews(sessionIds: [session.sessionId])
                         }
                 } else {
@@ -152,10 +168,9 @@ struct KotoIOSSessionsTabView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .matchedTransitionSource(id: row.id, in: transition)
         .swipeActions(edge: .leading) {
             Button { togglePin(row.id) } label: {
-                KotoIconLabel(pinned.contains(row.id) ? "取消置顶" : "置顶", icon: .pin)
+                KotoIconLabel(isPinned ? "取消置顶" : "置顶", icon: .pin)
             }.tint(KotoDesignTokens.accentColor)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {

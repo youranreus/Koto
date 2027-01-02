@@ -169,6 +169,8 @@ final class KotoIOSModel {
     var isReconcilingNewCreation: Bool = false
     static let newRoute = "local:new-coding"
     var codingPath: [String] = []
+    let sessionTransition = SessionPageTransition()
+    var loadingCodingSessionID: String?
     var codingHistory: [String: KotoIOSMessageHistory] = [:]
     @ObservationIgnored var codingReading: [String: ConversationReadingState] = [:]
     var activeCodingSessionId: String?
@@ -996,6 +998,7 @@ final class KotoIOSModel {
         pendingReplacement = nil
         codingSessionOpenTask?.cancel()
         codingSessionOpenTask = nil
+        loadingCodingSessionID = nil
         handoffPreviewTask?.cancel()
         handoffPreviewTask = nil
         codingPath = []

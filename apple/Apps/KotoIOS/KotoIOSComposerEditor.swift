@@ -106,11 +106,8 @@ final class ComposerTextView: UITextView {
                   let page = nav.topViewController, owner === page || isDescendant(of: page.view) else { continue }
             let gestures = [nav.interactivePopGestureRecognizer, nav.interactiveContentPopGestureRecognizer]
                 .compactMap { $0 }.filter(\.isEnabled)
-            let transition = page.preferredTransition
-            page.preferredTransition = nil
             for gesture in gestures { gesture.isEnabled = false }
-            restorePop = { [weak page] in
-                if page?.preferredTransition == nil { page?.preferredTransition = transition }
+            restorePop = {
                 for gesture in gestures { gesture.isEnabled = true }
             }
             return

@@ -766,9 +766,9 @@ public enum KotoADETimelineBuilder: Sendable {
                 }
 
             case .thinking, .toolCall, .planUpdate, .contextCompaction, .assistantMessage, .runtimeRequest:
-                if let existing = currentBuffer {
-                    // Start a new turn if both have explicit differing turnIds
-                    if let existingTurnId = existing.turnId,
+                if currentBuffer != nil {
+                    // Avoid retaining an extra copy of the growing entries array during append.
+                    if let existingTurnId = currentBuffer?.turnId,
                        let nextTurnId = entry.turnId,
                        existingTurnId != nextTurnId {
                         flushBuffer(isRunning: false)
@@ -827,28 +827,25 @@ public enum KotoADETimelineBuilder: Sendable {
             }
         }
 
-        guard let lastCompletedTurnIndex else { return rawSegments }
-        return rawSegments.enumerated().map { index, segment in
-            guard index == lastCompletedTurnIndex,
-                  case .assistantTurn(let turn) = segment else {
-                return segment
-            }
-            return .assistantTurn(
-                KotoADEAssistantTurn(
-                    id: turn.id,
-                    turnId: turn.turnId,
-                    workGroup: turn.workGroup,
-                    unwrappedWorkItems: turn.unwrappedWorkItems,
-                    replyImages: turn.replyImages,
-                    markdownIDs: turn.markdownIDs,
-                    markdownSegments: turn.markdownSegments,
-                    completedAt: turn.completedAt,
-                    workDurationMs: turn.workDurationMs,
-                    isLatestCompletedTurn: true,
-                    isRunning: turn.isRunning
-                )
-            )
+        guard let index = lastCompletedTurnIndex, case .assistantTurn(let turn) = rawSegments[index] else {
+            return rawSegments
         }
+        rawSegments[index] = .assistantTurn(
+            KotoADEAssistantTurn(
+                id: turn.id,
+                turnId: turn.turnId,
+                workGroup: turn.workGroup,
+                unwrappedWorkItems: turn.unwrappedWorkItems,
+                replyImages: turn.replyImages,
+                markdownIDs: turn.markdownIDs,
+                markdownSegments: turn.markdownSegments,
+                completedAt: turn.completedAt,
+                workDurationMs: turn.workDurationMs,
+                isLatestCompletedTurn: true,
+                isRunning: turn.isRunning
+            )
+        )
+        return rawSegments
     }
 
     private static func materializeTurn(

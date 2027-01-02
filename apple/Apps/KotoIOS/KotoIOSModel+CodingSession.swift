@@ -13,9 +13,11 @@ extension KotoIOSModel {
             sessions: mainSessions,
             machines: store.machines,
             projectsById: store.projectsById,
-            sessionDetailsById: store.sessionDetailsById,
-            diffSummariesBySessionId: store.diffSummariesBySessionId,
-            remoteIndexedDiffSummariesBySessionId: store.remoteIndexedDiffSummariesBySessionId,
+            // Two-line rows read live timing and approvals only for visible sessions.
+            // Avoid rebuilding the entire list on every token or diff update.
+            sessionDetailsById: [:],
+            diffSummariesBySessionId: [:],
+            remoteIndexedDiffSummariesBySessionId: [:],
             machinePanicsById: store.machinePanicsById,
             isGlobalPanicActive: store.isGlobalPanicActive,
             isHubConnected: store.isHubConnected,
@@ -24,25 +26,14 @@ extension KotoIOSModel {
         )
     }
 
-    /// Hydrates bounded diff summaries & recent details for visible active sessions on the `会话` tab
-    /// without hammering offline Machines.
+    /// Only working and attention rows need information beyond the directory.
     func hydrateVisibleSessionsOverview(force: Bool = false) async {
         guard store.isHubConnected else { return }
-        let presentation = sessionsListPresentation
-        var visibleSessionIds: [String] = []
-        for section in presentation.sections {
-            if section.group.isCollapsibleByDefault && !isSettledSectionExpanded {
-                continue
-            }
-            for row in section.rows {
-                visibleSessionIds.append(row.session.sessionId)
-            }
-        }
-        await store.hydrateActiveSessionOverviews(
-            sessionIds: visibleSessionIds.isEmpty ? nil : visibleSessionIds,
-            maxSessions: 12,
-            force: force
-        )
+        let ids = sessionsListPresentation.sections
+            .filter { $0.group == .working || $0.group == .needsAttention }
+            .flatMap { $0.rows.map(\.id) }
+        guard !ids.isEmpty else { return }
+        await store.hydrateActiveSessionOverviews(sessionIds: ids, maxSessions: 12, force: force)
     }
 
     func refreshSessionsTab() async {
@@ -126,13 +117,10 @@ extension KotoIOSModel {
         }
     }
 
-    var activeCodingTimeline: KotoTimelinePresentation {
+    var activeTimelineDetail: SessionDetailState? {
         let id = activeCodingSessionId
         let previous = recovery?.codingID == id ? recovery?.coding : nil
-        return KotoTimelinePresentation.build(
-            from: previous ?? id.flatMap { store.timelineDetail(for: $0) },
-            session: activeCodingSession
-        )
+        return previous ?? id.flatMap { store.timelineDetail(for: $0) }
     }
 
     var activeCodingDraftText: String {
@@ -333,6 +321,7 @@ extension KotoIOSModel {
         }
 
         codingSessionOpenTask?.cancel()
+        loadingCodingSessionID = sessionId
         codingSessionOpenTask = Task { [weak self] in
             guard let self else { return }
             if let previousId, previousId != sessionId {
@@ -354,6 +343,8 @@ extension KotoIOSModel {
 
             guard !Task.isCancelled, self.activeCodingSessionId == sessionId else { return }
 
+            self.loadingCodingSessionID = nil
+
             // Fetch remote Harness catalog lazily for Session Settings (Model & Thinking Level)
             if let machineId = self.store.sessionsById[sessionId]?.machineId,
                self.store.isMachineWritable(machineId),
@@ -373,6 +364,7 @@ extension KotoIOSModel {
         codingReading.removeAll()
         codingSessionOpenTask?.cancel()
         codingSessionOpenTask = nil
+        loadingCodingSessionID = nil
         activeCodingSessionId = nil
         isCodingDiffViewActive = false
         pendingOpenHandoffAfterSettingsDismiss = false

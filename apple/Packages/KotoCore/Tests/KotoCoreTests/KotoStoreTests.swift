@@ -6,6 +6,27 @@ import Testing
 @Suite("KotoStore Layered Seq & Reducers")
 @MainActor
 struct KotoStoreTests {
+    @Test func snapshotReplayPreservesItems() throws {
+        let store = KotoStore()
+        let session = TestFixtures.makeSession()
+        let now = "2027-01-03T00:00:00Z"
+        let frames = try (1...1500).map { seq in
+            let item = seq == 1500 ? 1 : seq
+            let payload = KotoSessionAssistantMessagePayload(itemId: "m\(item)", sessionId: session.sessionId,
+                turnId: "t", text: "message \(seq)")
+            return KotoEventFrame(channel: "session:\(session.sessionId)", event: "session.assistant_message",
+                seq: seq, epochId: "e", timestamp: now, payload: try KotoJSONCodec.encodeToObject(payload))
+        }
+        let snapshot = KotoSessionSnapshot(epochId: "e", sessionSeq: 1500, session: session,
+            queuedTurns: [], pendingRuntimeRequests: [], recentEvents: frames, generatedAt: now)
+        store.applySessionSnapshot(snapshot)
+        let rows = try #require(store.sessionDetailsById[session.sessionId]?.transcript)
+        #expect(rows.count == 1499)
+        #expect(rows.first?.seq == 1500)
+        #expect(rows.first?.afterSeq == 1)
+        #expect(rows.last?.seq == 1499)
+    }
+
     @Test func replyImagesSurviveLiveEventsAndLegacyCache() throws {
         let store = KotoStore()
         let file = KotoAttachmentMetadata(

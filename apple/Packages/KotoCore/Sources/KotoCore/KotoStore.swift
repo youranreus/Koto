@@ -2350,21 +2350,21 @@ public final class KotoStore {
             let boundary = current.events.first?.seq ?? current.lastSessionSeq + 1
             var older = SessionDetailState(sessionId: sessionId)
             var seen: Set<Int> = []
-            for frame in (history + snapshot.recentEvents).sorted(by: { $0.seq < $1.seq })
-                where frame.seq < boundary && seen.insert(frame.seq).inserted {
-                reduceSessionEvent(frame, into: &older, emitNotices: false)
-            }
+            let frames = (history + snapshot.recentEvents).sorted { $0.seq < $1.seq }
+                .filter { $0.seq < boundary && seen.insert($0.seq).inserted }
+            replaySessionEvents(frames, into: &older)
             guard !older.events.isEmpty else { return }
-            let ids = Set(current.transcript.map(\.id))
+            let indices = Dictionary(current.transcript.enumerated().map { ($0.element.id, $0.offset) },
+                                     uniquingKeysWith: { first, _ in first })
             let sequences = Set(current.transcript.compactMap(\.seq))
             for previous in older.transcript {
-                if let index = current.transcript.firstIndex(where: { $0.id == previous.id }) {
+                if let index = indices[previous.id] {
                     current.transcript[index].afterSeq = previous.afterSeq ?? previous.seq
                 }
             }
             current.events.insert(contentsOf: older.events, at: 0)
             current.transcript.insert(contentsOf: older.transcript.filter {
-                !ids.contains($0.id) && !sequences.contains($0.seq ?? -1)
+                indices[$0.id] == nil && !sequences.contains($0.seq ?? -1)
             }, at: 0)
             current.transcript.sort(by: SessionDetailState.precedes)
             sessionDetailsById[sessionId] = current
@@ -2428,9 +2428,7 @@ public final class KotoStore {
             for frame in history where frame.seq < first { prefix[frame.seq] = frame }
             sortedEvents = prefix.values.sorted { $0.seq < $1.seq } + sortedEvents
         }
-        for eventFrame in sortedEvents {
-            reduceSessionEvent(eventFrame, into: &detail, emitNotices: false)
-        }
+        replaySessionEvents(sortedEvents, into: &detail)
 
         // Ensure authoritative snapshot fields win after replay
         detail.epochId = snapshot.epochId
@@ -2874,10 +2872,43 @@ public final class KotoStore {
 
     // MARK: - Session Event Reduction
 
+    // During replay, rows are only appended or replaced. Keep their positions
+    // stable until the batch is complete. Live events still sort immediately.
+    private final class ReplayIndex {
+        var positions: [String: Int] = [:]
+        var orderedCount = 0
+    }
+
+    func replaySessionEvents(_ frames: some Sequence<KotoEventFrame>, into detail: inout SessionDetailState) {
+        let index = ReplayIndex()
+        for (offset, entry) in detail.transcript.enumerated() where index.positions[entry.id] == nil {
+            index.positions[entry.id] = offset
+        }
+        for frame in frames {
+            let count = detail.transcript.count
+            reduceSessionEvent(frame, into: &detail, emitNotices: false, replay: index)
+            for offset in count..<detail.transcript.count {
+                let id = detail.transcript[offset].id
+                if index.positions[id] == nil { index.positions[id] = offset }
+            }
+        }
+        // Preserve the same append-only tail as the live reducer.
+        if index.orderedCount > 1 {
+            detail.transcript[..<index.orderedCount].sort(by: SessionDetailState.precedes)
+        }
+    }
+
     internal func reduceSessionEvent(
         _ frame: KotoEventFrame,
         into detail: inout SessionDetailState,
         emitNotices: Bool = false
+    ) {
+        reduceSessionEvent(frame, into: &detail, emitNotices: emitNotices, replay: nil)
+    }
+
+    private func reduceSessionEvent(
+        _ frame: KotoEventFrame, into detail: inout SessionDetailState,
+        emitNotices: Bool, replay: ReplayIndex?
     ) {
         detail.epochId = frame.epochId
         detail.lastSessionSeq = max(detail.lastSessionSeq, frame.seq)
@@ -2921,7 +2952,7 @@ public final class KotoStore {
             }
             if let actionId {
                 let targetId = Self.actionEntryId(actionId)
-                if let existingIndex = detail.transcript.firstIndex(where: { $0.id == targetId }) {
+                if let existingIndex = transcriptIndex(targetId, in: detail, replay: replay) {
                     // Promote pending user message bubble IN-PLACE!
                     detail.transcript[existingIndex].seq = frame.seq
                     detail.transcript[existingIndex].turnId = payload.turnId
@@ -2968,8 +2999,7 @@ public final class KotoStore {
             if payload.itemId != nil {
                 entry.afterSeq = payload.afterSeq
                 entry.firstChunk = payload.firstChunk
-                upsertTranscriptEntry(entry, into: &detail)
-                detail.transcript.sort(by: SessionDetailState.precedes)
+                upsertTranscriptEntry(entry, into: &detail, replay: replay, ordered: true)
                 return
             }
             detail.transcript.append(entry)
@@ -2989,8 +3019,7 @@ public final class KotoStore {
                     turnId: payload.turnId, timestamp: frame.timestamp, kind: .thinking(text: payload.text))
                 entry.afterSeq = payload.afterSeq
                 entry.firstChunk = payload.firstChunk
-                upsertTranscriptEntry(entry, into: &detail)
-                detail.transcript.sort(by: SessionDetailState.precedes)
+                upsertTranscriptEntry(entry, into: &detail, replay: replay, ordered: true)
                 return
             }
             detail.transcript.append(
@@ -3018,7 +3047,7 @@ public final class KotoStore {
                 kind: .toolCall(payload.toolCall)
             )
             entry.afterSeq = payload.toolCall.position
-            upsertTranscriptEntry(entry, into: &detail)
+            upsertTranscriptEntry(entry, into: &detail, replay: replay)
 
         case .sessionPlanUpdated:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionPlanUpdatedPayload.self, from: frame.payload) else {
@@ -3026,8 +3055,7 @@ public final class KotoStore {
             }
             detail.latestPlan = payload
             let entry = Self.makePlanTranscriptEntry(payload: payload, seq: frame.seq, timestamp: frame.timestamp)
-            upsertTranscriptEntry(entry, into: &detail)
-            detail.transcript.sort(by: SessionDetailState.precedes)
+            upsertTranscriptEntry(entry, into: &detail, replay: replay, ordered: true)
 
         case .sessionContextCompaction:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionContextCompactionPayload.self, from: frame.payload) else {
@@ -3041,8 +3069,7 @@ public final class KotoStore {
                 kind: .contextCompaction(payload)
             )
             entry.afterSeq = payload.afterSeq ?? frame.seq
-            upsertTranscriptEntry(entry, into: &detail)
-            detail.transcript.sort(by: SessionDetailState.precedes)
+            upsertTranscriptEntry(entry, into: &detail, replay: replay, ordered: true)
 
         case .sessionDiffUpdated:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionDiffUpdatedPayload.self, from: frame.payload) else {
@@ -3094,7 +3121,7 @@ public final class KotoStore {
                 timestamp: frame.timestamp,
                 kind: .runtimeRequest(request)
             )
-            upsertTranscriptEntry(entry, into: &detail)
+            upsertTranscriptEntry(entry, into: &detail, replay: replay)
 
         case .sessionRuntimeRequestResolved:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionRuntimeRequestResolvedPayload.self, from: frame.payload) else {
@@ -3123,7 +3150,7 @@ public final class KotoStore {
                 timestamp: frame.timestamp,
                 kind: .runtimeRequest(request)
             )
-            upsertTranscriptEntry(entry, into: &detail)
+            upsertTranscriptEntry(entry, into: &detail, replay: replay)
 
         case .sessionTurnQueued:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionTurnQueuedPayload.self, from: frame.payload) else {
@@ -3153,7 +3180,7 @@ public final class KotoStore {
                 timestamp: frame.timestamp,
                 kind: .handoffReceived(payload.brief)
             )
-            upsertTranscriptEntry(entry, into: &detail)
+            upsertTranscriptEntry(entry, into: &detail, replay: replay)
 
         case .sessionTurnStarted:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionTurnStartedPayload.self, from: frame.payload) else {
@@ -3692,13 +3719,23 @@ public final class KotoStore {
         try? cache?.markRemoteSessionDetailsStale(excludingLocalMachineId: localId)
     }
 
-    private func upsertTranscriptEntry(_ entry: TranscriptEntry, into detail: inout SessionDetailState) {
-        if let existingIndex = detail.transcript.firstIndex(where: { $0.id == entry.id }) {
+    private func transcriptIndex(_ id: String, in detail: SessionDetailState, replay: ReplayIndex?) -> Int? {
+        if let replay { return replay.positions[id] }
+        return detail.transcript.firstIndex { $0.id == id }
+    }
+
+    private func upsertTranscriptEntry(_ entry: TranscriptEntry, into detail: inout SessionDetailState,
+                                       replay: ReplayIndex?, ordered: Bool = false) {
+        if let existingIndex = transcriptIndex(entry.id, in: detail, replay: replay) {
             let previous = detail.transcript[existingIndex]
             detail.transcript[existingIndex] = entry
             detail.transcript[existingIndex].afterSeq = previous.afterSeq ?? previous.seq
         } else {
             detail.transcript.append(entry)
+        }
+        if ordered {
+            if let replay { replay.orderedCount = detail.transcript.count }
+            else { detail.transcript.sort(by: SessionDetailState.precedes) }
         }
     }
 

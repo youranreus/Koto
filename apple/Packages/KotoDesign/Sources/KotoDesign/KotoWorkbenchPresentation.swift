@@ -708,7 +708,8 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
 
     public static func build(
         from detail: SessionDetailState?,
-        session: KotoCodingSession?
+        session: KotoCodingSession?,
+        subagents: [KotoSubagentSummary] = []
     ) -> KotoTimelinePresentation {
         guard let detail else {
             return KotoTimelinePresentation(
@@ -790,7 +791,8 @@ public struct KotoTimelinePresentation: Sendable, Equatable {
         let adeSegments = KotoADETimelineBuilder.build(
             entries: entries,
             activeStream: activeStream,
-            turns: [detail.activeTurn].compactMap { $0 }
+            turns: [detail.activeTurn].compactMap { $0 },
+            subagents: subagents
         )
 
         return KotoTimelinePresentation(

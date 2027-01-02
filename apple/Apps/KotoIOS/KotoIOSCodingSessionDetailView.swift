@@ -27,6 +27,7 @@ struct KotoIOSCodingSessionDetailView: View {
     }
 
     @State private var children: [KotoSubagentSummary] = []
+    @State private var historyProjection = CodingHistoryProjection()
     @State private var availableHeight: CGFloat = 0
     @Namespace private var childTransition
     @State private var selectedChild: KotoSubagentSummary?
@@ -565,25 +566,20 @@ struct KotoIOSCodingSessionDetailView: View {
 
     private var sessionTimelineView: some View {
         let session = isNewSessionMode ? nil : model.activeCodingSession
-        let timeline = isNewSessionMode
-            ? KotoTimelinePresentation.build(from: nil, session: nil)
-            : model.activeCodingTimeline
-        let isMindOrigin = (session?.origin == .mind)
-        let firstUserEntryId: String? = timeline.items.first(where: { item in
-            if case .entry(let entry) = item, case .userMessage = entry.kind {
-                return true
-            }
-            return false
-        })?.id
+        let detail = isNewSessionMode ? nil : model.activeTimelineDetail
+        let requests = detail?.pendingRuntimeRequests ?? []
+        let input = CodingHistoryInput(detail: detail, session: session, children: childOwner == childTarget ? children : [])
+        let history = isNewSessionMode ? nil : historyProjection.output(for: input)
+        let isMindOrigin = session?.origin == .mind
+        let firstUserEntryId = history?.firstUserID
 
         let newProjection = isNewSessionMode
             ? NewCodingTimelineProjection.build(model: model, sentTimestampISO: newCreationSentISO)
             : nil
-        let all = newProjection?.segments ?? (children.isEmpty || childOwner != childTarget ? timeline.adeSegments :
-            KotoADETimelineBuilder.build(entries: timeline.entries, activeStream: timeline.activeStream,
-                turns: [model.activeCodingSessionDetail?.activeTurn].compactMap { $0 }, subagents: children))
-        let ids = all.map(\.id)
+        let all = newProjection?.segments ?? history?.segments ?? []
+        let ids = history?.ids ?? all.map(\.id)
         let sessionID = model.activeCodingSessionId
+        let opening = model.sessionTransition.opening
         let start = isNewSessionMode ? 0 : model.codingHistory[readingKey, default: KotoIOSMessageHistory()].start(in: ids, session: sessionID)
         let segments = Array(all.dropFirst(start))
         let isTargetMachineOnline = model.activeCodingMachine?.status == .online
@@ -600,16 +596,18 @@ struct KotoIOSCodingSessionDetailView: View {
                     isStopping: model.isStoppingActiveCodingTurn,
                     isHubConnected: model.store.isHubConnected,
                     isTargetMachineOnline: isTargetMachineOnline,
-                    pendingRuntimeRequests: timeline.pendingRuntimeRequests
+                    pendingRuntimeRequests: requests
                 )
                 workingContextByTurnId[turn.id] = ctx
                 activeWorkingContext = ctx
             }
         }
-        let footers = ReplyFooter.project(all, activeID: isNewSessionMode ? nil : model.activeCodingSessionDetail?.activeTurn?.turnId ?? session?.activeTurnId)
+        let footers = history?.footers ?? ReplyFooter.project(all, activeID: nil)
+        let skills = skillNames
+        let sortedSkills = skills.sorted()
         let rowContext = CodingRowContext(
             footers: footers,
-            skills: skillNames,
+            skills: skills,
             workingContext: activeWorkingContext,
             isWritable: model.isActiveCodingSessionWritable,
             isNewSessionMode: isNewSessionMode,
@@ -639,13 +637,13 @@ struct KotoIOSCodingSessionDetailView: View {
                         if let session, let sourceID = session.handoffFromSessionId {
                             handoffLineageBanner(session: session, sourceSessionId: sourceID)
                         }
-                        if segments.isEmpty && timeline.pendingRuntimeRequests.isEmpty {
+                        if segments.isEmpty && requests.isEmpty && history != nil && model.loadingCodingSessionID != sessionID {
                             emptySessionTimelinePlaceholder(session: session)
                         }
                     }
                 }),
                 footer: AnyView(VStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
-                    ForEach(timeline.pendingRuntimeRequests.filter { $0.questionGroup == nil }, id: \.requestId) { request in
+                    ForEach(requests.filter { $0.questionGroup == nil }, id: \.requestId) { request in
                         KotoIOSRuntimeRequestCardView(
                             request: request,
                             contextTitle: nil,
@@ -720,6 +718,9 @@ struct KotoIOSCodingSessionDetailView: View {
                 },
                 media: sessionID.map { ReaderMedia(store: model.store, sessionID: $0) },
                 pagedHistory: true,
+                onInitialPaint: opening.map { token in
+                    { model.sessionTransition.reveal(token) }
+                },
                 receiptActions: { segment in
                     guard case .userMessage(let entry) = segment,
                           case .userMessage(_, _, let action, let delivery, _) = entry.kind,
@@ -759,7 +760,7 @@ struct KotoIOSCodingSessionDetailView: View {
                         return ReaderRow(id: entry.id, mode: .coding, text: text, user: true,
                             steered: steered ? true : nil,
                             timestamp: KotoADETimestampFormatter.parseISO8601(entry.timestamp).map { $0.timeIntervalSince1970 * 1000 },
-                            skills: skillNames.sorted(), attachments: files.map {
+                            skills: sortedSkills, attachments: files.map {
                                 .init(id: $0.attachmentId, name: $0.filename, kind: $0.kind == .image ? "image" : "file")
                             })
                     default: return nil
@@ -775,10 +776,11 @@ struct KotoIOSCodingSessionDetailView: View {
                 }
             )
             .id(timelineIdentity)
-            .onChange(of: ids, initial: true) { _, ids in
-                if !isNewSessionMode {
-                    model.codingHistory[readingKey, default: KotoIOSMessageHistory()].update(ids, session: sessionID)
-                }
+            // Appending messages does not move the leading edge of a loaded page.
+            .onChange(of: segments.first?.id, initial: true) { _, firstID in
+                guard !isNewSessionMode, history != nil,
+                      model.codingHistory[readingKey]?.firstID != firstID else { return }
+                model.codingHistory[readingKey, default: KotoIOSMessageHistory()].update(ids, session: sessionID)
             }
             .sheet(item: $selected) { item in
                 MessageGallery(selected: item.id, ids: item.ids) { id in
@@ -1411,6 +1413,94 @@ struct KotoIOSCodingSessionDetailView: View {
             }
         }
         .padding(.top, 6)
+    }
+}
+
+// Compare only fields used to build rows. Rate samples, quotas and other sessions
+// change frequently, but do not change the conversation's ordered content.
+private struct CodingHistoryInput: Equatable, Sendable {
+    let detail: SessionDetailState
+    let session: KotoCodingSession?
+    let children: [KotoSubagentSummary]
+
+    init(detail: SessionDetailState?, session: KotoCodingSession?, children: [KotoSubagentSummary]) {
+        self.session = session
+        self.children = children
+        self.detail = SessionDetailState(
+            sessionId: detail?.sessionId ?? session?.sessionId ?? "", epochId: detail?.epochId,
+            activeTurn: detail?.activeTurn, transcript: detail?.transcript ?? [], activeDraft: detail?.activeDraft
+        )
+    }
+
+    var needsBackgroundWork: Bool { detail.transcript.count > 64 }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.session?.status == rhs.session?.status && lhs.session?.activeTurnId == rhs.session?.activeTurnId &&
+            lhs.children == rhs.children && lhs.detail == rhs.detail
+    }
+}
+
+private struct CodingHistoryRows: Sendable {
+    let sessionID: String
+    let epoch: String?
+    let firstUserID: String?
+    let segments: [KotoADETimelineSegment]
+    let ids: [String]
+    let footers: [String: ReplyFooter]
+
+    init(_ input: CodingHistoryInput) {
+        sessionID = input.detail.sessionId
+        epoch = input.detail.epochId
+        let timeline = KotoTimelinePresentation.build(from: input.detail, session: input.session, subagents: input.children)
+        firstUserID = timeline.entries.first {
+            if case .userMessage = $0.kind { return true }
+            return false
+        }?.id
+        segments = timeline.adeSegments
+        ids = segments.map(\.id)
+        footers = ReplyFooter.project(segments, activeID: input.detail.activeTurn?.turnId ?? input.session?.activeTurnId)
+    }
+}
+
+@MainActor @Observable
+private final class CodingHistoryProjection {
+    // Lookups may occur more than once per frame. Only publishing a completed
+    // background result invalidates the view, never a lookup or a cache hit.
+    private var completed: CodingHistoryRows?
+    @ObservationIgnored private var latest: CodingHistoryInput?
+    @ObservationIgnored private var immediate: CodingHistoryRows?
+    @ObservationIgnored private var worker: Task<Void, Never>?
+
+    func output(for input: CodingHistoryInput) -> CodingHistoryRows? {
+        if latest != input {
+            latest = input
+            if input.needsBackgroundWork {
+                immediate = nil
+                if worker == nil { start(input) }
+            } else {
+                worker?.cancel()
+                worker = nil
+                immediate = CodingHistoryRows(input)
+            }
+        }
+        if let immediate { return immediate }
+        guard completed?.sessionID == input.detail.sessionId, completed?.epoch == input.detail.epochId else { return nil }
+        return completed
+    }
+
+    // A busy stream replaces the queued snapshot, not the work in progress.
+    // Restarting on every delta could starve the initial render.
+    private func start(_ input: CodingHistoryInput) {
+        worker = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let result = await Task.detached(priority: .userInitiated) { CodingHistoryRows(input) }.value
+            guard let self, !Task.isCancelled, let latest else { return }
+            worker = nil
+            if latest.detail.sessionId == result.sessionID && latest.detail.epochId == result.epoch {
+                completed = result
+            }
+            if latest != input { start(latest) }
+        }
     }
 }
 
