@@ -1186,6 +1186,33 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       expect(events.some((e) => e.event === "session.runtime_request.created")).toBe(false);
       const assistant = events.find((e) => e.event === "session.assistant_message");
       expect(assistant?.payload.text).toBe("FILE_APPROVAL=accept");
+
+      const { sessionId } = autoEditSession.session;
+      await mux.request(
+        "session.strategy.update",
+        { sessionId, runtimeMode: "approval-required" },
+        { clientActionId: "strat-codex-approval" },
+      );
+      events.length = 0;
+      await mux.request(
+        "session.prompt",
+        { sessionId, prompt: "FILE_APPROVAL" },
+        { clientActionId: "prompt-codex-file-decline" },
+      );
+      const pending = await waitFor(() =>
+        events.find((e) => e.event === "session.runtime_request.created"),
+      );
+      const { request } = sessionRuntimeRequestCreatedPayloadSchema.parse(pending.payload);
+      expect(events.some((e) => e.event === "session.turn.completed")).toBe(false);
+      await mux.request(
+        "session.runtime_request.respond",
+        { sessionId, requestId: request.requestId, decision: "decline" },
+        { clientActionId: "resp-codex-decline" },
+      );
+      await waitFor(() => events.find((e) => e.event === "session.turn.completed"));
+      expect(events.find((e) => e.event === "session.assistant_message")?.payload.text).toBe(
+        "FILE_APPROVAL=decline",
+      );
     });
 
     it("parses unified diffs deterministically with rename and delete support", () => {
@@ -1222,7 +1249,7 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
       expect(DEFAULT_CODEX_ARGS).not.toContain("--stdio");
     });
 
-    it("enforces read-only sandbox and safe approval policy in plan mode even under full-access", () => {
+    it("enforces a read-only sandbox for approval-required and for plans even under full-access", () => {
       const planFullAccess = deriveCodexPolicy("full-access", "plan", "/repo");
       expect(planFullAccess).toEqual({
         approvalPolicy: "on-request",
@@ -1239,6 +1266,12 @@ describe("Cross-adapter HarnessAdapter contract conformance suite", () => {
 
       const defaultApproval = deriveCodexPolicy("approval-required", "default", "/repo");
       expect(defaultApproval).toEqual({
+        approvalPolicy: "on-request",
+        sandboxMode: "read-only",
+        sandboxPolicy: { type: "readOnly", networkAccess: false },
+      });
+
+      expect(deriveCodexPolicy("auto-accept-edits", "default", "/repo")).toEqual({
         approvalPolicy: "on-request",
         sandboxMode: "workspace-write",
         sandboxPolicy: {

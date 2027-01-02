@@ -268,7 +268,8 @@ export function deriveCodexPolicy(
   interactionMode: InteractionMode,
   cwd: string,
 ): CodexDerivedPolicy {
-  if (interactionMode === "plan") {
+  // A writable workspace lets Codex edit files without ever requesting approval.
+  if (interactionMode === "plan" || runtimeMode === "approval-required") {
     return {
       approvalPolicy: "on-request",
       sandboxMode: "read-only",
@@ -283,7 +284,6 @@ export function deriveCodexPolicy(
         sandboxMode: "danger-full-access",
         sandboxPolicy: { type: "dangerFullAccess" },
       };
-    case "approval-required":
     case "auto-accept-edits":
     case "auto":
       return {
