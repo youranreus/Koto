@@ -819,6 +819,7 @@ function GenerationSpeedPopover({ speed }: { speed: import("@koto/protocol").Gen
     <Popover.Root>
       <Popover.Trigger asChild>
         <button type="button" className="generationSpeedTrigger" title="生成统计">
+          <Icon name="gauge" size="sm" motion="parent" />
           {rate}
         </button>
       </Popover.Trigger>
@@ -1575,12 +1576,12 @@ export function ComposerPanel(props: ComposerPanelProps) {
                   : sessionKind === "coding" &&
                     branch && (
                       <span className="envTag">
-                        <Icon name="git-branch" size="xs" />
+                        <Icon name="git-branch" size="sm" motion="parent" />
                         <span>{branch}</span>
                       </span>
                     )}
                 <span className="envTag" title={connected?.path}>
-                  <MachineIcon target="current" size="xs" />
+                  <MachineIcon target="current" size="sm" motion="parent" />
                   <span>{device}</span>
                 </span>
               </>

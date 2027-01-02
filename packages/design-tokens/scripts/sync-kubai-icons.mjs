@@ -160,6 +160,11 @@ ${cases.join("\n")}
 `;
 
 fs.writeFileSync(path.join(swiftGeneratedDir, "KotoIconName.generated.swift"), swiftEnum);
+const motion = Object.fromEntries(swiftRecords.map(({ name, fx }) => [name, fx]));
+fs.writeFileSync(
+  path.join(pkgDir, "generated/kubai-line-motion.json"),
+  `${JSON.stringify(motion)}\n`,
+);
 fs.writeFileSync(svgOutPath, `${JSON.stringify({ strokeWidth, icons: staticSvgs }, null, 2)}\n`);
 
 console.log(

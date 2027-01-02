@@ -840,7 +840,7 @@ function SideBody({
           path,
           branchControl: branch ? (
             <span className="envTag" title={branch}>
-              <Icon name="git-branch" size="xs" />
+              <Icon name="git-branch" size="sm" motion="parent" />
               <span>{branch}</span>
             </span>
           ) : null,

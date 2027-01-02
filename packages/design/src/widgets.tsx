@@ -2,7 +2,9 @@ import * as Options from "@radix-ui/react-select";
 import * as Toggle from "@radix-ui/react-switch";
 import * as Group from "@radix-ui/react-tabs";
 import * as Bar from "@radix-ui/react-toolbar";
-import { type ComponentProps, useId } from "react";
+import { animate, bindTrigger } from "kubai-icons/runtime";
+import { type ComponentProps, useCallback, useId, useMemo } from "react";
+import effects from "../../design-tokens/generated/kubai-line-motion.json" with { type: "json" };
 import artwork from "../../design-tokens/generated/kubai-line-svgs.json" with { type: "json" };
 import { useLayer } from "./layer-stack.ts";
 import layers from "./layers.module.css";
@@ -14,17 +16,54 @@ export function Icon({
   name,
   size = "base",
   variant = "outline",
+  motion,
   label,
 }: {
   name: IconName;
+  motion?: "parent" | undefined;
   variant?: "outline" | "fill";
   size?: "xs" | "sm" | "base" | "lg" | "xl" | "hero";
   label?: string;
 }) {
   const prefix = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const dimension = `var(--koto-icon-size-${size})`;
+  // Keep the animated layers mounted when the parent refreshes its label.
+  const markup = useMemo(
+    () => ({ __html: artwork.icons[name].replaceAll("__K__", prefix) }),
+    [name, prefix],
+  );
+  const attach = useCallback(
+    (svg: SVGSVGElement | null) => {
+      if (!svg?.parentElement) return;
+      const icon = {
+        name,
+        style: "line" as const,
+        markup: artwork.icons[name],
+        line: { w: {}, fx: effects[name] },
+        tap: false,
+      };
+      const controller = animate(svg, icon, { variant });
+      const unbind = bindTrigger(
+        svg.parentElement,
+        {
+          ...controller,
+          hover(active) {
+            if (!active || svg.ownerDocument.documentElement.dataset.reducedMotion !== "reduce")
+              controller.hover(active);
+          },
+        },
+        icon,
+      );
+      return () => {
+        unbind();
+        controller.destroy();
+      };
+    },
+    [name, variant],
+  );
   return (
     <svg
+      ref={motion === "parent" ? attach : undefined}
       width={dimension}
       height={dimension}
       viewBox="0 0 24 24"
@@ -35,7 +74,7 @@ export function Icon({
       aria-label={label}
       role={label ? "img" : undefined}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: Only generated Kubai fragments from the checked-in manifest are allowed.
-      dangerouslySetInnerHTML={{ __html: artwork.icons[name].replaceAll("__K__", prefix) }}
+      dangerouslySetInnerHTML={markup}
     />
   );
 }

@@ -494,6 +494,9 @@ importers:
       katex:
         specifier: ^0.19.1
         version: 0.19.1
+      kubai-icons:
+        specifier: 0.41.1
+        version: 0.41.1
       lexical:
         specifier: ^0.54.0
         version: 0.54.0(typescript@7.0.2)
@@ -4238,6 +4241,9 @@ packages:
   katex@0.19.1:
     resolution: {integrity: sha512-jG8uKntjSEcm2EpQOh0XturpPuuC9r3Sq5HLHdsFdWZT27E672SF19QEi+of0/YeOy15lDgRhKvr5614uRrEfA==}
     hasBin: true
+
+  kubai-icons@0.41.1:
+    resolution: {integrity: sha512-tFtLn9vZhqehanKvyEQCVdiKYhswve4ITN3VRiFc68/wQutdfUDBLmO1z8v5OlPKiorc4PN/gtW5fRK0+rVVcA==}
 
   lexical@0.54.0:
     resolution: {integrity: sha512-yXOpv6g/XXxM1OPZHm0mdY3HQTmbDnrCZqvpGIaoACkVTt+jOK1dCMUxIHZFnHLDX1x2oUxzOHdT/wv4mzz5LQ==}
@@ -8528,6 +8534,8 @@ snapshots:
   katex@0.19.1:
     dependencies:
       commander: 15.1.0
+
+  kubai-icons@0.41.1: {}
 
   lexical@0.54.0(typescript@7.0.2):
     dependencies:

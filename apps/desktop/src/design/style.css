@@ -4443,7 +4443,7 @@ body {
 .composerUsageArea {
   display: inline-flex;
   align-items: center;
-  gap: 14px;
+  gap: var(--koto-spacing-xxs);
   min-width: 0;
 }
 .envTag {
@@ -4452,33 +4452,41 @@ body {
   gap: 5px;
   white-space: nowrap;
 }
+.composerEnvMeta {
+  margin-inline-start: calc(-1 * var(--koto-spacing-xs));
+}
 .composerUsageArea {
   flex: none;
-  gap: var(--koto-spacing-xs);
 }
-.generationSpeedTrigger {
-  min-height: var(--koto-icon-size-xl);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--koto-text-secondary);
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.generationSpeedTrigger:is(:hover, [aria-expanded="true"]) {
-  color: var(--koto-text-primary);
-}
-.usageRingTrigger {
+.composerFooter :is(.envTag, .generationSpeedTrigger, .usageTextOnly, .usageRingTrigger) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
+  gap: var(--koto-spacing-xxs);
+  height: var(--koto-icon-size-xl);
+  padding: 0 var(--koto-spacing-xs);
   border-radius: var(--koto-radius-full);
-  color: var(--koto-text-secondary);
+  transition: background-color var(--koto-motion-fast);
+}
+.composerFooter
+  :is(.envTag, .generationSpeedTrigger, .usageTextOnly, .usageRingTrigger):is(
+    :hover,
+    :focus-visible,
+    [aria-expanded="true"]
+  ):not(:disabled, .isLoading) {
+  background-color: var(--koto-fill-hover);
+}
+.composerFooter .usageRingTrigger {
+  width: var(--koto-icon-size-xl);
+  padding: 0;
+}
+.composerFooter .envTag > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.generationSpeedTrigger {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .usageRingTrack {
   fill: none;

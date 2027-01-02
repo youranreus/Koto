@@ -25,11 +25,13 @@ function machineId(target: Exclude<Target, string>) {
 export function MachineIcon({
   target,
   size = "base",
+  motion,
 }: {
   target: Target;
+  motion?: ComponentProps<typeof Icon>["motion"];
   size?: ComponentProps<typeof Icon>["size"];
 }) {
   const icons = useContext(MachineIcons);
   const name = typeof target === "string" ? icons[target] : icons.byId.get(machineId(target) ?? "");
-  return <Icon name={name ?? "monitor"} size={size} />;
+  return <Icon name={name ?? "monitor"} size={size} motion={motion} />;
 }

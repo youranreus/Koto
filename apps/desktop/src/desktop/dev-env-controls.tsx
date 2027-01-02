@@ -293,10 +293,10 @@ export function BranchSwitcher({
           title={branch}
           disabled={disabled}
         >
-          <Icon name="git-branch" size="xs" />
+          <Icon name="git-branch" size="sm" motion="parent" />
           <span>{branch}</span>
           {isWorktree && <small>工作树</small>}
-          <Icon name="chevron-down" size="xs" />
+          <Icon name="chevron-down" size="xs" motion="parent" />
         </button>
       </Popover.Trigger>
       <Popover.Content align="start" side={side} className="branchMenuPopover">

@@ -2508,7 +2508,7 @@ function ConnectedWindow({
         aria-label="分支加载失败，点击重试"
         onClick={() => refreshWorkspaceOptionsQuiet(projectId)}
       >
-        <Icon name="circle-alert" size="xs" />
+        <Icon name="circle-alert" size="sm" motion="parent" />
         <span>分支加载失败 · 重试</span>
       </button>
     ) : null;
