@@ -523,7 +523,6 @@ export function ChildPicker({
         <>
           <div className="sideHistoryHeader">
             <h3>子会话</h3>
-            <span className="sessionChildrenCount">{list.length}</span>
           </div>
           <ChildRows
             list={list}
