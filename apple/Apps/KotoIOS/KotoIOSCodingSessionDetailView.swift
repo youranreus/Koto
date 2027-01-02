@@ -1478,7 +1478,7 @@ private struct ChildCard: View {
                     expanded.toggle()
                 } label: {
                     HStack {
-                        Text("\(count) 个下级任务")
+                        Text("含 \(count) 个子会话")
                         if branch.running > 0 { Text("\(branch.running) 个运行中") }
                         Spacer(minLength: 0)
                         KotoIcon(.chevronRight, size: 13)
@@ -1491,7 +1491,7 @@ private struct ChildCard: View {
                     .contentShape(Rectangle())
                 }
                 .accessibilityValue(expanded ? "已展开" : "已收起")
-                .accessibilityHint(expanded ? "收起下级任务" : "展开下级任务")
+                .accessibilityHint(expanded ? "收起子会话" : "展开子会话")
                 if expanded {
                     VStack(spacing: 0) {
                         ForEach(branch.direct) { child in
@@ -1499,7 +1499,7 @@ private struct ChildCard: View {
                             link(child)
                         }
                         if count > branch.direct.count {
-                            Text("部分下级任务暂无记录").font(.footnote).foregroundStyle(.secondary)
+                            Text("部分子会话暂无记录").font(.footnote).foregroundStyle(.secondary)
                                 .frame(minHeight: 44)
                         }
                     }
@@ -1511,7 +1511,7 @@ private struct ChildCard: View {
         .padding(.horizontal, 12)
         .background(KotoDesignTokens.Colors.surfaceElevated, in: shape)
         .overlay(shape.strokeBorder(summary.status == "running" ? KotoDesignTokens.accentColor :
-            KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5))
+            KotoDesignTokens.Colors.borderSubtle, lineWidth: KotoDesignTokens.hairlineWidth))
     }
 
     private func link(_ child: KotoSubagentSummary) -> some View {
@@ -1544,7 +1544,7 @@ private struct ChildCard: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .accessibilityHint("查看任务详情")
+        .accessibilityHint("查看子会话详情")
     }
 }
 
@@ -1646,20 +1646,21 @@ final class ChildSessionCache {
     func reading(for target: KotoSubagentSummary) -> ConversationReadingState {
         if let saved = bookmarks[target.id] { return saved }
         let state = ConversationReadingState()
-        if bookmarks.count >= 8, let key = bookmarks.keys.first(where: { !recent.contains($0) }) { bookmarks[key] = nil }
         bookmarks[target.id] = state
         return state
     }
 
     private var active: (id: String, session: String, generation: UUID)?
 
-    func select(_ target: KotoSubagentSummary) -> UUID {
+    func select(_ target: KotoSubagentSummary, ancestors: [KotoSubagentSummary] = []) -> UUID {
         let generation = UUID()
         active = (target.id, target.sessionId, generation)
         recent.removeAll { $0 == target.id }
         recent.append(target.id)
-        if recent.count > 8 {
-            let evicted = recent.removeFirst()
+        // A deep stack must keep its ancestors available for interactive back navigation.
+        let path = Set(ancestors.map(\.id) + [target.id])
+        while recent.count > 8, let index = recent.firstIndex(where: { !path.contains($0) }) {
+            let evicted = recent.remove(at: index)
             details[evicted] = nil
             bookmarks[evicted] = nil
         }
@@ -1708,7 +1709,7 @@ private struct ChildSheet: View {
         .presentationDetents([.large])
         .task(id: [selected.id, String(retry), String(scenePhase == .active), String(online), String(covered)]) {
             let target = selected
-            let generation = cache.select(target)
+            let generation = cache.select(target, ancestors: Array(([root] + path).dropLast()))
             guard scenePhase == .active, online, !covered else { cache.pause(); return }
             syncing = true
             failed = false
@@ -1743,14 +1744,14 @@ private struct ChildSheet: View {
             if !online {
                 Text("设备已离线").foregroundStyle(.secondary)
             } else if failed {
-                Button("暂时无法同步，点此重试") { retry += 1 }.frame(minHeight: 44)
+                Button("重试") { retry += 1 }.frame(minHeight: 44)
             } else if syncing {
                 ChildSyncStatus().id(child.id)
             }
             if detail?.partial == true {
-                Text("智能体只提供了部分执行记录。").foregroundStyle(.secondary)
-            } else if detail?.items.isEmpty == true {
-                Text("暂无详细记录").foregroundStyle(.secondary)
+                Text("执行记录不完整").foregroundStyle(.secondary)
+            } else if online, !failed, detail?.items.isEmpty == true {
+                Text(summary.status == "running" ? "正在处理…" : "暂无执行记录").foregroundStyle(.secondary)
             }
         })) { nested in
             guard selected.id == child.id, root.id != nested.id,

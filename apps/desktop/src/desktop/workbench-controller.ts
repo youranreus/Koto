@@ -11,7 +11,7 @@ import {
   pinnedMetadata,
   reorderTabs as reorderLayoutTabs,
 } from "../file-tabs.ts";
-import { type FileTab, treePaneSizes, type WorkspaceLayout } from "../layout.ts";
+import { childTabTitle, type FileTab, treePaneSizes, type WorkspaceLayout } from "../layout.ts";
 
 export interface LiveHtmlTab extends HtmlPreview {
   id: `html:${string}`;
@@ -422,6 +422,30 @@ export function parseChildTab(id: string): ChildTarget | undefined {
   }
 }
 
+export function pruneDeletedTabs(
+  layout: WorkspaceLayout,
+  machineId: string | undefined,
+  parentSessionId: string | undefined,
+  deleted: readonly { sessionId: string; parentSessionId?: string; draftId?: string }[] = [],
+) {
+  if (!machineId || !parentSessionId || !deleted.length) return layout;
+  const owners = new Set(deleted.map((row) => row.sessionId));
+  const drafts = new Set(
+    deleted.filter((row) => row.parentSessionId === parentSessionId).map((row) => row.draftId),
+  );
+  let next = layout;
+  for (const tab of layout.pinned) {
+    const child = parseChildTab(tab);
+    const draft = sideDraftId(tab);
+    if (
+      (child?.machineId === machineId && owners.has(child.sessionId)) ||
+      (draft && drafts.has(draft))
+    )
+      next = closeLayoutTab(next, tab);
+  }
+  return next;
+}
+
 export function openChildTab(
   layout: WorkspaceLayout,
   transient: LiveWorkbenchTransient,
@@ -429,7 +453,7 @@ export function openChildTab(
   title?: string,
 ) {
   const id = childTabId(child);
-  const childTitles = title ? { ...layout.childTitles, [id]: title.slice(0, 256) } : undefined;
+  const childTitles = title ? { ...layout.childTitles, [id]: childTabTitle(title) } : undefined;
   return openTool(childTitles ? { ...layout, childTitles } : layout, transient, id);
 }
 

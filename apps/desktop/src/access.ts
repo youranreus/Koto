@@ -1,4 +1,4 @@
-import type { LocalDraft, RuntimeAnswer, TurnTarget } from "@koto/client-core";
+import type { LocalClient, LocalDraft, RuntimeAnswer, TurnTarget } from "@koto/client-core";
 import type { AssistantDesktop } from "./assistant.ts";
 import { assistantAction, type CollaborationIntent } from "./assistant-actions.ts";
 import { parseLayout, type WorkspaceLayout } from "./layout.ts";
@@ -85,6 +85,7 @@ export type Intent = { targetKey?: string } & (
 export type View = LocalView & {
   draftLaunchScope?: string | undefined;
   sideLease?: string;
+  deletedSessions?: ReturnType<LocalClient["deletedSessions"]>;
   readProgress?: Record<string, import("./read-progress.ts").Progress>;
   installationPath?: string;
   backgroundTerminals?: import("./terminal-screens.ts").ScreenGroup[];

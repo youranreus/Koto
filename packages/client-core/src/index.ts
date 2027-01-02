@@ -401,6 +401,7 @@ export class LocalClient {
   private receiptCheck = 0;
   private checkedPending: LocalRecord["pending"];
   private stopUpdates: (() => void) | undefined;
+  private readonly deletions = new Map<string, CodingSession["sideChat"]>();
   private readonly revisions = new Map<string, number>();
   private readonly optimistic = new Map<
     string,
@@ -884,7 +885,7 @@ export class LocalClient {
       if (event.event === "session.deleted") {
         const { machineId, sessionId } = event.payload;
         if (machineId !== connection.machineId || typeof sessionId !== "string") return;
-        this.revisions.set(sessionId, Number.POSITIVE_INFINITY);
+        this.confirmDeletion(sessionId);
         this.recent.get(sessionId)?.close();
         this.sessions = this.sessions.filter((s) => s.sessionId !== sessionId);
         if (this.feed?.session.sessionId === sessionId) {
@@ -1158,6 +1159,7 @@ export class LocalClient {
     this.stopUpdates?.();
     this.stopUpdates = undefined;
     this.revisions.clear();
+    this.deletions.clear();
     this.optimistic.clear();
     this.stopClose?.();
     this.stopClose = undefined;
@@ -1188,6 +1190,21 @@ export class LocalClient {
       )
     );
   }
+  private confirmDeletion(
+    sessionId: string,
+    session = this.sessions.find((s) => s.sessionId === sessionId),
+  ) {
+    this.revisions.set(sessionId, Number.POSITIVE_INFINITY);
+    if (session || !this.deletions.has(sessionId)) this.deletions.set(sessionId, session?.sideChat);
+  }
+
+  deletedSessions() {
+    return Array.from(this.deletions, ([sessionId, side]) => ({
+      sessionId,
+      ...(side ? { parentSessionId: side.parentSessionId, draftId: side.draftId } : {}),
+    }));
+  }
+
   sessionDirectory() {
     const suppressed = new Set<string>();
     for (const row of this.creationRows()) {
@@ -2778,6 +2795,7 @@ export class LocalClient {
         throw Error("wrong_session");
       this.directoryGeneration++;
       this.terminals.release(sessionId);
+      this.confirmDeletion(sessionId, session);
       this.sessions = this.sessions.filter((s) => s.sessionId !== sessionId);
       if (!current) {
         this.publish();

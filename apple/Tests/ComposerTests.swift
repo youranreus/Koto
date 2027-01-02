@@ -676,7 +676,13 @@ extension ChildSessionTests {
         first.layoutIfNeeded()
         XCTAssertGreaterThan(first.contentSize.height - first.bounds.height, 52)
         window.rootViewController = nil
-        _ = cache.select(try summary("b"))
+        var ancestors = [target]
+        for depth in 1...10 {
+            let nested = try summary("child-\(depth)")
+            _ = cache.select(nested, ancestors: ancestors)
+            ancestors.append(nested)
+            _ = cache.reading(for: nested)
+        }
         _ = cache.select(target)
         let (restored, web) = try await show()
         XCTAssertEqual(restored.contentOffset.y, 52, accuracy: 1)

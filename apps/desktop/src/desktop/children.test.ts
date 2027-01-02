@@ -26,6 +26,7 @@ describe("ChildProvider & ChildPane", () => {
     act(() => {
       root?.unmount();
     });
+    vi.useRealTimers();
     host?.remove();
     host = null;
     root = null;
@@ -140,6 +141,58 @@ describe("ChildProvider & ChildPane", () => {
     );
   });
 
+  it("keeps reading late output after completion only while visible", async () => {
+    vi.useFakeTimers();
+    const target = { machineId: "m", sessionId: "late", threadId: "A" };
+    const detail: SubagentDetail = {
+      summary: {
+        ...target,
+        turnId: "t",
+        afterSeq: 1,
+        firstChunk: 0,
+        title: "调研",
+        status: "completed",
+        startedAt: new Date().toISOString(),
+      },
+      partial: true,
+      items: [],
+    };
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(detail)
+      .mockResolvedValue({
+        ...detail,
+        partial: false,
+        items: [{ id: "final", kind: "text", text: "最终结果" }],
+      });
+    const bridge = { subagents: read } as unknown as DesktopBridge;
+    const view = {
+      ...target,
+      targetKey: "local",
+      connected: true,
+      detail: "ready",
+    } as unknown as View;
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(
+        createElement(DesignProvider, null, createElement(ChildPane, { target, view, bridge })),
+      );
+    });
+    const initial = host.textContent;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(host.textContent).toContain("最终结果");
+    expect(initial).toContain("执行记录不完整");
+    expect(initial).not.toContain("暂无执行记录");
+    await act(async () => root?.render(null));
+    read.mockClear();
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("drops late reads and retries a mismatched response without losing offline content", async () => {
     const target = { machineId: "m", sessionId: "owner", threadId: "A" };
     const detail = (text: string, threadId = "A"): SubagentDetail => ({
@@ -188,9 +241,7 @@ describe("ChildProvider & ChildPane", () => {
     expect(host.textContent).not.toContain("旧数据");
     await render(true);
     expect(host.textContent).not.toContain("另一任务");
-    const retry = [...host.querySelectorAll("button")].find(
-      (b) => b.textContent === "重新读取详情",
-    );
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent === "重试");
     expect(retry).toBeDefined();
     await act(async () => retry?.click());
     expect(host.textContent).toContain("新结果");

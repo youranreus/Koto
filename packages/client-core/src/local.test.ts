@@ -3045,6 +3045,38 @@ test("reply image references survive cache reload and only authorize this sessio
   }
 });
 
+test("reports only confirmed deletions and retains the side draft identity", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let emit!: Parameters<NonNullable<LocalConnection["onSessionUpdate"]>>[0];
+  await client.connect(
+    connection({
+      onSessionUpdate(listener) {
+        emit = listener;
+        return () => {};
+      },
+    }),
+  );
+  const frame = { type: "event" as const, epochId: "epoch", channel: "machine", seq: 1, timestamp };
+  const sideChat = { parentSessionId: "main", draftId: "draft", context: "native", forkSeq: 0 };
+  emit({ ...frame, event: "session.created", payload: { session: { ...session, sideChat } } }, 1);
+  const deleted = (machineId: string) =>
+    emit(
+      {
+        ...frame,
+        seq: 2,
+        event: "session.deleted",
+        payload: { machineId, sessionId: session.sessionId },
+      },
+      2,
+    );
+  deleted("other");
+  expect(client.deletedSessions()).toEqual([]);
+  deleted("local");
+  expect(client.deletedSessions()).toEqual([
+    { sessionId: session.sessionId, parentSessionId: "main", draftId: "draft" },
+  ]);
+});
+
 test("harnessLoaded propagates through session lifecycle events and machine session.updated even while a turn is active", async () => {
   const client = new LocalClient({ storage: memory() });
   let emitSessionFrame: Parameters<LocalConnection["subscribe"]>[1] = () => {};

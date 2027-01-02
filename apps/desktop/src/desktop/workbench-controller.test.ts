@@ -13,6 +13,7 @@ import {
   openServiceTab,
   openSideChat,
   pinLiveTab,
+  pruneDeletedTabs,
   reorderLiveTabs,
   resolveLiveWorkbenchTabs,
   saveReviewState,
@@ -56,6 +57,22 @@ describe("workbench-controller (Seam 1)", () => {
     expect(resolved.activeTabId).toBe(first.layout.selected);
     expect(resolved.tabs[2]?.title).toBe("检查版本");
     expect(closeLiveTab(saved, transient, resolved.activeTabId!).layout.selected).toBe("files");
+  });
+
+  it("only prunes confirmed deleted side chats and their child tabs on the same machine", () => {
+    const transient = createEmptyTransient();
+    const child = { machineId: "m", sessionId: "side", threadId: "c" };
+    const side = openSideChat(defaultLayout(), transient, "draft");
+    const draft = openSideChat(side.layout, transient, "unsent");
+    const other = openChildTab(draft.layout, transient, { ...child, machineId: "other" });
+    const saved = openChildTab(other.layout, transient, child, "检查").layout;
+    expect(pruneDeletedTabs(saved, "m", "main", [])).toBe(saved);
+    const cleaned = pruneDeletedTabs(saved, "m", "main", [
+      { sessionId: "side", parentSessionId: "main", draftId: "draft" },
+    ]);
+    expect(cleaned.pinned).toEqual(["side-chat:unsent", other.layout.selected]);
+    expect(cleaned.selected).toBe(other.layout.selected);
+    expect(cleaned.childTitles).toBeUndefined();
   });
 
   it("keeps side chats separate across restore, title changes and repeated history selection", () => {

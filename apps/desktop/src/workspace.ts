@@ -463,6 +463,14 @@ export class DesktopWorkspace {
     return {
       ...view,
       workbench,
+      ...(workbench
+        ? {
+            deletedSessions: (this.machine
+              ? this.dual.select(this.machine)
+              : this.local
+            ).deletedSessions(),
+          }
+        : {}),
       layoutPreview,
       terminals,
       backgroundTerminals,

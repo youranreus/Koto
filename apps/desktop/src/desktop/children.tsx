@@ -507,9 +507,12 @@ function ChildDetail({
         if (snapshots.size > 8) snapshots.delete(snapshots.keys().next().value ?? "");
         set(next);
         fail(false);
-        if (isChildActive(next.summary.status)) timer = setTimeout(() => void poll(), 350);
+        // A native final message can arrive after the completion status.
+        timer = setTimeout(() => void poll(), isChildActive(next.summary.status) ? 350 : 2000);
       } catch {
-        if (live) fail(true);
+        if (!live) return;
+        fail(true);
+        timer = setTimeout(() => void poll(), 3000);
       }
     }
     void poll();
@@ -527,18 +530,14 @@ function ChildDetail({
     onOpenLink: (url, title) => actions.onOpenLink?.(url, title, sessionId),
   };
   const child = detail?.summary ?? summary;
-  if (!child)
-    return (
-      <div className="childNote">
-        {!connected ? (
-          "设备已离线"
-        ) : error ? (
-          <Button onClick={() => refresh((n) => n + 1)}>重新读取详情</Button>
-        ) : (
-          <DelayedStatus>正在同步…</DelayedStatus>
-        )}
-      </div>
-    );
+  const syncStatus = !connected ? (
+    "设备已离线"
+  ) : error ? (
+    <Button onClick={() => refresh((n) => n + 1)}>重试</Button>
+  ) : !detail ? (
+    <DelayedStatus>正在同步…</DelayedStatus>
+  ) : null;
+  if (!child) return <div className="childNote">{syncStatus}</div>;
   const ancestors: Summary[] = [];
   const seen = new Set([threadId]);
   let parent = child.parentThreadId;
@@ -646,15 +645,7 @@ function ChildDetail({
           }}
         >
           <div>
-            {!connected ? (
-              "设备已离线"
-            ) : error ? (
-              <button type="button" onClick={() => refresh((n) => n + 1)}>
-                重新读取详情
-              </button>
-            ) : !detail ? (
-              <DelayedStatus>正在同步…</DelayedStatus>
-            ) : null}
+            {syncStatus}
             {detail && (
               <div
                 className="codingTurn"
@@ -677,12 +668,15 @@ function ChildDetail({
                 </div>
               </div>
             )}
-            {detail && generating && !items.length && <DelayedStatus>正在处理…</DelayedStatus>}
-            {detail && !items.length && !generating ? (
-              <div className="childNote">暂无执行记录</div>
-            ) : (
-              detail?.partial && <div className="childNote">部分执行步骤可能未显示。</div>
-            )}
+            {detail?.partial ? (
+              <div className="childNote">执行记录不完整</div>
+            ) : detail && !items.length && connected && !error ? (
+              generating ? (
+                <DelayedStatus>正在处理…</DelayedStatus>
+              ) : (
+                <div className="childNote">暂无执行记录</div>
+              )
+            ) : null}
           </div>
         </div>
         {away && (

@@ -85,7 +85,7 @@ import {
   isStreamPath,
 } from "../file-access.ts";
 import { resolveRuntimeModeForHarness } from "../harness-permissions.ts";
-import { defaultLayout, type FileTab, type WorkspaceLayout } from "../layout.ts";
+import { childTabTitle, defaultLayout, type FileTab, type WorkspaceLayout } from "../layout.ts";
 import { Failure } from "../onboarding.tsx";
 import { pasteSize, pasteThreshold } from "../paste.ts";
 import { runtimeNames } from "../session-actions.ts";
@@ -162,8 +162,8 @@ import {
   openHtmlPreviewTab,
   openServiceTab,
   openSideChat,
-  parseChildTab,
   pinLiveTab,
+  pruneDeletedTabs,
   reorderLiveTabs,
   resolveLiveWorkbenchTabs,
   selectLiveTab,
@@ -3225,9 +3225,13 @@ function ConnectedWindow({
   useLayoutEffect(() => {
     if (draftId && workbenchTarget && !carriedPane) rememberDraftPane(storedLayout);
   }, [draftId, workbenchTarget, carriedPane, rememberDraftPane, storedLayout]);
+  const retainedLayout = useMemo(
+    () => pruneDeletedTabs(rawLayout, view.machineId, sessionId, view.deletedSessions),
+    [rawLayout, view.machineId, sessionId, view.deletedSessions],
+  );
   const effectiveLayout = useMemo(
-    () => syncTerminalsIntoLayout(rawLayout, view.terminals),
-    [rawLayout, view.terminals],
+    () => syncTerminalsIntoLayout(retainedLayout, view.terminals),
+    [retainedLayout, view.terminals],
   );
   const currentTransient: LiveWorkbenchTransient = workbenchScope
     ? (transientByScope[workbenchScope] ?? createEmptyTransient())
@@ -3280,6 +3284,10 @@ function ConnectedWindow({
     [workbenchTarget, bridge, flushPendingLayout, rememberDraftPane],
   );
 
+  useLayoutEffect(() => {
+    if (retainedLayout !== rawLayout) persistLayout(retainedLayout);
+  }, [retainedLayout, rawLayout, persistLayout]);
+
   const updateCurrentTransient = useCallback(
     (updater: (prev: LiveWorkbenchTransient) => LiveWorkbenchTransient) => {
       if (!workbenchScope) return;
@@ -3327,16 +3335,10 @@ function ConnectedWindow({
   });
   function closeDeletedSide(id: string, owner: string) {
     const latest = latestWorkbench.current;
-    if (workbenchScope !== latest.workbenchScope) return;
-    let layout = latest.effectiveLayout;
-    for (const tab of layout.pinned) {
-      const child = parseChildTab(tab);
-      if (
-        tab === `side-chat:${id}` ||
-        (child?.sessionId === owner && child.machineId === view.machineId)
-      )
-        layout = closeLiveTab(layout, latest.currentTransient, tab).layout;
-    }
+    if (!sessionId || workbenchScope !== latest.workbenchScope) return;
+    const layout = pruneDeletedTabs(latest.effectiveLayout, view.machineId, sessionId, [
+      { sessionId: owner, draftId: id, parentSessionId: sessionId },
+    ]);
     if (layout !== latest.effectiveLayout)
       latest.applyTransition({ layout, transient: latest.currentTransient, layoutChanged: true });
   }
@@ -4465,14 +4467,15 @@ function ConnectedWindow({
               let changed = false;
               for (const { sessionId, threadId, title } of summaries) {
                 const id = childTabId({ machineId, sessionId, threadId });
+                const nextTitle = childTabTitle(title);
                 if (
                   !titles[id] ||
                   !title.trim() ||
                   title.trim() === "子会话" ||
-                  titles[id] === title.slice(0, 256)
+                  titles[id] === nextTitle
                 )
                   continue;
-                titles[id] = title.slice(0, 256);
+                titles[id] = nextTitle;
                 changed = true;
               }
               if (changed) persistLayout({ ...effectiveLayout, childTitles: titles });

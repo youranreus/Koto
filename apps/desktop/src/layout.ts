@@ -91,6 +91,11 @@ export interface WorkspaceLayout {
   files?: readonly FileTab[];
 }
 
+const childTitleLimit = 256;
+export function childTabTitle(title: string) {
+  return title.slice(0, childTitleLimit);
+}
+
 export function defaultLayout(): WorkspaceLayout {
   return {
     sidebar: { size: 268, mode: "split" },
@@ -179,7 +184,7 @@ export function parseLayout(value: unknown): WorkspaceLayout {
             id.startsWith("child:") &&
             state.pinned.includes(id) &&
             typeof title === "string" &&
-            title.length <= 256,
+            title.length <= childTitleLimit,
         ))) ||
     new Set(state.pinned).size !== state.pinned.length ||
     !Array.from(state.pinned).every(
