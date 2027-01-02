@@ -156,6 +156,29 @@ struct KotoStoreTests {
         #expect(store.lastNotice == .resyncedDirectory(reason: .epochMismatch))
     }
 
+    @Test func generationSpeedRespectsOrderAndExplicitClear() throws {
+        let store = KotoStore(ephemeralFlushInterval: .zero)
+        let sample = KotoGenerationSpeed(turnId: "t", tps: 12, generationMs: 500, outputTokens: 6, estimated: false)
+        let encoded = try KotoJSONCodec.encodeToValue(sample)
+        func send(_ value: KotoJSONValue, _ second: Int) {
+            let timestamp = "2027-01-02T10:00:0\(second)Z"
+            store.enqueueEphemeral(KotoEphemeralFrame(
+                channel: "session:s", event: "turn.generation_speed",
+                payload: ["sessionId": .string("s"), "turnId": .string("t"),
+                          "generationSpeed": value, "updatedAt": .string(timestamp)],
+                timestamp: timestamp
+            ))
+        }
+        send(encoded, 2)
+        #expect(store.sessionDetailsById["s"]?.generationSpeed == sample)
+        send(.null, 1)
+        #expect(store.sessionDetailsById["s"]?.generationSamples == [12])
+        send(.null, 3)
+        send(encoded, 2)
+        #expect(store.sessionDetailsById["s"]?.generationSpeed == nil)
+        #expect(store.sessionDetailsById["s"]?.generationSamples == nil)
+    }
+
     @Test func turnDraftSnapshotContinuesIntoEphemeralDeltasWithChunkDeduplicationAndBatching() throws {
         // Use a large flush interval so we can assert batching explicitly via flushPendingEphemerals()
         let store = KotoStore(ephemeralFlushInterval: .seconds(10))

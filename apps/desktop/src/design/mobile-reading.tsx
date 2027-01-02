@@ -375,7 +375,7 @@ export function MobileRow({ row, firstReply = false }: { row: ReaderRow; firstRe
   };
   const attachments = row.attachments?.map((file) => ({
     ...file,
-    ...(file.kind === "image"
+    ...(!row.user && file.kind === "image"
       ? {
           renderPreview: (alt: string) => (
             <MobileReplyImage

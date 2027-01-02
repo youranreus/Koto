@@ -8,6 +8,15 @@ struct KotoIOSSessionsTabView: View {
     @Bindable var model: KotoIOSModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    let transition: Namespace.ID
+    @AppStorage("pinnedCodingSessions") private var pins = Data()
+    private var pinned: Set<String> { (try? JSONDecoder().decode(Set<String>.self, from: pins)) ?? [] }
+    private func togglePin(_ id: String) {
+        var ids = pinned
+        if !ids.insert(id).inserted { ids.remove(id) }
+        if let encoded = try? JSONEncoder().encode(ids) { pins = encoded }
+    }
+
     @State private var renameTarget: KotoIOSSessionRowPresentation?
     @State private var deleteTarget: KotoIOSSessionRowPresentation?
     @State private var titleDraft = ""
@@ -17,8 +26,9 @@ struct KotoIOSSessionsTabView: View {
     var body: some View {
         let sections = model.recovery?.list.sections ?? model.sessionsListPresentation.sections
         let pendingIDs = model.store.pendingSessionEditIDs.union(deletingIDs)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+        let ids = pinned
+        List {
+            Group {
                 if sections.isEmpty {
                     Text("还没有会话")
                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
@@ -49,15 +59,19 @@ struct KotoIOSSessionsTabView: View {
                     }
                     .padding(.top, 10)
                     if expanded {
-                        ForEach(section.rows) { row in
+                        ForEach(section.rows.sorted { ids.contains($0.id) && !ids.contains($1.id) }) { row in
                             sessionRow(row, group: section.group, pending: pendingIDs.contains(row.id))
                         }
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 32)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.bottom, 32, for: .scrollContent)
         .transaction(value: model.recovery != nil) { transaction in
             transaction.animation = nil
             transaction.disablesAnimations = true
@@ -94,11 +108,18 @@ struct KotoIOSSessionsTabView: View {
         } label: {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(session.title.isEmpty ? "会话" : session.title)
-                        .font(.body.weight(.medium))
-                    Text(row.projectName + " · " + row.machineName + (row.isTargetMachineOnline ? "" : " · 离线"))
-                        .font(.footnote)
-                        .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                    HStack {
+                        if pinned.contains(row.id) { KotoIcon(.pin, size: 14).accessibilityLabel("已置顶") }
+                        Text(session.title.isEmpty ? "会话" : session.title).font(.body.weight(.medium))
+                    }
+                    HStack(spacing: 6) {
+                        KotoHarnessBadge(harnessId: session.harnessId, iconSize: 14)
+                        if group == .needsAttention {
+                            Text(model.store.sessionDetailsById[row.id]?.waitingLabel ?? "需要关注")
+                                .foregroundStyle(KotoDesignTokens.Colors.statusAttention)
+                        }
+                        Text(row.projectName + " · " + row.machineName + (row.isTargetMachineOnline ? "" : " · 离线"))
+                    }.font(.footnote).foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -126,12 +147,25 @@ struct KotoIOSSessionsTabView: View {
                     Circle().fill(KotoDesignTokens.Colors.accentFill).frame(width: 7, height: 7)
                         .accessibilityLabel("有未读回复")
                 }
-                KotoHarnessBadge(harnessId: session.harnessId, showsLabel: false, iconSize: 16)
             }
             .padding(.vertical, 11)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .matchedTransitionSource(id: row.id, in: transition)
+        .swipeActions(edge: .leading) {
+            Button { togglePin(row.id) } label: {
+                KotoIconLabel(pinned.contains(row.id) ? "取消置顶" : "置顶", icon: .pin)
+            }.tint(KotoDesignTokens.accentColor)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if menu.writable && menu.idle && !menu.pending && model.recovery == nil {
+                Button(role: .destructive) { deleteTarget = row } label: { KotoIconLabel("删除", icon: .trash) }
+                Button { perform(menu.settled ? .reopen : .settle, on: row) } label: {
+                    KotoIconLabel(menu.settled ? "重新打开" : "标记完成", icon: menu.settled ? .undo2 : .check)
+                }.tint(KotoDesignTokens.accentColor)
+            }
+        }
         .contextMenu {
             let iconSize = KotoDesignTokens.Icon.Size.lg
             let settled = menu.settled

@@ -11,6 +11,25 @@ extension KotoIOSModel {
         } else {
             newDraft.discard()
             newCreationFailureMessage = nil
+            if let machine = newDraft.lastMachine, !store.isMachinePanicLocked(machine) {
+                let agents = readyAgents(machine)
+                let suggestion = newDraft.suggestion(for: machine, projects: store.projects(forMachineId: machine).map(\.projectId),
+                                                     agents: agents.map(\.harnessId))
+                if let project = suggestion.project, let harness = suggestion.harness,
+                   let entry = agents.first(where: { $0.harnessId == harness }) {
+                    let target = NewCodingDraft.Target(machine: machine, project: project, harness: harness)
+                    let modes = NewCodingDraft.allowedModes(for: target, using: store)
+                    if let mode = modes.first {
+                        newDraft.target = target
+                        let last = mainSessions.filter { $0.machineId == machine && $0.projectId == project && $0.harnessId == harness }
+                            .max { $0.lastActivityAt < $1.lastActivityAt }
+                        if let name = last?.model, entry.models.contains(where: { $0.id == name }) { newDraft.model = name }
+                        newDraft.mode = mode
+                        codingPath = [Self.newRoute]
+                        return
+                    }
+                }
+            }
             choosingTarget = true
         }
     }
@@ -298,6 +317,7 @@ struct NewCodingTargetSheet: View {
                     Button("丢弃草稿", role: .destructive) { confirmDiscard = true }
                 }
             }
+            .contentMargins(.top, 10, for: .scrollContent)
             .navigationTitle(model.codingPath.isEmpty ? "新建会话" : "会话设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -583,7 +603,7 @@ struct NewCodingHeaderTitle: View {
     var body: some View {
         Button { model.choosingTarget = true } label: {
             VStack(spacing: 1) {
-                Text("新建会话").font(.subheadline.weight(.semibold))
+                Text("新建会话 · " + KotoStrategyPolicy.displayName(for: draft.mode)).font(.subheadline.weight(.semibold))
                 Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
             }
             .padding(.horizontal, 14).frame(minHeight: 44)
@@ -677,12 +697,11 @@ struct NewCodingComposerInset: View {
 
     private var disabledBlankComposer: some View {
         HStack(alignment: .bottom, spacing: 2) {
-            KotoIOSComposerIcon(.plus)
-                .opacity(0.45)
             Text("发送消息")
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: 40, alignment: .center)
+                .padding(.leading, 14)
+                .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
             KotoIOSComposerIcon(.arrowUp)
                 .opacity(0.45)
         }
@@ -699,11 +718,12 @@ struct NewCodingComposerInset: View {
                 Text(notice).font(.footnote).foregroundStyle(KotoDesignTokens.Colors.statusAttention)
             }
             if uploadFailed { Button("附件上传失败，点按重试") { retry += 1 }.font(.footnote) }
-            HStack(alignment: .bottom, spacing: 2) {
-                KotoIOSComposerInput(model: model, destination: .newCoding, focus: $focus, selection: selection,
-                                     skills: skills, placeholder: "发送消息", readOnly: false,
-                                     newUploadIDs: uploadFailed || onlineMachine == nil ? [] :
-                                        Set(draft.files.compactMap { $0.metadata == nil ? $0.id : nil }))
+            KotoIOSComposerInput(
+                model: model, destination: .newCoding, focus: $focus, selection: selection,
+                skills: skills, placeholder: "发送消息", readOnly: false,
+                newUploadIDs: uploadFailed || onlineMachine == nil ? [] :
+                    Set(draft.files.compactMap { $0.metadata == nil ? $0.id : nil })
+            ) {
                 Button {
                     onDidStartCreating()
                     model.sendFirstMessage()
@@ -711,18 +731,12 @@ struct NewCodingComposerInset: View {
                     .accessibilityLabel("发送")
                     .disabled(!draft.canSend(using: store))
             }
-            .padding(3)
-            .kotoFloatingComposerGlass(cornerRadius: 23)
             .overlay(alignment: .top) {
                 if let target = draft.target, let project = store.projectsById[target.project] {
                     SessionCommandOverlay(model: model, machine: target.machine, harness: target.harness,
                                           cwd: project.rootPath, session: nil, selection: selection)
                         .id(target.project + KotoHarnessSettingsPresentation.key(for: target.harness))
                 }
-            }
-            .task {
-                try? await Task.sleep(for: .milliseconds(350))
-                if !Task.isCancelled && !isComposerLocked { selection.editor?.becomeFirstResponder() }
             }
         }
     }

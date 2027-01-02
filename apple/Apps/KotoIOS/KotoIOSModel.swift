@@ -169,6 +169,8 @@ final class KotoIOSModel {
     var isReconcilingNewCreation: Bool = false
     static let newRoute = "local:new-coding"
     var codingPath: [String] = []
+    var codingHistory: [String: KotoIOSMessageHistory] = [:]
+    @ObservationIgnored var codingReading: [String: ConversationReadingState] = [:]
     var activeCodingSessionId: String?
 
     struct FailedCodingPayload {
@@ -1006,6 +1008,8 @@ final class KotoIOSModel {
         loadingDiffFilePaths.removeAll()
         diffFileErrorByPath.removeAll()
         codingPendingAttachmentsBySessionId.removeAll()
+        codingReading.removeAll()
+        codingHistory.removeAll()
         for upload in pendingUploads {
             upload.task?.cancel()
             try? FileManager.default.removeItem(at: upload.file)

@@ -1161,6 +1161,7 @@ public final class KotoStore {
 
     public func createSession(
         projectId: String,
+        sideChat: KotoSideChatOrigin? = nil,
         harnessId: KotoHarnessId? = nil,
         title: String? = nil,
         runtimeMode: KotoRuntimeMode? = nil,
@@ -1178,6 +1179,7 @@ public final class KotoStore {
             targetMachineId: projectsById[projectId]?.machineId,
             method: "session.create",
             params: KotoSessionCreateParams(
+                sideChat: sideChat,
                 projectId: projectId,
                 harnessId: harnessId,
                 title: title,
@@ -1449,7 +1451,9 @@ public final class KotoStore {
         model: String? = nil,
         thinkingLevel: String? = nil,
         clientActionId: String = UUID().uuidString,
-        clearDraft: Bool = true
+        clearDraft: Bool = true,
+        delivery: KotoPromptDeliveryMode = .auto,
+        expectedTurn: String? = nil
     ) async throws -> KotoSessionPromptResult {
         try await pendingStrategySave(for: sessionId)?.value
         let confirmed = sessionsById[sessionId]
@@ -1500,7 +1504,9 @@ public final class KotoStore {
                     runtimeMode: runtimeMode,
                     interactionMode: interactionMode,
                     model: model,
-                    thinkingLevel: thinkingLevel
+                    thinkingLevel: thinkingLevel,
+                    deliveryMode: delivery == .auto ? nil : delivery,
+                    expectedTurnId: expectedTurn
                 ),
                 clientActionId: clientActionId
             )
@@ -1736,6 +1742,7 @@ public final class KotoStore {
     public func cancelTurn(
         sessionId: String,
         turnId: String? = nil,
+        queuedOnly: Bool = false,
         clientActionId: String = UUID().uuidString
     ) async throws -> KotoSessionCancelResult {
         guard let turnId = turnId ?? sessionDetailsById[sessionId]?.activeTurn?.turnId ?? sessionsById[sessionId]?.activeTurnId,
@@ -1745,7 +1752,7 @@ public final class KotoStore {
         return try await sendRoutedMachineRequest(
             targetMachineId: sessionsById[sessionId]?.machineId,
             method: "session.cancel",
-            params: KotoSessionCancelParams(sessionId: sessionId, turnId: turnId),
+            params: KotoSessionCancelParams(sessionId: sessionId, turnId: turnId, reason: queuedOnly ? "queued_only" : nil),
             clientActionId: clientActionId
         )
     }
@@ -2429,6 +2436,12 @@ public final class KotoStore {
         detail.epochId = snapshot.epochId
         detail.lastSessionSeq = max(detail.lastSessionSeq, snapshot.sessionSeq)
         detail.activeTurn = snapshot.activeTurn
+        detail.latestPlan = snapshot.plan ?? detail.latestPlan
+        if let draft = snapshot.draftSnapshot, draft.turnId == snapshot.activeTurn?.turnId {
+            detail.applySpeed(draft.generationSpeed, turn: draft.turnId, at: draft.updatedAt, final: false)
+        } else if let speed = snapshot.generationSpeed, snapshot.activeTurn == nil {
+            detail.applySpeed(speed, turn: speed.turnId, at: snapshot.generatedAt, final: true)
+        }
         detail.queuedTurns = snapshot.queuedTurns
         detail.pendingRuntimeRequests = snapshot.pendingRuntimeRequests.filter { req in
             !isApprovalTerminallyResolvedByWatermark(
@@ -2575,6 +2588,7 @@ public final class KotoStore {
                             (payload.chunkIndex == draft.lastChunkIndex && draft.hasChunkGap == true)
                         else { continue }
                     }
+                    detail.applySpeed(payload.generationSpeed, turn: turnId, at: payload.updatedAt, final: false)
                     detail.activeDraft = ActiveTurnDraft(from: payload)
                 }
 
@@ -2622,7 +2636,11 @@ public final class KotoStore {
                 }
 
             case .turnGenerationSpeed:
-                continue
+                guard let raw = frame.payload["generationSpeed"],
+                      case .string(let timestamp) = frame.payload["updatedAt"] else { continue }
+                let speed = try? KotoJSONCodec.decode(KotoGenerationSpeed.self, from: raw)
+                guard raw == .null || speed != nil else { continue }
+                detail.applySpeed(speed, turn: turnId, at: timestamp, final: false)
             case .unknown:
                 break
             }
@@ -3036,12 +3054,20 @@ public final class KotoStore {
             guard let payload = try? KotoJSONCodec.decode(KotoSessionTelemetryUpdatedPayload.self, from: frame.payload) else {
                 return
             }
+            if let raw = frame.payload["generationSpeed"], let turn = payload.turnId,
+               detail.activeTurn == nil || detail.activeTurn?.turnId == turn {
+                let speed = try? KotoJSONCodec.decode(KotoGenerationSpeed.self, from: raw)
+                if raw == .null || speed != nil {
+                    detail.applySpeed(speed, turn: turn, at: payload.updatedAt, final: true)
+                }
+            }
             let existing = detail.latestTelemetry
             detail.latestTelemetry = KotoSessionTelemetryUpdatedPayload(
                 sessionId: payload.sessionId,
                 turnId: payload.turnId ?? existing?.turnId,
                 tokenUsage: payload.tokenUsage ?? existing?.tokenUsage,
                 quota: payload.quota ?? existing?.quota,
+                generationSpeed: frame.payload["generationSpeed"] ?? existing?.generationSpeed,
                 updatedAt: payload.updatedAt
             )
 
@@ -3132,6 +3158,12 @@ public final class KotoStore {
         case .sessionTurnStarted:
             guard let payload = try? KotoJSONCodec.decode(KotoSessionTurnStartedPayload.self, from: frame.payload) else {
                 return
+            }
+            if detail.generationSpeed?.turnId != payload.turnId {
+                detail.generationSpeed = nil
+                detail.generationUpdatedAt = nil
+                detail.generationSamples = nil
+                detail.generationFinal = nil
             }
             if let queuedIndex = detail.queuedTurns.firstIndex(where: { $0.turnId == payload.turnId }) {
                 let queued = detail.queuedTurns.remove(at: queuedIndex)

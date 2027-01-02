@@ -2459,6 +2459,11 @@ export class SessionManager {
       }
     }
 
+    // A queued message may have started while a mobile cancellation was in flight.
+    if (params.reason === "queued_only") {
+      throw new KotoTransportError(createKotoError("conflict", "消息已不在队列中", false));
+    }
+
     // Case 2: Force-cancel all queued turns if params.force === true (Level 1 single-session force interrupt / Panic Stop)
     const cancelReason = params.reason ?? (params.force ? "force_interrupted" : "turn_cancelled");
     let cancelledAnyQueued = false;

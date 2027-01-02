@@ -489,6 +489,14 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
     )) as SessionPromptResult;
     expect(turn2Dup.turn.turnId).toBe(turn2.turn.turnId);
 
+    await expect(
+      client.mux.request(
+        "session.cancel",
+        { sessionId, turnId: turn1.turn.turnId, reason: "queued_only" },
+        { clientActionId: "stale-queue-cancel" },
+      ),
+    ).rejects.toMatchObject({ code: "conflict" });
+
     // 3. Cancel active turn 1 -> turn 1 transitions to cancelled, and queued turn 2 runs next!
     const cancelRes = (await client.mux.request(
       "session.cancel",

@@ -7,11 +7,18 @@ import UIKit
 
 @MainActor @Observable
 final class ComposerSelection {
+    var reference: String?
     private(set) var trigger: KotoComposerActiveTrigger?
     @ObservationIgnored weak var editor: ComposerTextView?
 
     func update(_ view: ComposerTextView) {
         trigger = view.activeTrigger
+    }
+
+    func startTrigger(_ marker: String) {
+        guard let editor, editor.markedTextRange == nil, editor.becomeFirstResponder() else { return }
+        let prefix = (editor.text as NSString).substring(to: editor.selectedRange.location)
+        editor.insertText(prefix.last?.isWhitespace == false ? " " + marker : marker)
     }
 
     func startFileSearch() {
@@ -42,8 +49,88 @@ final class ComposerTextView: UITextView {
     static let spinnerSpace: CGFloat = 20
     var handlePickerKey: ((UIKeyboardHIDUsage) -> Bool)?
 
+    // UIKit knows about marked text before it can be committed to the Markdown draft.
+    private let hint: UILabel = {
+        let label = UILabel()
+        label.textColor = .secondaryLabel
+        label.isAccessibilityElement = false
+        label.isUserInteractionEnabled = false
+        label.adjustsFontForContentSizeCategory = true
+        return label
+    }()
+    var isCodingEditor = false
+    private var restorePop: (() -> Void)?
+
+    var bodyAttributes: [NSAttributedString.Key: Any] {
+        [.font: UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection),
+         .foregroundColor: UIColor.label]
+    }
+
+    func configureHint(_ text: String, coding: Bool) {
+        isCodingEditor = coding
+        if hint.superview == nil { addSubview(hint) }
+        hint.text = text
+        hint.textAlignment = coding ? .natural : .center
+        setNeedsLayout()
+    }
+
+    func restoreTypingStyle() {
+        guard markedTextRange == nil, selectedRange.length == 0 else { return }
+        let current = typingAttributes
+        if current[.font] as? UIFont != UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+            || current[.foregroundColor] as? UIColor != .label
+            || current[.attachment] != nil || current[.kotoReferenceSource] != nil {
+            typingAttributes = bodyAttributes
+        }
+    }
+
+    private func layoutHint() {
+        hint.isHidden = textStorage.length != 0 || markedTextRange != nil || (!isCodingEditor && isFirstResponder)
+        guard !hint.isHidden else { return }
+        let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+        hint.font = font
+        let caret = caretRect(for: beginningOfDocument)
+        let center = isFirstResponder && !caret.isEmpty ? caret.midY : bounds.midY
+        let x = textContainerInset.left + textContainer.lineFragmentPadding
+        hint.frame = CGRect(x: x, y: center - font.lineHeight / 2,
+                            width: max(0, bounds.width - x - textContainerInset.right), height: font.lineHeight)
+    }
+
+    // Disable only navigation gestures owned by this editor's enclosing stack.
+    func protectEditing() {
+        guard isCodingEditor, restorePop == nil else { return }
+        var responder: UIResponder? = next
+        while let current = responder {
+            defer { responder = current.next }
+            guard let owner = current as? UIViewController, let nav = owner.navigationController,
+                  let page = nav.topViewController, owner === page || isDescendant(of: page.view) else { continue }
+            let gestures = [nav.interactivePopGestureRecognizer, nav.interactiveContentPopGestureRecognizer]
+                .compactMap { $0 }.filter(\.isEnabled)
+            let transition = page.preferredTransition
+            page.preferredTransition = nil
+            for gesture in gestures { gesture.isEnabled = false }
+            restorePop = { [weak page] in
+                if page?.preferredTransition == nil { page?.preferredTransition = transition }
+                for gesture in gestures { gesture.isEnabled = true }
+            }
+            return
+        }
+    }
+
+    func finishEditing() {
+        restorePop?()
+        restorePop = nil
+        setNeedsLayout()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { finishEditing() }
+    }
+
     override func insertText(_ text: String) {
         if text == "\n", markedTextRange == nil, handlePickerKey?(.keyboardReturnOrEnter) == true { return }
+        restoreTypingStyle()
         super.insertText(text)
     }
 
@@ -59,6 +146,7 @@ final class ComposerTextView: UITextView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        layoutHint()
         guard tracksUploads || !spinners.isEmpty else { return }
         var remaining = spinners
         textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length)) { value, range, _ in
@@ -165,6 +253,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
     let placeholder: String
     let uploading: Set<UUID>
     let pasteAttachments: ([KotoAttachmentImport]) -> Void
+    var viewportHeight: CGFloat? = nil
     @Environment(\.colorScheme) var scheme
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -175,6 +264,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
         view.textContainer.lineFragmentPadding = 0
         view.adjustsFontForContentSizeCategory = true
         view.font = .preferredFont(forTextStyle: .body)
+        view.textColor = .label
         view.delegate = context.coordinator
         view.keyboardDismissMode = .interactive
         view.smartInsertDeleteType = .no
@@ -185,12 +275,14 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: ComposerTextView, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
+        if let viewportHeight { return CGSize(width: width, height: viewportHeight) }
         let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         return CGSize(width: width, height: min(height, UIFont.preferredFont(forTextStyle: .body).lineHeight * 5 + 16))
     }
 
     func updateUIView(_ view: ComposerTextView, context: Context) {
         view.accessibilityLabel = placeholder
+        view.configureHint(placeholder, coding: viewportHeight != nil)
         view.pasteAttachments = pasteAttachments
         let coordinator = context.coordinator
         coordinator.parent = self
@@ -221,12 +313,42 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
             return view.handlePickerKey?(.keyboardReturnOrEnter) != true
         }
 
+        private func source(in view: UITextView, item: UITextItem) -> String? {
+            guard parent.skills != nil, item.range.length == 1, item.range.location < view.textStorage.length else { return nil }
+            return view.textStorage.attribute(.kotoReferenceSource, at: item.range.location, effectiveRange: nil) as? String
+        }
+
+        func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem,
+                      defaultAction: UIAction) -> UIAction? {
+            guard let source = source(in: textView, item: textItem) else { return defaultAction }
+            return UIAction(title: "查看引用") { [weak self] _ in self?.parent.selection.reference = source }
+        }
+
+        func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem,
+                      defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
+            guard let source = source(in: textView, item: textItem) else { return .init(menu: defaultMenu) }
+            let remove = UIAction(title: "移除引用") { [weak self, weak textView] _ in
+                guard let self, let textView, self.source(in: textView, item: textItem) == source else { return }
+                textView.selectedRange = textItem.range
+                textView.deleteBackward()
+            }
+            let replace = UIAction(title: "替换引用") { [weak self, weak textView] _ in
+                guard let self, let textView, self.source(in: textView, item: textItem) == source else { return }
+                textView.selectedRange = textItem.range
+                if source.hasPrefix("$") { self.parent.selection.startTrigger("$") }
+                else { self.parent.selection.startFileSearch() }
+            }
+            return .init(menu: UIMenu(children: [replace, remove, defaultMenu]))
+        }
+
         func textViewDidBeginEditing(_ textView: UITextView) {
+            (textView as? ComposerTextView)?.protectEditing()
             parent.focus.wrappedValue = true
             refresh(textView)
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            (textView as? ComposerTextView)?.finishEditing()
             parent.focus.wrappedValue = false
             refresh(textView)
         }
@@ -235,15 +357,26 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
 
         func refresh(_ textView: UITextView) {
             guard !rendering, let view = textView as? ComposerTextView else { return }
+            view.restoreTypingStyle()
+            view.setNeedsLayout()
             renderedSelection = view.activeTrigger
             parent.selection.update(view)
         }
 
         func textViewDidChange(_ textView: UITextView) {
             guard !rendering, let view = textView as? ComposerTextView else { return }
-            if view.tracksUploads { view.setNeedsLayout() }
             if view.markedTextRange == nil {
-                parent.draft = view.markdown(NSRange(location: 0, length: view.textStorage.length))
+                let text = view.markdown(NSRange(location: 0, length: view.textStorage.length))
+                parent.draft = text
+                // A pasted link can complete without changing the active trigger.
+                // Project it after UIKit finishes the edit, even if no SwiftUI update follows.
+                if view.text.contains("](") {
+                    Task { @MainActor [weak self, weak view] in
+                        guard let self, let view, self.parent.selection.editor === view,
+                              view.markedTextRange == nil, self.parent.draft == text else { return }
+                        self.render(view)
+                    }
+                }
             }
             refresh(view)
             view.invalidateIntrinsicContentSize()
@@ -298,7 +431,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
             var offsets = [start, end]
             let output = NSMutableAttributedString()
             let font = UIFont.preferredFont(forTextStyle: .body)
-            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.label]
+            let attributes = view.bodyAttributes
             var position = 0
             for (part, isChip) in zip(parts, chips) {
                 let length = part.source.utf16.count
@@ -322,6 +455,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
                 let size = attachment.image?.size ?? .zero
                 attachment.bounds = CGRect(x: 0, y: (font.capHeight - size.height) / 2, width: size.width, height: size.height)
                 let token = NSMutableAttributedString(attachment: attachment)
+                token.addAttributes(attributes, range: NSRange(location: 0, length: 1))
                 token.addAttribute(.kotoReferenceSource, value: part.source, range: NSRange(location: 0, length: 1))
                 output.append(token)
             }
@@ -331,7 +465,7 @@ struct KotoIOSComposerEditor: UIViewRepresentable {
             view.selectedRange = original == draft
                 ? NSRange(location: offsets[0], length: offsets[1] - offsets[0])
                 : NSRange(location: output.length, length: 0)
-            view.typingAttributes = attributes
+            view.restoreTypingStyle()
             view.invalidateIntrinsicContentSize()
         }
     }

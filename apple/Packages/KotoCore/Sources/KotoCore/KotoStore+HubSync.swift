@@ -1416,6 +1416,7 @@ extension KotoStore {
            cached.events.first?.seq == 1, cached.events.count == snapshot.sessionSeq,
            cached.activeTurn == snapshot.activeTurn, cached.queuedTurns == snapshot.queuedTurns,
            cached.pendingRuntimeRequests == snapshot.pendingRuntimeRequests,
+           cached.generationSpeed == snapshot.draftSnapshot?.generationSpeed,
            cached.activeDraft == snapshot.draftSnapshot.map({ ActiveTurnDraft(from: $0) }) {
             return
         }

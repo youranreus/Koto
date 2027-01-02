@@ -13,6 +13,7 @@ Koto 在 Apple 原生 UI 与设计预览页中统一使用 **Kubai Icons**（`li
 - **标准视图与按钮**：使用 `KotoIcon(_:size:variant:strokeWidth:color:motion:label:)`。默认 `size` 取 `KotoDesignTokens.Icon.Size.base`（可用 `.xs`/`.sm`/`.base`/`.lg`/`.xl`/`.hero`），`color: nil` 自动继承 `.foregroundStyle(...)`。
 - **强类型展示模型**：所有返回图标名的展示结构体（如 `KotoHarnessDescriptor`、`KotoSettingsTab`、`KotoIOSTab`、`KotoMindReferenceParser`）统一返回 `KotoIconName` 强类型，不用裸字符串或 SF Symbols 名。
 - **系统菜单与原生控件**：SwiftUI `Menu`、`contextMenu`、iOS `swipeActions` 以及 `MenuBarExtra` 使用 `KotoIconLabel(_:icon:size:variant:)` 或 `KotoIconImage.nsImage(...)` / `.swiftUIImage(...)`（`@MainActor` 离屏栅格化并缓存为 template `Image`）。
+- **iOS 菜单图标**统一用 `KotoIconLabel` 的 iOS 默认尺寸 `KotoDesignTokens.Icon.Size.lg`（20 pt），包括导航栏更多菜单、长按菜单、加号菜单与滑动操作。菜单项直接省略 `size` 即可。14 pt 的 `.sm` 用于紧凑辅助标记。核对尺寸时与输入框加号菜单对照。导航栏的更多按钮使用 `.xl`（24 pt）图形，沿用原生工具栏玻璃背景及徽章，避免自绘玻璃在菜单展开和收回时被裁切。
 - **全局线宽**：默认透传 `KotoDesignTokens.Icon.strokeWidth`（`2`）。小尺寸对比度通过色彩层级（`iconPrimary` / `iconSecondary` / `textTertiary`）区分，不局部加粗/减细线宽。
 - **Variant 纪律**：默认 `.outline`；仅在选中/激活态切换图标，以及关键告警、在线状态、高危停止 CTA 中允许 `.fill`。
 - **动效纪律**：高密度列表、侧栏行、菜单与标签栏保持 `motion: .none`；仅在主反馈（如复制完成）或状态切换主视觉中使用 `.trigger(...)` / `.controlled(...)`（自动兼容 `accessibilityReduceMotion`）。

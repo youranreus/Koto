@@ -312,12 +312,10 @@ extension KotoIOSModel {
     }
 
     func openCodingSession(_ sessionId: String, refreshDirectoryIfMissing: Bool = false, inPlace: Bool = false) {
-        if let parent = store.sessionsById[sessionId]?.sideChat?.parentSessionId {
-            guard store.sessionsById[parent]?.sideChat == nil, parent != sessionId else { return }
-            openCodingSession(parent, refreshDirectoryIfMissing: true, inPlace: inPlace)
-            return
-        }
         let previousId = activeCodingSessionId
+        if codingReading[sessionId] == nil {
+            codingReading[sessionId] = ConversationReadingState()
+        }
         activeCodingSessionId = sessionId
         if !inPlace { codingPath = [sessionId] }
         hydratePartialCreationFailureBubbleIfNeeded(for: sessionId)
@@ -347,10 +345,6 @@ extension KotoIOSModel {
                 guard !Task.isCancelled, self.activeCodingSessionId == sessionId else { return }
             }
 
-            if let parent = self.store.sessionsById[sessionId]?.sideChat?.parentSessionId {
-                self.openCodingSession(parent)
-                return
-            }
             do {
                 try await self.store.openSession(sessionId)
             } catch {
@@ -375,6 +369,8 @@ extension KotoIOSModel {
     func finishCodingNavigation(_ sessionId: String) {
         guard codingPath.isEmpty, activeCodingSessionId == sessionId else { return }
         let closingId = activeCodingSessionId
+        codingHistory.removeAll()
+        codingReading.removeAll()
         codingSessionOpenTask?.cancel()
         codingSessionOpenTask = nil
         activeCodingSessionId = nil
@@ -755,7 +751,7 @@ extension KotoIOSModel {
         for upload in restored { retryUpload(upload.id) }
     }
 
-    func sendCodingPrompt() {
+    func sendCodingPrompt(delivery: KotoPromptDeliveryMode = .auto, expectedTurn: String? = nil) {
         guard let sessionId = activeCodingSessionId,
               activeCodingComposerGate.canSend else {
             return
@@ -790,7 +786,7 @@ extension KotoIOSModel {
                 }
                 guard store.composerDraft(for: sessionId) == rawText,
                       (codingPendingAttachmentsBySessionId[sessionId] ?? []) == attachments else { return }
-                sendCodingPrompt()
+                sendCodingPrompt(delivery: delivery, expectedTurn: expectedTurn)
             }
             return
         }
@@ -824,7 +820,7 @@ extension KotoIOSModel {
                     prompt: draftPrompt(promptText, selected: attachments, refreshed: refreshed),
                     attachments: refreshed,
                     clientActionId: actionId,
-                    clearDraft: false
+                    clearDraft: false, delivery: delivery, expectedTurn: expectedTurn
                 )
                 failedCodingPayloadsByEntryId.removeValue(forKey: entryId)
                 for file in attachments { draftIDs[file.attachmentId] = nil }

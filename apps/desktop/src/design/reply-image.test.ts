@@ -73,7 +73,7 @@ it("retries transient native failures and cancels the pending bridge request", a
   }
 });
 
-it("loads iOS user image attachments inline and routes enlargement to their native gallery", async () => {
+it("opens iOS user image references in the native gallery without preloading images", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const postMessage = vi.fn().mockResolvedValue("data:image/png;base64,AAAA");
   vi.stubGlobal("webkit", {
@@ -96,9 +96,11 @@ it("loads iOS user image attachments inline and routes enlargement to their nati
         }),
       ),
     );
-    const image = host.querySelector<HTMLImageElement>('img[alt="a.png"]');
-    expect(image).toBeTruthy();
-    act(() => image?.click());
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(host.querySelector('img[alt="a.png"]')).toBeNull();
+    const tag = host.querySelector<HTMLButtonElement>("button.inlineMentionTag");
+    expect(tag?.textContent).toBe("a.png");
+    act(() => tag?.click());
     expect(postMessage).toHaveBeenCalledWith({
       action: "attachment",
       value: { row: "row", id: "img" },

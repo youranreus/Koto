@@ -1,4 +1,5 @@
 import Foundation
+import KotoCore
 import KotoDesign
 import KotoDiffWeb
 import KotoProtocol
@@ -8,7 +9,7 @@ import WebKit
 /// Native iOS 26 `WebPage` bridge controller hosting the offline `@koto/diff-web` (`@pierre/diffs`)
 /// bundle strictly in **read-only Unified** mode (`viewMode: "unified"`, `readOnly: true`, ADR-0004/0006).
 ///
-/// Zero line-quote, stage, unstage, or discard write controls are exposed on iOS.
+/// The only selection action appends a quote to the editable draft.
 @MainActor
 final class KotoIOSReadOnlyDiffWebHost: NSObject, WKScriptMessageHandler {
     let page: WebPage
@@ -17,6 +18,7 @@ final class KotoIOSReadOnlyDiffWebHost: NSObject, WKScriptMessageHandler {
     private var pendingRenderPayload: [String: Any]?
     private var lastRenderedSignature: String?
 
+    var onQuote: ((DiffLineSelectionQuote) -> Void)?
     var onMeasuredHeight: ((CGFloat) -> Void)?
     var onRenderError: ((String) -> Void)?
 
@@ -56,6 +58,7 @@ final class KotoIOSReadOnlyDiffWebHost: NSObject, WKScriptMessageHandler {
             "viewMode": "unified",
             "theme": themeString,
             "readOnly": true,
+            "allowLineQuote": true,
         ]
         if let path {
             payload["path"] = path
@@ -110,6 +113,11 @@ final class KotoIOSReadOnlyDiffWebHost: NSObject, WKScriptMessageHandler {
         case "ready":
             isBridgeReady = true
             flushPendingRender()
+        case "quote_selection":
+            guard let body = rawPayload as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: body),
+                  let quote = try? JSONDecoder().decode(DiffLineSelectionQuote.self, from: data),
+                  quote.startLine > 0, quote.endLine >= quote.startLine else { return }
+            onQuote?(quote)
         case "render_error":
             if let errorMsg {
                 onRenderError?(errorMsg)
@@ -126,6 +134,7 @@ struct KotoIOSReadOnlyDiffWebView: View {
     let patch: String
     let path: String?
     let diffHash: String?
+    let onQuote: (DiffLineSelectionQuote) -> Void
     let onRenderError: ((String) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
@@ -155,6 +164,10 @@ struct KotoIOSReadOnlyDiffWebView: View {
     }
 
     private func syncToWeb() {
+        host.onQuote = { [onQuote, diffHash] selection in
+            guard selection.diffHash == diffHash else { return }
+            onQuote(selection)
+        }
         host.renderReadOnlyUnified(
             patch: patch,
             path: path,

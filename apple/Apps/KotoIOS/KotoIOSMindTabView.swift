@@ -658,7 +658,7 @@ struct KotoIOSMindFloatingComposer: View {
                     model: model, destination: .mind, focus: focus, selection: selection, skills: nil,
                     placeholder: gate.isReadOnly ? gate.placeholder : "给\(model.assistantDisplayName)发消息",
                     readOnly: gate.isReadOnly
-                )
+                ) { EmptyView() }
 
                 // Send or Stop button
                 if !gate.canSend && model.isActiveMindSessionRunning && model.store.isMindOnline && model.store.mindBinding?.capabilities.contains("interrupt") == true {
@@ -865,7 +865,7 @@ struct KotoIOSComposerIcon: View {
     }
 }
 
-struct KotoIOSComposerInput: View {
+struct KotoIOSComposerInput<Actions: View>: View {
     enum Destination { case mind, coding, newCoding }
     @Bindable var model: KotoIOSModel
     let destination: Destination
@@ -875,8 +875,15 @@ struct KotoIOSComposerInput: View {
     let placeholder: String
     let readOnly: Bool
     var newUploadIDs: Set<UUID> = []
+    @ViewBuilder let actions: () -> Actions
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 21
+    @State private var heightAdjustment: CGFloat = 0
+    @GestureState private var drag: CGFloat = 0
     @State private var isFileImporterPresented = false
     @State private var isPhotosPickerPresented = false
+    @State private var showCamera = false
     @State private var pickerKey: String?
     @State private var selectedPhotos: [PhotosPickerItem] = []
 
@@ -897,8 +904,92 @@ struct KotoIOSComposerInput: View {
     }
 
     var body: some View {
+        if destination == .mind {
+            attachmentMenu
+            ComposerUploadStatus(model: model, uploads: model.activeMindUploads)
+            editor
+        } else {
+            codingSurface
+        }
+    }
+
+    private var expanded: Bool { focus.wrappedValue }
+    private var compact: Bool { verticalSizeClass == .compact }
+    private var limit: CGFloat { compact ? 24 : 56 }
+    private var editorHeight: CGFloat {
+        let single = max(40, lineHeight + 16)
+        guard expanded else { return single }
+        let adjustment = min(limit, max(-limit, heightAdjustment + drag))
+        return max(single, (compact ? 64 : 108) + adjustment)
+    }
+
+    // Keep the same UITextView mounted during the keyboard transition and resizing.
+    private var codingSurface: some View {
+        ZStack(alignment: .bottomTrailing) {
+            editor
+                .padding(.leading, 14)
+                .padding(.trailing, expanded ? 14 : 46)
+                .padding(.top, expanded ? 20 : 0)
+                .padding(.bottom, expanded ? 44 : 0)
+            HStack(spacing: 2) {
+                if expanded { modelButton }
+                Spacer(minLength: 0)
+                attachmentMenu
+                    .opacity(expanded ? 1 : 0)
+                    .accessibilityHidden(!expanded)
+                    .allowsHitTesting(expanded)
+                actions()
+            }.buttonStyle(.plain)
+        }
+        .overlay(alignment: .top) {
+            if expanded { resizeHandle }
+        }
+        .padding(3)
+        .kotoFloatingComposerGlass(cornerRadius: 23)
+        .interactiveDismissDisabled(expanded)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.26, extraBounce: 0), value: expanded)
+    }
+
+    @ViewBuilder private var modelButton: some View {
+        if destination == .newCoding, let target = model.newDraft.target {
+            ComposerModelButton(harness: target.harness, name: model.newDraft.model ?? model.draftAgent?.defaultModel) {
+                model.choosingTarget = true
+            }.disabled(model.newDraft.importingPhoto)
+        } else if let session = model.activeCodingSession {
+            ComposerModelButton(harness: session.harnessId,
+                                name: session.model ?? model.activeSessionModelPickerPresentation?.activeModelId) {
+                model.openSessionSettingsSheet()
+            }
+        }
+    }
+
+    private var resizeHandle: some View {
+        Capsule()
+            .fill(.secondary.opacity(0.45))
+            .frame(width: 36, height: 5)
+            .frame(maxWidth: .infinity, minHeight: 22)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                .updating($drag) { value, state, _ in state = -value.translation.height }
+                .onEnded { value in
+                    heightAdjustment = min(limit, max(-limit, heightAdjustment - value.translation.height))
+                })
+            .accessibilityLabel("调整输入框高度")
+            .accessibilityAdjustableAction { direction in
+                let delta: CGFloat = direction == .increment ? 20 : -20
+                heightAdjustment = min(limit, max(-limit, heightAdjustment + delta))
+            }
+            .accessibilityAction(.escape) { focus.wrappedValue = false }
+    }
+
+    private var attachmentMenu: some View {
         Menu {
             Group {
+                if destination != .mind, UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button { pickerKey = draftKey; showCamera = true } label: {
+                        KotoIconLabel("拍照", icon: .camera)
+                    }
+                }
                 Button { pickerKey = draftKey; isPhotosPickerPresented = true } label: {
                     KotoIconLabel("照片与截图", icon: .image, size: KotoDesignTokens.Icon.Size.lg)
                 }
@@ -918,16 +1009,27 @@ struct KotoIOSComposerInput: View {
                 }
             }
             .disabled(readOnly)
-            if destination == .coding, model.activeCodingSession?.harnessId != nil {
-                Button { model.openSessionSettingsSheet() } label: {
-                    KotoIconLabel("会话设置", icon: .settings, size: KotoDesignTokens.Icon.Size.lg)
-                }
+            if destination != .mind {
+                Section {
+                    Button { selection.startTrigger("$") } label: { KotoIconLabel("使用技能", icon: .sparkles) }
+                    Button { selection.startTrigger("/") } label: { KotoIconLabel("更多命令", icon: .terminal) }
+                }.disabled(readOnly)
             }
         } label: {
             KotoIOSComposerIcon(.plus)
         }
         .disabled(readOnly && destination == .mind)
         .accessibilityLabel("添加附件或引用")
+        .fullScreenCover(isPresented: $showCamera) {
+            ComposerCamera { image in
+                showCamera = false
+                guard pickerKey == draftKey, let image else { return }
+                add([KotoAttachmentImport(filename: "photo.jpg", mime: "image/jpeg") { url in
+                    guard let bytes = image.jpegData(compressionQuality: 0.9) else { throw CocoaError(.fileWriteUnknown) }
+                    try bytes.write(to: url, options: .atomic)
+                }])
+            }.ignoresSafeArea()
+        }
         .fileImporter(
             isPresented: $isFileImporterPresented,
             allowedContentTypes: [.data, .image, .plainText, .pdf],
@@ -963,24 +1065,20 @@ struct KotoIOSComposerInput: View {
                 }
             })
         }
+    }
 
+    private var editor: some View {
         let uploads = destination == .mind ? model.activeMindUploads : model.activeCodingUploads
-        if destination != .newCoding {
-            ComposerUploadStatus(model: model, uploads: uploads)
-        }
-        KotoIOSComposerEditor(draft: draft, focus: focus, selection: selection, skills: skills,
+        return KotoIOSComposerEditor(draft: draft, focus: focus, selection: selection, skills: skills,
                               mindReferences: referenceLabels, placeholder: placeholder,
                               uploading: destination == .newCoding ? newUploadIDs : Set(uploads.compactMap {
                                   !$0.failed && $0.receipt == nil ? $0.id : nil
                               }),
-                              pasteAttachments: add)
+                              pasteAttachments: add,
+                              viewportHeight: destination == .mind ? nil : editorHeight)
             .id(draftKey)
+            .modifier(ComposerReferenceSheet(model: model, selection: selection, skills: skills))
             .frame(minHeight: 40)
-            .overlay(alignment: focus.wrappedValue ? .leading : .center) {
-                if draft.wrappedValue.isEmpty && !focus.wrappedValue {
-                    Text(placeholder).foregroundStyle(.secondary).lineLimit(1).allowsHitTesting(false)
-                }
-            }
     }
 
     private var referenceLabels: [String: KotoMindReferenceChipPresentation]? {
@@ -1054,6 +1152,62 @@ private struct MindCommands: View {
             skills = result.filter { !reserved.contains($0.name) }
         } catch {
             if !Task.isCancelled { failed = true }
+        }
+    }
+}
+
+private struct ComposerCamera: UIViewControllerRepresentable {
+    let finish: (UIImage?) -> Void
+    func makeCoordinator() -> Delegate { Delegate(finish) }
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+    final class Delegate: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let finish: (UIImage?) -> Void
+        init(_ finish: @escaping (UIImage?) -> Void) { self.finish = finish }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { finish(nil) }
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            finish(info[.originalImage] as? UIImage)
+        }
+    }
+}
+
+struct ComposerReferenceSheet: ViewModifier {
+    let model: KotoIOSModel
+    let selection: ComposerSelection
+    let skills: Set<String>?
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: Binding(get: { selection.reference != nil }, set: { if !$0 { selection.reference = nil } })) {
+            NavigationStack {
+                if let source = selection.reference {
+                    List {
+                        switch InlineDraftPart.parse(source, skills: skills, mind: false).first?.file {
+                        case .file(let name, let path, _):
+                            Text(name).font(.headline)
+                            if !path.hasPrefix("koto-attachment://") { Text(path).textSelection(.enabled) }
+                        case .skill(let name):
+                            Text(name).font(.headline)
+                            if let session = model.activeCodingSession,
+                               let entry = model.store.cachedHarnessSkills(machineId: session.machineId, harnessId: session.harnessId,
+                                                                            cwd: session.cwd).first(where: { $0.name == name }) {
+                                Text(entry.description)
+                                Text(entry.path).font(.footnote).textSelection(.enabled)
+                            }
+                        default: Text(source).textSelection(.enabled)
+                        }
+                    }
+                    .contentMargins(.top, 10, for: .scrollContent)
+                    .navigationTitle("引用详情")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("完成") { selection.reference = nil } }
+                }
+            }.presentationDetents([.medium, .large])
         }
     }
 }

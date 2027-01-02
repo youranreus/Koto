@@ -146,7 +146,7 @@ test("桌面文件预览只在点击后将 HTTPS 自动链接交给打开回调"
 });
 
 test.each(["coding", "assistant"] as const)(
-  "气泡中的外部图片和同名历史附件按身份打开 %s",
+  "用户气泡中的同名图片引用按身份打开 %s",
   async (mode) => {
     const { createRoot } = await import("react-dom/client");
     const { flushSync } = await import("react-dom");
@@ -172,11 +172,12 @@ test.each(["coding", "assistant"] as const)(
           }),
         ),
       );
-      expect(
-        el.querySelectorAll(".userBubbleBody button[aria-label='放大图片：a.heic']"),
-      ).toHaveLength(2);
-      for (const button of el.querySelectorAll<HTMLButtonElement>("button.imageTrigger"))
-        button.click();
+      const tags = Array.from(
+        el.querySelectorAll<HTMLButtonElement>(".userBubbleBody button.inlineMentionTag"),
+      ).filter((tag) => tag.textContent === "a.heic");
+      expect(tags).toHaveLength(2);
+      expect(el.querySelector(".userBubbleBody .imageTrigger")).toBeNull();
+      for (const tag of tags) tag.click();
       expect(postMessage.mock.calls).toEqual(
         ["1", "2"].map((id) => [{ action: "attachment", value: { row: "u", id } }]),
       );
@@ -214,7 +215,9 @@ test("显式同名链接保留文件跳转，重复引用同一附件只显示�
       ),
     );
     expect(
-      el.querySelectorAll(".userBubbleBody button[aria-label='放大图片：b.png']"),
+      Array.from(el.querySelectorAll(".userBubbleBody button.inlineMentionTag")).filter(
+        (tag) => tag.textContent === "b.png",
+      ),
     ).toHaveLength(1);
     for (const button of el.querySelectorAll<HTMLButtonElement>(".userBubbleBody button"))
       button.click();

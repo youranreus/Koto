@@ -321,6 +321,24 @@ public struct SessionDetailState: Codable, Sendable, Equatable {
     var finalizedReplyTurnId: String?
     public var latestPlan: KotoSessionPlanUpdatedPayload?
     public var latestDiff: KotoSessionDiffUpdatedPayload?
+    public internal(set) var generationSpeed: KotoGenerationSpeed?
+    public internal(set) var generationUpdatedAt: String?
+    public internal(set) var generationSamples: [Double]?
+    public internal(set) var generationFinal: Bool?
+
+    mutating func applySpeed(_ speed: KotoGenerationSpeed?, turn: String, at timestamp: String, final: Bool) {
+        guard speed == nil || speed?.turnId == turn,
+              generationUpdatedAt.map({ $0 <= timestamp }) ?? true,
+              final || generationFinal != true else { return }
+        if speed == nil || generationSpeed?.turnId != turn { generationSamples = nil }
+        generationSpeed = speed
+        generationUpdatedAt = timestamp
+        generationFinal = final
+        if let speed, !final {
+            generationSamples = Array((generationSamples ?? []).suffix(39)) + [speed.tps]
+        }
+    }
+
     public var latestTelemetry: KotoSessionTelemetryUpdatedPayload?
     public var handoffBrief: KotoHandoffBrief?
 

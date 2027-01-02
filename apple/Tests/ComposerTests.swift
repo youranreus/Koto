@@ -266,6 +266,53 @@ final class ComposerTests: XCTestCase {
         XCTAssertNil(input.handlePickerKey)
     }
 
+    func testComposerMarkedTextAndDeletingLastReference() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let selection = ComposerSelection()
+        let model = try makeModel()
+        let editor = KotoIOSComposerEditor(
+            draft: Binding(get: { model.activeCodingDraftText }, set: { model.activeCodingDraftText = $0 }), focus: .constant(true),
+            selection: selection, skills: [], mindReferences: nil, placeholder: "发送消息",
+            uploading: [], pasteAttachments: { _ in }, viewportHeight: 40
+        )
+        let nav = UINavigationController(rootViewController: UIViewController())
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        nav.pushViewController(UIHostingController(rootView: editor), animated: false)
+        defer { window.isHidden = true }
+        try await waitUntil { selection.editor?.window != nil }
+        let input = try XCTUnwrap(selection.editor)
+        input.layoutIfNeeded()
+        let hint = try XCTUnwrap(input.subviews.compactMap { $0 as? UILabel }.first { $0.text == "发送消息" })
+        XCTAssertEqual(hint.frame.midY, input.bounds.midY, accuracy: 1)
+        let pop = try XCTUnwrap(nav.interactivePopGestureRecognizer)
+        let contentPop = try XCTUnwrap(nav.interactiveContentPopGestureRecognizer)
+        let saved = [pop.isEnabled, contentPop.isEnabled]
+        XCTAssertTrue(input.becomeFirstResponder())
+        XCTAssertFalse(pop.isEnabled)
+        XCTAssertFalse(contentPop.isEnabled)
+        input.setMarkedText("d", selectedRange: NSRange(location: 1, length: 0))
+        input.layoutIfNeeded()
+        XCTAssertTrue(hint.isHidden)
+        XCTAssertEqual(model.activeCodingDraftText, "")
+        input.unmarkText()
+        input.selectAll(nil)
+        input.deleteBackward()
+        let token = DraftAttachmentToken(id: UUID(), filename: "demo.png")
+        input.insertText(token.markdown)
+        try await waitUntil { input.textStorage.length == 1 && input.textStorage.attribute(.attachment, at: 0, effectiveRange: nil) != nil }
+        input.deleteBackward()
+        input.layoutIfNeeded()
+        XCTAssertFalse(hint.isHidden)
+        input.insertText("sss")
+        XCTAssertEqual(input.text, "sss")
+        XCTAssertEqual(input.textStorage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor, .label)
+        XCTAssertEqual(input.textStorage.attribute(.font, at: 0, effectiveRange: nil) as? UIFont, UIFont.preferredFont(forTextStyle: .body))
+        XCTAssertTrue(input.resignFirstResponder())
+        XCTAssertEqual([pop.isEnabled, contentPop.isEnabled], saved)
+    }
+
     func testModelAndFastOpenSettingsWithoutChangingStrategy() async throws {
         for command in ["/model", "/fast"] {
             try await checkSettingsCommand(command)

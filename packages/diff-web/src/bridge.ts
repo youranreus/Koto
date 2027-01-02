@@ -12,6 +12,7 @@ export interface DiffWebRenderPayload {
   readonly viewMode: DiffWebViewMode;
   readonly theme: DiffWebTheme;
   readonly readOnly?: boolean;
+  readonly allowLineQuote?: boolean;
 }
 
 export interface DiffWebLineSelection {

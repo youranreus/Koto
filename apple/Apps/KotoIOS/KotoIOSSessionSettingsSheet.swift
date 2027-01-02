@@ -108,9 +108,10 @@ struct SessionPermissionPicker: View {
 /// - Top bar: `×` / 「会话设置」 / `✓`
 /// - Strictly obeys `1 Coding Session ↔ 1 Harness` (Harness is displayed read-only; switching Harness uses Handoff).
 /// - Supports switching Model, `Thinking Level`, `RuntimeMode` (capped by `maxRuntimeMode`),.
-/// - Hosts 「交回 Mind 接管」 and 「发起 Handoff」 actions cleanly at the bottom.
+/// - Hosts the action to return a main session to the assistant.
 struct KotoIOSSessionSettingsSheet: View {
     @Bindable var model: KotoIOSModel
+    var modelOnly = false
     @Environment(\.dismiss) private var dismiss
 
     @State private var editedWindows: [String: String] = [:]
@@ -173,7 +174,7 @@ struct KotoIOSSessionSettingsSheet: View {
 
     private var canSwitchRuntimeMode: Bool {
         guard let session else { return false }
-        return KotoStrategyPolicy.canSwitchRuntimeMode(
+        return session.sideChat == nil && KotoStrategyPolicy.canSwitchRuntimeMode(
             for: session.harnessId,
             capabilities: effectiveCapabilities
         )
@@ -243,8 +244,6 @@ struct KotoIOSSessionSettingsSheet: View {
                                machineName: model.store.machinesById[session.machineId]?.name
                            ) {
                             Text(guidance)
-                        } else {
-                            Text("每条会话固定绑定一个智能体；如需切换智能体或设备，请使用下方「交接会话」。")
                         }
                     }
 
@@ -304,72 +303,59 @@ struct KotoIOSSessionSettingsSheet: View {
                         }
                     }
 
-                    // Execution permission
-                    Section {
-                        SessionPermissionPicker(
-                            selection: $selectedRuntimeMode,
-                            options: allowedRuntimeModes,
-                            availableModes: availableModes,
-                            harnessId: session.harnessId,
-                            capabilities: effectiveCapabilities
-                        )
-                        .disabled(isReadOnly || !canSwitchRuntimeMode)
+                    if session.sideChat == nil {
+                        // Execution permission
+                        Section {
+                            SessionPermissionPicker(
+                                selection: $selectedRuntimeMode,
+                                options: allowedRuntimeModes,
+                                availableModes: availableModes,
+                                harnessId: session.harnessId,
+                                capabilities: effectiveCapabilities
+                            )
+                            .disabled(isReadOnly || !canSwitchRuntimeMode)
 
-                    } header: {
-                        Text("执行策略")
-                    } footer: {
-                        let ceilingName = KotoStrategyPolicy.displayName(for: model.activeSessionEffectiveMaxRuntimeMode)
-                        if !canSwitchRuntimeMode {
-                            Text(KotoHarnessSettingsPresentation.runtimeModeLockedReason(for: session.harnessId))
-                        } else if isReadOnly {
-                            Text("目标设备当前离线，策略与模型设置暂不可修改（上限：\(ceilingName)）。")
-                        } else {
-                            Text("\(KotoStrategyPolicy.shortDescription(for: selectedRuntimeMode)) · 上限：\(ceilingName)")
-                        }
-                    }
-
-                    // Cross-boundary actions: Hand back to Mind / Handoff
-                    Section("交接与接管") {
-                        Button {
-                            model.handBackCodingSessionToMind(session)
-                        } label: {
-                            HStack(spacing: 10) {
-                                KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.lg, color: KotoDesignTokens.accentColor)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("交回\(model.assistantDisplayName)")
-                                        .font(.system(size: 14.5, weight: .semibold))
-                                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                    Text(
-                                        session.sourceMindSessionId != nil
-                                            ? "返回源\(model.assistantDisplayName)会话并携带本会话引用"
-                                            : "切回\(model.assistantDisplayName)会话并携带本会话引用"
-                                    )
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
-                                }
+                        } header: {
+                            Text("执行策略")
+                        } footer: {
+                            let ceilingName = KotoStrategyPolicy.displayName(for: model.activeSessionEffectiveMaxRuntimeMode)
+                            if !canSwitchRuntimeMode {
+                                Text(KotoHarnessSettingsPresentation.runtimeModeLockedReason(for: session.harnessId))
+                            } else if isReadOnly {
+                                Text("目标设备当前离线，策略与模型设置暂不可修改（上限：\(ceilingName)）。")
+                            } else {
+                                Text("\(KotoStrategyPolicy.shortDescription(for: selectedRuntimeMode)) · 上限：\(ceilingName)")
                             }
                         }
 
-                        Button {
-                            model.openHandoffSheet()
-                        } label: {
-                            HStack(spacing: 10) {
-                                KotoIcon(.arrowLeftRight, size: KotoDesignTokens.Icon.Size.lg, color: KotoDesignTokens.Colors.statusAttention)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("交接会话")
-                                        .font(.system(size: 14.5, weight: .semibold))
-                                        .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                                    Text("生成交接摘要，在同一设备切换智能体或跨设备继续")
+                    }
+                    if session.sideChat == nil && !modelOnly {
+                        Section("接管") {
+                            Button {
+                                model.handBackCodingSessionToMind(session)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    KotoIcon(.sparkles, size: KotoDesignTokens.Icon.Size.lg, color: KotoDesignTokens.accentColor)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("交回\(model.assistantDisplayName)")
+                                            .font(.system(size: 14.5, weight: .semibold))
+                                            .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                                        Text(
+                                            session.sourceMindSessionId != nil
+                                                ? "返回源\(model.assistantDisplayName)会话并携带本会话引用"
+                                                : "切回\(model.assistantDisplayName)会话并携带本会话引用"
+                                        )
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
+                                    }
                                 }
                             }
                         }
-                        .disabled(!model.store.isHubConnected)
                     }
                 }
             }
-            .navigationTitle("会话设置")
+            .contentMargins(.top, 10, for: .scrollContent)
+            .navigationTitle(modelOnly ? "模型设置" : "会话设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 SessionFormToolbar(

@@ -282,6 +282,12 @@ public enum KotoIconImage {
 
 /// Kubai-backed label compatible with `Menu`, `contextMenu`, and `Button`.
 public struct KotoIconLabel: View {
+    #if os(iOS)
+    public static let defaultSize = KotoDesignTokens.Icon.Size.lg
+    #else
+    public static let defaultSize = KotoDesignTokens.Icon.Size.sm
+    #endif
+
     private let title: String
     private let icon: KotoIconName
     private let size: CGFloat
@@ -290,7 +296,7 @@ public struct KotoIconLabel: View {
     public init(
         _ title: String,
         icon: KotoIconName,
-        size: CGFloat = KotoDesignTokens.Icon.Size.sm,
+        size: CGFloat = KotoIconLabel.defaultSize,
         variant: KubaiLineVariant = .outline
     ) {
         self.title = title

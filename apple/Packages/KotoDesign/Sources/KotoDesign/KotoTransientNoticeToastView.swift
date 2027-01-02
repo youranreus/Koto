@@ -20,29 +20,48 @@ public struct KotoTransientNoticeToastView: View {
     }
 
     public var body: some View {
-        HStack(spacing: KotoDesignTokens.Spacing.sm) {
-            KotoIcon(.info, size: KotoDesignTokens.Icon.Size.xs, variant: .fill)
-                .foregroundStyle(KotoDesignTokens.accentColor)
-            Text(notice.message)
-                .font(KotoDesignTokens.Typography.caption)
-                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                .lineLimit(1)
-            Button(action: onDismiss) {
-                KotoIcon(.x, size: 10)
-                    .foregroundStyle(KotoDesignTokens.Colors.textTertiary)
-            }
-            .buttonStyle(.plain)
-            .kotoPointerCursor()
-            .help("关闭提示")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .kotoFloatingControlGlass(interactive: true)
+        KotoFeedbackPill(message: notice.message, onDismiss: onDismiss)
         .task(id: notice) {
             try? await Task.sleep(for: autoDismissAfter)
             if !Task.isCancelled {
                 onDismiss()
             }
         }
+    }
+}
+
+public struct KotoFeedbackPill: View {
+    let message: String
+    let onDismiss: (() -> Void)?
+
+    public init(message: String, onDismiss: (() -> Void)? = nil) {
+        self.message = message
+        self.onDismiss = onDismiss
+    }
+
+    public var body: some View {
+        HStack(spacing: 10) {
+            KotoIcon(onDismiss == nil ? .circleCheck : .info, size: 20, variant: .fill,
+                     color: KotoDesignTokens.accentColor)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(.body.weight(.medium))
+                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 12)
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    KotoIcon(.x, size: 16)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭提示")
+            }
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, onDismiss == nil ? 20 : 6)
+        .frame(minHeight: 50)
+        .kotoFloatingControlGlass(interactive: onDismiss != nil)
     }
 }

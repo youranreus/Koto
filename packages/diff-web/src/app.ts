@@ -139,7 +139,7 @@ class KotoDiffBridgeController {
         const diffInstance = new FileDiff({
           diffStyle: payload.viewMode,
           themeType: payload.theme,
-          enableLineSelection: payload.readOnly !== true,
+          enableLineSelection: payload.readOnly !== true || payload.allowLineQuote === true,
           disableFileHeader: false,
           onLineSelectionEnd: (range) => {
             if (this.currentPayload !== payload) return;

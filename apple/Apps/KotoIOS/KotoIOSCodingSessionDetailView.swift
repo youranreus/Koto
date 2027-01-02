@@ -19,7 +19,7 @@ struct KotoIOSCodingSessionDetailView: View {
     }
 
     private var readTarget: VisibleReadTarget? {
-        guard scenePhase == .active, !isNewSessionMode, !model.isCodingDiffViewActive, model.selectedTab == .sessions,
+        guard scenePhase == .active, !isNewSessionMode, !model.isCodingDiffViewActive, !showFiles, !showInfo, !showChildren, !showSideChats, model.selectedTab == .sessions,
               !model.isSessionSettingsSheetPresented, !model.isApprovalSheetPresented,
               !model.isHandoffSheetPresented, fileReference == nil, selectedChild == nil,
               let id = model.activeCodingSessionId else { return nil }
@@ -57,7 +57,7 @@ struct KotoIOSCodingSessionDetailView: View {
         }
     }
 
-    @State private var history = KotoIOSMessageHistory()
+    private var readingKey: String { model.activeCodingSessionId ?? routeId }
     @State private var selected: Preview?
 
     private struct Preview: Identifiable {
@@ -70,6 +70,16 @@ struct KotoIOSCodingSessionDetailView: View {
     @State private var scrollControls = ConversationScrollControls()
     @State private var scrollToBottomToken = 0
     @State private var reopening = false
+    @State private var showInfo = false
+    @State private var showChildren = false
+    @State private var showFiles = false
+    @State private var showSideChats = false
+    @State private var nextChat: String?
+    @State private var nextChild: KotoSubagentSummary?
+    @State private var diffFile: FileReference?
+    @State private var browserFile: FileReference?
+    @Namespace private var fileTransition
+    @Namespace private var infoTransition
     @State private var fileReference: FileReference?
     @State private var developmentPage: DevelopmentPage?
     @State private var childFile: FileReference?
@@ -134,29 +144,26 @@ struct KotoIOSCodingSessionDetailView: View {
                            cwd: session.cwd, online: model.store.isMachineWritable(session.machineId))
     }
 
-    var body: some View {
+    var body: some View { panels(sessionPage) }
+
+    private var sessionPage: some View {
         ZStack(alignment: .top) {
             KotoDesignTokens.Colors.canvasBackground
                 .ignoresSafeArea()
 
-            if model.isCodingDiffViewActive {
-                simplifiedReadOnlyDiffView
-            } else {
-                sessionTimelineView
-                    .environment(\.openURL, OpenURLAction { url in
-                        if KotoDevService.isLoopback(url) {
-                            guard let session = model.activeCodingSession else { return .discarded }
-                            developmentPage = DevelopmentPage(url, owner: .init(store: model.store, sessionID: session.sessionId))
-                            return .handled
-                        }
-                        guard url.scheme == KotoSessionFileLocation.previewURLScheme else { return .systemAction }
-                        guard let session = model.activeCodingSession,
-                              let location = KotoSessionFileLocation(readerLink: url.absoluteString, cwd: session.cwd) else { return .discarded }
-                        fileReference = FileReference(sessionID: session.sessionId, location: location)
+            sessionTimelineView
+                .environment(\.openURL, OpenURLAction { url in
+                    if KotoDevService.isLoopback(url) {
+                        guard let session = model.activeCodingSession else { return .discarded }
+                        developmentPage = DevelopmentPage(url, owner: .init(store: model.store, sessionID: session.sessionId))
                         return .handled
-                    })
-            }
-
+                    }
+                    guard url.scheme == KotoSessionFileLocation.previewURLScheme else { return .systemAction }
+                    guard let session = model.activeCodingSession,
+                          let location = KotoSessionFileLocation(readerLink: url.absoluteString, cwd: session.cwd) else { return .discarded }
+                    fileReference = FileReference(sessionID: session.sessionId, location: location)
+                    return .handled
+                })
         }
         .task(id: readTarget == scrollControls.displayedReply ? readTarget : nil) {
             guard let target = readTarget, target == scrollControls.displayedReply else { return }
@@ -184,26 +191,36 @@ struct KotoIOSCodingSessionDetailView: View {
         }
         .fullScreenCover(item: $developmentPage) { DevServicePreview(page: $0) }
         .fullScreenCover(item: fileSelection($fileReference, html: true)) { htmlFile($0) }
-        .sheet(item: fileSelection($fileReference, html: false)) { reference in
+        .fullScreenCover(item: fileSelection($fileReference, html: false)) { reference in
             filePreview(reference, selection: $fileReference)
         }
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(model.activeCodingSession?.sideChat != nil)
+        .toolbar(.visible, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
+            if let parent = model.activeCodingSession?.sideChat?.parentSessionId {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { model.openCodingSession(parent) } label: { KotoIcon(.undo2) }
+                        .accessibilityLabel("返回主会话")
+                }
+            }
             ToolbarItem(placement: .principal) {
                 if isNewSessionMode {
                     NewCodingHeaderTitle(model: model)
                 } else {
-                    sessionTitle
+                    Button { showInfo = true } label: { sessionTitle }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("查看会话信息")
+                        .matchedTransitionSource(id: "info", in: infoTransition)
                 }
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .topBarTrailing) {
                 if !isNewSessionMode {
-                    diffToggle
+                    sessionMenu
                 }
             }
-            .sharedBackgroundVisibility(.hidden)
         }
         .safeAreaBar(edge: .top, spacing: 0) {
             Color.clear.frame(height: 16)
@@ -216,22 +233,20 @@ struct KotoIOSCodingSessionDetailView: View {
                 .accessibilityHidden(true)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if isNewSessionMode || !model.isCodingDiffViewActive {
-                VStack(spacing: 0) {
-                    if isNewSessionMode {
-                        NewCodingComposerInset(model: model, skills: skillNames) {
-                            newCreationSentISO = ISO8601DateFormatter().string(from: Date())
-                        }
-                    } else {
-                        bottomComposerInset
+            VStack(spacing: 0) {
+                if isNewSessionMode {
+                    NewCodingComposerInset(model: model, skills: skillNames) {
+                        newCreationSentISO = ISO8601DateFormatter().string(from: Date())
                     }
+                } else {
+                    bottomComposerInset
                 }
-                .frame(maxWidth: .infinity)
-                .background {
-                    CodingEdgeBackground(edge: .bottom)
-                        .ignoresSafeArea(.container, edges: .bottom)
-                        .allowsHitTesting(false)
-                }
+            }
+            .frame(maxWidth: .infinity)
+            .background {
+                CodingEdgeBackground(edge: .bottom)
+                    .ignoresSafeArea(.container, edges: .bottom)
+                    .allowsHitTesting(false)
             }
         }
         .scrollEdgeEffectHidden(true, for: .vertical)
@@ -323,7 +338,13 @@ struct KotoIOSCodingSessionDetailView: View {
                                 ForEach(tab.lines.enumerated(), id: \.offset) { index, line in
                                     let number = tab.snapshot.startLine + index
                                     HStack(alignment: .firstTextBaseline) {
-                                        Text(String(number)).foregroundStyle(KotoDesignTokens.Colors.textTertiary)
+                                        Button {
+                                            model.store.selectSessionFileLine(number, extending: tab.selection?.count == 1, sessionID: reference.sessionID)
+                                        } label: {
+                                            Text(String(number)).frame(minWidth: 40)
+                                        }
+                                        .accessibilityLabel("选择第\(number)行")
+                                        .foregroundStyle(tab.selection?.contains(number) == true ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textTertiary)
                                         Text(verbatim: line).textSelection(.enabled)
                                     }
                                     .background(location.lines?.contains(number) == true
@@ -342,6 +363,38 @@ struct KotoIOSCodingSessionDetailView: View {
                 Spacer(minLength: 0)
             }
             .padding()
+            .safeAreaInset(edge: .bottom) {
+                if reference.sessionID == model.activeCodingSessionId, !location.path.hasPrefix("/") {
+                    HStack {
+                        if !model.isCodingDiffViewActive,
+                           let file = model.activeCodingDiffPresentation.files.first(where: { $0.path == location.path }) {
+                            NavigationLink("查看变更") {
+                                ScrollView { expandableDiffFileCard(file).padding() }
+                                    .navigationTitle("变更审阅")
+                                    .onAppear {
+                                        if !model.expandedDiffFilePaths.contains(file.path) { model.toggleDiffFileExpanded(file) }
+                                    }
+                            }
+                        }
+                        if let tab = pane?.selectedTab, tab.path == location.path, let quote = tab.codeSelection {
+                            Button("引用第\(quote.lines.lowerBound)–\(quote.lines.upperBound)行") {
+                                if model.store.quoteSessionFileSelection(sessionID: reference.sessionID) {
+                                    selection.wrappedValue = nil
+                                    model.showFeedback("已引用到输入框")
+                                }
+                            }
+                        } else {
+                            Button("引用文件") {
+                                if model.store.appendWorkspaceReference(path: location.path, sessionID: reference.sessionID) {
+                                    selection.wrappedValue = nil
+                                    model.showFeedback("已引用到输入框")
+                                }
+                            }
+                        }
+                    }.buttonStyle(.bordered)
+                }
+            }
+            .overlay(alignment: .top) { KotoTopFeedback(model: model) }
             .navigationTitle("文件预览")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -353,6 +406,7 @@ struct KotoIOSCodingSessionDetailView: View {
         }
         .task(id: reference.id) {
             guard binary == nil else { return }
+            model.store.revealWorkbench(sessionID: reference.sessionID)
             await model.store.openSessionFile(location, sessionID: reference.sessionID)
         }
         .task(id: scenePhase == .active ? reference.id : nil) {
@@ -371,12 +425,24 @@ struct KotoIOSCodingSessionDetailView: View {
             ? session!.title
             : "会话"
         return VStack(alignment: .center, spacing: 1) {
-            Text(titleText)
-                .font(.system(size: 15, weight: .semibold))
+            HStack(spacing: 4) {
+                Text(titleText).font(.subheadline.weight(.semibold))
+                KotoIcon(.chevronDown, size: 12)
+            }
                 .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
                 .lineLimit(1)
-            Text(model.activeCodingSubtitle)
-                .font(.system(size: 11.5, weight: .medium))
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let detail = model.activeCodingSessionDetail
+                if let label = detail?.waitingLabel { Text(label) }
+                else if let fraction = detail?.contextFraction, fraction >= 0.95 {
+                    Text("上下文已用 " + fraction.formatted(.percent))
+                } else if let value = detail?.liveSpeed {
+                    Text("生成中 · \(Int(value.tps.rounded())) Token/秒").monospacedDigit()
+                } else if let parent = session?.sideChat?.parentSessionId {
+                    Text("侧聊 · " + (model.store.sessionsById[parent]?.title ?? "主会话"))
+                } else { Text(model.activeCodingSubtitle) }
+            }
+                .font(.caption2.weight(.medium))
                 .foregroundStyle(KotoDesignTokens.Colors.textSecondary)
                 .lineLimit(1)
         }
@@ -385,38 +451,117 @@ struct KotoIOSCodingSessionDetailView: View {
         .kotoFloatingControlGlass(interactive: false)
     }
 
-    private var diffToggle: some View {
-        let diffFileCount = model.activeCodingDiffPresentation.files.count
-        return Button {
-            model.toggleCodingDiffView()
-        } label: {
-            KotoIcon(
-                model.isCodingDiffViewActive ? .messages : .diff,
-                size: 23,
-                color: model.isCodingDiffViewActive ? KotoDesignTokens.accentColor : KotoDesignTokens.Colors.textPrimary
-            )
-            .frame(width: 44, height: 44)
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .kotoFloatingOrbGlass()
-        .overlay(alignment: .topTrailing) {
-            if !model.isCodingDiffViewActive && diffFileCount > 0 {
-                Text(diffFileCount > 99 ? "99+" : "\(diffFileCount)")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 4)
-                    .frame(minWidth: 16, minHeight: 16)
-                    .background(KotoDesignTokens.accentColor, in: Capsule())
-                    .offset(x: 3, y: -2)
-                    .allowsHitTesting(false)
+    private var sessionMenu: some View {
+        let count = model.activeCodingDiffPresentation.files.count
+        let chats = model.store.sessions.filter { $0.sideChat?.parentSessionId == model.activeCodingSessionId && $0.sideChat != nil }
+        return Menu {
+            Section {
+                Button { model.toggleCodingDiffView() } label: {
+                    KotoIconLabel(count > 0 ? "变更审阅（\(count)）" : "变更审阅", icon: .diff)
+                }
+                Button { showFiles = true } label: { KotoIconLabel("浏览文件", icon: .folder) }
             }
+            Section {
+                Button { showInfo = true } label: { KotoIconLabel("会话信息", icon: .info) }
+                Button { showChildren = true } label: {
+                    KotoIconLabel(children.isEmpty ? "子会话" : "子会话（\(children.count)）", icon: .network)
+                }
+                if let parent = model.activeCodingSession?.sideChat?.parentSessionId {
+                    Button { model.openCodingSession(parent) } label: { KotoIconLabel("返回主会话", icon: .undo2) }
+                } else {
+                    Button { showSideChats = true } label: {
+                        KotoIconLabel(chats.isEmpty ? "侧聊" : "侧聊（\(chats.count)）", icon: .messages)
+                    }
+                }
+            }
+            Section {
+                Button { model.openSessionSettingsSheet() } label: { KotoIconLabel("会话设置", icon: .settings) }
+            }
+        } label: {
+            // The toolbar owns the glass and its expansion into the system menu.
+            KotoIcon(.moreHorizontal, size: KotoDesignTokens.Icon.Size.xl)
+                .foregroundStyle(.primary)
         }
-        .accessibilityLabel(model.isCodingDiffViewActive ? "返回会话" : "查看变更")
+        .badge(count)
+        .accessibilityLabel("会话操作")
     }
 
-    // MARK: - Session Timeline (Solid Opaque Content Surface)
+    private func panels(_ content: some View) -> some View {
+        content
+            .sheet(isPresented: $showInfo, onDismiss: {
+                if let nextChild { selectedChild = nextChild; self.nextChild = nil }
+            }) {
+                if let session = model.activeCodingSession {
+                    CodingSessionInfo(model: model, session: session, children: children) { child in
+                        nextChild = child
+                        showInfo = false
+                    }
+                    .navigationTransition(.zoom(sourceID: "info", in: infoTransition))
+                }
+            }
+            .sheet(isPresented: $showChildren, onDismiss: {
+                if let nextChild { selectedChild = nextChild; self.nextChild = nil }
+            }) {
+                NavigationStack {
+                    List {
+                        ChildSessionRows(children: children) { child in
+                            nextChild = child
+                            showChildren = false
+                        }
+                    }
+                    .overlay {
+                        if children.isEmpty { Text("暂无子会话").foregroundStyle(.secondary) }
+                    }
+                    .contentMargins(.top, 10, for: .scrollContent)
+                    .navigationTitle("子会话")
+                    .navigationBarTitleDisplayMode(.inline)
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showSideChats, onDismiss: {
+                if let nextChat { model.openCodingSession(nextChat); self.nextChat = nil }
+            }) {
+                if let session = model.activeCodingSession {
+                    SideChatList(model: model, parent: session) { id in
+                        nextChat = id
+                        showSideChats = false
+                    }.presentationDetents([.medium, .large])
+                }
+            }
+            .navigationDestination(isPresented: $model.isCodingDiffViewActive) {
+                simplifiedReadOnlyDiffView
+                    .navigationTitle("变更审阅")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .safeAreaInset(edge: .top) { pendingAction }
+                    .fullScreenCover(item: fileSelection($diffFile, html: false)) { filePreview($0, selection: $diffFile) }
+                    .fullScreenCover(item: fileSelection($diffFile, html: true)) { htmlFile($0) }
+            }
+            .navigationDestination(isPresented: $showFiles) {
+                if let session = model.activeCodingSession {
+                    SessionDirectory(model: model, session: session, path: ".", transition: fileTransition) { path in
+                        if let location = KotoSessionFileLocation(path: path) {
+                            browserFile = FileReference(sessionID: session.sessionId, location: location)
+                        }
+                    }
+                    .safeAreaInset(edge: .top) { pendingAction }
+                    .fullScreenCover(item: fileSelection($browserFile, html: false)) { file in
+                        filePreview(file, selection: $browserFile)
+                            .navigationTransition(.zoom(sourceID: file.location.path, in: fileTransition))
+                    }
+                    .fullScreenCover(item: fileSelection($browserFile, html: true)) { htmlFile($0) }
+                }
+            }
+    }
+
+    @ViewBuilder private var pendingAction: some View {
+        if let label = model.activeCodingSessionDetail?.waitingLabel {
+            Button { model.isApprovalSheetPresented = true } label: {
+                KotoIconLabel(label, icon: .clockAlert).padding(.horizontal, 18).frame(minHeight: 48)
+                    .kotoFloatingControlGlass()
+            }.buttonStyle(.plain)
+        }
+    }
 
     private var sessionTimelineView: some View {
         let session = isNewSessionMode ? nil : model.activeCodingSession
@@ -439,7 +584,7 @@ struct KotoIOSCodingSessionDetailView: View {
                 turns: [model.activeCodingSessionDetail?.activeTurn].compactMap { $0 }, subagents: children))
         let ids = all.map(\.id)
         let sessionID = model.activeCodingSessionId
-        let start = isNewSessionMode ? 0 : history.start(in: ids, session: sessionID)
+        let start = isNewSessionMode ? 0 : model.codingHistory[readingKey, default: KotoIOSMessageHistory()].start(in: ids, session: sessionID)
         let segments = Array(all.dropFirst(start))
         let isTargetMachineOnline = model.activeCodingMachine?.status == .online
         var workingContextByTurnId: [String: KotoCodingWorkingStateContext] = newProjection?.workingContextByTurnId ?? [:]
@@ -485,7 +630,7 @@ struct KotoIOSCodingSessionDetailView: View {
                     if !isNewSessionMode {
                         if start > 0 {
                             Button("加载更早的消息") {
-                                history.update(ids, session: sessionID, earlier: true)
+                                model.codingHistory[readingKey, default: KotoIOSMessageHistory()].update(ids, session: sessionID, earlier: true)
                             }
                             .font(.subheadline)
                             .frame(maxWidth: .infinity, minHeight: 44)
@@ -522,6 +667,7 @@ struct KotoIOSCodingSessionDetailView: View {
                         )
                     }
                 }),
+                reading: model.codingReading[readingKey],
                 showsEdgeEffects: false,
                 rowContext: rowContext,
                 readTarget: readTarget,
@@ -631,7 +777,7 @@ struct KotoIOSCodingSessionDetailView: View {
             .id(timelineIdentity)
             .onChange(of: ids, initial: true) { _, ids in
                 if !isNewSessionMode {
-                    history.update(ids, session: sessionID)
+                    model.codingHistory[readingKey, default: KotoIOSMessageHistory()].update(ids, session: sessionID)
                 }
             }
             .sheet(item: $selected) { item in
@@ -1058,6 +1204,23 @@ struct KotoIOSCodingSessionDetailView: View {
             .buttonStyle(.plain)
 
             if isExpanded {
+                if let id = model.activeCodingSessionId, model.isCodingDiffViewActive {
+                    HStack {
+                        if file.status != .deleted {
+                            Button("查看完整文件") {
+                                if let location = KotoSessionFileLocation(path: file.path) {
+                                    diffFile = FileReference(sessionID: id, location: location)
+                                }
+                            }
+                        }
+                        Spacer()
+                        Button("引用文件") {
+                            if model.store.appendWorkspaceReference(path: file.path, sessionID: id) {
+                                model.isCodingDiffViewActive = false
+                            }
+                        }
+                    }.font(.subheadline).padding(.horizontal, 12).frame(minHeight: 44)
+                }
                 Divider()
                     .overlay(KotoDesignTokens.Colors.borderSubtle)
 
@@ -1117,6 +1280,15 @@ struct KotoIOSCodingSessionDetailView: View {
                                     patch: patchResult.patch,
                                     path: patchResult.path ?? file.path,
                                     diffHash: patchResult.diffHash,
+                                    onQuote: { selection in
+                                        guard let id = patchTaskKey.sessionId, id == model.activeCodingSessionId,
+                                              selection.path == file.path || selection.path == file.previousPath,
+                                              model.store.appendDiffSelection(selection, sessionID: id) else { return }
+                                        browserFile = nil
+                                        fileReference = nil
+                                        model.isCodingDiffViewActive = false
+                                        model.showFeedback("已引用到输入框")
+                                    },
                                     onRenderError: { msg in
                                         model.diffFileErrorByPath[file.path] = msg
                                     }
@@ -1258,6 +1430,33 @@ private struct DiffFilePatchTaskKey: Hashable {
 
 // MARK: - Floating Liquid Glass Composer for Coding Session
 
+struct ComposerModelButton: View {
+    let harness: KotoHarnessId
+    let name: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                KotoHarnessBadge(harnessId: harness, iconSize: KotoDesignTokens.Icon.Size.base)
+                Text(name ?? "选择模型")
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 128)
+                    .fixedSize(horizontal: true, vertical: false)
+                KotoIcon(.chevronDown, size: KotoDesignTokens.Icon.Size.xs)
+            }
+            .foregroundStyle(.primary)
+            .frame(minHeight: 40)
+            .padding(.horizontal, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("模型设置，" + (name ?? "选择模型"))
+    }
+}
+
 private struct KotoIOSCodingFloatingComposer: View {
     @Bindable var model: KotoIOSModel
     let skills: Set<String>
@@ -1268,10 +1467,13 @@ private struct KotoIOSCodingFloatingComposer: View {
     var body: some View {
         let gate = model.activeCodingComposerGate
         let actionState = model.activeCodingActionButtonState
-        let pendingAttachments = model.activeCodingPendingAttachments
 
         VStack(alignment: .leading, spacing: 6) {
             PendingTexts(model: model, session: model.activeCodingSessionId, mind: false)
+            ComposerUploadStatus(model: model, uploads: model.activeCodingUploads)
+            if let turns = model.activeCodingSessionDetail?.queuedTurns, !turns.isEmpty {
+                QueuedCodingMessages(model: model, turns: turns)
+            }
             if let offlineNotice = gate.offlineNotice, gate.isReadOnly {
                 HStack(spacing: 5) {
                     KotoIcon(.wifiOff, size: 11)
@@ -1283,31 +1485,16 @@ private struct KotoIOSCodingFloatingComposer: View {
                 .padding(.horizontal, 10)
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-
-                HStack(alignment: .bottom, spacing: 2) {
-                    KotoIOSComposerInput(
-                        model: model, destination: .coding, focus: $composing, selection: selection, skills: skills,
-                        placeholder: gate.isReadOnly ? gate.placeholder : "发送消息",
-                        readOnly: gate.isReadOnly
-                    )
-
-                    // Smart Send / Interrupt button
-                    if case .interrupt = actionState {
-                        smartActionButton(actionState)
-                    } else if !model.activeCodingDraftText.isEmpty || !pendingAttachments.isEmpty || !model.activeCodingUploads.isEmpty {
-                        smartActionButton(actionState)
-                    } else {
-                        Button { selection.startFileSearch() } label: {
-                            KotoIOSComposerIcon(.atSign)
-                        }
-                        .accessibilityLabel("添加引用")
-                        .disabled(gate.isReadOnly)
-                    }
+            KotoIOSComposerInput(
+                model: model, destination: .coding, focus: $composing, selection: selection, skills: skills,
+                placeholder: gate.isReadOnly ? gate.placeholder : "发送消息",
+                readOnly: gate.isReadOnly
+            ) {
+                if case .send = actionState, composing && model.isActiveCodingTurnRunning {
+                    smartActionButton(.interrupt(isEnabled: !model.isStoppingActiveCodingTurn && model.isActiveCodingSessionWritable))
                 }
+                smartActionButton(actionState)
             }
-            .padding(3)
-            .kotoFloatingComposerGlass(cornerRadius: 23)
             .background { ConversationFlightLayer(flights: model.codingFlights) }
         }
         .overlay(alignment: .top) {
@@ -1332,15 +1519,24 @@ private struct KotoIOSCodingFloatingComposer: View {
             .disabled(!isEnabled)
             .accessibilityLabel(state.accessibilityLabel)
 
-        case .send(_, let isEnabled):
-            Button {
-                model.sendCodingPrompt()
-            } label: {
-                KotoIOSComposerIcon(.arrowUp)
+        case .send(let mode, let isEnabled):
+            if mode == .steer, let turn = model.activeCodingSessionDetail?.activeTurn?.turnId, !model.waitingForHub {
+                Menu {
+                    Button("立即引导") { model.sendCodingPrompt(delivery: .steer, expectedTurn: turn) }
+                    Button("排队发送") { model.sendCodingPrompt(delivery: .queue) }
+                } label: {
+                    KotoIOSComposerIcon(.arrowUp)
+                }
+                .disabled(!isEnabled)
+                .accessibilityLabel("选择发送方式")
+            } else {
+                Button {
+                    model.sendCodingPrompt(delivery: mode == .queue ? .queue : .auto)
+                } label: { KotoIOSComposerIcon(.arrowUp) }
+                .buttonStyle(.plain)
+                .disabled(!isEnabled)
+                .accessibilityLabel(state.accessibilityLabel)
             }
-            .buttonStyle(.plain)
-            .disabled(!isEnabled)
-            .accessibilityLabel(state.accessibilityLabel)
         }
     }
 }

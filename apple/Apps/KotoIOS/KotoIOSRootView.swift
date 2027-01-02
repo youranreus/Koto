@@ -8,6 +8,7 @@ import WebKit
 struct KotoIOSRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: KotoIOSModel
+    @Namespace private var sessionTransition
     @State private var portrait = MindPortrait.cached()
     @State private var renderRequest: PortraitRequest?
     @State private var composing = false
@@ -27,20 +28,22 @@ struct KotoIOSRootView: View {
             } else {
                 NavigationStack(path: $model.codingPath) {
                     mainShell
-                        .toolbar(.hidden, for: .navigationBar)
+                        .toolbar(model.codingPath.isEmpty ? .hidden : .visible, for: .navigationBar)
                         .navigationDestination(for: String.self) { sessionId in
                             KotoIOSCodingSessionDetailView(model: model, routeId: sessionId)
                                 .id(sessionId)
-                                .onDisappear {
-                                if sessionId == KotoIOSModel.newRoute {
-                                    guard model.codingPath.isEmpty else { return }
-                                    if !model.newDraft.hasContent { model.newDraft.discard() }
-                                    if let id = model.activeCodingSessionId { model.finishCodingNavigation(id) }
-                                } else {
-                                    model.finishCodingNavigation(sessionId)
-                                }
-                            }
+                                .navigationTransition(.zoom(sourceID: sessionId, in: sessionTransition))
                         }
+                }
+                // A cancelled interactive pop can start disappearance without leaving the session.
+                .onChange(of: model.codingPath) { previous, path in
+                    guard path.isEmpty, let route = previous.first else { return }
+                    if route == KotoIOSModel.newRoute {
+                        if !model.newDraft.hasContent { model.newDraft.discard() }
+                        if let id = model.activeCodingSessionId { model.finishCodingNavigation(id) }
+                    } else {
+                        model.finishCodingNavigation(route)
+                    }
                 }
             }
         }
@@ -324,7 +327,7 @@ struct KotoIOSRootView: View {
             case .mind:
                 KotoIOSMindTabView(model: model)
             case .sessions:
-                KotoIOSSessionsTabView(model: model)
+                KotoIOSSessionsTabView(model: model, transition: sessionTransition)
             case .status:
                 statusPage
             }
@@ -730,7 +733,7 @@ struct KotoTopFeedback: View {
                 .padding(.horizontal, 16)
                 .transition(.opacity)
             } else if let feedback = model.transientFeedback {
-                feedbackPill(feedback)
+                KotoFeedbackPill(message: feedback)
                     .padding(.horizontal, 16)
                     .transition(.opacity)
             }
@@ -738,19 +741,6 @@ struct KotoTopFeedback: View {
         .padding(.top, 8)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.store.lastNotice)
         .animation(KotoMotion.quick(reduceMotion: reduceMotion), value: model.transientFeedback)
-    }
-
-    private func feedbackPill(_ text: String) -> some View {
-        HStack(spacing: 6) {
-            KotoIcon(.circleCheck, size: KotoDesignTokens.Icon.Size.xs, variant: .fill, color: KotoDesignTokens.accentColor)
-            Text(text)
-                .font(KotoDesignTokens.Typography.caption)
-                .foregroundStyle(KotoDesignTokens.Colors.textPrimary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .kotoFloatingControlGlass(interactive: false)
     }
 }
 
