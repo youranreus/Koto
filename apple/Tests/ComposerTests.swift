@@ -544,3 +544,149 @@ extension HTMLReaderTests {
         XCTAssertTrue(shrank, "Measured height: \(measured)")
     }
 }
+
+@MainActor
+final class ChildSessionTests: XCTestCase {
+    private func summary(_ id: String, parent: String = "", status: String = "running") throws -> KotoSubagentSummary {
+        let data = Data("""
+        {"sessionId":"s","threadId":"\(id)","parentThreadId":"\(parent)","title":"任务","turnId":"t",
+        "startedAt":"2027-01-01T00:00:00Z","afterSeq":0,"firstChunk":0,"status":"\(status)"}
+        """.utf8)
+        return try JSONDecoder().decode(KotoSubagentSummary.self, from: data)
+    }
+
+    func testExpansionOnlyListsImmediateChildren() throws {
+        let root = try summary("a")
+        let children = ChildBranch(parent: root, summaries: [
+            root, try summary("b", parent: "a"), try summary("c", parent: "b"),
+            try summary("d", parent: "a", status: "completed")
+        ])
+        XCTAssertEqual(children.direct.map(\.id), ["b", "d"])
+        XCTAssertEqual(children.running, 1)
+    }
+}
+
+extension ChildSessionTests {
+    private func records() throws -> [KotoSubagentItem] {
+        try JSONDecoder().decode([KotoSubagentItem].self, from: Data("""
+        [{"id":"a","kind":"thinking","text":"准备","append":false},
+         {"id":"b","kind":"tool","title":"读取文件","text":"内容","append":false},
+         {"id":"c","kind":"tool","title":"检查","text":"成功","append":false},
+         {"id":"d","kind":"text","text":"**正文**","append":false},
+         {"id":"e","kind":"child","threadId":"next","text":"","append":false},
+         {"id":"f","kind":"text","text":"更新","append":false}]
+        """.utf8))
+    }
+
+    func testWebKitRendersChildWorkAndPreservesLaunchOrder() async throws {
+        let rows = ChildEntry.timeline(description: nil, items: try records(), running: true,
+                                       children: [try summary("next", parent: "a")])
+        XCTAssertEqual(rows.map(\.id), ["body:a", "child:next", "body:f"])
+        XCTAssertEqual(rows.last?.webRow?.running, true)
+        let first = try XCTUnwrap(rows.first?.webRow)
+        XCTAssertFalse(first.running)
+        let reader = ReaderPage()
+        defer { reader.detach() }
+        reader.view.frame = CGRect(x: 0, y: 0, width: 340, height: 900)
+        reader.update([.init(row: first, top: 0)], dark: false, scale: 1)
+        let ready = await waitUntilMain(timeout: .seconds(6)) { !reader.view.isLoading && reader.view.url != nil }
+        XCTAssertTrue(ready)
+        try await Task.sleep(for: .milliseconds(400))
+        let result = try await reader.view.evaluateJavaScript("""
+            !!document.querySelector('[data-activity-group] > button') &&
+            document.querySelector('strong')?.textContent === '正文'
+            """)
+        XCTAssertEqual(result as? Bool, true)
+    }
+}
+
+extension ChildSessionTests {
+    func testLateCompletionAfterSwitchAndReconnectCannotReplaceVisibleDetail() async throws {
+        let cache = ChildSessionCache()
+        let first = try summary("a")
+        let second = try summary("b")
+        let obsolete = cache.select(first)
+        let switched = cache.select(second)
+        XCTAssertFalse(cache.accept(.init(summary: first), for: obsolete))
+        XCTAssertTrue(cache.accept(.init(summary: second), for: switched))
+        cache.pause()
+        XCTAssertFalse(cache.accept(.init(summary: second), for: switched))
+        let reconnected = cache.select(first)
+        XCTAssertFalse(cache.accept(.init(summary: first), for: obsolete))
+        XCTAssertTrue(cache.accept(.init(summary: first), for: reconnected))
+        XCTAssertEqual(cache.detail(for: second)?.summary.id, "b")
+    }
+}
+
+extension ChildSessionTests {
+    func testReturningToChildRestoresReadingLineAndExpandedSteps() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let cache = ChildSessionCache()
+        let target = try summary("a")
+        let entries = ChildEntry.timeline(description: nil, items: try records(), running: true,
+                                          children: [try summary("next", parent: "a")])
+        func show() async throws -> (ConversationScrollView<ChildEntry>, WKWebView) {
+            func findScroll(in view: UIView) -> ConversationScrollView<ChildEntry>? {
+                if let scroll = view as? ConversationScrollView<ChildEntry> { return scroll }
+                for subview in view.subviews {
+                    if let found = findScroll(in: subview) { return found }
+                }
+                return nil
+            }
+            let timeline = ConversationTimeline(
+                insets: EdgeInsets(), horizontalInset: 16, spacing: 14, entries: entries,
+                bottomToken: 0, controls: ConversationScrollControls(),
+                header: AnyView(EmptyView()), footer: AnyView(Color.clear.frame(height: 400)),
+                reading: cache.reading(for: target), webRow: { $0.webRow }, row: { _, _ in AnyView(EmptyView()) }
+            )
+            let host = UIHostingController(rootView: timeline.frame(width: 340, height: 100))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.layoutIfNeeded()
+            let scroll = try XCTUnwrap(findScroll(in: host.view))
+            let page = try XCTUnwrap(scroll.subviews.compactMap { $0 as? WKWebView }.first)
+            let ready = await waitUntilMain(timeout: .seconds(6)) { !page.isLoading && page.url != nil && scroll.contentSize.height > 400 }
+            XCTAssertTrue(ready)
+            try await Task.sleep(for: .milliseconds(400))
+            return (scroll, page)
+        }
+
+        _ = cache.select(target)
+        let (first, page) = try await show()
+        XCTAssertEqual(first.contentOffset.y, first.contentSize.height - 100, accuracy: 1)
+        first.contentOffset.y = 20
+        first.layoutIfNeeded()
+        for _ in 0..<100 {
+            if try await page.evaluateJavaScript("!!document.querySelector('[data-activity-group] > button')") as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let opened = try await page.evaluateJavaScript("""
+            (() => {
+              const button = document.querySelector('[data-activity-group] > button');
+              button?.click();
+              return !!button;
+            })()
+            """)
+        XCTAssertEqual(opened as? Bool, true)
+        try await Task.sleep(for: .milliseconds(300))
+        // Offscreen headers may finish measuring during the upward scroll.
+        first.contentOffset.y = 52
+        first.layoutIfNeeded()
+        XCTAssertGreaterThan(first.contentSize.height - first.bounds.height, 52)
+        window.rootViewController = nil
+        _ = cache.select(try summary("b"))
+        _ = cache.select(target)
+        let (restored, web) = try await show()
+        XCTAssertEqual(restored.contentOffset.y, 52, accuracy: 1)
+        let count = try await web.evaluateJavaScript("document.querySelectorAll('[data-step-kind]').length")
+        XCTAssertGreaterThanOrEqual(count as? Int ?? 0, 2)
+        _ = try await web.evaluateJavaScript("""
+            document.querySelectorAll('[data-step-kind] > button').forEach(b => b.click()); true
+            """)
+        try await Task.sleep(for: .milliseconds(250))
+        let text = try await web.evaluateJavaScript("document.body.innerText")
+        XCTAssertTrue((text as? String)?.contains("成功") == true)
+    }
+}

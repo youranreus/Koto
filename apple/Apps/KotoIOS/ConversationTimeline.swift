@@ -160,6 +160,15 @@ struct ConversationFlightLayer: View {
     }
 }
 
+// Child pages can be rebuilt when navigating back. Keep geometry and
+// explicit disclosure choices without retaining a web view or its contents.
+@MainActor
+final class ConversationReadingState {
+    fileprivate var offset: CGFloat?
+    fileprivate var heights: [KotoIOSMessageLayout.Row: CGFloat] = [:]
+    fileprivate var folds: [String: [String: Bool]] = [:]
+}
+
 struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable where Item.ID == String {
     @Environment(\.openURL) var openURL
     let insets: EdgeInsets
@@ -174,6 +183,7 @@ struct ConversationTimeline<Item: Identifiable & Equatable>: UIViewRepresentable
     var isRejected: (Item) -> Bool = { _ in false }
     let header: AnyView
     let footer: AnyView
+    var reading: ConversationReadingState? = nil
     var showsEdgeEffects = true
     var rowContext: AnyHashable? = nil
     var readTarget: VisibleReadTarget? = nil
@@ -474,7 +484,9 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
         case .footer: content = source.footer
         case .message:
             let entry = source.entries[index - 1]
-            webRows[key] = source.webRow(entry)
+            var row = source.webRow(entry)
+            if let reading = source.reading { row?.initialFolds = reading.folds[entry.id] ?? [:] }
+            webRows[key] = row
             if webRows[key] != nil && !source.hasNativeFooter(entry) {
                 mounted.removeValue(forKey: key)?.removeFromSuperview()
                 footerHeights[key] = nil
@@ -571,6 +583,11 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                   webRows[.message(id)] != nil else { return }
             bodyHeights[.message(id)] = height
             measure(.message(id))
+        case "folds":
+            if let data = value as? [String: Any], let id = data["id"] as? String,
+               let folds = data["values"] as? [String: Bool], webRows[.message(id)] != nil {
+                source.reading?.folds[id] = folds
+            }
         case "toggle":
             if let id = value as? String { disclosureRow = .message(id) }
         case "selection":
@@ -620,6 +637,7 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             // Grow the lead gradually rather than mounting three screens on a single flick.
             buffer = min(buffer + 180, max(buffer - 180, target))
         }
+        let restore = rows.isEmpty && !source.entries.isEmpty ? source.reading?.offset : nil
         let width = bounds.width - 2 * source.horizontalInset
         if columnWidth != width {
             columnWidth = width
@@ -630,6 +648,10 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
             heights.removeAll()
             fallbackHeights.removeAll()
             needsRebuild = true
+        }
+        if restore != nil, let reading = source.reading {
+            following = false
+            heights = reading.heights
         }
         var correction: CGFloat = 0
         let changed = needsRebuild || !pending.isEmpty
@@ -688,8 +710,14 @@ final class ConversationScrollView<Item: Identifiable & Equatable>: UIScrollView
                 setContentOffset(CGPoint(x: 0, y: end), animated: resumingFollow && !UIAccessibility.isReduceMotionEnabled)
                 resumingFollow = false
             }
+        } else if let restore {
+            bounds.origin.y = min(end, max(-inset.top, restore - inset.top))
         } else if correction != 0 {
             bounds.origin.y = min(end, max(-inset.top, contentOffset.y + correction))
+        }
+        if let reading = source.reading, !source.entries.isEmpty {
+            reading.offset = following ? nil : contentOffset.y + inset.top
+            if changed { reading.heights = fallbackHeights.merging(heights) { _, new in new } }
         }
         lastOffset = contentOffset.y
         previousEnd = end
@@ -868,6 +896,7 @@ struct ReaderRow: Encodable, Equatable {
     let id: String
     let mode: Mode
     var items: [Item] = []
+    var initialFolds: [String: Bool]?
     var text: String?
     var user = false
     var steered: Bool? = nil

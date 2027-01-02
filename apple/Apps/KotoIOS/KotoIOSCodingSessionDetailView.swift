@@ -21,14 +21,14 @@ struct KotoIOSCodingSessionDetailView: View {
     private var readTarget: VisibleReadTarget? {
         guard scenePhase == .active, !isNewSessionMode, !model.isCodingDiffViewActive, model.selectedTab == .sessions,
               !model.isSessionSettingsSheetPresented, !model.isApprovalSheetPresented,
-              !model.isHandoffSheetPresented, fileReference == nil,
+              !model.isHandoffSheetPresented, fileReference == nil, selectedChild == nil,
               let id = model.activeCodingSessionId else { return nil }
         return model.store.visibleReadTarget(id)
     }
 
     @State private var children: [KotoSubagentSummary] = []
     @State private var selectedChild: KotoSubagentSummary?
-    @State private var childCache: [String: KotoSubagentDetail] = [:]
+    @State private var childCache = ChildSessionCache()
     @State private var childOwner: ChildTarget?
 
     private var childTarget: ChildTarget? {
@@ -41,7 +41,8 @@ struct KotoIOSCodingSessionDetailView: View {
         if childOwner != target {
             children = []
             selectedChild = nil
-            childCache = [:]
+            childCache = ChildSessionCache()
+            childFile = nil
             childOwner = target
         }
         guard let target, let session = model.activeCodingSession, scenePhase == .active else { return }
@@ -169,7 +170,7 @@ struct KotoIOSCodingSessionDetailView: View {
         .task(id: scenePhase == .active ? childTarget : nil) { await refreshChildren() }
         .sheet(item: $selectedChild) { child in
             if let session = model.activeCodingSession, childOwner == childTarget, session.sessionId == child.sessionId {
-                ChildSheet(store: model.store, session: session, root: child, summaries: children, cache: $childCache) { location in
+                ChildSheet(store: model.store, session: session, root: child, summaries: $children, cache: childCache, covered: childFile != nil) { location in
                     childFile = FileReference(sessionID: session.sessionId, location: location)
                 }
                 .fullScreenCover(item: fileSelection($childFile, html: true)) { htmlFile($0) }
@@ -660,7 +661,7 @@ struct KotoIOSCodingSessionDetailView: View {
     ) -> some View {
         switch segment {
         case .subagent(let child):
-            ChildCard(summary: child) { selectedChild = child }
+            ChildCard(summary: child, summaries: $children) { selectedChild = $0 }
         case .userMessage(let entry):
             if case .userMessage(_, _, _, let deliveryState, _) = entry.kind {
                 userMessageBubble(
@@ -1448,24 +1449,102 @@ private struct ChildTarget: Hashable {
     let session: String
 }
 
+struct ChildBranch {
+    let direct: [KotoSubagentSummary]
+    var running: Int { direct.filter { $0.status == "running" }.count }
+
+    init(parent: KotoSubagentSummary, summaries: [KotoSubagentSummary]) {
+        direct = summaries.filter {
+            $0.sessionId == parent.sessionId && $0.parentThreadId == parent.id && $0.id != parent.id
+        }
+    }
+}
+
 private struct ChildCard: View {
     let summary: KotoSubagentSummary
-    let action: () -> Void
+    @Binding var summaries: [KotoSubagentSummary]
+    let open: (KotoSubagentSummary) -> Void
+    @State private var expanded = false
 
     var body: some View {
-        Button(action: action) {
-            HStack {
-                Text(summary.title).lineLimit(1)
-                Spacer()
-                ChildStatus(summary: summary)
-                KotoIcon(.chevronRight, size: 13)
+        let branch = ChildBranch(parent: summary, summaries: summaries)
+        let count = max(branch.direct.count, summary.childCount ?? 0)
+        let shape = RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.lg, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            link(summary)
+            if count > 0 {
+                Divider()
+                Button {
+                    expanded.toggle()
+                } label: {
+                    HStack {
+                        Text("\(count) 个下级任务")
+                        if branch.running > 0 { Text("\(branch.running) 个运行中") }
+                        Spacer(minLength: 0)
+                        KotoIcon(.chevronRight, size: 13)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                            .accessibilityHidden(true)
+                    }
+                    .monospacedDigit()
+                    .font(.footnote)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityValue(expanded ? "已展开" : "已收起")
+                .accessibilityHint(expanded ? "收起下级任务" : "展开下级任务")
+                if expanded {
+                    VStack(spacing: 0) {
+                        ForEach(branch.direct) { child in
+                            Divider()
+                            link(child)
+                        }
+                        if count > branch.direct.count {
+                            Text("部分下级任务暂无记录").font(.footnote).foregroundStyle(.secondary)
+                                .frame(minHeight: 44)
+                        }
+                    }
+                    .padding(.leading, 12)
+                }
             }
-            .font(.subheadline)
-            .padding(12)
-            .overlay(RoundedRectangle(cornerRadius: KotoDesignTokens.Radius.base)
-                .strokeBorder(KotoDesignTokens.Colors.borderSubtle))
         }
         .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+        .background(KotoDesignTokens.Colors.surfaceElevated, in: shape)
+        .overlay(shape.strokeBorder(summary.status == "running" ? KotoDesignTokens.accentColor :
+            KotoDesignTokens.Colors.borderSubtle, lineWidth: 0.5))
+    }
+
+    private func link(_ child: KotoSubagentSummary) -> some View {
+        Button { open(child) } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            Text(child.title).fontWeight(.medium)
+                            Spacer()
+                            ChildStatus(summary: child)
+                        }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(child.title).fontWeight(.medium)
+                            ChildStatus(summary: child)
+                        }
+                    }
+                    if let preview = child.preview, !preview.isEmpty {
+                        Text(preview).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let steps = child.stepCount, steps > 0 {
+                        Text("\(steps) 步").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                KotoIcon(.chevronRight, size: 13).accessibilityHidden(true)
+            }
+            .font(.subheadline)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityHint("查看任务详情")
     }
 }
 
@@ -1493,18 +1572,111 @@ private struct ChildStatus: View {
     }
 }
 
-private struct ChildScrollFollow: ViewModifier {
-    @State private var position = ScrollPosition(edge: .bottom)
+enum ChildEntry: Identifiable, Equatable {
+    case message(ReaderRow)
+    case child(KotoSubagentSummary)
 
-    func body(content: Content) -> some View {
-        content
-            .scrollPosition($position)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { previous, next in
-                guard next.contentSize.height > previous.contentSize.height,
-                      previous.visibleRect.maxY >= previous.contentSize.height - 12 else { return }
-                position.scrollTo(edge: .bottom)
+    var webRow: ReaderRow? {
+        if case .message(let row) = self { return row }
+        return nil
+    }
+
+    var id: String {
+        switch self {
+        case .message(let row): row.id
+        case .child(let child): "child:" + child.id
+        }
+    }
+
+    // A launch interrupts the current reply. Keep adjacent steps together so
+    // the same WebKit work group can stream, collapse and expand as in chat.
+    static func timeline(description: String?, items: [KotoSubagentItem], running: Bool,
+                         children: [KotoSubagentSummary]) -> [Self] {
+        var result = [Self]()
+        var work = [ReaderRow.Item]()
+        var seen = Set<String>()
+        func flush(live: Bool) {
+            guard let first = work.first else { return }
+            result.append(.message(ReaderRow(id: "body:" + first.id, mode: .coding, items: work, running: live)))
+            work = []
+        }
+        if let description, !description.isEmpty {
+            result.append(.message(ReaderRow(id: "task", mode: .coding, text: description, user: true)))
+        }
+        for item in items {
+            switch item.kind {
+            case "child":
+                guard let child = children.first(where: { $0.id == item.threadId }),
+                      seen.insert(child.id).inserted else { continue }
+                flush(live: false)
+                result.append(.child(child))
+            case "thinking":
+                work.append(.init(id: item.id, kind: .thinking, text: item.text))
+            case "tool", "diff":
+                let tool: KotoToolCallSummary
+                if let page = item.publishedPage {
+                    var fields: [String: KotoJSONValue] = ["snapshotId": .string(page.snapshotId), "title": .string(page.title)]
+                    if let height = page.height { fields["height"] = .int(height) }
+                    tool = .init(toolCallId: "html:" + page.snapshotId, title: page.title, kind: "html_render",
+                                 status: .completed, rawOutput: .object(fields))
+                } else {
+                    tool = .init(toolCallId: item.id, title: item.title ?? (item.kind == "diff" ? "文件变更" : "工具调用"),
+                                 status: .completed, rawOutput: .object(["output": .string(item.text)]))
+                }
+                work.append(.init(id: item.id, kind: .tool, tool: tool))
+            default:
+                work.append(.init(id: item.id, kind: .markdown, text: item.text))
             }
+        }
+        flush(live: running)
+        // A partial recording may lack the launch event.
+        for child in children where seen.insert(child.id).inserted { result.append(.child(child)) }
+        return result
+    }
+}
+
+// Scoped to a single machine/session by the presenting view. A new selection
+// invalidates earlier requests even on an A → B → A round trip.
+@MainActor @Observable
+final class ChildSessionCache {
+    private var details: [String: KotoSubagentDetail] = [:]
+    @ObservationIgnored private var bookmarks: [String: ConversationReadingState] = [:]
+    @ObservationIgnored private var recent: [String] = []
+
+    func reading(for target: KotoSubagentSummary) -> ConversationReadingState {
+        if let saved = bookmarks[target.id] { return saved }
+        let state = ConversationReadingState()
+        if bookmarks.count >= 8, let key = bookmarks.keys.first(where: { !recent.contains($0) }) { bookmarks[key] = nil }
+        bookmarks[target.id] = state
+        return state
+    }
+
+    private var active: (id: String, session: String, generation: UUID)?
+
+    func select(_ target: KotoSubagentSummary) -> UUID {
+        let generation = UUID()
+        active = (target.id, target.sessionId, generation)
+        recent.removeAll { $0 == target.id }
+        recent.append(target.id)
+        if recent.count > 8 {
+            let evicted = recent.removeFirst()
+            details[evicted] = nil
+            bookmarks[evicted] = nil
+        }
+        return generation
+    }
+
+    func pause() { active = nil }
+
+    func detail(for target: KotoSubagentSummary) -> KotoSubagentDetail? {
+        details[target.id]
+    }
+
+    func accept(_ detail: KotoSubagentDetail, for generation: UUID) -> Bool {
+        guard let active, active.generation == generation, active.id == detail.summary.id,
+              active.session == detail.summary.sessionId else { return false }
+        if details[active.id] != detail { details[active.id] = detail }
+        return true
     }
 }
 
@@ -1514,15 +1686,15 @@ private struct ChildSheet: View {
     let store: KotoStore
     let session: KotoCodingSession
     let root: KotoSubagentSummary
-    let summaries: [KotoSubagentSummary]
-    @Binding var cache: [String: KotoSubagentDetail]
+    @Binding var summaries: [KotoSubagentSummary]
+    let cache: ChildSessionCache
+    let covered: Bool
     let navigate: (KotoSessionFileLocation) -> Void
     @State private var path: [KotoSubagentSummary] = []
     @State private var failed = false
     @State private var syncing = true
     @State private var retry = 0
 
-    @State private var developmentPage: DevelopmentPage?
     private var selected: KotoSubagentSummary { path.last ?? root }
     private var online: Bool {
         store.isHubConnected && store.machinesById[session.machineId]?.status == .online
@@ -1533,25 +1705,23 @@ private struct ChildSheet: View {
             page(root)
                 .navigationDestination(for: KotoSubagentSummary.self) { child in page(child) }
         }
-        .fullScreenCover(item: $developmentPage) { DevServicePreview(page: $0) }
-        .task(id: [selected.id, String(retry), String(scenePhase == .active), String(online)]) {
-            guard scenePhase == .active, online else { return }
+        .presentationDetents([.large])
+        .task(id: [selected.id, String(retry), String(scenePhase == .active), String(online), String(covered)]) {
             let target = selected
+            let generation = cache.select(target)
+            guard scenePhase == .active, online, !covered else { cache.pause(); return }
             syncing = true
             failed = false
             while !Task.isCancelled {
                 do {
-                    let previous = cache[target.id] ?? .init(summary: target)
+                    let previous = cache.detail(for: target) ?? .init(summary: target)
                     let detail = try await store.subagentDetail(in: session, previous: previous)
-                    guard !Task.isCancelled, target.id == selected.id else { return }
-                    if cache.count >= 8, cache[target.id] == nil, let key = cache.keys.first {
-                        cache.removeValue(forKey: key)
-                    }
-                    if cache[target.id] != detail { cache[target.id] = detail }
+                    guard !Task.isCancelled, target.id == selected.id,
+                          cache.accept(detail, for: generation) else { return }
                     syncing = false
                     failed = false
                 } catch {
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, target.id == selected.id else { return }
                     failed = true
                     syncing = false
                 }
@@ -1560,71 +1730,41 @@ private struct ChildSheet: View {
         }
     }
 
-    @ViewBuilder
-    private func childText(_ text: String) -> some View {
-        if text.contains("![") || text.contains("```") || text.contains("~~~") {
-            ChildReader(text: text, session: session, store: store, running: selected.status == "running", navigate: navigate)
-        } else {
-            KotoStreamingMarkdownView(markdown: text, isStreaming: selected.status == "running", sessionCwd: session.cwd)
-                .environment(\.openURL, OpenURLAction { url in
-                    if KotoDevService.isLoopback(url) {
-                        developmentPage = DevelopmentPage(url, owner: .init(store: store, sessionID: session.sessionId))
-                        return .handled
-                    }
-                    if ["https", "http", "koto"].contains(url.scheme?.lowercased() ?? "") { return .systemAction }
-                    guard let target = KotoSessionFileLocation(readerLink: url.absoluteString, cwd: session.cwd) else { return .discarded }
-                    navigate(target)
-                    return .handled
-                })
-        }
-    }
-
     private func page(_ child: KotoSubagentSummary) -> some View {
-        let detail = cache[child.id]
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: KotoDesignTokens.ADE.rowGap) {
-                ChildStatus(summary: detail?.summary ?? child)
-                if let description = detail?.description { Text(description).font(.headline) }
-                if !online {
-                    Text("设备已离线").foregroundStyle(.secondary)
-                } else if failed {
-                    Button("暂时无法同步，点此重试") { retry += 1 }
-                } else if syncing {
-                    ChildSyncStatus().id(child.id)
-                }
-                if detail?.partial == true {
-                    Text("智能体只提供了部分执行记录。").foregroundStyle(.secondary)
-                }
-                ForEach(detail?.items ?? []) { item in
-                    if item.kind == "child" {
-                        if let nested = summaries.first(where: { $0.threadId == item.threadId && $0.parentThreadId == child.id }) {
-                            ChildCard(summary: nested) { path.append(nested) }
-                        }
-                    } else if let reference = item.publishedPage {
-                        HTMLPanel(source: .snapshot(.init(store: store, sessionID: child.sessionId),
-                                                    reference, assistant: false), inline: true)
-                            .id(reference.snapshotId)
-                    } else if item.kind == "tool" || item.kind == "diff" {
-                        DisclosureGroup(item.title ?? (item.kind == "diff" ? "文件变更" : "工具调用")) {
-                            Text(item.text).font(.system(.footnote, design: .monospaced))
-                        }
-                    } else if item.kind == "thinking" {
-                        DisclosureGroup("思考") {
-                            childText(item.text)
-                        }
-                    } else if item.kind == "text" {
-                        childText(item.text)
-                    } else {
-                        Text(item.text)
-                    }
-                }
+        let detail = cache.detail(for: child)
+        let summary = detail?.summary ?? summaries.first(where: { $0.id == child.id }) ?? child
+        let branch = ChildBranch(parent: summary, summaries: summaries)
+        let entries = ChildEntry.timeline(description: detail?.description, items: detail?.items ?? [],
+                                          running: summary.status == "running", children: branch.direct)
+        return ChildTranscript(session: session, store: store, entries: entries, summaries: $summaries,
+                               reading: cache.reading(for: child),
+                               header: AnyView(VStack(alignment: .leading, spacing: 8) {
+            ChildStatus(summary: summary)
+            if !online {
+                Text("设备已离线").foregroundStyle(.secondary)
+            } else if failed {
+                Button("暂时无法同步，点此重试") { retry += 1 }.frame(minHeight: 44)
+            } else if syncing {
+                ChildSyncStatus().id(child.id)
             }
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
+            if detail?.partial == true {
+                Text("智能体只提供了部分执行记录。").foregroundStyle(.secondary)
+            } else if detail?.items.isEmpty == true {
+                Text("暂无详细记录").foregroundStyle(.secondary)
+            }
+        })) { nested in
+            guard selected.id == child.id, root.id != nested.id,
+                  !path.contains(where: { $0.id == nested.id }) else { return }
+            path.append(nested)
         }
-        .modifier(ChildScrollFollow())
-        .navigationTitle(child.title)
+        .id(child.id)
+        .environment(\.openURL, OpenURLAction { url in
+            guard url.scheme == KotoSessionFileLocation.previewURLScheme else { return .systemAction }
+            guard let location = KotoSessionFileLocation(readerLink: url.absoluteString, cwd: session.cwd) else { return .discarded }
+            navigate(location)
+            return .handled
+        })
+        .navigationTitle(summary.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } }
@@ -1632,19 +1772,35 @@ private struct ChildSheet: View {
     }
 }
 
-
-private struct ChildReader: View {
-    let text: String
+private struct ChildTranscript: View {
     let session: KotoCodingSession
     let store: KotoStore
-    let running: Bool
-    let navigate: (KotoSessionFileLocation) -> Void
-    @State private var height: CGFloat = 44
+    let entries: [ChildEntry]
+    @Binding var summaries: [KotoSubagentSummary]
+    let reading: ConversationReadingState
+    let header: AnyView
+    let open: (KotoSubagentSummary) -> Void
+    @State private var controls = ConversationScrollControls()
+    @State private var bottomToken = 0
 
     var body: some View {
-        ReaderPreview(text: text, cwd: session.cwd, media: .init(store: store, sessionID: session.sessionId),
-                      running: running, measured: { height = max(44, $0) }, navigate: navigate)
-            .frame(height: height)
+        GeometryReader { box in
+            ConversationTimeline(
+                insets: box.safeAreaInsets, horizontalInset: 16, spacing: KotoDesignTokens.ADE.rowGap,
+                entries: entries, bottomToken: bottomToken, controls: controls,
+                header: header, footer: AnyView(EmptyView()), reading: reading, cwd: session.cwd,
+                media: .init(store: store, sessionID: session.sessionId),
+                webRow: { $0.webRow },
+                row: { index, _ in
+                    guard case .child(let nested) = entries[index] else { return AnyView(EmptyView()) }
+                    return AnyView(ChildCard(summary: nested, summaries: $summaries, open: open))
+                }
+            )
+            .ignoresSafeArea()
+        }
+        .overlay(alignment: .bottomTrailing) {
+            ConversationBottomButton(controls: controls) { bottomToken += 1 }
+        }
     }
 }
 

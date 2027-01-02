@@ -56,6 +56,7 @@ type Item =
       };
     };
 export type ReaderRow = {
+  initialFolds?: Record<string, boolean>;
   id: string;
   mode: "coding" | "assistant" | "preview";
   items?: Item[];
@@ -355,7 +356,9 @@ function activity(item: Item, running: boolean, rowId: string): TurnItem {
 // unmounts offscreen rows, without storing any message content.
 const disclosures = new Map<string, Record<string, boolean>>();
 export function MobileRow({ row, firstReply = false }: { row: ReaderRow; firstReply?: boolean }) {
-  const [folds, setFolds] = useState<Record<string, boolean>>(() => disclosures.get(row.id) ?? {});
+  const [folds, setFolds] = useState<Record<string, boolean>>(
+    () => disclosures.get(row.id) ?? row.initialFolds ?? {},
+  );
   const callbacks: RichContentCallbacks = {
     sessionKind: row.mode === "assistant" ? "assistant" : "coding",
     onOpenHtml: ({ title, html }) => post("htmlCode", { row: row.id, title, html }),
@@ -482,7 +485,8 @@ export function MobileRow({ row, firstReply = false }: { row: ReaderRow; firstRe
       foldOverrides={folds}
       onToggleFold={(key, next) => {
         post("toggle", row.id);
-        const updated = { ...disclosures.get(row.id), [key]: next };
+        const updated = { ...(disclosures.get(row.id) ?? row.initialFolds), [key]: next };
+        if (row.initialFolds) post("folds", { id: row.id, values: updated });
         disclosures.set(row.id, updated);
         setFolds(updated);
       }}
