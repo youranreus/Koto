@@ -1,5 +1,6 @@
 import type {
   AttachmentKind,
+  GenerationSpeed,
   ContextCompactionStatus,
   ContextCompactionTrigger,
   HarnessAccountInfo,
@@ -269,6 +270,8 @@ export interface HarnessDiffUpdate {
 }
 
 export interface HarnessTelemetryUpdate {
+  readonly generationSpeed?: Omit<GenerationSpeed, "turnId"> | null;
+  readonly generationSpeedFinal?: boolean;
   readonly tokenUsage?: SessionTokenUsage;
   readonly quota?: SessionQuotaTelemetry;
 }

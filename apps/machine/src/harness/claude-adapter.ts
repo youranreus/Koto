@@ -62,6 +62,7 @@ import {
   HarnessUnresumableContextError,
   type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
+import { GenerationSampler } from "./generation-speed.ts";
 import { stdio, summarizeQueries, waitForDiscovery, withTools } from "./koto-mcp.ts";
 import {
   type ConfirmedRuntimeContext,
@@ -287,6 +288,7 @@ function taskResult(
 }
 
 interface ActiveClaudeTurn {
+  readonly generation: GenerationSampler | undefined;
   lastInputTokens?: number;
   readonly tasks: Map<string, SessionPlanStep>;
   readonly planInputs: Map<string, unknown>;
@@ -1578,6 +1580,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
     let turn!: ActiveClaudeTurn;
     const turnPromise = new Promise<HarnessPromptResult>((resolve, reject) => {
       turn = {
+        generation: GenerationSampler.forStream(callbacks.onTelemetryUpdate),
         callbacks: summarizeQueries(callbacks, session.kotoMcp ? session.mcpAlias : undefined),
         emittedToolCalls: new Set(),
         activeToolBlocks: new Map(),
@@ -1680,6 +1683,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         session.sentContext = { ...context };
       return result;
     } finally {
+      turn.generation?.finish();
       if (promptTimer !== null) {
         clearTimeout(promptTimer);
       }
@@ -2188,6 +2192,12 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       return;
     }
     if (msg.type === "system") {
+      if (msg.subtype === "thinking_tokens") {
+        // SDK estimates are cumulative only within the current redacted thinking block.
+        if (msg.estimated_tokens_delta > 0)
+          session.activeTurn?.generation?.observe(msg.estimated_tokens, true);
+        return;
+      }
       if (msg.subtype === "status") {
         if (rawMsg?.status === "compacting") {
           session.activeTurn?.callbacks.onContextCompaction?.({ status: "running" });
@@ -2329,6 +2339,7 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
       }
 
       if (ev.type === "message_start") {
+        turn.generation?.startRequest(undefined, undefined, msg.ttft_ms);
         const id = asRecord(ev.message)?.id;
         turn.messageId = typeof id === "string" ? id : randomUUID();
         turn.streamText = turn.streamThinking = "";
@@ -2400,7 +2411,9 @@ export class ClaudeHarnessAdapter implements HarnessAdapter {
         return;
       }
 
+      if (ev.type === "message_stop") turn.generation?.endRequest();
       if (ev.type === "content_block_stop") {
+        turn.generation?.endRequest();
         const index = typeof ev.index === "number" ? ev.index : -1;
         const blockState = turn.activeToolBlocks.get(index);
         if (blockState !== undefined) {

@@ -174,6 +174,27 @@ async function runTurn(threadId, turnId, promptText, controller, turnState) {
       return;
     }
 
+    if (promptText.includes("SPEED_SAMPLE")) {
+      const chunk = (delta) =>
+        notify("item/agentMessage/delta", { threadId, turnId, itemId: "msg", delta });
+      chunk("hello");
+      await sleep(160);
+      chunk(" world!");
+      notify("thread/tokenUsage/updated", {
+        threadId,
+        turnId,
+        tokenUsage: {
+          total: { totalTokens: 123456, outputTokens: 9000 },
+          last: { outputTokens: 850, reasoningOutputTokens: 800 },
+        },
+      });
+      notify("turn/completed", {
+        threadId,
+        turn: { id: turnId, status: "completed", error: null },
+      });
+      return;
+    }
+
     if (promptText.includes("CRASH_NOW")) {
       notify("item/agentMessage/delta", {
         threadId,

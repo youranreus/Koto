@@ -72,6 +72,7 @@ import {
   isCursorSandboxUnsupportedError,
   ProcessCursorWorkerClient,
 } from "./cursor-worker-client.ts";
+import { GenerationSampler } from "./generation-speed.ts";
 import { stdio, summarizeQueries, withTools } from "./koto-mcp.ts";
 import {
   type ConfirmedRuntimeContext,
@@ -340,11 +341,13 @@ function closeCursorStreamSegment(stream: CursorStreamSegmentState): void {
 }
 
 function closeCursorStreams(state: ActiveCursorTurnState): void {
+  state.generation?.endRequest();
   closeCursorStreamSegment(state.textStream);
   closeCursorStreamSegment(state.thinkingStream);
 }
 
 interface ActiveCursorTurnState {
+  generation?: GenerationSampler | undefined;
   sendId: number | null;
   runId: string | null;
   runStartPromise: Promise<CursorWorkerRunHandle> | null;
@@ -1170,6 +1173,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
           closeCursorStreamSegment(state.thinkingStream);
           const itemId = openCursorStreamSegment(state.textStream, "text");
           state.emittedText = true;
+          state.generation?.output(update.text);
           callbacks.onTextDelta(update.text, { itemId });
         }
         return;
@@ -1178,6 +1182,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
         if (update.text.length > 0) {
           closeCursorStreamSegment(state.textStream);
           const itemId = openCursorStreamSegment(state.thinkingStream, "thinking");
+          state.generation?.output(update.text);
           callbacks.onThinkingDelta(update.text, { itemId });
         }
         return;
@@ -1186,6 +1191,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
         closeCursorStreamSegment(state.thinkingStream);
         return;
 
+      case "step-started":
       case "step-completed":
       case "turn-ended":
       case "user-message-appended":
@@ -1452,6 +1458,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
     }
 
     const state = this.createTurnState();
+    state.generation = GenerationSampler.forStream(callbacks.onTelemetryUpdate, turnModel);
     session.activeTurn = state;
 
     try {
@@ -1737,6 +1744,7 @@ export class CursorHarnessAdapter implements HarnessAdapter {
       }
       throw classifyCursorExecutionError(err, turnModel, this.platform);
     } finally {
+      state.generation?.finish();
       if (session.activeTurn === state) {
         session.activeTurn = null;
       }

@@ -2,7 +2,11 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ToolCallSummary } from "@koto/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import type { HarnessPermissionRequest, HarnessToolCallUpdate } from "./adapter.ts";
+import type {
+  HarnessPermissionRequest,
+  HarnessTelemetryUpdate,
+  HarnessToolCallUpdate,
+} from "./adapter.ts";
 import { CodexHarnessAdapter } from "./codex-adapter.ts";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
@@ -15,6 +19,36 @@ describe("CodexHarnessAdapter M2 tool chain & streaming deltas", () => {
     while (disposers.length > 0) {
       await disposers.pop()?.();
     }
+  });
+
+  it("uses the loaded model for deltas and excludes hidden reasoning and session totals", async () => {
+    const adapter = new CodexHarnessAdapter({
+      command: process.execPath,
+      args: [FAKE_CODEX_SERVER],
+    });
+    disposers.push(() => adapter.dispose());
+    const input = { sessionId: "speed", runtimeMode: "auto", interactionMode: "default" } as const;
+    const handle = await adapter.createSession({
+      ...input,
+      cwd: process.cwd(),
+      model: "gpt-5.3-codex",
+    });
+    const updates: HarnessTelemetryUpdate[] = [];
+    await adapter.prompt(
+      { ...input, harnessSessionId: handle.harnessSessionId, prompt: "SPEED_SAMPLE" },
+      {
+        onTextDelta() {},
+        onThinkingDelta() {},
+        onToolCall() {},
+        onToolCallUpdate() {},
+        onTelemetryUpdate: (update) => updates.push(update),
+      },
+    );
+    expect(updates.at(-1)).toMatchObject({
+      generationSpeedFinal: true,
+      generationSpeed: { estimated: true, outputTokens: 2 },
+    });
+    expect(updates.at(-1)?.generationSpeed?.ttftMs).toBeUndefined();
   });
 
   it("streams command outputDelta, enriches fileChange approval with changes, and forwards MCP progress & error", async () => {

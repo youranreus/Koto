@@ -79,6 +79,7 @@ import type {
   CodexTurnStartedNotification,
   CodexTurnStartResponse,
 } from "./codex-protocol.ts";
+import { GenerationSampler } from "./generation-speed.ts";
 import { registerSession, stdio, summarizeQueries, withTools } from "./koto-mcp.ts";
 import {
   type ConfirmedRuntimeContext,
@@ -114,6 +115,7 @@ export interface CodexHarnessAdapterOptions {
 }
 
 interface PendingTurnCompletion {
+  generation?: GenerationSampler | undefined;
   manualCompaction?: boolean;
   earlyPlans?: Record<string, unknown>[];
   compacted?: boolean;
@@ -1325,6 +1327,10 @@ export class CodexHarnessAdapter implements HarnessAdapter {
         delete proc.sentContext;
         return { stopReason: "end_turn" };
       }
+      pendingTurn.generation = GenerationSampler.forStream(
+        callbacks.onTelemetryUpdate,
+        input.model || proc.model,
+      );
       const policy = deriveCodexPolicy(input.runtimeMode, input.interactionMode, proc.cwd);
       const turnInput = codexTurnInput(input, proc.capabilities.imageInput);
       if (input.model !== undefined && input.model.length > 0) {
@@ -1451,6 +1457,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       if (promptTimer !== null) {
         clearTimeout(promptTimer);
       }
+      pendingTurn.generation?.finish();
       settlePendingTurnStart(pendingTurnStart, null);
       if (proc.pendingTurnStart === pendingTurnStart) {
         proc.pendingTurnStart = null;
@@ -1816,6 +1823,15 @@ export class CodexHarnessAdapter implements HarnessAdapter {
           proc.threadParents.set(receiver, thread);
       }
     }
+    if (
+      thread === proc.harnessSessionId &&
+      (!rec.turnId || rec.turnId === proc.pendingTurn?.turnId) &&
+      (method === "thread/tokenUsage/updated" ||
+        method === "thread/compacted" ||
+        (method === "item/started" &&
+          !["agentMessage", "reasoning", "plan"].includes(String(nativeItem?.type))))
+    )
+      proc.pendingTurn?.generation?.endRequest();
     if (thread !== proc.harnessSessionId || nativeItem?.type === "collabAgentToolCall") {
       proc.childSink?.(
         thread !== proc.harnessSessionId ? thread : String(nativeItem?.id),
@@ -1934,6 +1950,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       case "item/agentMessage/delta": {
         const delta = typeof rec.delta === "string" ? rec.delta : "";
         if (delta.length > 0) {
+          proc.pendingTurn?.generation?.output(delta);
           proc.activeCallbacks?.onTextDelta(delta, target);
         }
         return;
@@ -1943,6 +1960,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       case "item/reasoning/textDelta": {
         const delta = typeof rec.delta === "string" ? rec.delta : "";
         if (delta.length > 0) {
+          proc.pendingTurn?.generation?.output(delta);
           proc.activeCallbacks?.onThinkingDelta(delta, target);
         }
         return;
@@ -2192,6 +2210,7 @@ export class CodexHarnessAdapter implements HarnessAdapter {
       typeof rec.threadId === "string" && rec.threadId !== proc.harnessSessionId
         ? rec.threadId
         : undefined;
+    if (!childThreadId) proc.pendingTurn?.generation?.endRequest();
     const handler: HarnessPermissionHandler | undefined =
       target && childThreadId ? (request) => target({ ...request, childThreadId }) : target;
 

@@ -46,6 +46,7 @@ import {
   HarnessUnresumableContextError,
   type HarnessUpdateSessionConfigInput,
 } from "./adapter.ts";
+import { GenerationSampler } from "./generation-speed.ts";
 import { registerSession, stdio, summarizeQueries, withTools } from "./koto-mcp.ts";
 import {
   type ConfirmedRuntimeContext,
@@ -167,6 +168,7 @@ interface ActiveAcpProcess {
   turnUsage?: SessionTokenUsage;
   nativeCompaction?: boolean;
   compactError?: boolean;
+  generation?: GenerationSampler | undefined;
   activeCallbacks: HarnessPromptCallbacks | null;
   sessionPermissionHandler?: HarnessPermissionHandler;
   onProcessExit?: (error: Error) => void;
@@ -1295,6 +1297,8 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     }
     await this.prepareTurn(proc.client, input, proc.capabilities);
     resetPromptTelemetry(proc);
+    const generation = GenerationSampler.forStream(callbacks.onTelemetryUpdate, proc.currentModel);
+    proc.generation = generation;
     proc.activeInput = input;
     const timeline = summarizeQueries(callbacks, proc.kotoMcp ? "koto" : undefined);
     proc.activeCallbacks = timeline;
@@ -1459,6 +1463,8 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         ...(rawResult !== undefined ? { rawResult: rawResult as JsonValue } : {}),
       };
     } finally {
+      generation?.finish();
+      if (proc.generation === generation) delete proc.generation;
       this.onPromptEnded(input.sessionId, proc.harnessSessionId);
       if (proc.activeCallbacks === timeline) {
         delete proc.activeInput;
@@ -1780,6 +1786,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     this.readCommands(proc.capabilities, params);
     const updateKind = update.sessionUpdate;
     if (updateKind === "context_compacted") {
+      proc.generation?.endRequest();
       // Replace the object so completion of an in-flight prompt cannot restore stale state.
       proc.runtime = {};
       proc.nativeCompaction = true;
@@ -1843,6 +1850,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         const text = extractTextFromContent(update.content);
         if (text.length > 0) {
           if (/^\s*⚠.*error/i.test(text)) proc.compactError = true;
+          proc.generation?.output(text);
           callbacks.onTextDelta(text, target);
         }
         break;
@@ -1850,11 +1858,13 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       case "agent_thought_chunk": {
         const text = extractTextFromContent(update.content);
         if (text.length > 0) {
+          proc.generation?.output(text);
           callbacks.onThinkingDelta(text, target);
         }
         break;
       }
       case "tool_call": {
+        proc.generation?.endRequest();
         const summary = normalizeToolCallSummary(update);
         if (summary !== null) {
           callbacks.onToolCall(summary);
@@ -2017,6 +2027,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       options,
     };
 
+    proc.generation?.endRequest();
     const handler = proc.activeCallbacks?.onPermissionRequest ?? proc.sessionPermissionHandler;
     const decision: HarnessPermissionDecision =
       (proc.activeInput && this.permissionForTurn(proc.activeInput, request)) ??
@@ -2098,6 +2109,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       ),
     };
 
+    proc.generation?.endRequest();
     const handler = proc.activeCallbacks?.onPermissionRequest ?? proc.sessionPermissionHandler;
     if (handler === undefined) {
       return { action: "decline" };

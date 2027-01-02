@@ -66,8 +66,18 @@ rl.on("line", async (line) => {
     });
     return;
   }
-  if (method === "session/set_mode") {
+  if (method === "session/set_mode" || method === "session/set_model") {
     send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+  if (method === "session/prompt" && mode === "speed") {
+    for (const text of ["hello", " world!"]) {
+      if (text !== "hello") await new Promise(resolve => setTimeout(resolve, 160));
+      send({jsonrpc:"2.0",method:"session/update",params:{
+        sessionId:params.sessionId,update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text}}
+      }});
+    }
+    send({jsonrpc:"2.0",id,result:{stopReason:"end_turn"}});
     return;
   }
   if (method === "session/prompt") {
@@ -231,6 +241,33 @@ describe("AcpHarnessAdapter & AntigravityHarnessAdapter rich tool chain, plan, u
       const dir = tempDirs.pop();
       if (dir) rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("samples ACP output for an explicitly selected GPT model", async () => {
+    const adapter = new AcpHarnessAdapter({
+      harnessId: "acp",
+      command: process.execPath,
+      args: [writeServerScript()],
+      getEnv: () => ({ ...process.env, ACP_TEST_MODE: "speed" }),
+    });
+    disposers.push(() => adapter.dispose());
+    const input = { sessionId: "speed", runtimeMode: "auto", interactionMode: "default" } as const;
+    const handle = await adapter.createSession({ ...input, cwd: process.cwd(), model: "gpt-5.4" });
+    const updates: HarnessTelemetryUpdate[] = [];
+    await adapter.prompt(
+      { ...input, harnessSessionId: handle.harnessSessionId, prompt: "hello" },
+      {
+        onTextDelta() {},
+        onThinkingDelta() {},
+        onToolCall() {},
+        onToolCallUpdate() {},
+        onTelemetryUpdate: (update) => updates.push(update),
+      },
+    );
+    expect(updates.at(-1)).toMatchObject({
+      generationSpeedFinal: true,
+      generationSpeed: { estimated: true, outputTokens: 2 },
+    });
   });
 
   it("extracts ACP diff content, locations, plan updates, usage_update telemetry, and declined markers", async () => {

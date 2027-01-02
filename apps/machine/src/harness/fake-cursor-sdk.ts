@@ -303,6 +303,16 @@ export function createFakeCursorSdk(fakeOptions: FakeCursorSdkOptions = {}): Fak
             return;
           }
 
+          if (promptText.includes("SPEED_SAMPLE")) {
+            emit({ type: "step-started", stepId: 1 });
+            emit({ type: "text-delta", text: "hello" });
+            await sleep(160, controller.signal);
+            emit({ type: "text-delta", text: " world!" });
+            activeRuns.delete(sendId);
+            resolveRun({ id: runId, status: "cancelled" });
+            return;
+          }
+
           if (promptText.includes("CRASH_NOW")) {
             emit({ type: "text-delta", text: "partial-before-crash" });
             await sleep(20, controller.signal);
