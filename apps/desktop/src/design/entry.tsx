@@ -2611,6 +2611,7 @@ export function Desktop({ connected }: { connected: ConnectedDesktop }) {
           ) : (
             (liveWb?.available || (restoringLayout && opened)) &&
             liveWb?.render({
+              opened,
               shortcut: prefs.sendShortcut === "Enter 发送" ? "enter" : "mod-enter",
               panelWidth: panel,
               overlay,

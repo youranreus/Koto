@@ -106,7 +106,7 @@ export function SidePicker({
   onDeleted,
 }: Pick<Props, "side" | "parent" | "run"> & {
   open: (draftId: string) => void;
-  onDeleted: (draftId: string) => void;
+  onDeleted: (draftId: string, sessionId: string) => void;
 }) {
   const [action, setAction] = useState<{ id: string; kind: "rename" | "delete" }>();
   const selectTitle = useCallback((input: HTMLInputElement | null) => {
@@ -215,7 +215,7 @@ export function SidePicker({
                             sessionId: r.sessionId,
                             confirmed: true,
                           }).then((ok) => {
-                            if (ok) onDeleted(r.draftId);
+                            if (ok) onDeleted(r.draftId, r.sessionId);
                           })
                         }
                       >
@@ -650,7 +650,7 @@ function SideBody({
         }
       : undefined;
   return (
-    <ChildProvider view={view} bridge={bridge} visible side callbacks={actions}>
+    <ChildProvider view={view} bridge={bridge} visible callbacks={actions}>
       <SelectionTools
         side
         source={source}

@@ -35,7 +35,7 @@ export interface LiveWorkbenchTransient {
 
 export interface ResolvedLiveTab {
   id: string;
-  kind: "files" | "file" | "diff" | "side-chat" | "terminal" | "html";
+  kind: "files" | "file" | "diff" | "child" | "side-chat" | "terminal" | "html";
   title: string;
   pinned: boolean;
   preview: boolean;
@@ -43,6 +43,7 @@ export interface ResolvedLiveTab {
   fileTab?: FileTab;
   terminal?: TerminalItem;
   htmlTab?: LiveHtmlTab;
+  child?: ChildTarget;
 }
 
 export interface DisambiguatedLabel {
@@ -275,6 +276,18 @@ export function resolveLiveWorkbenchTabs(
     } else if (id === "diff") {
       seen.add(id);
       tabs.push({ id, kind: "diff", title: "更改", pinned: true, preview: false });
+    } else if (id.startsWith("child:")) {
+      const child = parseChildTab(id);
+      if (!child) continue;
+      seen.add(id);
+      tabs.push({
+        id,
+        kind: "child",
+        child,
+        title: layout.childTitles?.[id] ?? "子会话",
+        pinned: true,
+        preview: false,
+      });
     } else if (id === "side-chat") {
       seen.add(id);
       tabs.push({ id, kind: "side-chat", title: "侧聊", pinned: true, preview: false });
@@ -384,6 +397,40 @@ export function openBlankFiles(layout: WorkspaceLayout, transient: LiveWorkbench
 
 export function openDiffReview(layout: WorkspaceLayout, transient: LiveWorkbenchTransient) {
   return openTool(layout, transient, "diff");
+}
+
+export type ChildTarget = { machineId: string; sessionId: string; threadId: string };
+
+export function childTabId({ machineId, sessionId, threadId }: ChildTarget) {
+  return "child:" + JSON.stringify([machineId, sessionId, threadId]);
+}
+
+export function parseChildTab(id: string): ChildTarget | undefined {
+  if (!id.startsWith("child:")) return;
+  try {
+    const parts: unknown = JSON.parse(id.slice("child:".length));
+    if (
+      !Array.isArray(parts) ||
+      parts.length !== 3 ||
+      !parts.every((value) => typeof value === "string" && value.length)
+    )
+      return;
+    const [machineId, sessionId, threadId] = parts;
+    return { machineId, sessionId, threadId };
+  } catch {
+    return;
+  }
+}
+
+export function openChildTab(
+  layout: WorkspaceLayout,
+  transient: LiveWorkbenchTransient,
+  child: ChildTarget,
+  title?: string,
+) {
+  const id = childTabId(child);
+  const childTitles = title ? { ...layout.childTitles, [id]: title.slice(0, 256) } : undefined;
+  return openTool(childTitles ? { ...layout, childTitles } : layout, transient, id);
 }
 
 export function sideDraftId(id: string | null) {

@@ -15,6 +15,7 @@ import {
   TerminalUnavailable,
   useTerminalRuntime,
 } from "../terminal-dock.tsx";
+import { ChildPane } from "./children.tsx";
 import { LiveWorkbenchDiff } from "./live-workbench-diff.tsx";
 import { LiveWorkbenchFiles } from "./live-workbench-files.tsx";
 import { LiveWorkbenchTerminal } from "./live-workbench-terminal.tsx";
@@ -39,6 +40,7 @@ export interface LiveWorkbenchPanelProps {
   layout: WorkspaceLayout;
   transient: LiveWorkbenchTransient;
   resolvedTabs: ReturnType<typeof resolveLiveWorkbenchTabs>;
+  visible: boolean;
   panelWidth: number;
   overlay: boolean;
   theme: "light" | "dark";
@@ -70,6 +72,7 @@ export interface LiveWorkbenchPanelProps {
 function LiveTabIcon({ tab }: { tab: ResolvedLiveTab }) {
   if (tab.kind === "file" && tab.path) return <FileIcon path={tab.path} />;
   if (tab.kind === "files" || tab.kind === "file") return <Icon name="file-text" size="sm" />;
+  if (tab.kind === "child") return <Icon name="git-fork" size="sm" />;
   if (tab.kind === "side-chat") return <Icon name="messages-square" size="sm" />;
   if (tab.kind === "diff") return <Icon name="diff" size="sm" />;
   if (tab.kind === "terminal") return <Icon name="terminal" size="sm" />;
@@ -85,6 +88,7 @@ export function LiveWorkbenchPanel({
   layout,
   transient,
   resolvedTabs,
+  visible,
   panelWidth,
   overlay,
   theme,
@@ -612,6 +616,8 @@ export function LiveWorkbenchPanel({
               )}
             </section>
           </div>
+        ) : activeTab.child ? (
+          visible && <ChildPane target={activeTab.child} view={view} bridge={bridge} />
         ) : activeTab.kind === "side-chat" ? (
           sideChat
         ) : activeTab.kind === "files" || activeTab.kind === "file" ? (

@@ -150,16 +150,19 @@ import { resolveActivityStatus, toolActivity } from "./tool-activity.ts";
 import { openTranscriptLink } from "./transcript-link.ts";
 import { WebMediaDialog } from "./web-media-dialog.tsx";
 import {
+  childTabId,
   closeLiveBatchTabs,
   closeLiveTab,
   createEmptyTransient,
   type LiveWorkbenchTransient,
   openBlankFiles,
+  openChildTab,
   openDiffReview,
   openFileLocation,
   openHtmlPreviewTab,
   openServiceTab,
   openSideChat,
+  parseChildTab,
   pinLiveTab,
   reorderLiveTabs,
   resolveLiveWorkbenchTabs,
@@ -904,6 +907,8 @@ export default function Desktop({
 
 export interface ConnectedDesktop {
   childSource?: {
+    onOpen: import("./children.tsx").OpenChild;
+    onTitles: import("./children.tsx").RefreshChildTitles;
     view: View;
     bridge: DesktopBridge;
     target: import("../file-access.ts").FileTarget | undefined;
@@ -981,6 +986,7 @@ export interface ConnectedDesktop {
     openHtml: (payload: HtmlPreview) => void;
     render: (ctx: {
       shortcut: ComposerPanelProps["sendShortcut"];
+      opened: boolean;
       panelWidth: number;
       overlay: boolean;
       theme: "light" | "dark";
@@ -3319,12 +3325,20 @@ function ConnectedWindow({
       applyTransition,
     };
   });
-  function closeDeletedSide(id: string) {
+  function closeDeletedSide(id: string, owner: string) {
     const latest = latestWorkbench.current;
     if (workbenchScope !== latest.workbenchScope) return;
-    latest.applyTransition(
-      closeLiveTab(latest.effectiveLayout, latest.currentTransient, `side-chat:${id}`),
-    );
+    let layout = latest.effectiveLayout;
+    for (const tab of layout.pinned) {
+      const child = parseChildTab(tab);
+      if (
+        tab === `side-chat:${id}` ||
+        (child?.sessionId === owner && child.machineId === view.machineId)
+      )
+        layout = closeLiveTab(layout, latest.currentTransient, tab).layout;
+    }
+    if (layout !== latest.effectiveLayout)
+      latest.applyTransition({ layout, transient: latest.currentTransient, layoutChanged: true });
   }
 
   // Auto-open workbench and focus a brand-new PTY tab when created in the current session
@@ -4445,6 +4459,26 @@ function ConnectedWindow({
       <DesignDesktop
         connected={{
           childSource: {
+            onTitles: (machineId, summaries) => {
+              if (!effectiveLayout.childTitles) return;
+              const titles = { ...effectiveLayout.childTitles };
+              let changed = false;
+              for (const { sessionId, threadId, title } of summaries) {
+                const id = childTabId({ machineId, sessionId, threadId });
+                if (
+                  !titles[id] ||
+                  !title.trim() ||
+                  title.trim() === "子会话" ||
+                  titles[id] === title.slice(0, 256)
+                )
+                  continue;
+                titles[id] = title.slice(0, 256);
+                changed = true;
+              }
+              if (changed) persistLayout({ ...effectiveLayout, childTitles: titles });
+            },
+            onOpen: (target, title) =>
+              applyTransition(openChildTab(effectiveLayout, currentTransient, target, title)),
             view,
             bridge,
             cwd: path,
@@ -4776,7 +4810,7 @@ function ConnectedWindow({
             openTerminal: (source = "keyboard") =>
               workbenchTarget ? openLiveTerminal(source) : launchTerminal(source),
             openHtml: openLiveHtml,
-            render: ({ shortcut, panelWidth, overlay, theme, onNotify, onQuoteToDraft }) =>
+            render: ({ opened, shortcut, panelWidth, overlay, theme, onNotify, onQuoteToDraft }) =>
               panelTarget ? (
                 <LiveWorkbenchPanel
                   key={draftId ?? panelTarget.scope}
@@ -4788,6 +4822,7 @@ function ConnectedWindow({
                   layout={effectiveLayout}
                   transient={currentTransient}
                   resolvedTabs={resolvedTabs}
+                  visible={opened}
                   panelWidth={panelWidth}
                   overlay={overlay}
                   theme={theme}

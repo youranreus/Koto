@@ -1102,7 +1102,7 @@ export class LocalDesktop {
     let lastSeq: number | undefined;
     let target = targetStamp(client.snapshot());
     this.unsubscribe = client.subscribe((snapshot) => {
-      if (!snapshot.connected || snapshot.detail !== "ready") this.childReader = undefined;
+      if (!snapshot.connected || snapshot.detail !== "ready") this.childReaders.clear();
       const next = targetStamp(snapshot);
       if (next !== target) {
         target = next;
@@ -1150,16 +1150,33 @@ export class LocalDesktop {
       },
     };
   }
-  private childReader: { id: string; reader: ReturnType<LocalClient["subagents"]> } | undefined;
+  ownsSide(sessionId: string) {
+    const { session, machineId, sessions } = this.client.snapshot();
+    return (
+      !!session &&
+      sessions.some(
+        (s) =>
+          s.machineId === machineId &&
+          s.sessionId === sessionId &&
+          s.sideChat?.parentSessionId === session.sessionId,
+      )
+    );
+  }
+  private childReaders = new Map<string, ReturnType<LocalClient["subagents"]>>();
   async subagents(sessionId: string, threadId?: string) {
-    if (this.client.snapshot().session?.sessionId !== sessionId) throw Error();
-    if (this.childReader?.id !== sessionId)
-      this.childReader = { id: sessionId, reader: this.client.subagents(sessionId) };
-    const { reader } = this.childReader;
+    const { machineId, session } = this.client.snapshot();
+    if (!session) throw Error("wrong_session");
+    const key = JSON.stringify([machineId, session.sessionId, sessionId]);
+    const reader =
+      this.childReaders.get(key) ?? this.client.subagents(session.sessionId, sessionId);
+    this.childReaders.delete(key);
+    this.childReaders.set(key, reader);
+    if (this.childReaders.size > 8)
+      this.childReaders.delete(this.childReaders.keys().next().value ?? "");
     try {
       return await (threadId ? reader.detail(threadId) : reader.list());
     } catch (error) {
-      if (this.childReader?.reader === reader) this.childReader = undefined;
+      if (this.childReaders.get(key) === reader) this.childReaders.delete(key);
       throw error;
     }
   }

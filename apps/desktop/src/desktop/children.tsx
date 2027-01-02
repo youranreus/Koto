@@ -1,28 +1,40 @@
-import { Button, Dialog, Icon, Tooltip } from "@koto/design";
+import { Button, Icon, Tooltip } from "@koto/design";
 import type { SubagentDetail as Detail, SubagentSummary as Summary } from "@koto/protocol";
-import { serviceURL } from "@koto/protocol/dev-service";
-import { motion, useReducedMotion } from "motion/react";
 import {
   createContext,
   type ReactNode,
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
 } from "react";
 import type { DesktopBridge, View } from "../access.ts";
 import { buildTurnRows, formatWorkDuration, type TurnItem } from "../design/conversation-engine.ts";
+import { snapshotRenderer } from "../design/inline-snapshot.tsx";
 import { renderGroupedRow, UserMessageBubble } from "../design/message-views.tsx";
 import type { RichContentCallbacks } from "../design/rich-content.tsx";
 import type { Tool } from "../design/scenes.ts";
 import { DelayedStatus } from "../design/waiting.tsx";
 import { snapshotRef } from "../snapshot-ref.ts";
+import { type ChildTarget, childTabId } from "./workbench-controller.ts";
 
 // Keep display snapshots separate from connection-bound replay cursors.
 const snapshots = new Map<string, Detail>();
+type Reading = { top: number; follow: boolean; folds: Record<string, boolean> };
+const readings = new Map<string, Reading>();
 type Child = Summary & { turn?: string; after?: string };
-const Children = createContext<{ list: Child[]; open: (id: string) => void }>({
+export type OpenChild = (target: ChildTarget, title: string) => void;
+export type RefreshChildTitles = (machineId: string, list: Summary[]) => void;
+const Children = createContext<{
+  list: Child[];
+  open: (id: string) => void;
+  onOpen: OpenChild;
+  onTitles: RefreshChildTitles;
+}>({
+  onTitles: () => {},
+  onOpen: () => {},
   list: [],
   open: () => {},
 });
@@ -293,28 +305,32 @@ export function ChildProvider({
   bridge,
   children,
   visible,
-  side = false,
+  onOpen,
+  onTitles,
 }: {
   callbacks?: RichContentCallbacks;
   view: View;
   bridge: DesktopBridge;
   children?: ReactNode;
   visible: boolean;
-  side?: boolean;
+  onOpen?: OpenChild;
+  onTitles?: RefreshChildTitles;
 }) {
   const inherited = useContext(TranscriptActions);
   const { sessionId, targetKey, connected } = view;
   const scope = JSON.stringify([view.machineId, targetKey, sessionId, visible]);
-  const [state, set] = useState<{
-    scope: string;
-    list: Summary[];
-    thread?: string | undefined;
-  }>();
-  const current = state?.scope === scope ? state : undefined;
-  const list = current?.list ?? [];
-  const active = list.find((c) => c.threadId === current?.thread);
-  function open(thread?: string) {
-    set({ scope, list, thread });
+  const parent = useContext(Children);
+  const navigate = onOpen ?? parent.onOpen;
+  const updateTitles = onTitles ?? parent.onTitles;
+  const publish = useEffectEvent((source: string, summaries: Summary[]) => {
+    if (source === scope && view.machineId) updateTitles(view.machineId, summaries);
+  });
+  const [state, set] = useState<{ scope: string; list: Summary[] }>();
+  const list = state?.scope === scope ? state.list : [];
+  function open(threadId: string) {
+    const child = list.find((c) => c.threadId === threadId);
+    if (child && sessionId && view.machineId)
+      navigate({ machineId: view.machineId, sessionId, threadId }, child.title);
   }
   useEffect(() => {
     if (
@@ -335,7 +351,11 @@ export function ChildProvider({
         const result = await read({ sessionId, targetKey });
         if (!live || !Array.isArray(result)) return;
         retryDelay = 1000;
-        set((prev) => ({
+        publish(
+          scope,
+          result.filter((c) => c.sessionId === sessionId),
+        );
+        set({
           scope,
           list: result
             .filter((c) => c.sessionId === sessionId)
@@ -344,8 +364,7 @@ export function ChildProvider({
                 ? c
                 : { ...c, title: "子会话 " + (index + 1) },
             ),
-          thread: prev?.scope === scope ? prev.thread : undefined,
-        }));
+        });
         if (view.turnActive || result.some((c) => c.status === "running"))
           timer = setTimeout(() => void poll(sessionId, targetKey), 1000);
       } catch {
@@ -363,53 +382,104 @@ export function ChildProvider({
   }, [scope, visible, sessionId, targetKey, bridge, connected, view.turnActive, view.detail]);
   return (
     <TranscriptActions.Provider value={callbacks ?? inherited}>
-      <Children.Provider value={{ list: position(list, view.rows), open }}>
+      <Children.Provider
+        value={{ list: position(list, view.rows), open, onOpen: navigate, onTitles: updateTitles }}
+      >
         {children}
-        {active && targetKey && bridge.subagents && (
-          <ChildDialog
-            key={scope + active.threadId}
-            cacheKey={JSON.stringify([view.machineId ?? targetKey, sessionId, active.threadId])}
-            child={active}
-            targetKey={targetKey}
-            read={bridge.subagents}
-            connected={connected}
-            side={side}
-            close={() => open()}
-          />
-        )}
       </Children.Provider>
     </TranscriptActions.Provider>
   );
 }
-function ChildDialog({
-  cacheKey,
-  child,
+
+export function ChildPane({
+  view,
+  bridge,
+  target,
+}: {
+  view: View;
+  bridge: DesktopBridge;
+  target: ChildTarget;
+}) {
+  const actions = useContext(TranscriptActions);
+  const { machineId, sessionId } = target;
+  if (!view.targetKey || !view.sessionId || machineId !== view.machineId || !bridge.subagents)
+    return <div className="childNote">暂时无法读取子会话</div>;
+  const pane = (
+    <ChildDetail
+      key={childTabId(target)}
+      target={target}
+      targetKey={view.targetKey}
+      read={bridge.subagents}
+      connected={view.connected && view.detail === "ready"}
+    />
+  );
+  if (sessionId === view.sessionId) return pane;
+  return (
+    <ChildProvider
+      view={{ ...view, sessionId, rows: [], turnActive: false }}
+      bridge={bridge}
+      visible
+      callbacks={{
+        ...actions,
+        renderHTML: snapshotRenderer(
+          bridge.files,
+          { targetKey: view.targetKey, sessionId, scope: "side" },
+          actions.htmlTheme ?? "light",
+          view.connected,
+        ),
+      }}
+    >
+      {pane}
+    </ChildProvider>
+  );
+}
+
+function ChildDetail({
+  target,
   targetKey,
   read,
   connected,
-  side,
-  close,
 }: {
-  cacheKey: string;
-  child: Summary;
+  target: ChildTarget;
   targetKey: string;
   read: NonNullable<DesktopBridge["subagents"]>;
   connected: boolean;
-  side: boolean;
-  close: () => void;
 }) {
   const { list, open } = useContext(Children);
-  const { threadId, sessionId, status } = child;
+  const { threadId, sessionId } = target;
+  const cacheKey = childTabId(target);
   const [detail, set] = useState(() => snapshots.get(cacheKey));
   const [error, fail] = useState(false);
   const [retry, refresh] = useState(0);
-  const reduceMotion = useReducedMotion();
-  const bottom = useRef(true);
-  const observeBody = useCallback(
-    (el: HTMLDivElement | null) => observeChildScroll(el, bottom),
-    [],
+  const summary = list.find((c) => c.threadId === threadId);
+  const status = summary?.status;
+  const [reading] = useState<Reading>(
+    () => readings.get(cacheKey) ?? { top: 0, follow: true, folds: {} },
   );
-  const [folds, setFolds] = useState<Record<string, boolean>>({});
+  const body = useRef<HTMLDivElement | null>(null);
+  const bottom = useRef(reading.follow);
+  const [away, setAway] = useState(!reading.follow);
+  const [folds, setFolds] = useState(reading.folds);
+  const loaded = !!detail;
+  const observeBody = useCallback(
+    (el: HTMLDivElement | null) => {
+      if (!el) return;
+      body.current = el;
+      if (loaded && !reading.follow) el.scrollTop = reading.top;
+      const disconnect = observeChildScroll(el, bottom);
+      return () => {
+        disconnect?.();
+        body.current = null;
+      };
+    },
+    [loaded, reading],
+  );
+  useEffect(() => {
+    readings.delete(cacheKey);
+    readings.set(cacheKey, reading);
+    if (readings.size > 128) readings.delete(readings.keys().next().value ?? "");
+    reading.folds = folds;
+  }, [folds, cacheKey, reading]);
   function toggle(key: string, next: boolean, ids?: readonly string[]) {
     setFolds((previous) => {
       const updated = { ...previous, [key]: next };
@@ -425,20 +495,19 @@ function ChildDialog({
     async function poll() {
       try {
         const next = await read({ sessionId, targetKey, threadId });
+        if (!live) return;
         if (
-          !live ||
           Array.isArray(next) ||
           next.summary.threadId !== threadId ||
           next.summary.sessionId !== sessionId
         )
-          return;
+          throw Error("wrong_subagent");
         snapshots.delete(cacheKey);
         snapshots.set(cacheKey, next);
         if (snapshots.size > 8) snapshots.delete(snapshots.keys().next().value ?? "");
         set(next);
         fail(false);
-        if (status === "running" || next.summary.status === "running")
-          timer = setTimeout(() => void poll(), 350);
+        if (isChildActive(next.summary.status)) timer = setTimeout(() => void poll(), 350);
       } catch {
         if (live) fail(true);
       }
@@ -455,24 +524,34 @@ function ChildDialog({
     sessionKind: "coding",
     offline: !connected,
     onQuoteReference: undefined,
-    onOpenLink: (url, title) => {
-      if (serviceURL(url)) close();
-      actions.onOpenLink?.(url, title);
-    },
-    onOpenFile: (file) => {
-      close();
-      actions.onOpenFile?.(file);
-    },
-    onOpenHtml:
-      actions.onOpenHtml &&
-      ((page) => {
-        close();
-        actions.onOpenHtml?.(page);
-      }),
+    onOpenLink: (url, title) => actions.onOpenLink?.(url, title, sessionId),
   };
+  const child = detail?.summary ?? summary;
+  if (!child)
+    return (
+      <div className="childNote">
+        {!connected ? (
+          "设备已离线"
+        ) : error ? (
+          <Button onClick={() => refresh((n) => n + 1)}>重新读取详情</Button>
+        ) : (
+          <DelayedStatus>正在同步…</DelayedStatus>
+        )}
+      </div>
+    );
+  const ancestors: Summary[] = [];
+  const seen = new Set([threadId]);
+  let parent = child.parentThreadId;
+  while (parent && !seen.has(parent)) {
+    seen.add(parent);
+    const ancestor = list.find((c) => c.threadId === parent);
+    if (!ancestor) break;
+    ancestors.unshift(ancestor);
+    parent = ancestor.parentThreadId;
+  }
   const items = detail?.items ?? [];
   const nested = list.filter((c) => c.parentThreadId === threadId);
-  const generating = connected && !error && status === "running";
+  const generating = connected && !error && child.status === "running";
   const content: ReactNode[] = [];
   const batch: TurnItem[] = [];
   const startMs = Date.parse(child.startedAt);
@@ -523,117 +602,108 @@ function ChildDialog({
   flush(generating);
   return (
     <Tooltip.Provider delayDuration={400} skipDelayDuration={350}>
-      <Dialog.Root
-        open
-        onOpenChange={(value) => {
-          if (!value) close();
-        }}
-      >
-        <Dialog.Content
-          asChild
-          className="childDialog"
-          data-side-chat={side ? "" : undefined}
-          aria-describedby={undefined}
-        >
-          <motion.div
-            initial={reduceMotion ? false : { opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: "easeOut" }}
-          >
-            <header className="childHeader">
-              {child.parentThreadId && (
-                <Button
-                  size="sm"
-                  shape="circle"
-                  className="childDialogIconBtn"
-                  aria-label="返回上一级"
-                  title="返回上一级"
-                  onClick={() => open(child.parentThreadId!)}
-                >
-                  <Icon name="chevron-left" size="sm" />
-                </Button>
-              )}
-              <Dialog.Title asChild>
-                <h2 className="childHeaderTitle">
-                  <TruncatedText text={child.title} className="childHeaderTitleText" />
-                </h2>
-              </Dialog.Title>
-              <span className="childHeaderStatus" data-status={status}>
-                <ChildStatusMark status={status} />
-                <span>{labels[status]}</span>
-                {(child.endedAt || status === "running") && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="childHeaderDuration">
-                      <LiveDuration
-                        startedAt={child.startedAt}
-                        endedAt={child.endedAt}
-                        running={status === "running"}
-                        fallback=""
-                      />
-                    </span>
-                  </>
-                )}
+      <section className="childPane" aria-label="子会话详情">
+        <header className="childHeader">
+          <nav aria-label="子会话层级" className="childHeaderTitle">
+            {ancestors.map((c) => (
+              <span key={c.threadId} className="childCrumb">
+                <button type="button" onClick={() => open(c.threadId)} title={c.title}>
+                  {c.title}
+                </button>
+                <Icon name="chevron-right" size="xs" />
               </span>
-              <Dialog.Close asChild>
-                <Button
-                  size="sm"
-                  shape="circle"
-                  className="childDialogIconBtn"
-                  aria-label="关闭"
-                  title="关闭"
-                >
-                  <Icon name="x" />
-                </Button>
-              </Dialog.Close>
-            </header>
-            <div
-              className="childBody"
-              ref={observeBody}
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                fadeEdges(el);
-                bottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-              }}
-            >
-              <div>
-                {!connected ? (
-                  "设备已离线"
-                ) : error ? (
-                  <button type="button" onClick={() => refresh((n) => n + 1)}>
-                    重新读取详情
-                  </button>
-                ) : !detail ? (
-                  <DelayedStatus>正在同步…</DelayedStatus>
-                ) : null}
-                {detail && (
-                  <div className="codingTurn" data-child-thread={threadId} aria-busy={generating}>
-                    {detail.description && (
-                      <UserMessageBubble
-                        text={detail.description}
-                        onOpenFile={callbacks.onOpenFile}
-                        onOpenLink={callbacks.onOpenLink}
-                      />
-                    )}
-                    <div className="codingReplyLane">
-                      {content}
-                      {Array.from(nestedById.values(), (c) => (
-                        <SummaryCard key={c.threadId} child={c} />
-                      ))}
-                    </div>
-                  </div>
+            ))}
+            <TruncatedText text={summary?.title ?? child.title} className="childHeaderTitleText" />
+          </nav>
+          <span className="childHeaderStatus" data-status={child.status}>
+            <ChildStatusMark status={child.status} />
+            <span>{labels[child.status]}</span>
+            {(child.endedAt || child.status === "running") && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="childHeaderDuration">
+                  <LiveDuration
+                    startedAt={child.startedAt}
+                    endedAt={child.endedAt}
+                    running={child.status === "running"}
+                    fallback=""
+                  />
+                </span>
+              </>
+            )}
+          </span>
+        </header>
+        <div
+          className="childBody"
+          ref={observeBody}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            fadeEdges(el);
+            reading.top = el.scrollTop;
+            reading.follow = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+            bottom.current = reading.follow;
+            setAway(!reading.follow);
+          }}
+        >
+          <div>
+            {!connected ? (
+              "设备已离线"
+            ) : error ? (
+              <button type="button" onClick={() => refresh((n) => n + 1)}>
+                重新读取详情
+              </button>
+            ) : !detail ? (
+              <DelayedStatus>正在同步…</DelayedStatus>
+            ) : null}
+            {detail && (
+              <div
+                className="codingTurn"
+                data-child-thread={threadId}
+                data-child-source={JSON.stringify([target.machineId, sessionId])}
+                aria-busy={generating}
+              >
+                {detail.description && (
+                  <UserMessageBubble
+                    text={detail.description}
+                    onOpenFile={callbacks.onOpenFile}
+                    onOpenLink={callbacks.onOpenLink}
+                  />
                 )}
-                {detail && generating && !items.length && <DelayedStatus>正在处理…</DelayedStatus>}
-                {detail && !items.length && !generating ? (
-                  <div className="childNote">暂无执行记录</div>
-                ) : (
-                  detail?.partial && <div className="childNote">部分执行步骤可能未显示。</div>
-                )}
+                <div className="codingReplyLane">
+                  {content}
+                  {Array.from(nestedById.values(), (c) => (
+                    <SummaryCard key={c.threadId} child={c} />
+                  ))}
+                </div>
               </div>
-            </div>
-          </motion.div>
-        </Dialog.Content>
-      </Dialog.Root>
+            )}
+            {detail && generating && !items.length && <DelayedStatus>正在处理…</DelayedStatus>}
+            {detail && !items.length && !generating ? (
+              <div className="childNote">暂无执行记录</div>
+            ) : (
+              detail?.partial && <div className="childNote">部分执行步骤可能未显示。</div>
+            )}
+          </div>
+        </div>
+        {away && (
+          <button
+            type="button"
+            className="scrollToBottomBtn"
+            aria-label="回到底部"
+            onClick={() => {
+              const el = body.current;
+              if (el) {
+                reading.follow = true;
+                bottom.current = true;
+                el.scrollTop = el.scrollHeight;
+                setAway(false);
+              }
+            }}
+          >
+            <Icon name="arrow-down" size="sm" />
+          </button>
+        )}
+      </section>
     </Tooltip.Provider>
   );
 }

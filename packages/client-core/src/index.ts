@@ -1742,7 +1742,7 @@ export class LocalClient {
     }
     throw Error("missing_image");
   }
-  devService(parentId: string, url: string, sessionId = parentId) {
+  private transcriptTarget(parentId: string, sessionId: string) {
     const [connection, session, current] = this.workspaceTarget(parentId);
     const check = () => {
       current();
@@ -1758,6 +1758,10 @@ export class LocalClient {
         throw Error("wrong_session");
     };
     check();
+    return [connection, session, check] as const;
+  }
+  devService(parentId: string, url: string, sessionId = parentId) {
+    const [connection, session, check] = this.transcriptTarget(parentId, sessionId);
     return async (command: import("@koto/protocol/dev-service").ServiceCommand) => {
       if (command.op !== "close") check();
       const response = await connection.request("dev.service", {
@@ -1776,9 +1780,9 @@ export class LocalClient {
     const [connection, session, check] = this.workspaceTarget(sessionId);
     return workspaceFiles(connection, session, check);
   }
-  subagents(sessionId: string) {
-    const [connection, session, check] = this.workspaceTarget(sessionId);
-    return subagents(connection, session, check);
+  subagents(parentId: string, sessionId = parentId) {
+    const [connection, , check] = this.transcriptTarget(parentId, sessionId);
+    return subagents(connection, { sessionId }, check);
   }
   workspaceDiff(sessionId: string) {
     const [connection, session, check] = this.workspaceTarget(sessionId);

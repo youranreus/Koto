@@ -5,7 +5,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DesktopBridge, View } from "../access.ts";
-import { ChildProvider, ChildTree } from "./children.tsx";
+import { ChildPane, ChildProvider, ChildTree } from "./children.tsx";
 
 beforeAll(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -18,7 +18,7 @@ beforeAll(() => {
   }
 });
 
-describe("ChildProvider & ChildDialog", () => {
+describe("ChildProvider & ChildPane", () => {
   let host: HTMLDivElement | null = null;
   let root: ReturnType<typeof createRoot> | null = null;
 
@@ -31,7 +31,7 @@ describe("ChildProvider & ChildDialog", () => {
     root = null;
   });
 
-  it("opens ChildDialog cleanly even when ChildProvider mounts above DesignProvider", async () => {
+  it("opens the requested workbench child and routes file and web links", async () => {
     const parentSummary: SubagentSummary = {
       sessionId: "s1",
       threadId: "th-parent",
@@ -73,6 +73,7 @@ describe("ChildProvider & ChildDialog", () => {
     const bridge = { subagents } as unknown as DesktopBridge;
     const view = {
       sessionId: "s1",
+      machineId: "m",
       targetKey: "local",
       connected: true,
       detail: "ready",
@@ -86,23 +87,30 @@ describe("ChildProvider & ChildDialog", () => {
     document.body.appendChild(host);
     root = createRoot(host);
 
-    await act(async () => {
-      // Mirrors apps/desktop/src/desktop/desktop.tsx where ChildProvider wraps DesignDesktop/DesignProvider.
-      root?.render(
-        createElement(
-          ChildProvider,
-          {
-            view,
-            bridge,
-            visible: true,
-            callbacks: { sessionKind: "coding", onOpenFile, onOpenLink },
-          },
-          createElement(DesignProvider, null, createElement(ChildTree)),
-        ),
-      );
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    const onOpen = vi.fn();
+    const target = { machineId: "m", sessionId: "s1", threadId: "th-parent" };
+    const render = (open: boolean) =>
+      act(async () => {
+        root?.render(
+          createElement(
+            ChildProvider,
+            {
+              view,
+              bridge,
+              visible: true,
+              onOpen,
+              callbacks: { sessionKind: "coding", onOpenFile, onOpenLink },
+            },
+            createElement(
+              DesignProvider,
+              null,
+              createElement(ChildTree),
+              open && createElement(ChildPane, { view, bridge, target }),
+            ),
+          ),
+        );
+      });
+    await render(false);
 
     const row = host.querySelector<HTMLButtonElement>(".childRow");
     expect(row).not.toBeNull();
@@ -113,19 +121,79 @@ describe("ChildProvider & ChildDialog", () => {
       await Promise.resolve();
     });
 
-    const dialog = document.body.querySelector<HTMLElement>(".childDialog");
+    expect(onOpen).toHaveBeenCalledWith(target, parentSummary.title);
+    expect(subagents).toHaveBeenCalledTimes(1);
+    await render(true);
+    const dialog = host.querySelector<HTMLElement>(".childPane");
     expect(dialog).not.toBeNull();
     expect(dialog?.querySelector(".childHeaderTitle")?.textContent).toBe(
       "Frontend Flow Researcher",
     );
-    expect(dialog?.querySelector(".childDialogIconBtn")).not.toBeNull();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(dialog?.querySelector(".childCard")).not.toBeNull();
     const buttons = [...dialog!.querySelectorAll("button")];
     await act(async () => buttons.find((b) => b.textContent === "项目")?.click());
-    expect(onOpenLink).toHaveBeenCalledWith("https://example.org", "https://example.org");
+    expect(onOpenLink).toHaveBeenCalledWith("https://example.org", "https://example.org", "s1");
     await act(async () => buttons.find((b) => b.textContent?.includes("文件"))?.click());
     expect(onOpenFile).toHaveBeenCalledWith(
       expect.objectContaining({ href: "src/a.ts#L2-L4", line: 2 }),
     );
+  });
+
+  it("drops late reads and retries a mismatched response without losing offline content", async () => {
+    const target = { machineId: "m", sessionId: "owner", threadId: "A" };
+    const detail = (text: string, threadId = "A"): SubagentDetail => ({
+      summary: {
+        ...target,
+        threadId,
+        turnId: "t",
+        afterSeq: 1,
+        firstChunk: 0,
+        title: "调研",
+        status: "running",
+        startedAt: new Date().toISOString(),
+      },
+      partial: false,
+      items: [{ id: "same", kind: "text", text }],
+    });
+    const stale = Promise.withResolvers<SubagentDetail>();
+    const read = vi
+      .fn()
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce(detail("可读缓存"))
+      .mockResolvedValueOnce(detail("另一任务", "B"))
+      .mockResolvedValueOnce(detail("新结果"));
+    const bridge = { subagents: read } as unknown as DesktopBridge;
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const render = (connected: boolean) =>
+      act(async () => {
+        const view = {
+          ...target,
+          targetKey: "local",
+          connected,
+          detail: "ready",
+        } as unknown as View;
+        root?.render(
+          createElement(DesignProvider, null, createElement(ChildPane, { target, view, bridge })),
+        );
+      });
+    await render(true);
+    await render(false);
+    await render(true);
+    await act(async () => stale.resolve(detail("旧数据")));
+    await render(false);
+    expect(host.textContent).toContain("可读缓存");
+    expect(host.textContent).not.toContain("旧数据");
+    await render(true);
+    expect(host.textContent).not.toContain("另一任务");
+    const retry = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "重新读取详情",
+    );
+    expect(retry).toBeDefined();
+    await act(async () => retry?.click());
+    expect(host.textContent).toContain("新结果");
+    expect(host.textContent).not.toContain("可读缓存");
   });
 });

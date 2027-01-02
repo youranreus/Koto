@@ -84,6 +84,7 @@ export interface WorkspaceLayout {
   right: StoredPane;
   sessionInfoOpen?: boolean;
   pinned: readonly string[];
+  childTitles?: Record<string, string>;
   selected: string | null;
   previousReviews?: NonNullable<WorkspaceLayout["review"]>[];
   review?: { baseRef: string; branch: string; state: ReviewState };
@@ -155,6 +156,7 @@ export function parseLayout(value: unknown): WorkspaceLayout {
       4 +
         Number("fileTree" in state) +
         Number("files" in state) +
+        Number("childTitles" in state) +
         Number("review" in state) +
         Number("previousReviews" in state) +
         Number("sessionInfoOpen" in state) ||
@@ -168,6 +170,17 @@ export function parseLayout(value: unknown): WorkspaceLayout {
     !pane(state.right) ||
     !Array.isArray(state.pinned) ||
     state.pinned.length > 512 ||
+    ("childTitles" in state &&
+      (!state.childTitles ||
+        typeof state.childTitles !== "object" ||
+        Array.isArray(state.childTitles) ||
+        !Object.entries(state.childTitles).every(
+          ([id, title]) =>
+            id.startsWith("child:") &&
+            state.pinned.includes(id) &&
+            typeof title === "string" &&
+            title.length <= 256,
+        ))) ||
     new Set(state.pinned).size !== state.pinned.length ||
     !Array.from(state.pinned).every(
       (id) => typeof id === "string" && !!id.trim() && id.length <= 4096 && !id.includes("\0"),

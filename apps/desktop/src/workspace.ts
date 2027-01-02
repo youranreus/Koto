@@ -1148,6 +1148,9 @@ export class DesktopWorkspace {
     const assistant = scope === "assistant";
     const valid = () => {
       if (this.closed) return false;
+      // Child tabs outlive the side transcript lease. Recheck ownership on every chunk.
+      if (scope === "side" && targetKey === this.key)
+        return active === this.active && active.ownsSide(sessionId);
       if (scope === "side")
         return (
           this.sideView?.key === targetKey &&

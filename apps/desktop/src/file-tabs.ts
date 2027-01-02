@@ -34,7 +34,9 @@ export function pinnedMetadata(layout: WorkspaceLayout, tab?: FileTab): Workspac
     (file) => file.id !== tab?.id && layout.pinned.includes(file.id),
   );
   if (tab && layout.pinned.includes(tab.id)) files.push(tab);
-  return { ...layout, files };
+  const { childTitles, ...rest } = layout;
+  const titles = Object.entries(childTitles ?? {}).filter(([id]) => layout.pinned.includes(id));
+  return { ...rest, files, ...(titles.length ? { childTitles: Object.fromEntries(titles) } : {}) };
 }
 
 export function closeTab(layout: WorkspaceLayout, id: string): WorkspaceLayout {

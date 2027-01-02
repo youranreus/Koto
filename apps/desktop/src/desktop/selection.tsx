@@ -88,13 +88,13 @@ export function SelectionTools({
       }
       const thread = region.dataset.childThread;
       const token = quoteToken(
-        thread ? JSON.stringify([source, thread]) : source,
+        thread ? JSON.stringify([region.dataset.childSource ?? source, thread]) : source,
         text,
         selectionAnchor(region, range),
       );
       set({
         token,
-        host: region.closest(".childDialog") ?? document.body,
+        host: document.body,
         x: rect.left,
         y: rect.top > 46 ? rect.top - 42 : Math.min(innerHeight - 40, rect.bottom + 6),
       });

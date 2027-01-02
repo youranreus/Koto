@@ -692,6 +692,9 @@ it("isolates the same nested thread and item ids in the parent and two hidden si
     emit(key, "hidden");
   }
   for (const { key, sessionId } of branches.reverse()) {
+    // The workbench releases the side transcript before opening its child tab.
+    const tab = main.subagents(f.streamId, sessionId);
+    expect((await tab.detail("b")).items).toMatchObject([{ text: `${key}bhiddenb` }]);
     const view = await open(key);
     const r = view.client.subagents(sessionId);
     expect((await r.detail("b")).items).toMatchObject([{ text: `${key}bhiddenb` }]);

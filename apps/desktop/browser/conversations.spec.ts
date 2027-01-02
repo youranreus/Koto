@@ -102,8 +102,24 @@ test.beforeEach(async ({ page }) => {
                     composerTarget: { projectId: "repo" },
                     session: undefined,
                   },
-          subagents: async ({ threadId }: { threadId?: string }) =>
-            Reflect.get(window, "rejectRead")
+          subagents: async ({ sessionId, threadId }: { sessionId: string; threadId?: string }) => {
+            if (sessionId === "sid" && Reflect.get(window, "sideChild")) {
+              const child = { ...summary, sessionId, status: "completed" };
+              return threadId
+                ? {
+                    summary: child,
+                    items: [
+                      { id: "r", kind: "text", text: "侧聊专属记录" },
+                      { id: "snap", kind: "tool", text: "", htmlSnapshot },
+                    ],
+                    partial: false,
+                  }
+                : [child];
+            }
+            const counter = threadId ? "childReads" : "listCount";
+            Reflect.set(window, counter, (Reflect.get(window, counter) ?? 0) + 1);
+            if (Reflect.get(window, "refinedTitle")) summary.title = "检查依赖版本";
+            return Reflect.get(window, "rejectRead")
               ? Promise.reject(new Error())
               : threadId
                 ? {
@@ -144,7 +160,8 @@ test.beforeEach(async ({ page }) => {
                         endedAt: new Date(Date.parse(summary.startedAt) + 11000).toISOString(),
                       })),
                     ]
-                  : [summary, nested],
+                  : [summary, nested];
+          },
           listen: (next: (v: View) => void) => {
             Reflect.set(window, "showQuoteHistory", (text: string) =>
               next({
@@ -410,56 +427,54 @@ test("跨消息选区仍为一个标签并高亮整个范围", async ({ page }) 
     .toMatch(/^会话后.*固定的页/s);
 });
 
-test("子会话弹窗水平居中且顶部锚定，长内容仅在可滚动方向显示渐变", async ({ page }) => {
-  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "no-preference" });
-  await page.setViewportSize({ width: 980, height: 420 });
-  const card = page.getByText("检查依赖", { exact: true });
-  await card.waitFor();
-  const expectedTop = Math.min(64, Math.max(28, 420 * 0.08));
-  const frames = await card.evaluate(async (el) => {
-    (el as HTMLElement).click();
-    const samples: Array<{ centerOffsetX: number; top: number }> = [];
-    for (let i = 0; i < 14; i++) {
-      await new Promise(requestAnimationFrame);
-      const r = document.querySelector(".childDialog")?.getBoundingClientRect();
-      if (r) {
-        samples.push({
-          centerOffsetX: Math.abs(r.x + r.width / 2 - innerWidth / 2),
-          top: r.top,
-        });
-      }
-    }
-    return samples;
-  });
-  expect(frames.length).toBeGreaterThan(1);
-  expect(Math.max(...frames.map((frame) => frame.centerOffsetX))).toBeLessThan(1);
-  expect(Math.min(...frames.map((frame) => frame.top))).toBeGreaterThanOrEqual(expectedTop - 7);
-  expect(Math.max(...frames.map((frame) => frame.top))).toBeLessThanOrEqual(expectedTop + 1);
-  const dialog = page.locator(".childDialog");
-  await expect
-    .poll(async () => Math.abs((await dialog.boundingBox())!.y - expectedTop))
-    .toBeLessThan(1);
+test("子会话在工作台保留工具展开状态和阅读位置，支持回到底部", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 340 });
+  await page.locator(".childCard").click();
   const body = page.locator(".childBody");
-  await body.locator(".stepRowTrigger").click();
-  await expect
-    .poll(async () => Math.abs((await dialog.boundingBox())!.y - expectedTop))
-    .toBeLessThan(1);
   await expect(body).toHaveCSS("--fade-top", "18px");
   await expect(body).toHaveCSS("--fade-bottom", "0px");
   await body.evaluate((el) => {
     el.scrollTop = 0;
   });
-  await expect(body).toHaveCSS("--fade-top", "0px");
   await expect(body).toHaveCSS("--fade-bottom", "18px");
-  await page.setViewportSize({ width: 980, height: 850 });
+  await body.locator(".stepRowTrigger").click();
+  await expect(body.locator(".stepDetail")).toBeVisible();
+  await page.evaluate(() => Reflect.set(window, "nextChunk", true));
+  await expect(body.locator(".codingProseBlock code")).toHaveText("koto");
+  await expect(body).toHaveCSS("--fade-top", "0px");
+  await body.locator(".childCard").evaluate((el) => (el as HTMLElement).click());
+  await page
+    .getByRole("navigation", { name: "子会话层级" })
+    .getByRole("button", { name: "检查依赖" })
+    .click();
+  await expect(body.locator(".stepDetail")).toBeVisible();
+  await expect(body).toHaveCSS("--fade-top", "0px");
+  await page.locator(".childPane").getByRole("button", { name: "回到底部" }).click();
   await expect(body).toHaveCSS("--fade-bottom", "0px");
-  await expect.poll(async () => Math.abs((await dialog.boundingBox())!.y - 64)).toBeLessThan(1);
+});
+test("子会话异步补齐标题时原位更新页签，收起后停止详情读取", async ({ page }) => {
+  await page.locator(".childCard").click();
+  await expect(page.getByRole("tab", { selected: true })).toHaveText("检查依赖");
+  await page.evaluate(() => Reflect.set(window, "refinedTitle", true));
+  await expect(page.getByRole("tab")).toHaveText("检查依赖版本");
+  await page.getByLabel("收起工作台").click();
+  await expect(page.locator(".childPane")).toHaveCount(0);
+  const reads = () => page.evaluate(() => Reflect.get(window, "childReads"));
+  const count = await reads();
+  expect(count).toBeGreaterThan(0);
+  await page.evaluate(() => Reflect.set(window, "nextChunk", true));
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, "listCount")))
+    .toBeGreaterThan(await page.evaluate(() => Reflect.get(window, "listCount")));
+  expect(await reads()).toBe(count);
+  await page.getByRole("button", { name: "工作台", exact: true }).click();
+  await expect(page.locator(".childPane .codingProseBlock code")).toHaveText("koto");
 });
 test("只显示直接子会话，逐级打开和返回且只读", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.getByText("验证版本")).toHaveCount(0);
   await page.getByText("检查依赖", { exact: true }).click({ timeout: 2000 });
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("region", { name: "子会话详情" });
   await expect(dialog.locator(".userMessageWrap")).toContainText("检查依赖的版本");
   await expect(dialog.locator(".codingProseBlock strong")).toHaveText("读取完成");
   await dialog.locator(".stepRowTrigger").click();
@@ -471,16 +486,25 @@ test("只显示直接子会话，逐级打开和返回且只读", async ({ page 
   await dialog
     .locator(".codingProseBlock strong")
     .evaluate((el) => window.getSelection()?.selectAllChildren(el));
-  await expect(dialog.getByRole("toolbar", { name: "选区操作" })).toBeVisible();
+  await expect(page.getByRole("toolbar", { name: "选区操作" })).toBeVisible();
   await dialog.locator(".childNote").evaluate((el) => window.getSelection()?.selectAllChildren(el));
-  await expect(dialog.getByRole("toolbar")).toHaveCount(0);
+  await expect(page.getByRole("toolbar")).toHaveCount(0);
   await dialog.getByText("验证版本", { exact: true }).click();
   await expect(dialog).toContainText("已核对版本");
   await expect(dialog.locator("[contenteditable]")).toHaveCount(0);
-  await dialog.getByRole("button", { name: "返回上一级" }).click();
-  await expect(dialog).toContainText("检查依赖");
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
+  const tabs = page.locator('[data-wb-tab-kind="child"]');
+  await expect(tabs).toHaveCount(2);
+  await tabs.filter({ hasText: "检查依赖" }).hover();
+  await page.getByRole("button", { name: "关闭页签 检查依赖" }).click();
+  await expect(tabs).toHaveCount(1);
+  await dialog.getByRole("button", { name: "检查依赖" }).click();
+  await expect(tabs).toHaveCount(2);
+  await expect(dialog).toContainText("读取完成");
+  await page.locator(".codingTranscript .childCard").click();
+  await expect(tabs).toHaveCount(2);
+  await tabs.filter({ hasText: "检查依赖" }).hover();
+  await page.getByRole("button", { name: "关闭页签 检查依赖" }).click();
+  await expect(dialog).toContainText("已核对版本");
 });
 test("发起侧聊只插入草稿，确认发送命中独立目标", async ({ page }) => {
   await page
@@ -577,7 +601,15 @@ test("启动卡片在委派处显示，信息面板含下级", async ({ page }) 
     timeout: 1800,
   });
   await page.getByRole("button", { name: "会话信息" }).click();
-  await expect(page.getByRole("dialog", { name: "会话信息" })).toContainText("验证版本");
+  const info = page.getByRole("dialog", { name: "会话信息" });
+  await expect(info).toContainText("验证版本");
+  await info.getByRole("button", { name: /验证版本/ }).click();
+  await expect(page.getByRole("tab", { selected: true })).toHaveText("验证版本");
+  await expect(page.locator(".childPane")).toContainText("已核对版本");
+  await page.getByLabel("收起工作台").click();
+  await expect(page.locator(".childPane")).toHaveCount(0);
+  await page.getByRole("button", { name: "工作台", exact: true }).click();
+  await expect(page.locator(".childPane")).toContainText("已核对版本");
 });
 test("会话信息分组展示运行中与已结束子会话，滚动时只渐隐未到边的方向", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
@@ -637,14 +669,15 @@ test("深色窄面板收起后恢复历史，侧聊引用只进入当前草稿",
 });
 
 test("离线重开仍显示已读子会话的格式化正文和折叠思考", async ({ page }) => {
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("region", { name: "子会话详情" });
   async function open() {
-    await page.getByText("检查依赖", { exact: true }).click();
+    await page.locator(".codingTranscript .childCard").click();
     await dialog.getByText("验证版本", { exact: true }).click();
   }
   await open();
   await expect(dialog).toContainText("已核对版本");
-  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.locator(".wbTab.isActive").hover();
+  await page.getByRole("button", { name: "关闭页签 验证版本" }).click();
   await page.evaluate(() => Reflect.get(window, "offline")());
   await open();
   await expect(dialog).toContainText("设备已离线");
@@ -687,6 +720,32 @@ async function openSideChat(page: Page, fromMenu = false) {
   await page.getByRole("button", { name: /^另一条侧聊/ }).click();
   await expect(page.getByRole("tab", { selected: true })).toHaveText("另一条侧聊");
 }
+
+test("主会话和侧聊的同名同编号子会话独立，确认删除侧聊后只移除它的标签", async ({ page }) => {
+  await page.evaluate(() => Reflect.set(window, "sideChild", true));
+  await page.locator(".codingTranscript .childCard").click();
+  const pane = page.locator(".childPane");
+  await expect(pane).toContainText("读取完成");
+  await openSideChat(page, true);
+  await page.locator(".sideChat .childCard").click();
+  await expect(pane).toContainText("侧聊专属记录");
+  await expect
+    .poll(() => page.evaluate(() => Reflect.get(window, "snapshotRequests")))
+    .toEqual(["side/sid"]);
+  const tabs = page.locator('[data-wb-tab-kind="child"]');
+  await expect(tabs).toHaveText(["检查依赖", "检查依赖"]);
+  await tabs.first().click();
+  await expect(pane).toContainText("读取完成");
+  await expect(pane).not.toContainText("侧聊专属记录");
+  await openPicker(page, true);
+  const row = page.locator(".sideHistoryRow");
+  await row.hover();
+  await row.getByRole("button", { name: "删除" }).click();
+  await row.getByRole("button", { name: "确认删除" }).click();
+  await expect(tabs).toHaveCount(1);
+  await tabs.click();
+  await expect(pane).toContainText("读取完成");
+});
 
 test("历史侧聊整行高亮，操作按需显示且不挤动标题", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
@@ -898,6 +957,7 @@ test("侧聊和只读子会话使用各自的会话读取快照，展开到宿�
   await page.getByText("检查依赖", { exact: true }).click();
   const child = page.locator('.childBody [data-html-surface="inline"]');
   await expect(child.frameLocator("iframe").getByText("已交付")).toBeVisible();
+  await child.hover();
   await child.getByRole("button", { name: "展开", exact: true }).click();
   await expect(page.locator(".childBody")).toHaveCount(0);
   await expect(page.frameLocator("aside iframe").getByText("已交付")).toBeVisible();
@@ -911,6 +971,7 @@ test("侧聊和只读子会话使用各自的会话读取快照，展开到宿�
   await expect
     .poll(() => page.evaluate(() => Reflect.get(window, "mediaScope")))
     .toEqual(["side", "sid"]);
+  await side.hover();
   await side.getByRole("button", { name: "展开", exact: true }).click();
   await expect(page.locator("aside [data-html-workbench-tab]")).toBeVisible();
 });

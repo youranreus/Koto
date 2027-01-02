@@ -6,6 +6,7 @@ import {
   closeLiveTab,
   createEmptyTransient,
   openBlankFiles,
+  openChildTab,
   openDiffReview,
   openFileLocation,
   openHtmlPreviewTab,
@@ -38,6 +39,25 @@ function makeTerminals(
 }
 
 describe("workbench-controller (Seam 1)", () => {
+  it("restores child tabs by machine, owner and thread and focuses duplicates in place", () => {
+    const transient = createEmptyTransient();
+    const child = { machineId: "m", sessionId: "a:b", threadId: "c" };
+    const side = { machineId: "m", sessionId: "a", threadId: "b:c" };
+    const other = { ...child, machineId: "n" };
+    const first = openChildTab(defaultLayout(), transient, child);
+    const files = openBlankFiles(first.layout, transient);
+    const second = openChildTab(files.layout, transient, side, "检查版本");
+    const third = openChildTab(second.layout, transient, other);
+    const again = openChildTab(setWorkbenchOpen(third.layout, false), transient, child);
+    const saved = parseLayout(structuredClone(again.layout));
+    expect(saved.right.mode).toBe("split");
+    const resolved = resolveLiveWorkbenchTabs(saved, undefined, transient);
+    expect(resolved.tabs.map((t) => t.child ?? t.kind)).toEqual([child, "files", side, other]);
+    expect(resolved.activeTabId).toBe(first.layout.selected);
+    expect(resolved.tabs[2]?.title).toBe("检查版本");
+    expect(closeLiveTab(saved, transient, resolved.activeTabId!).layout.selected).toBe("files");
+  });
+
   it("keeps side chats separate across restore, title changes and repeated history selection", () => {
     const transient = createEmptyTransient();
     const picker = openSideChat(defaultLayout(), transient);
