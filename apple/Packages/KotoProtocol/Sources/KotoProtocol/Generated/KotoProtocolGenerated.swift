@@ -3618,6 +3618,7 @@ public enum KotoSessionEphemeralEventType: Codable, Sendable, Equatable {
     case turnTextDelta
     case turnThinkingDelta
     case turnToolCallDelta
+    case turnGenerationSpeed
     case unknown(String)
 
     public init(from decoder: Decoder) throws {
@@ -3632,6 +3633,8 @@ public enum KotoSessionEphemeralEventType: Codable, Sendable, Equatable {
             self = .turnThinkingDelta
         case "turn.tool_call_delta":
             self = .turnToolCallDelta
+        case "turn.generation_speed":
+            self = .turnGenerationSpeed
         default:
             self = .unknown(rawValue)
         }
@@ -3648,6 +3651,8 @@ public enum KotoSessionEphemeralEventType: Codable, Sendable, Equatable {
             try container.encode("turn.thinking_delta")
         case .turnToolCallDelta:
             try container.encode("turn.tool_call_delta")
+        case .turnGenerationSpeed:
+            try container.encode("turn.generation_speed")
         case .unknown(let rawValue):
             try container.encode(rawValue)
         }
@@ -5232,6 +5237,31 @@ public struct KotoEventFrame: Codable, Sendable, Equatable {
         self.timestamp = timestamp
         self.payload = payload
         self.clientActionId = clientActionId
+    }
+}
+
+public struct KotoGenerationSpeed: Codable, Sendable, Equatable {
+    public let turnId: String
+    public let tps: Double
+    public let ttftMs: Double?
+    public let generationMs: Double
+    public let outputTokens: Int
+    public let estimated: Bool
+
+    public init(
+        turnId: String,
+        tps: Double,
+        ttftMs: Double? = nil,
+        generationMs: Double,
+        outputTokens: Int,
+        estimated: Bool
+    ) {
+        self.turnId = turnId
+        self.tps = tps
+        self.ttftMs = ttftMs
+        self.generationMs = generationMs
+        self.outputTokens = outputTokens
+        self.estimated = estimated
     }
 }
 
@@ -12304,6 +12334,7 @@ public struct KotoSessionSnapshot: Codable, Sendable, Equatable {
     public let pendingRuntimeRequests: [KotoRuntimeRequest]
     public let recentEvents: [KotoEventFrame]
     public let plan: KotoSessionPlanUpdatedPayload?
+    public let generationSpeed: KotoGenerationSpeed?
     public let draftSnapshot: KotoTurnDraftSnapshotPayload?
     public let generatedAt: String
 
@@ -12316,6 +12347,7 @@ public struct KotoSessionSnapshot: Codable, Sendable, Equatable {
         pendingRuntimeRequests: [KotoRuntimeRequest],
         recentEvents: [KotoEventFrame],
         plan: KotoSessionPlanUpdatedPayload? = nil,
+        generationSpeed: KotoGenerationSpeed? = nil,
         draftSnapshot: KotoTurnDraftSnapshotPayload? = nil,
         generatedAt: String
     ) {
@@ -12327,6 +12359,7 @@ public struct KotoSessionSnapshot: Codable, Sendable, Equatable {
         self.pendingRuntimeRequests = pendingRuntimeRequests
         self.recentEvents = recentEvents
         self.plan = plan
+        self.generationSpeed = generationSpeed
         self.draftSnapshot = draftSnapshot
         self.generatedAt = generatedAt
     }
@@ -12453,6 +12486,7 @@ public struct KotoSessionTelemetryUpdatedPayload: Codable, Sendable, Equatable {
     public let turnId: String?
     public let tokenUsage: KotoSessionTokenUsage?
     public let quota: KotoSessionQuotaTelemetry?
+    public let generationSpeed: KotoJSONValue?
     public let updatedAt: String
 
     public init(
@@ -12460,12 +12494,14 @@ public struct KotoSessionTelemetryUpdatedPayload: Codable, Sendable, Equatable {
         turnId: String? = nil,
         tokenUsage: KotoSessionTokenUsage? = nil,
         quota: KotoSessionQuotaTelemetry? = nil,
+        generationSpeed: KotoJSONValue? = nil,
         updatedAt: String
     ) {
         self.sessionId = sessionId
         self.turnId = turnId
         self.tokenUsage = tokenUsage
         self.quota = quota
+        self.generationSpeed = generationSpeed
         self.updatedAt = updatedAt
     }
 }
@@ -12917,6 +12953,7 @@ public struct KotoToolCallSummary: Codable, Sendable, Equatable {
 }
 
 public struct KotoTurnDraftSnapshotPayload: Codable, Sendable, Equatable {
+    public let generationSpeed: KotoGenerationSpeed?
     public let messages: [KotoTimelineMessage]?
     public let sessionId: String
     public let turnId: String
@@ -12927,6 +12964,7 @@ public struct KotoTurnDraftSnapshotPayload: Codable, Sendable, Equatable {
     public let updatedAt: String
 
     public init(
+        generationSpeed: KotoGenerationSpeed? = nil,
         messages: [KotoTimelineMessage]? = nil,
         sessionId: String,
         turnId: String,
@@ -12936,6 +12974,7 @@ public struct KotoTurnDraftSnapshotPayload: Codable, Sendable, Equatable {
         chunkIndex: Int,
         updatedAt: String
     ) {
+        self.generationSpeed = generationSpeed
         self.messages = messages
         self.sessionId = sessionId
         self.turnId = turnId

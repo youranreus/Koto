@@ -77,6 +77,26 @@ it("keeps a late viewer behind the initial active draft before confirming catch-
 
 import { SessionWindow } from "./session-window.ts";
 
+it("replays the latest speed without advancing the text chunk index", () => {
+  const cache = new SessionWindow();
+  const speed = { turnId: "t", tps: 10, generationMs: 500, outputTokens: 5, estimated: true };
+  const channel = sessionChannel("s");
+  const payload = { sessionId: "s", turnId: "t", updatedAt: new Date().toISOString() };
+  cache.append({
+    type: "ephemeral",
+    channel,
+    event: "turn.generation_speed",
+    payload: { ...payload, generationSpeed: speed },
+  });
+  cache.append({
+    type: "ephemeral",
+    channel,
+    event: "turn.text_delta",
+    payload: { ...payload, chunkIndex: 1, delta: "正文" },
+  });
+  expect(cache.replay(1, 1)?.draft).toMatchObject({ text: "正文", generationSpeed: speed });
+});
+
 it("does not rewind a draft on delayed or duplicated chunks and restores a gap from a newer snapshot", () => {
   const cache = new SessionWindow();
   const row = {

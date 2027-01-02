@@ -1429,6 +1429,7 @@ export class LocalDesktop {
           }
         : undefined,
       plan: state.plan?.steps,
+      generationSpeed: state.generationSpeed,
       tokenUsage: latestUsage(state),
       quotaRevision: state.events.findLast(
         (frame) => frame.event === "session.telemetry.updated" && frame.payload.quota,

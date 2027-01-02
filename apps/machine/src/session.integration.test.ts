@@ -30,6 +30,7 @@ import { AttachmentManager } from "./attachment-manager.ts";
 import { createDefaultMachineConfig, saveMachineConfig } from "./config.ts";
 import { MachineDaemon, type MachineDaemonOptions } from "./daemon.ts";
 import type { HarnessAdapter, HarnessPromptCallbacks } from "./harness/adapter.ts";
+import { createDefaultCodexCapabilities } from "./harness/codex-adapter.ts";
 import { SessionManager } from "./session-manager.ts";
 import { MachineStore } from "./store.ts";
 
@@ -1579,6 +1580,104 @@ describe("AcpHarnessAdapter & Coding Session end-to-end loopback integration", (
 
     await client.conn.close();
   });
+
+  it.each(["completed", "cancelled", "failed"])(
+    "restores only the latest final speed after a %s turn",
+    async (status) => {
+      const projectDir = makeTempDir("koto-speed-");
+      const db = { dbPath: join(projectDir, "machine.sqlite"), machineId: "m-speed" };
+      const gate = Promise.withResolvers<void>();
+      const live = { tps: 10, generationMs: 500, outputTokens: 5, estimated: true };
+      const final = { ...live, tps: 12, outputTokens: 6 };
+      const adapter: HarnessAdapter = {
+        harnessId: "codex",
+        getDefaultCapabilities: createDefaultCodexCapabilities,
+        async createSession() {
+          return {
+            harnessId: "codex",
+            harnessSessionId: "hs",
+            capabilities: createDefaultCodexCapabilities(),
+          };
+        },
+        async resumeSession(input) {
+          return {
+            harnessId: "codex",
+            harnessSessionId: input.harnessSessionId,
+            capabilities: createDefaultCodexCapabilities(),
+          };
+        },
+        async prompt(input, callbacks) {
+          if (input.prompt === "first") {
+            callbacks.onTelemetryUpdate?.({ generationSpeed: live });
+            await gate.promise;
+            callbacks.onTelemetryUpdate?.({ generationSpeed: final, generationSpeedFinal: true });
+            if (status === "failed") throw Error("failed");
+          }
+          return { stopReason: "end_turn" };
+        },
+        isSessionLoaded: () => true,
+        async cancel() {
+          gate.resolve();
+        },
+        async unloadSession() {},
+        async dispose() {},
+      };
+      const frames: EphemeralFrame[] = [];
+      const open = () => {
+        const store = new MachineStore(db);
+        const manager = new SessionManager({
+          store,
+          adapters: new Map([["codex", adapter]]),
+          getMaxRuntimeMode: () => "full-access",
+          getMindMaxRuntimeMode: () => "full-access",
+          trackActiveTurn: (_, promise) => promise,
+          onMachineEvent() {},
+          onSessionEvent() {},
+          onSessionEphemeral: (_, frame) => frames.push(frame),
+        });
+        return { store, manager };
+      };
+      let { manager, store } = open();
+      try {
+        const { project } = store.registerProject({ name: "Speed", rootPath: projectDir });
+        const {
+          session: { sessionId },
+          turn,
+        } = await manager.createSession({
+          projectId: project.projectId,
+          harnessId: "codex",
+          prompt: "first",
+        });
+        const turnId = turn?.turnId;
+        await waitFor(() => frames[0], 1000);
+        expect(frames[0]?.payload.generationSpeed).toEqual({ ...live, turnId });
+        expect(manager.getSessionSnapshot(sessionId).draftSnapshot?.generationSpeed).toEqual({
+          ...live,
+          turnId,
+        });
+        if (status === "cancelled") await manager.cancelSession({ sessionId });
+        else gate.resolve();
+        await waitFor(() => !manager.hasActiveTurn(sessionId));
+        const events = manager.getSessionSnapshot(sessionId).recentEvents;
+        expect(events.filter((e) => e.payload.generationSpeed)).toHaveLength(1);
+        expect(events.some((e) => e.event === `session.turn.${status}`)).toBe(true);
+        await manager.dispose();
+        store.close();
+        ({ manager, store } = open());
+        expect(manager.getSessionSnapshot(sessionId, 1).generationSpeed).toEqual({
+          ...final,
+          turnId,
+        });
+        await manager.promptSession({ sessionId, prompt: "next" });
+        await waitFor(() => !manager.hasActiveTurn(sessionId));
+        expect(manager.getSessionSnapshot(sessionId).generationSpeed).toBeUndefined();
+      } finally {
+        gate.resolve();
+        await manager.dispose();
+        store.close();
+      }
+    },
+  );
 
   it("handles strictSteer with local attachments cleanly, bounds slow remote Hub fetches before Hub timeout, and skips attachment fetch when no active turn matches", async () => {
     const baseDir = makeTempDir("koto-steer-attachments-");

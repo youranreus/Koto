@@ -1,5 +1,6 @@
 import {
   antigravityPlanSteps,
+  applyGenerationSpeed,
   applyMessageDelta,
   type CodingSession,
   type EphemeralFrame,
@@ -11,6 +12,7 @@ import {
   sessionPlanUpdatedPayloadSchema,
   sessionRuntimeRequestCreatedPayloadSchema,
   sessionRuntimeRequestResolvedPayloadSchema,
+  sessionTelemetryUpdatedPayloadSchema,
   sessionToolCallPayloadSchema,
   sessionTurnEndedPayloadSchema,
   sessionTurnQueuedPayloadSchema,
@@ -106,6 +108,7 @@ export function draftOrder(events: EventFrame[], draft: TurnDraftSnapshotPayload
 export class SessionFeed {
   readonly runtime = new Map<string, RuntimeRequest>();
   readonly events: EventFrame[];
+  finalSpeed: TurnDraftSnapshotPayload["generationSpeed"];
   plan: SessionSnapshot["plan"];
   private updatePlan(frame: EventFrame, replay = false) {
     // Older machines supplied only the merged tool record. Recover it on replay
@@ -204,6 +207,8 @@ export class SessionFeed {
     });
     this.events = [...recentEvents];
     this.plan = snapshot.plan;
+    if (!session.activeTurnId || snapshot.generationSpeed?.turnId === session.activeTurnId)
+      this.finalSpeed = snapshot.generationSpeed;
     this.session = { ...session };
     this.queued = [...snapshot.queuedTurns];
     for (const raw of snapshot.pendingRuntimeRequests) {
@@ -276,6 +281,7 @@ export class SessionFeed {
         if (queuedIdx >= 0) this.queued.splice(queuedIdx, 1);
         this.session.queuedTurnCount = this.queued.length;
         this.session.activeTurnId = turnId;
+        this.finalSpeed = undefined;
         this.session.status = "running";
         this.clearDraft();
         this.clearSynchronousRequests();
@@ -350,6 +356,15 @@ export class SessionFeed {
 
   private applyFinal(frame: EventFrame) {
     switch (frame.event) {
+      case "session.telemetry.updated": {
+        const speed = sessionTelemetryUpdatedPayloadSchema.safeParse(frame.payload).data
+          ?.generationSpeed;
+        if (speed === null || (speed && speed.turnId === this.session.activeTurnId)) {
+          this.finalSpeed = speed ?? undefined;
+          if (this.draft) delete this.draft.generationSpeed;
+        }
+        break;
+      }
       case "session.thinking":
         this.thinkingFinal = true;
         if (this.draft) this.draft.thinking = "";
@@ -386,7 +401,13 @@ export class SessionFeed {
 
   mergeDraft(next: TurnDraftSnapshotPayload) {
     const last = this.draft?.chunkIndex ?? -1;
-    if (next.chunkIndex < last || (next.chunkIndex === last && !this.hasChunkGap)) return false;
+    if (next.chunkIndex < last) return false;
+    if (next.chunkIndex === last && !this.hasChunkGap && this.draft) {
+      if (next.updatedAt <= this.draft.updatedAt) return false;
+      this.draft.generationSpeed = next.generationSpeed;
+      this.draft.updatedAt = next.updatedAt;
+      return true;
+    }
     this.hasChunkGap = false;
     const previousText = this.draft?.text ?? "";
     this.draft = next;
@@ -413,6 +434,12 @@ export class SessionFeed {
       frame.payload.turnId !== activeTurnId
     )
       return false;
+    if (frame.event === "turn.generation_speed") {
+      const next = applyGenerationSpeed(this.draft, frame.payload);
+      if (!next) return false;
+      this.draft = next;
+      return true;
+    }
     const index = frame.payload.chunkIndex;
     if (typeof index !== "number" || (frame.chunkIndex !== undefined && frame.chunkIndex !== index))
       return false;

@@ -837,6 +837,7 @@ export { formatQuestionAnswers, questionTitles } from "./questions.ts";
 export { buildProtocolJsonSchema } from "./schema.ts";
 export {
   antigravityPlanSteps,
+  applyGenerationSpeed,
   applyMessageDelta,
   CODING_SESSION_STATUSES,
   CONTEXT_COMPACTION_STATUSES,
@@ -852,6 +853,8 @@ export {
   DIFF_FILE_STATUSES,
   type DiffFileStatus,
   diffFileStatusSchema,
+  type GenerationSpeed,
+  generationSpeedSchema,
   HANDOFF_TRANSCRIPT_ROLES,
   HARNESS_IDS,
   type HandoffBrief,

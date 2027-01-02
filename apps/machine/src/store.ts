@@ -46,6 +46,7 @@ import {
   type SessionTurn,
   sessionPlanUpdatedPayloadSchema,
   sessionRuntimeRequestRespondResultSchema,
+  sessionTelemetryUpdatedPayloadSchema,
   sessionTurnSchema,
   type ToolCallSummary,
   type TurnStatus,
@@ -554,6 +555,9 @@ export class MachineStore {
     )`);
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_session_plan
       ON session_events(session_id, epoch_id, seq) WHERE event = 'session.plan.updated'`);
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_session_speed
+      ON session_events(session_id, epoch_id, seq)
+      WHERE event IN ('session.turn.started', 'session.telemetry.updated')`);
     this.epochId = this.loadOrInitEpochId();
     this.latestSeq = this.loadOrInitLatestSeq();
   }
@@ -3174,6 +3178,22 @@ export class MachineStore {
       ORDER BY seq DESC LIMIT 1`)
       .get(sessionId, this.epochId);
     return typeof row?.tokens === "number" ? row.tokens : undefined;
+  }
+
+  // A turn start supersedes every earlier result, even when the new turn has no samples.
+  getGenerationSpeed(sessionId: string) {
+    const row = this.db
+      .prepare(`SELECT event, payload_json FROM session_events
+        WHERE session_id = ? AND epoch_id = ?
+          AND event IN ('session.turn.started', 'session.telemetry.updated')
+          AND (event = 'session.turn.started' OR json_type(payload_json, '$.generationSpeed') IS NOT NULL)
+        ORDER BY seq DESC LIMIT 1`)
+      .get(sessionId, this.epochId);
+    if (row?.event !== "session.telemetry.updated" || typeof row.payload_json !== "string") return;
+    return (
+      sessionTelemetryUpdatedPayloadSchema.parse(JSON.parse(row.payload_json)).generationSpeed ??
+      undefined
+    );
   }
 
   // The plan may predate the contiguous replay window by many turns.

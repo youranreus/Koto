@@ -148,6 +148,7 @@ export const SESSION_EPHEMERAL_EVENT_TYPES = [
   "turn.text_delta",
   "turn.thinking_delta",
   "turn.tool_call_delta",
+  "turn.generation_speed",
 ] as const;
 export const sessionEphemeralEventTypeSchema = z.enum(SESSION_EPHEMERAL_EVENT_TYPES);
 export type SessionEphemeralEventType = z.infer<typeof sessionEphemeralEventTypeSchema>;
@@ -285,7 +286,18 @@ export const timelineMessageSchema = z.object({
 });
 export type TimelineMessage = z.infer<typeof timelineMessageSchema>;
 
+export const generationSpeedSchema = z.object({
+  turnId: nonEmptyString,
+  tps: z.number().positive(),
+  ttftMs: z.number().nonnegative().optional(),
+  generationMs: z.number().positive(),
+  outputTokens: positiveInt,
+  estimated: z.boolean(),
+});
+export type GenerationSpeed = z.infer<typeof generationSpeedSchema>;
+
 export const turnDraftSnapshotPayloadSchema = z.object({
+  generationSpeed: generationSpeedSchema.optional(),
   messages: z.array(timelineMessageSchema).optional(),
   sessionId: nonEmptyString,
   turnId: nonEmptyString,
@@ -495,9 +507,33 @@ export const sessionTelemetryUpdatedPayloadSchema = z.object({
   turnId: nonEmptyString.optional(),
   tokenUsage: sessionTokenUsageSchema.optional(),
   quota: sessionQuotaTelemetrySchema.optional(),
+  generationSpeed: generationSpeedSchema.nullish(),
   updatedAt: isoTimestamp,
 });
 export type SessionTelemetryUpdatedPayload = z.infer<typeof sessionTelemetryUpdatedPayloadSchema>;
+
+// Speed updates are independent of the ordered message chunk stream.
+export function applyGenerationSpeed(
+  draft: TurnDraftSnapshotPayload | undefined,
+  payload: unknown,
+): TurnDraftSnapshotPayload | undefined {
+  const update = sessionTelemetryUpdatedPayloadSchema.safeParse(payload).data;
+  if (!update?.turnId || update.generationSpeed === undefined) return;
+  const { sessionId, turnId, generationSpeed, updatedAt } = update;
+  if (generationSpeed && generationSpeed.turnId !== turnId) return;
+  if (
+    draft &&
+    (draft.sessionId !== sessionId || draft.turnId !== turnId || draft.updatedAt > updatedAt)
+  )
+    return;
+  const next: TurnDraftSnapshotPayload = {
+    ...(draft ?? { sessionId, turnId, chunkIndex: 0, text: "", thinking: "", toolCalls: [] }),
+    updatedAt,
+  };
+  if (generationSpeed) next.generationSpeed = generationSpeed;
+  else delete next.generationSpeed;
+  return next;
+}
 
 export const sessionDiffFileSummarySchema = z.object({
   path: nonEmptyString,
@@ -625,6 +661,7 @@ export const sessionSnapshotSchema = z.object({
   pendingRuntimeRequests: z.array(runtimeRequestSchema),
   recentEvents: z.array(eventFrameSchema),
   plan: sessionPlanUpdatedPayloadSchema.optional(),
+  generationSpeed: generationSpeedSchema.optional(),
   draftSnapshot: turnDraftSnapshotPayloadSchema.optional(),
   generatedAt: isoTimestamp,
 });

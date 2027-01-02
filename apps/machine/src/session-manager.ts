@@ -155,6 +155,7 @@ interface ActiveTurnDraft {
   readonly cwd: string;
   readonly started: number;
   lastPlan?: string;
+  generationSpeed?: TurnDraftSnapshotPayload["generationSpeed"];
   activeCompaction?: {
     itemId: string;
     afterSeq: number;
@@ -3655,6 +3656,7 @@ export class SessionManager {
     return turnDraftSnapshotPayloadSchema.parse({
       sessionId: draft.sessionId,
       turnId: draft.turnId,
+      ...(draft.generationSpeed ? { generationSpeed: draft.generationSpeed } : {}),
       messages: structuredClone(draft.messages),
       text: draft.text,
       thinking: draft.thinking,
@@ -3690,6 +3692,7 @@ export class SessionManager {
             this.store.getSessionEventsDesc(sessionId, SNAPSHOT_HISTORY_PAGE_POLICY.maxEvents + 1),
             SNAPSHOT_HISTORY_PAGE_POLICY,
           ).events;
+    const generationSpeed = this.store.getGenerationSpeed(sessionId);
     const plan = this.store.getSessionPlan(sessionId);
     const draftSnapshot = this.getTurnDraftSnapshot(sessionId);
 
@@ -3701,6 +3704,7 @@ export class SessionManager {
       queuedTurns,
       pendingRuntimeRequests,
       recentEvents,
+      ...(generationSpeed ? { generationSpeed } : {}),
       ...(plan ? { plan } : {}),
       ...(draftSnapshot !== undefined ? { draftSnapshot } : {}),
       generatedAt: new Date().toISOString(),
@@ -4553,6 +4557,30 @@ export class SessionManager {
             update.tokenUsage?.contextTokens !== undefined
           )
             draft.activeCompaction.afterTokens = update.tokenUsage.contextTokens;
+          const speed = update.generationSpeed;
+          const generationSpeed = speed ? { ...speed, turnId: turn.turnId } : speed;
+          if (generationSpeed !== undefined) {
+            draft.generationSpeed = generationSpeed ?? undefined;
+            draft.updatedAt = new Date().toISOString();
+            if (!update.generationSpeedFinal) {
+              this.onSessionEphemeral(
+                session.sessionId,
+                ephemeralFrameSchema.parse({
+                  type: "ephemeral",
+                  channel: sessionChannel(session.sessionId),
+                  event: "turn.generation_speed",
+                  timestamp: draft.updatedAt,
+                  payload: {
+                    sessionId: session.sessionId,
+                    turnId: turn.turnId,
+                    generationSpeed,
+                    updatedAt: draft.updatedAt,
+                  },
+                }),
+              );
+              if (!update.tokenUsage && !update.quota) return;
+            }
+          }
           if (update.quota) onUsage?.(update.quota);
           const usage = update.tokenUsage && { ...update.tokenUsage };
           if (usage && (usage.scope === "session" || usage.scope === "turn")) {
@@ -4577,6 +4605,7 @@ export class SessionManager {
             {
               sessionId: session.sessionId,
               turnId: turn.turnId,
+              ...(update.generationSpeedFinal ? { generationSpeed } : {}),
               ...(usage !== undefined ? { tokenUsage: usage } : {}),
               ...(update.quota !== undefined ? { quota: update.quota } : {}),
               updatedAt: new Date().toISOString(),

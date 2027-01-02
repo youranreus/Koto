@@ -3,6 +3,7 @@ import {
   codingSessionSchema,
   type EventFrame,
   eventFrameSchema,
+  generationSpeedSchema,
   projectSchema,
   replyImageRefSchema,
   sessionContextCompactionPayloadSchema,
@@ -175,6 +176,7 @@ export const historySchema = z
     session: codingSessionSchema,
     events: z.array(eventFrameSchema),
     plan: sessionPlanUpdatedPayloadSchema.optional(),
+    generationSpeed: generationSpeedSchema.optional(),
   })
   .refine(({ session, plan }) => !plan || plan.sessionId === session.sessionId)
   .refine(({ session, epochId, events }) =>

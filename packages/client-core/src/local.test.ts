@@ -2760,6 +2760,136 @@ test("a reconnect waiting for the directory does not lock cached navigation or s
   expect(writes).toEqual([]);
 });
 
+test("a clipped session snapshot restores final speed through an offline restart", async ({
+  onTestFinished,
+}) => {
+  const dir = mkdtempSync(join(tmpdir(), "koto-speed-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const client = new LocalClient({ storage: new FileLocalStorage(dir) });
+  const generationSpeed = {
+    turnId: "t",
+    tps: 10,
+    generationMs: 500,
+    outputTokens: 5,
+    estimated: false,
+  };
+  await client.connect(
+    createConnection(async (_, __, receive) => {
+      receive({
+        ...snapshot,
+        generationSpeed,
+        activeTurn: undefined,
+        session: { ...session, activeTurnId: undefined, status: "idle" },
+      });
+      return () => {};
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  expect(client.snapshot().generationSpeed).toEqual(generationSpeed);
+  const restored = new LocalClient({ storage: new FileLocalStorage(dir) });
+  expect(restored.snapshot().generationSpeed).toEqual(generationSpeed);
+});
+
+test("reconnect refreshes speed without a text delta and a null final result hides it", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let emit!: Parameters<LocalConnection["subscribe"]>[1];
+  const speed = { turnId: "t", tps: 10, generationMs: 500, outputTokens: 5, estimated: true };
+  const draftSnapshot = {
+    sessionId: "s",
+    turnId: "t",
+    chunkIndex: 1,
+    text: "片段",
+    thinking: "",
+    toolCalls: [],
+    updatedAt: timestamp,
+  };
+  await client.connect(
+    createConnection(async (_, frame, receive) => {
+      emit = frame;
+      receive({ ...snapshot, draftSnapshot });
+      return () => {};
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  const updatedAt = new Date(Date.parse(timestamp) + 1000).toISOString();
+  emit({
+    type: "ephemeral",
+    channel: "session:s",
+    event: "turn_draft_snapshot",
+    payload: { ...draftSnapshot, generationSpeed: speed, updatedAt },
+  });
+  expect(client.snapshot().generationSpeed).toEqual(speed);
+  emit({
+    ...accepted,
+    seq: 3,
+    event: "session.telemetry.updated",
+    payload: { sessionId: "s", turnId: "t", generationSpeed: null, updatedAt },
+  });
+  expect(client.snapshot().generationSpeed).toBeUndefined();
+  expect(client.snapshot().draft?.text).toBe("片段");
+});
+
+test("live generation speed is replaced by the final result and cleared on the next turn", async () => {
+  const client = new LocalClient({ storage: memory() });
+  let emit!: Parameters<LocalConnection["subscribe"]>[1];
+  await client.connect(
+    createConnection(async (_, frame, receive) => {
+      emit = frame;
+      receive(snapshot);
+      return () => {};
+    }),
+  );
+  client.selectProject("p");
+  await client.createSession({ prompt: "go" });
+  const speed = { turnId: "t", tps: 10, generationMs: 500, outputTokens: 5, estimated: true };
+  const payload = { sessionId: "s", turnId: "t", generationSpeed: speed, updatedAt: timestamp };
+  const live = {
+    type: "ephemeral",
+    channel: "session:s",
+    event: "turn.generation_speed",
+    payload,
+  } as const;
+  emit(live);
+  expect(client.snapshot().generationSpeed).toEqual(speed);
+  emit({ ...live, payload: { ...payload, generationSpeed: null } });
+  expect(client.snapshot().generationSpeed).toBeUndefined();
+  emit(live);
+  const final = { ...speed, outputTokens: 6, tps: 12, estimated: false };
+  emit({
+    ...accepted,
+    seq: 3,
+    event: "session.telemetry.updated",
+    payload: { ...payload, generationSpeed: final },
+  });
+  emit({
+    ...accepted,
+    seq: 4,
+    event: "session.turn.cancelled",
+    payload: {
+      sessionId: "s",
+      turnId: "t",
+      status: "cancelled",
+      completedAt: timestamp,
+    },
+  });
+  emit(live);
+  expect(client.snapshot().generationSpeed).toEqual(final);
+  emit({
+    ...accepted,
+    seq: 5,
+    event: "session.turn.started",
+    payload: {
+      sessionId: "s",
+      turnId: "next",
+      startedAt: timestamp,
+    },
+  });
+  emit(live);
+  expect(client.snapshot().generationSpeed).toBeUndefined();
+});
+
 test("a clipped snapshot restores the plan and ordered replay preserves unfinished steps only", async () => {
   const client = new LocalClient({ storage: memory() });
   let emit!: Parameters<LocalConnection["subscribe"]>[1];

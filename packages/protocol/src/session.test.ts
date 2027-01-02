@@ -275,6 +275,16 @@ describe("@koto/protocol Coding Session, strategy, and streaming schemas", () =>
     expect(strategyParams.runtimeMode).toBe("auto-accept-edits");
   });
 
+  it("preserves generation speed without TTFT and distinguishes a reset from unrelated telemetry", () => {
+    const event = { sessionId: "s", turnId: "t", updatedAt: "2027-01-02T00:00:00Z" };
+    const speed = { turnId: "t", tps: 10, generationMs: 500, outputTokens: 5, estimated: false };
+    for (const generationSpeed of [speed, null]) {
+      const update = { ...event, generationSpeed };
+      expect(sessionTelemetryUpdatedPayloadSchema.parse(update)).toEqual(update);
+    }
+    expect(sessionTelemetryUpdatedPayloadSchema.parse(event)).toEqual(event);
+  });
+
   it("validates Todo/Plan, Context/Quota Telemetry, Diff Summary, and steered user message golden vectors", () => {
     expect(sessionEventTypeSchema.parse("session.plan.updated")).toBe("session.plan.updated");
     expect(sessionEventTypeSchema.parse("session.telemetry.updated")).toBe(

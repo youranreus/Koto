@@ -2107,6 +2107,44 @@
       ],
       "type": "object"
     },
+    "GenerationSpeed": {
+      "$id": "#/$defs/GenerationSpeed",
+      "additionalProperties": false,
+      "properties": {
+        "estimated": {
+          "type": "boolean"
+        },
+        "generationMs": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "outputTokens": {
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "type": "integer"
+        },
+        "tps": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "ttftMs": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "turnId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "turnId",
+        "tps",
+        "generationMs",
+        "outputTokens",
+        "estimated"
+      ],
+      "type": "object"
+    },
     "GitBranchInfo": {
       "$id": "#/$defs/GitBranchInfo",
       "additionalProperties": false,
@@ -11982,7 +12020,8 @@
         "turn_draft_snapshot",
         "turn.text_delta",
         "turn.thinking_delta",
-        "turn.tool_call_delta"
+        "turn.tool_call_delta",
+        "turn.generation_speed"
       ],
       "type": "string"
     },
@@ -13242,6 +13281,9 @@
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
           "type": "string"
         },
+        "generationSpeed": {
+          "$ref": "#/$defs/GenerationSpeed"
+        },
         "pendingRuntimeRequests": {
           "items": {
             "$ref": "#/$defs/RuntimeRequest"
@@ -13454,6 +13496,16 @@
       "$id": "#/$defs/SessionTelemetryUpdatedPayload",
       "additionalProperties": false,
       "properties": {
+        "generationSpeed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GenerationSpeed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "quota": {
           "$ref": "#/$defs/SessionQuotaTelemetry"
         },
@@ -14178,6 +14230,9 @@
           "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "generationSpeed": {
+          "$ref": "#/$defs/GenerationSpeed"
         },
         "messages": {
           "items": {

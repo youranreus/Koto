@@ -2621,6 +2621,8 @@ public final class KotoStore {
                     }
                 }
 
+            case .turnGenerationSpeed:
+                continue
             case .unknown:
                 break
             }

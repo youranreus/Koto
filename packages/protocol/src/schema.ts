@@ -400,6 +400,7 @@ import {
   contextCompactionStatusSchema,
   contextCompactionTriggerSchema,
   diffFileStatusSchema,
+  generationSpeedSchema,
   handoffBriefSchema,
   handoffSourceSummarySchema,
   handoffTranscriptEntrySchema,
@@ -680,6 +681,7 @@ export function buildProtocolJsonSchema(): Record<string, unknown> {
   registry.add(sessionContextCompactionPayloadSchema, { id: "SessionContextCompactionPayload" });
   registry.add(sessionTokenUsageSchema, { id: "SessionTokenUsage" });
   registry.add(sessionRateLimitWindowSchema, { id: "SessionRateLimitWindow" });
+  registry.add(generationSpeedSchema, { id: "GenerationSpeed" });
   registry.add(sessionQuotaTelemetrySchema, { id: "SessionQuotaTelemetry" });
   registry.add(sessionTelemetryUpdatedPayloadSchema, { id: "SessionTelemetryUpdatedPayload" });
   registry.add(sessionDiffFileSummarySchema, { id: "SessionDiffFileSummary" });

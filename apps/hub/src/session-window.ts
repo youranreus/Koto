@@ -1,4 +1,5 @@
 import {
+  applyGenerationSpeed,
   applyMessageDelta,
   type EphemeralFrame,
   type EventFrame,
@@ -68,6 +69,11 @@ export class SessionWindow {
     }
     const { turnId, chunkIndex } = frame.payload;
     if (this.turn !== undefined && turnId !== this.turn) return;
+    if (frame.event === "turn.generation_speed") {
+      if (!this.incomplete)
+        this.draft = applyGenerationSpeed(this.draft, frame.payload) ?? this.draft;
+      return;
+    }
     if (typeof chunkIndex === "number" && typeof turnId === "string") {
       if (
         chunkIndex < this.highChunk ||

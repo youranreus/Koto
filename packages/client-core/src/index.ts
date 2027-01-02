@@ -496,6 +496,7 @@ export class LocalClient {
       session: { ...session },
       events: bounded.map(transcriptEvent),
       plan: feed.plan,
+      generationSpeed: feed.finalSpeed,
     };
     try {
       this.storage.history.save(history);
@@ -769,6 +770,11 @@ export class LocalClient {
       failed: this.record?.failed,
       runtimeRequests: [...(this.feed?.runtime.values() ?? [])],
       events,
+      generationSpeed: this.feed
+        ? (this.feed.finalSpeed ?? this.feed.draft?.generationSpeed)
+        : this.savedHistory?.session.sessionSeq === session?.sessionSeq
+          ? this.savedHistory?.generationSpeed
+          : undefined,
       plan: this.feed ? this.feed.plan : this.savedHistory?.plan,
       oldestSeq: events[0]?.seq,
       historyTruncated:
@@ -856,6 +862,7 @@ export class LocalClient {
           session: this.feed.session,
           events: this.feed.events,
           plan: this.feed.plan,
+          generationSpeed: this.feed.finalSpeed,
           epochId: selected.epochId,
         };
       this.feed = undefined;
@@ -4317,6 +4324,7 @@ export class LocalClient {
             session: { ...session },
             events: result.events.map(transcriptEvent),
             plan: this.savedHistory?.plan,
+            generationSpeed: this.savedHistory?.generationSpeed,
           };
         } else {
           const valid = result.events.filter((frame) => frame.seq < beforeSeq).map(transcriptEvent);
